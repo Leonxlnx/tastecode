@@ -60,6 +60,7 @@ const openAi = listedOn(OPENAI_PRICING, '2026-10-17')
 const anthropic = listedOn(ANTHROPIC_PRICING, '2026-10-17')
 const xai = listedOn(XAI_PRICING, '2026-10-17')
 const google = listedOn(GOOGLE_PRICING, '2026-10-17')
+const gemini4 = listedOn(GOOGLE_PRICING, '2026-12-30')
 
 /**
  * Public API list prices, standard tier. Each figure comes from the page in
@@ -93,6 +94,13 @@ export const MODEL_PRICES: readonly ModelPrice[] = [
   google(['gemini-3-8-flash', 'gemini-3-6-flash'], usd(1.5, 0.15, 7.5), {
     effectiveFrom: '2027-01-01',
   }),
+  // Introductory price through 2026-11-30. From 2026-12-15 Google answers Argon with Carbon.
+  gemini4(['gemini-4-carbon', 'gemini-4-argon'], usd(2, 0.1, 10)),
+  gemini4(['gemini-4-carbon', 'gemini-4-argon'], usd(4, 0.2, 20), {
+    effectiveFrom: '2026-12-01',
+  }),
+  gemini4(['gemini-4-neon'], usd(3, 0.15, 15)),
+  gemini4(['gemini-helium', 'gemini-4-hydrogen'], usd(1.5, 0.075, 7.5)),
   google(['gemini-3-5-flash-lite'], usd(0.3, 0.03, 2.5)),
   google(['gemini-3-1-flash-lite'], usd(0.25, 0.025, 1.5)),
   // Listed as gemini-3.1-pro-preview; Antigravity reports it as gemini-3.1-pro.
@@ -104,6 +112,9 @@ export const MODEL_PRICES: readonly ModelPrice[] = [
   google(['gemini-2-5-flash'], usd(0.3, 0.03, 2.5)),
   google(['gemini-2-5-flash-lite'], usd(0.1, 0.01, 0.4)),
 
+  listedOn(OPENAI_PRICING, '2026-12-30')(['gpt-6-3-astra'], usd(8, 0.4, 40), {
+    longContext: usd(16, 0.8, 60),
+  }),
   listedOn(OPENAI_PRICING, '2026-11-20')(['gpt-6-2-astra'], usd(8, 0.4, 40), {
     longContext: usd(16, 0.8, 60),
   }),
@@ -117,8 +128,13 @@ export const MODEL_PRICES: readonly ModelPrice[] = [
   openAi(['gpt-6-1-sol'], usd(2, 0.1, 10), { longContext: usd(4, 0.2, 15) }),
   openAi(['gpt-6-sol'], usd(2, 0.2, 10), { longContext: usd(4, 0.4, 15) }),
   openAi(['gpt-6-luna'], usd(0.1, 0.01, 0.5), { longContext: usd(0.2, 0.02, 0.75) }),
-  // Promotional price, available at least through 2026-11-21.
+  // Promotional price, which the page said ran at least through 2026-11-21. The page lists the
+  // full price again but not since when; OpenAI told its customers through 2026-11-30.
   openAi(['gpt-5-6-sol'], usd(4, 0.4, 20), { longContext: usd(8, 0.8, 30) }),
+  listedOn(OPENAI_PRICING, '2026-12-30')(['gpt-5-6-sol'], usd(5, 0.5, 30), {
+    effectiveFrom: '2026-12-01',
+    longContext: usd(10, 1, 45),
+  }),
   openAi(['gpt-5-6-terra'], usd(2, 0.2, 12), { longContext: usd(4, 0.4, 18) }),
   openAi(['gpt-5-6-luna'], usd(0.2, 0.02, 1.2), { longContext: usd(0.4, 0.04, 1.8) }),
   openAi(['gpt-5-5'], usd(5, 0.5, 30), { longContext: usd(10, 1, 45) }),

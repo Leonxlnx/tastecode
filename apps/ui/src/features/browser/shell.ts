@@ -132,11 +132,12 @@ let hearing = false
 
 function heard(download: BrowserDownload) {
   const rest = downloads.filter((one) => one.id !== download.id)
-  const known = downloads.some((one) => one.id === download.id)
-  // A new one goes first; an update stays where it is.
-  downloads = known
-    ? downloads.map((one) => (one.id === download.id ? download : one))
-    : [download, ...rest].slice(0, MAX_SHOWN)
+  const known = downloads.find((one) => one.id === download.id)
+  // A new one goes first, and one that just ended; a step in between stays where it is.
+  downloads =
+    known?.state === download.state
+      ? downloads.map((one) => (one.id === download.id ? download : one))
+      : [download, ...rest].slice(0, MAX_SHOWN)
   for (const listener of listeners) listener()
 }
 
@@ -155,6 +156,14 @@ function subscribe(listener: () => void) {
 /** This window's downloads from Browser pages. */
 export function useBrowserDownloads(): readonly BrowserDownload[] {
   return useSyncExternalStore(subscribe, () => downloads)
+}
+
+/** The ones there is room for, in the list's order: those under way are never the ones left out. */
+export function downloadsShown(list: readonly BrowserDownload[], most = 3): BrowserDownload[] {
+  const under = list.filter((one) => one.state === 'progressing')
+  const rest = list.filter((one) => one.state !== 'progressing')
+  const shown = new Set([...under, ...rest].slice(0, most))
+  return list.filter((one) => shown.has(one))
 }
 
 /** Takes a download off the list (the file stays where it is). */

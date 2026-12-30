@@ -12,6 +12,8 @@ const fake = vi.hoisted(() => ({
   reads: 0,
   asked: [] as unknown[],
   copied: [] as string[],
+  /** How the chats of the list stand. */
+  chats: {} as Record<string, string>,
   /** Keys the picker lists and that can run now. */
   runnable: new Set<string>(['codex:gpt-5.5']),
 }))
@@ -30,6 +32,11 @@ vi.mock('../features/schedules/schedules', async (real) => {
     askWebhook: (id: string, renew = false) => fake.asked.push(['webhook', id, renew]),
   }
 })
+vi.mock('../chat/store', async (real) => ({
+  ...(await real<typeof import('../chat/store')>()),
+  useSummary: (id: string | null) =>
+    id !== null && fake.chats[id] ? { id, state: fake.chats[id] } : null,
+}))
 vi.mock('../clipboard', () => ({
   copyText: async (words: string) => void fake.copied.push(words),
 }))
@@ -166,6 +173,38 @@ describe('Settings › Schedules', () => {
     expect(text()).not.toContain('Looking for schedules')
     await act(async () => button('Try again').click())
     expect(fake.reads).toBe(1)
+  })
+
+  it('puts the next one first, and moves no row while the pointer is at them', async () => {
+    const names = () => [...el.querySelectorAll('.yl-set__name')].map((one) => one.textContent)
+    const [soon, late] = [
+      schedule({ id: 'soon', name: 'Soon', next: 100 }),
+      schedule({ id: 'late', name: 'Late', next: 200 }),
+    ]
+    const point = (type: string) =>
+      act(async () => {
+        el.querySelector('.yl-set__card')!.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, relatedTarget: document.body }),
+        )
+      })
+    fake.schedules = state([late, soon])
+    await draw()
+    expect(names()).toEqual(['Soon', 'Late'])
+    await point('pointermove')
+    fake.schedules = state([late, { ...soon, paused: true }])
+    await draw()
+    expect(names()).toEqual(['Soon', 'Late'])
+    await point('pointerout')
+    expect(names()).toEqual(['Late', 'Soon'])
+  })
+
+  it('has a full dot only for those that run again', async () => {
+    const once = { kind: 'once', date: '2026-12-22', time: '09:00' } as const
+    const { next: _none, ...done } = schedule({ id: 'done', name: 'Done one', when: once })
+    fake.schedules = state([schedule(), done, schedule({ id: 'p', name: 'Paused', paused: true })])
+    await draw()
+    const dots = [...el.querySelectorAll('.yl-set__status')]
+    expect(dots.map((one) => one.getAttribute('data-status'))).toEqual(['connected', null, null])
   })
 
   it('names a listed model by its name and its agent', async () => {
@@ -307,6 +346,36 @@ describe('Settings › Schedules', () => {
     })
   }
 
+  it('says in the form that was refused why, and not in the next one', async () => {
+    const refuse = async () => {
+      await act(async () => button('New schedule').click())
+      const form = el.querySelector('form')!
+      await typeInto(form.querySelector('textarea')!, 'Run the tests.')
+      await submit()
+      // The server's answer, which stays with the schedules until something else is saved.
+      fake.schedules = {
+        ...state([schedule()]),
+        failed: { action: 'save', error: 'That time is over.' },
+      }
+      await draw()
+    }
+    await draw()
+    await refuse()
+    expect(text()).toContain('That time is over.')
+    expect(el.querySelector('form [type="submit"]')!.hasAttribute('disabled')).toBe(false)
+    // Put right, the form does not go on saying what was wrong with the last one.
+    await typeInto(el.querySelector('form textarea')!, 'Run all the tests.')
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
+    expect(text()).not.toContain('That time is over.')
+    await submit()
+    await draw()
+    await act(async () => void closeInnermost())
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
+    await act(async () => button('New schedule').click())
+    expect(el.querySelector('form')).not.toBeNull()
+    expect(text()).not.toContain('That time is over.')
+  })
+
   it('adds, changes and removes the steps of a run', async () => {
     fake.schedules = state([
       schedule({
@@ -378,6 +447,71 @@ describe('Settings › Schedules', () => {
     await draw()
     expect(text()).toContain('Working on step 3 of 3')
     expect(button('Go on')).toBeUndefined()
+  })
+
+  it('says on a closed row that a run stopped, or that its one time was missed', async () => {
+    const once = { kind: 'once', date: '2026-12-20', time: '10:00' } as const
+    const ran = { outcome: 'started', due: 1, at: 1, chat: 'c1' } as const
+    const missed = { outcome: 'skipped', due: 1, at: 1, reason: 'late' } as const
+    const over = (extra: Partial<ScheduledChat>) => {
+      const { next: _, ...rest } = schedule({ when: once, ...extra })
+      return rest
+    }
+    fake.schedules = state([
+      schedule({ id: 'a', progress: { step: 2, of: 3, state: 'stopped', chat: 'c1' } }),
+      over({ id: 'b', last: missed }),
+      over({ id: 'c', last: ran }),
+    ])
+    await draw()
+    expect([...el.querySelectorAll('.yl-set__state')].map((one) => one.textContent)).toEqual([
+      'Stopped',
+      'Didn’t run',
+      'Done',
+    ])
+    // Nothing more comes of the two, so only the first can be paused.
+    const words = [...el.querySelectorAll('button')].map((one) => one.textContent)
+    expect(words.filter((one) => one === 'Pause')).toHaveLength(1)
+  })
+
+  it('never says Done of a run that is still going on', async () => {
+    const running = { step: 2, of: 3, state: 'running', chat: 'c1' } as const
+    const last = { outcome: 'started', due: 1, at: 1, chat: 'c1' } as const
+    const once = { kind: 'once', date: '2026-12-20', time: '10:00' } as const
+    const { next: _, ...rest } = schedule({ last, progress: running })
+    fake.schedules = state([
+      { ...rest, id: 'a', when: once },
+      { ...rest, id: 'b', when: { kind: 'webhook' } },
+      // Of one that comes again, when that is stays the news.
+      schedule({ id: 'c', last, progress: running }),
+    ])
+    await draw()
+    const states = [...el.querySelectorAll('.yl-set__state')].map((one) => one.textContent)
+    expect(states.slice(0, 2)).toEqual(['Running', 'Running'])
+    expect(states[2]).toMatch(/^Next /)
+    expect(el.querySelectorAll('[data-status=connected]')).toHaveLength(3)
+  })
+
+  it('says Running of one without steps for as long as the chat it started works', async () => {
+    const last = { outcome: 'started', due: 1, at: 1, chat: 'c1' } as const
+    const { next: _, ...rest } = schedule({ last })
+    const when = { kind: 'once', date: '2026-12-20', time: '10:00' } as const
+    const says = () => [
+      el.querySelector('.yl-set__state')!.textContent,
+      el.querySelectorAll('[data-status=connected]').length,
+    ]
+    const chats = async (now: string) => {
+      fake.chats = { c1: now }
+      fake.schedules = state([{ ...rest, when }])
+      await draw()
+      return says()
+    }
+    expect(await chats('running')).toEqual(['Running', 1])
+    expect(await chats('waiting')).toEqual(['Needs you', 1])
+    expect(await chats('idle')).toEqual(['Done', 0])
+    // Its run has ended, and the person asks something else there: that is not the schedule's.
+    rest.last = { ...last, over: true }
+    expect(await chats('running')).toEqual(['Done', 0])
+    expect(await chats('waiting')).toEqual(['Done', 0])
   })
 
   it('shows a webhook’s address only when asked, and takes no time for one', async () => {

@@ -43,11 +43,24 @@ describe('what an agent’s row in the list says', () => {
     })
   })
 
+  it('does not check for good an agent that has no sign-in of its own', () => {
+    // One of your own, or a key's: nobody can be asked whether it is signed in.
+    expect(line(agent([account({ signedIn: null })], { login: undefined }))).toEqual({
+      about: 'Ready',
+      signsIn: false,
+    })
+  })
+
   it('offers Sign in, and nothing beside it, where nobody is signed in', () => {
     expect(line(agent([account({ signedIn: false, standing: 'off' })]))).toEqual({
       about: 'No account yet',
       signsIn: true,
     })
+  })
+
+  it('does not say that nobody is signed in where the check itself failed', () => {
+    const broken = account({ signedIn: null, problem: 'goose exited (code 1): config is broken' })
+    expect(line(agent([broken]))).toEqual({ about: 'Couldn’t check sign-in', signsIn: true })
   })
 
   it('has who it is under the name and how that stands at the end', () => {

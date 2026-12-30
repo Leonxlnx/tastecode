@@ -32,7 +32,7 @@ function newerFirst(a: number[], b: number[]): number {
 }
 
 /** The model by its id, else the same one under another id: never another version of it. */
-function sameModel<T extends Listed>(models: readonly T[], id: string): T | undefined {
+export function sameModel<T extends Listed>(models: readonly T[], id: string): T | undefined {
   const wanted = wordsOf(id)
   return (
     models.find((model) => model.id === id) ??
@@ -65,7 +65,29 @@ export function listedAs<T extends Listed>(models: readonly T[], id: string): T 
 /** What the models of a history are called: as the agent lists them, a model it no longer lists
     by its id, and two that would go by one name by their ids. */
 export function usedNames(models: readonly Listed[], used: readonly { name: string }[]): string[] {
-  const names = used.map((one) => sameModel(models, one.name)?.name ?? one.name)
+  return apart(
+    used.map((one) => sameModel(models, one.name)?.name ?? one.name),
+    used,
+  )
+}
+
+/** The same where several agents are counted as one: a model only one of them lists says whose. */
+export function usedNamesOf(
+  agents: readonly { name: string; models?: readonly Listed[] | undefined }[],
+  used: readonly { name: string }[],
+): string[] {
+  const names = used.map((one) => {
+    const found = agents.flatMap(({ name, models = [] }) => {
+      const model = sameModel(models, one.name)
+      return model ? [{ model: model.name, of: name }] : []
+    })
+    if (!found[0]) return one.name
+    return found.length === 1 ? `${found[0].model} · ${found[0].of}` : found[0].model
+  })
+  return apart(names, used)
+}
+
+function apart(names: readonly string[], used: readonly { name: string }[]): string[] {
   return names.map((name, at) =>
     names.indexOf(name) === names.lastIndexOf(name) ? name : used[at]!.name,
   )

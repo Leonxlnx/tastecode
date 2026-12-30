@@ -59,6 +59,7 @@ import { createTasksService } from './tasks/service'
 import { createSkillsService, type SkillsClientMessage } from './skills/service'
 import { createFeedbackService, type FeedbackClientMessage } from './feedback/service'
 import { createUsageService, type UsageClientMessage } from './usage/service'
+import { keepStorage } from '../keepStorage'
 import { isMainWindow } from '../windowKind'
 import { createProfileService, isProfileStats } from './profile/service'
 import { createResourcesService, type ResourcesClientMessage } from './resources/service'
@@ -167,7 +168,7 @@ function memory(): Kept {
   }
 }
 
-function pageStorage(): Kept {
+export function pageStorage(): Kept {
   try {
     const storage = globalThis.localStorage
     if (!storage) return memory()
@@ -182,6 +183,8 @@ function pageStorage(): Kept {
       setItem: (key, value) => {
         try {
           storage.setItem(key, value)
+          // Which chats are side chats, say: with that gone they stand among the others for good.
+          keepStorage()
         } catch {
           // Full or refused: it lasts until the window closes.
         }
@@ -308,7 +311,7 @@ export function startEngine(
   const themes = createThemesService({ connection, emit })
   const fleet = createFleetService({ connection, emit })
   const imports = createImportsService({ connection, emit })
-  const tasks = createTasksService({ connection, projects, emit })
+  const tasks = createTasksService({ connection, projects, chats: chat, emit })
   if (isStartupBenchmark) reportWhenKnown(projects, roster)
   const freshness = createFreshness({ roster, setup })
   // Every listener for the server's pushes is on by now: a push is only read for a channel

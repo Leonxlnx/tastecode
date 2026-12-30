@@ -12,6 +12,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // the widths themselves are measured in the packaged app, see the PR.)
 const nothing = () => null
 vi.mock('../chat/ChatView', () => ({ ChatView: ({ id }: { id: string }) => <p>{id}</p> }))
+const keptAt = vi.hoisted(() => [] as string[])
+vi.mock('../chat/follow', async (real) => ({
+  ...(await real<typeof import('../chat/follow')>()),
+  keepViews: () =>
+    keptAt.push(
+      document.querySelector<HTMLElement>('.nd')!.style.getPropertyValue('--yl-panel-now'),
+    ),
+}))
 vi.mock('../Composer', () => ({ Composer: nothing }))
 // The sidebar's list, as far as a chat in it can be chosen.
 vi.mock('../ChatList', () => ({
@@ -35,6 +43,7 @@ vi.mock('../Tip', () => ({ Tip: nothing }))
 
 const { NewDesign } = await import('./NewDesign')
 const { PANEL_WIDTH } = await import('../RightPanel')
+const { askJump } = await import('../chat/navigator')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -189,6 +198,19 @@ describe('the panel with a page in it', () => {
   })
 })
 
+it('keeps the chat at its end as the panel begins to change its width for another page', async () => {
+  const panel = { open: true, tabs: ['files', 'browser'], pane: 'browser', wide: false }
+  localStorage.setItem('yolren.tabs', JSON.stringify({ tabs: [{ page: 'chat:a', panel }], on: 0 }))
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1600 })
+  await act(async () => root.render(<NewDesign />))
+  keptAt.length = 0
+  await act(async () => {
+    host.querySelector<HTMLElement>('.yl-panel [role="tab"][aria-selected="false"]')!.click()
+  })
+  // Once it stands as wide as it was again: measured before, the end is that of the new width.
+  expect(keptAt).toEqual([`${PANEL_WIDTH.browser + 8}px`])
+})
+
 describe('a window with no room for a chat beside the panel', () => {
   const was = window.innerWidth
   const size = (width: number) =>
@@ -260,6 +282,20 @@ describe('a window with no room for a chat beside the panel', () => {
     await act(async () => host.querySelector<HTMLElement>('[aria-label="Show chat"]')!.click())
     expect(shell().getAttribute('data-panel')).toBe('closed')
     expect(shell().hasAttribute('data-chat')).toBe(false)
+  })
+
+  it('puts the panel away when something in it leads to a place in the chat', async () => {
+    await open()
+    await act(async () => askJump('a', 'step-1'))
+    // Beside the chat it stays.
+    expect(shell().getAttribute('data-panel')).toBe('open')
+    await size(640)
+    expect(shell().getAttribute('data-chat')).toBe('hidden')
+    await act(async () => askJump('a', 'step-2'))
+    expect(shell().getAttribute('data-panel')).toBe('closed')
+    expect(shell().hasAttribute('data-chat')).toBe(false)
+    // The chat is a stand-in here and never goes there: the ask would wait for the next test.
+    await act(async () => askJump('', ''))
   })
 
   it('shows a chat chosen in the sidebar, not the panel its tab has open', async () => {

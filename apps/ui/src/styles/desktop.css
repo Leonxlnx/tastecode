@@ -304,6 +304,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   inherits: false;
 }
 
+/* The room the line about the server takes at the page's top (features/sidebar, ConnectionLine). */
+@property --yl-said-h {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 @property --yl-wide-gap {
   syntax: '*';
   inherits: false;
@@ -339,6 +346,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-panel-fit: inherit;
   --yl-panel-col: inherit;
   --yl-mtabs-left: inherit;
+  --yl-said-h: inherit;
   --yl-wide-gap: inherit;
   --yl-tabs-left: inherit;
 }
@@ -831,6 +839,34 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
+/* The menu is as wide as an agent's name with its plan and limit needs. What is long for other
+   reasons (your own name, a row's limits) takes the width that is there. */
+.yl-who {
+  width: max-content;
+  max-width: 288px;
+}
+
+.yl-who :is(.yl-dd__me, .yl-acc__inner) {
+  contain: inline-size;
+}
+
+/* An account and its plan, both whole. Past the widest menu both give way, the longer one first. */
+.yl-dd__who {
+  display: grid;
+  grid-auto-columns: minmax(0, max-content);
+  grid-auto-flow: column;
+  align-items: baseline;
+}
+
+.yl-dd__who > :is(.yl-dd__who-name, .yl-dd__plan) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yl-dd__who > .yl-dd__inuse {
+  align-self: center;
+}
+
 .yl-dd__plan {
   margin-left: 6px;
   color: var(--nd-text-3);
@@ -1102,6 +1138,23 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin-top: 8px;
 }
 
+/* A family of models with limits of its own, said once over them. */
+.yl-limit__family {
+  overflow: hidden;
+  color: var(--nd-text-2);
+  font: 500 12px / 16px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yl-limit__family + .yl-limit {
+  margin-top: 4px;
+}
+
+.yl-limit + .yl-limit__family {
+  margin-top: 12px;
+}
+
 .yl-limit__top {
   display: flex;
   align-items: baseline;
@@ -1111,7 +1164,15 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 400 12px / 14px var(--font-ui);
 }
 
+.yl-limit__top > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .yl-limit__value {
+  flex: none;
   color: var(--nd-text);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -1592,7 +1653,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     calc(var(--yl-on-x) * 1px + var(--yl-mtabs-left) - 16px),
     calc(24px * var(--th-round, 1))
   );
-  transition: --yl-on-x 320ms var(--nd-glide);
+  transition:
+    --yl-on-x 320ms var(--nd-glide),
+    --yl-said-h 280ms var(--yl-pop);
 }
 
 .nd > .nd-main[data-instant] {
@@ -1600,8 +1663,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .nd-main > .yl-page {
+  --yl-said-h: inherit;
   position: absolute;
-  inset: 0;
+  inset: var(--yl-said-h) 0 0;
 }
 
 .nd-main > .yl-page:not([data-on]) {
@@ -3278,10 +3342,21 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-mpi__title {
   min-width: 0;
+  /* What swaps here never lies over the list beside the card. */
+  overflow-x: clip;
 }
 
 .yl-mpi__name {
   font: 500 14px / 17px var(--font-ui);
+}
+
+.yl-mpi__whole {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 
 .yl-mpi__provider {
@@ -3902,6 +3977,24 @@ html[data-away] .yl-working {
   overflow: hidden;
   white-space: nowrap;
   mask-image: linear-gradient(to left, transparent, #000 18px);
+}
+
+/* A name that fits is drawn to its last letter: only a cut one fades, by as much as is hidden
+   (as `.yl-chats` does: with nothing to scroll the timeline is idle and the fade is 0). */
+@supports (animation-timeline: scroll()) {
+  .yl-crow__title {
+    --yl-fade-end: 0px;
+    --yl-fade-size: 18px;
+    mask-image: linear-gradient(to left, transparent, #000 var(--yl-fade-end));
+    animation: yl-chats-end linear both;
+    animation-timeline: scroll(self x);
+    animation-range: calc(100% - 18px) 100%;
+  }
+
+  /* The picture of a row that leaves has no animation to follow. */
+  .yl-still .yl-crow__title {
+    --yl-fade-end: 18px;
+  }
 }
 
 .yl-crow__text {
@@ -4695,22 +4788,6 @@ html[data-away] .yl-working {
   font-variant-numeric: tabular-nums;
 }
 
-.yl-set__install {
-  margin: 0;
-  padding: 0 12px 10px 39px;
-  color: var(--nd-text-2);
-  font: 400 13px / 18px var(--font-ui);
-  user-select: text;
-}
-
-.yl-set__install code {
-  padding: 2px 5px;
-  border-radius: 5px;
-  background: rgb(var(--yl-fg) / 5%);
-  color: var(--nd-text);
-  font: 400 12px / 16px var(--font-mono, ui-monospace, monospace);
-}
-
 .yl-set__line {
   container: settings-line / inline-size;
   display: flex;
@@ -4886,6 +4963,9 @@ html[data-away] .yl-working {
 
 .yl-set__pick > span {
   overflow: hidden;
+  /* Room for the tails of g and y, which the short line cut off; the row stays as it is. */
+  margin-block: -2px;
+  padding-block: 2px;
   line-height: 16px;
   text-overflow: ellipsis;
 }
@@ -5112,7 +5192,11 @@ html[data-away] .yl-working {
 
 .yl-slash__name {
   flex: none;
+  max-width: 100%;
+  overflow: hidden;
   font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .yl-slash__hint {
@@ -5194,10 +5278,6 @@ html[data-away] .yl-working {
   overflow-wrap: anywhere;
 }
 
-.yl-slash__about-name .yl-slash__about-hint {
-  white-space: nowrap;
-}
-
 .yl-slash__about-hint {
   margin-left: 5px;
   color: var(--nd-text-3);
@@ -5211,6 +5291,7 @@ html[data-away] .yl-working {
   overflow: hidden;
   color: var(--nd-text-2);
   font: 400 12.5px / 18px var(--font-ui);
+  overflow-wrap: anywhere;
   text-wrap: pretty;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 6;
@@ -5500,8 +5581,8 @@ html[data-away] .yl-working {
   transition: color 120ms ease;
 }
 
-.yl-np__where--btn:hover .yl-np__path,
-.yl-np__choose:hover .yl-np__path {
+.yl-np__where--btn:hover:not(:disabled) .yl-np__path,
+.yl-np__choose:hover:not(:disabled) .yl-np__path {
   color: var(--nd-text-2);
 }
 
@@ -6144,6 +6225,38 @@ html[data-away] .yl-working {
   font-variant-numeric: tabular-nums;
 }
 
+/* A sign-in's code, and in its place for a moment that it is copied (CopyCode.tsx). */
+.yl-copycode {
+  display: inline-grid;
+  place-items: center;
+}
+
+.yl-copycode > span {
+  grid-area: 1 / 1;
+}
+
+.yl-copycode[data-said] > :first-child {
+  visibility: hidden;
+}
+
+/* A long repository name is cut before its number, and leaves the title its room. */
+.yl-pr__repo--pr {
+  display: flex;
+  gap: 4px;
+  max-width: 26%;
+}
+
+.yl-pr__repo--pr > b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: inherit;
+  text-overflow: ellipsis;
+}
+
+.yl-pr__repo--pr > span {
+  flex: none;
+}
+
 .yl-pr__who {
   display: grid;
   flex: none;
@@ -6171,7 +6284,8 @@ html[data-away] .yl-working {
 
 .yl-pr__time {
   flex: none;
-  min-width: 34px;
+  /* As wide as "Yesterday", so what stands before it is one column. */
+  min-width: 54px;
   color: var(--nd-text-3);
   font: 400 12px / 16px var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -6510,15 +6624,23 @@ html[data-away] .yl-working {
 }
 
 .yl-prd__repo {
+  display: flex;
   min-width: 0;
-  overflow: hidden;
   color: var(--nd-text-2);
   font: 400 13px / 16px var(--font-ui);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* A long name is cut, never the number after it. */
+.yl-prd__repo > b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: inherit;
+  text-overflow: ellipsis;
+}
+
 .yl-prd__repo > span {
+  flex: none;
   margin-left: 5px;
   color: var(--nd-text-3);
   font-variant-numeric: tabular-nums;
@@ -7404,7 +7526,8 @@ html[data-away] .yl-working {
   margin: 0;
 }
 
-.yl-set__hint code {
+.yl-set__hint code,
+.yl-set__about > code:not([class]) {
   padding: 1px 5px;
   white-space: nowrap;
   border-radius: 5px;
@@ -7729,6 +7852,7 @@ html[data-away] .yl-working {
   bottom: calc(100% - var(--yl-r-panel));
   left: 0;
   z-index: -2;
+  container: yl-status / inline-size;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -7775,6 +7899,9 @@ html[data-away] .yl-working {
 
 .yl-top__name {
   min-width: 24px;
+  /* Its line is as high as the letters: what hangs under them has its room here. */
+  margin-block: -4px;
+  padding-block: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -7791,6 +7918,34 @@ html[data-away] .yl-working {
 
 .yl-top__quiet {
   color: var(--nd-text-3);
+}
+
+/* A family of models, said once before its limits. */
+.yl-top__family {
+  margin-right: -6px;
+  color: var(--nd-text-3);
+}
+
+/* A narrow chat keeps the plan's own limits and what closes the line. Two families leave no room for
+   the account but a letter: its agent's logo says it. */
+@container yl-status (width < 640px) {
+  .yl-top__item[data-part] {
+    display: none;
+  }
+
+  .yl-top__who:has(~ .yl-top__family) > .yl-top__name {
+    display: none;
+  }
+
+  .yl-top__family ~ .yl-top__item {
+    margin-left: -5px;
+  }
+}
+
+@container yl-status (width < 560px) {
+  .yl-top__family ~ .yl-top__item > .yl-top__ring {
+    display: none;
+  }
 }
 
 .yl-top__value {
@@ -8079,6 +8234,7 @@ textarea.yl-np__input {
 .yl-crow__title,
 .yl-cproj__name,
 .yl-dd__label,
+.yl-dd__who > *,
 .yl-dd__me .yl-dd__name,
 .yl-pal__label {
   margin-block: -2px;
@@ -8406,9 +8562,15 @@ textarea.yl-np__input {
   line-height: 0;
 }
 
+/* A marked day has a line around it: it gets its room here, or the days at the edge lose theirs. */
 .yl-heat__scroll {
+  --room: 3px;
+
   flex: 1;
   min-width: 0;
+  margin: 0 calc(-1 * var(--room)) calc(-1 * var(--room));
+  padding: 0 var(--room) var(--room);
+  scroll-padding-inline: var(--room);
   overflow-x: auto;
   overflow-y: hidden;
   direction: rtl;

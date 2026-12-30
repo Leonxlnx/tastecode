@@ -5,7 +5,8 @@
  *
  * - How many chats are at work, read afresh: the sidebar's count can be a moment behind, as a
  *   queued prompt starts the next turn just after the last one ended, so the server has the
- *   last word before an update installs.
+ *   last word before an update installs. With it, whether chats go on by themselves after the
+ *   update: then none is stopped for it, since a stopped chat stays stopped.
  * - Stopping the running turns before an update installs, each as its own Stop would, and
  *   only those: queued prompts are saved and come back after the restart. A chat that also
  *   holds queued prompts is left to the restart, because a stopped turn sends the next one.
@@ -63,6 +64,16 @@ export function createShellService(deps: {
     }
   }
 
+  /** Whether chats go on after an update; no when the server can't say. */
+  async function goesOn(): Promise<boolean> {
+    try {
+      const settings = await connection.request('subagents.settings', {})
+      return settings.continueAfterRestart !== false
+    } catch {
+      return false
+    }
+  }
+
   async function stopTurns(): Promise<void> {
     const { projects } = await connection.request('projects.list', {})
     const threads = new Set<string>()
@@ -102,8 +113,13 @@ export function createShellService(deps: {
     handle(ask: ShellClientMessage): void {
       const { id } = ask
       if (ask.type === 'shell.running')
-        void running().then((count) =>
-          emit({ type: 'shell.runningCount', id, ...(count === undefined ? {} : { count }) }),
+        void Promise.all([running(), goesOn()]).then(([count, goOn]) =>
+          emit({
+            type: 'shell.runningCount',
+            id,
+            ...(count === undefined ? {} : { count }),
+            ...(goOn ? { goOn } : {}),
+          }),
         )
       else if (ask.type === 'shell.stop')
         void stop().then(() => emit({ type: 'shell.stopped', id }))

@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import type { FleetAction, FleetAnswer, FleetState } from '@harness/contracts'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -141,6 +143,8 @@ const type = (label: string, value: string, within = el) =>
       new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }),
     )
   })
+/** Until what closed has folded away (Fold.tsx), and a form is brought into view. */
+const folded = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 280)))
 
 beforeEach(() => {
   Object.assign(fake, {
@@ -163,6 +167,34 @@ afterEach(() => {
   act(() => root.unmount())
   el.remove()
   vi.useRealTimers()
+})
+
+// happy-dom lays nothing out, so this reads the rules; the row was looked at in a real browser.
+it('cuts a very long name of this device off before the word beside it', async () => {
+  await draw(fleet())
+  const row = el.querySelector('.f-dev-this')!
+  expect(row.querySelector('.yl-set__version')?.textContent).toBe('Not hosting')
+  const css = readFileSync(
+    path.join(import.meta.dirname, '../styles/features/device-settings.css'),
+    'utf8',
+  )
+  const rule = (name: string) => css.split(`.f-set__body .f-dev-this > ${name} {`)[1]?.split('}')[0]
+  expect(rule('.yl-set__agent-name')).toMatch(/flex: 0 1 auto;[^}]*text-overflow: ellipsis/)
+  expect(rule('.yl-set__version')).toContain('flex: none')
+})
+
+it('keeps “Offline” beside a very long name, and only the reason gives way', async () => {
+  const away = { direction: 'outgoing' as const, online: false, error: 'connect ETIMEDOUT' }
+  await draw(fleet({ peers: [peer({ ...away, name: 'the-build-computer-under-the-stairs' })] }))
+  const state = el.querySelector('.yl-set__line .f-dev-state')!
+  expect(state.textContent).toBe('Offline · connect ETIMEDOUT')
+  expect(state.hasAttribute('data-whole')).toBe(false)
+  const css = readFileSync(
+    path.join(import.meta.dirname, '../styles/features/device-settings.css'),
+    'utf8',
+  )
+  const rule = css.split('.f-set__body .yl-set__state.f-dev-state {')[1]?.split('}')[0]
+  expect(Number(/min-width: (\d+)px/.exec(rule ?? '')?.[1])).toBeGreaterThan(48)
 })
 
 describe('Settings › Devices: hosting', () => {
@@ -190,6 +222,7 @@ describe('Settings › Devices: hosting', () => {
 
   it('takes no port that can’t be one, and nothing with no network', async () => {
     await draw(fleet())
+    await press('Host on this device')
     for (const port of ['0', '65536', '4a', '']) {
       await type('Port', port)
       expect(button('Start hosting').disabled, port).toBe(true)
@@ -297,7 +330,7 @@ describe('Settings › Devices: linked devices', () => {
     expect(text()).toContain('macOS')
     expect(text()).toContain('Check in site · up to 10 min · asks there first')
     expect(text()).toContain('Offline · It refused the connection.')
-    expect(text()).toContain('Seen 10 min ago')
+    expect(text()).toContain('Seen 10m ago')
     await press('Tower')
     expect(text()).not.toContain('Offline ·')
     expect(text()).toContain('[workflows][jobs]')
@@ -323,11 +356,32 @@ describe('Settings › Devices: linked devices', () => {
       { op: 'pair', code: 'abc' },
       { op: 'pair', code: 'abc' },
     ])
-    expect(field('Code from').value).toBe('')
+    await folded()
+    expect(() => field('Code from')).toThrow()
+  })
+
+  it('starts without the code and the reason of the last time', async () => {
+    await draw(fleet())
     await press('Link to a device')
     await type('Code from', 'left behind')
+    fake.refuse = 'This invite has expired.'
+    await act(async () => el.querySelector<HTMLElement>('form [type="submit"]')!.click())
+    expect(text()).toContain('This invite has expired.')
+    await act(async () => void closeInnermost())
+    await folded()
     await press('Link to a device')
     expect(field('Code from').value).toBe('')
+    expect(text()).not.toContain('This invite has expired.')
+  })
+
+  it('keeps the keyboard in the row while it asks', async () => {
+    await draw(hosting())
+    await press('Laptop')
+    button('Forget').focus()
+    await press('Forget')
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    await press('Cancel')
+    expect(document.activeElement?.textContent).toBe('Forget')
   })
 
   it('checks again from the heading, also before the first answer', async () => {
@@ -375,7 +429,19 @@ describe('Settings › Devices: sharing', () => {
         },
       },
     ])
+    await folded()
     expect(el.querySelector('form[aria-label="Share a check or an agent"]')).toBeNull()
+  })
+
+  it('brings the form into view, which is asked for from a row further up', async () => {
+    const seen = vi.fn()
+    HTMLElement.prototype.scrollIntoView = seen
+    await draw(hosting())
+    await press('Share with it')
+    await folded()
+    expect(
+      seen.mock.instances.map((one) => (one as HTMLElement).getAttribute('aria-label')),
+    ).toContain('Share a check or an agent')
   })
 
   it('never guesses the device or the project when there are more', async () => {
@@ -532,6 +598,7 @@ describe('Settings › Devices: on this device alone', () => {
         },
       },
     ])
+    await folded()
     expect(form()).toBeNull()
   })
 

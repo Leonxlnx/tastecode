@@ -21,6 +21,7 @@ import type {
   ProviderStatus,
 } from '@harness/contracts'
 import { refreshWindowsPath } from '@harness/proc/desktop-path'
+import { refreshLoginPath } from '@harness/proc/login-path'
 import { cliProbe, type CliVersionSnapshot } from './cli-probe.js'
 import { PROVIDER_COMMANDS } from './provider-commands.js'
 import { assertProviderOffered, providerOffered } from './provider-edition.js'
@@ -355,7 +356,9 @@ const REAL_SYSTEM: SystemProbe = {
   isInstalled: (command) => cliProbe.installed(command),
   version: (command) => cliProbe.version(command, { waitMs: LISTING_VERSION_WAIT_MS }),
   acpAgents: async () => (await import('@harness/adapter-acp/agents')).detectAgents(),
-  refreshPath: () => refreshWindowsPath(),
+  refreshPath: async () => {
+    await Promise.all([refreshWindowsPath(), refreshLoginPath()])
+  },
   auth: (provider) => signInChecks.read(provider),
 }
 
@@ -367,6 +370,15 @@ export function providerBinary(provider: ProviderStatus['id']): Promise<string |
   const entry = PROBES.find((probe) => probe.id === provider)
   if (!entry?.command) return Promise.resolve(undefined)
   return cliProbe.binary(entry.command, { readsVersion: entry.readsVersion !== false })
+}
+
+/**
+ * Whether a provider's own CLI is on this computer: a look at the PATH that starts
+ * nothing. True for one that has no CLI of its own to look for.
+ */
+export async function providerInstalled(provider: ProviderStatus['id']): Promise<boolean> {
+  const command = PROBES.find((probe) => probe.id === provider)?.command
+  return !command || cliProbe.installed(command).catch(() => true)
 }
 
 /** The standalone worker lists direct CLIs on PATH. It never has to log in or

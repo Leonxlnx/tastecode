@@ -104,6 +104,14 @@ describe('New project', () => {
     expect(note.textContent).toBe('Git isn’t installed, so shop was made without a repository.')
     expect(note.hasAttribute('data-note')).toBe(true)
     expect(go.textContent).toContain('Done')
+    // It is made: there is nothing left to cancel.
+    expect(page.querySelector('.yl-np__cancel')).toBeNull()
+    // Nor another kind to choose: the arrow of its menu goes, too.
+    const kind = page.querySelector<HTMLButtonElement>('.yl-np__kind')!
+    expect(kind.disabled).toBe(true)
+    expect(kind.querySelector('.yl-np__kind-chevron')).toBeNull()
+    // Nor does a switch still say that git was set up.
+    expect(page.querySelector('[role=switch]')?.closest('[inert]')).not.toBeNull()
     await settle()
     expect(closeNewProject).not.toHaveBeenCalled()
     await act(async () => go.click())
@@ -172,6 +180,32 @@ describe('New project', () => {
     expect(closeNewProject).toHaveBeenCalledOnce()
     expect(addFolder).not.toHaveBeenCalled()
     expect(done).not.toHaveBeenCalled()
+  })
+
+  // A clone takes minutes; the icon chosen in them was dropped, and a new name looked taken.
+  it('adds a clone with the icon chosen while it ran, and holds what is being made', async () => {
+    let answer = (_made: { path?: string; error?: string }) => {}
+    cloneProject.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    await act(async () => root.render(<NewProject start="clone" onDone={vi.fn()} />))
+    await settle()
+    const address = page.querySelector<HTMLInputElement>('input[aria-label="Repository address"]')!
+    await typeInto(address, 'https://example.invalid/shop.git')
+    const name = page.querySelector<HTMLInputElement>('input[aria-label="Name"]')!
+    expect(name.readOnly).toBe(false)
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__go')!.click())
+    expect(address.readOnly).toBe(true)
+    expect(name.readOnly).toBe(true)
+    expect(page.querySelector<HTMLButtonElement>('.yl-np__where--btn')!.disabled).toBe(true)
+
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__glyph')!.click())
+    await settle()
+    const icon = document.querySelector<HTMLButtonElement>(
+      '.yl-np__grid .yl-np__cell[aria-selected="false"]',
+    )!
+    await act(async () => icon.click())
+    await act(async () => answer({ path: 'E:/code/shop' }))
+    await settle()
+    expect(addFolder).toHaveBeenCalledExactlyOnceWith('E:/code/shop', expect.any(String), '')
   })
 
   const cancelWhileCreating = async () => {

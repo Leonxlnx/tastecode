@@ -19,6 +19,7 @@ import { createPortal } from 'react-dom'
 import { ChoiceMenu, type Choice } from '../ChoiceMenu'
 import type { SettingsSection } from '../Settings'
 import { ChevronIcon } from '../pages/NavIcons'
+import { whenCut } from './cut'
 import { PageIcon } from './PageIcons'
 
 export function Heading({ title, children }: { title: string; children?: ReactNode }) {
@@ -199,7 +200,7 @@ export function Pick<T extends string>({
         ref={button}
         type="button"
         className="yl-set__btn yl-set__pick"
-        title={chosen}
+        {...whenCut(chosen)}
         aria-label={`${label}: ${chosen}`}
         aria-haspopup="dialog"
         aria-expanded={!!menu}
@@ -274,21 +275,23 @@ export function Choose<T extends string>({
   )
 }
 
-/** A form that unfolds near the page's end is brought into sight, its button clear of the blur. */
-export function useInSight(form: RefObject<HTMLElement | null>) {
+/** A form that unfolds near the page's end is brought into sight, its button clear of the blur.
+    `open`: for one that is there all the time, whether it is unfolded. */
+export function useInSight(form: RefObject<HTMLElement | null>, open = true) {
   useEffect(() => {
+    if (!open) return
     const timer = setTimeout(
       () => form.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
       240,
     )
     return () => clearTimeout(timer)
-  }, [form])
+  }, [form, open])
 }
 
-/** Words that run on (a prompt), in a form: a field as wide as the box, with what goes into it said in
-    it. */
+/** Words that run on (a prompt), in a form: a field like the others, longer with every line. */
 export function Words({
   label,
+  name = label,
   value,
   placeholder,
   max,
@@ -296,6 +299,8 @@ export function Words({
   onChange,
 }: {
   label: string
+  /** What it is called for screen readers, where its label alone doesn't say it. */
+  name?: string
   value: string
   placeholder: string
   max?: number
@@ -309,15 +314,18 @@ export function Words({
     return () => clearTimeout(timer)
   }, [])
   return (
-    <textarea
-      ref={field}
-      className="f-set__words"
-      aria-label={label}
-      rows={1}
-      maxLength={max}
-      value={value}
-      placeholder={placeholder}
-      onChange={(e) => onChange(e.target.value)}
-    />
+    <label className="yl-np__field">
+      <span className="yl-np__label">{label}</span>
+      <textarea
+        ref={field}
+        className="yl-np__input"
+        aria-label={name}
+        rows={1}
+        maxLength={max}
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </label>
   )
 }

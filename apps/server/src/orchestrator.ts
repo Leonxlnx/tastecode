@@ -11,7 +11,12 @@ import {
   PRODUCT_NAME,
   UNTIL_PROMPT_PREFIX,
 } from '@harness/contracts'
-import type { BackgroundTask, LostBackground, ThreadBackground } from '@harness/contracts'
+import type {
+  BackgroundTask,
+  EndedBackgroundTask,
+  LostBackground,
+  ThreadBackground,
+} from '@harness/contracts'
 import {
   providerRuntime,
   verifyCustomHarness as verifyCustomHarnessCompatibility,
@@ -61,7 +66,7 @@ import {
   ChatShell,
   ranBehind,
   RECOVERY_CHECKPOINT_LABEL,
-  writtenPaths,
+  WrittenPaths,
 } from './restore-scope.js'
 import { canonicalCheckoutRoot, CheckoutAccess } from './checkout-access.js'
 import { checkoutOwner, inCheckoutBeingRemoved } from './checkout-owner.js'
@@ -86,17 +91,20 @@ import {
 } from './provider-context.js'
 import { runtimeForLaunch, validateRuntime } from './provider-runtimes.js'
 import { currentBranch, switchWorkspaceBranch, workspaceChanges } from './workspace.js'
-import { compactHistoryReplay } from './history-replay.js'
+import { compactHistoryReplay, compactOrderedReplay } from './history-replay.js'
 import { decodeHistoryCursor, type HistoryPage } from './history-page.js'
 import { historyHas, readHistoryAfter, readHistoryItem, readHistoryPage } from './history-tail.js'
 import { BackgroundLedger, type LostWork } from './background-ledger.js'
+import { GoOnAfterCrash, type GoOnLimits } from './go-on-after-crash.js'
 import {
+  GO_ON_PROMPT,
   isProviderSessionMissing,
   lostTasksNotice,
   mapProviderSession,
   DESIGN_FOLLOW_UP_NOTICE,
   RESTORE_CONTEXT_NOTICE,
   StartupCleanupError,
+  WENT_ON_LINE,
 } from './provider-session.js'
 import { handoverBudget, handoverPrompt } from './handover.js'
 import { agentStartFailure } from './agent-start.js'
@@ -192,6 +200,7 @@ import {
   type EarlierChanges,
   projectHistoryItems,
   sideChatInstructionsFromReplay,
+  type UnreadConversation,
 } from './side-chat.js'
 import {
   AGENT_TOOLS_SERVER_ID,
@@ -270,6 +279,7 @@ import { StepTimes } from './step-times.js'
 import { isDiskFull, isStorageFailure } from './sqlite.js'
 import { NotSavedError, UnsavedEvents } from './unsaved-events.js'
 import { LatestWrite } from './latest-write.js'
+import { TaskEnds } from './task-ends.js'
 import {
   affectsInboxProjection,
   applyInboxProjectionEvent,
@@ -304,6 +314,12 @@ type SubagentEventHandler = (
 const AGENT_TOOLS_CREDENTIAL = 'tastecode-agent-tools'
 /** Every prompt that finished sub-agents send by themselves has an id that starts so. */
 const WAKE_PREFIX = 'subagents-done-'
+/** The prompt of a chat that goes on by itself after a crash; apps/ui knows both prefixes. */
+const WENT_ON_PREFIX = 'went-on-'
+/** Whether nobody sent it: the transcript shows its text as a line, not as a message. */
+const startsItself = (submissionId: string | undefined): boolean =>
+  submissionId?.startsWith(WAKE_PREFIX) === true ||
+  submissionId?.startsWith(WENT_ON_PREFIX) === true
 /** On the row of a sub-agent that could not take less access while it worked. */
 const SUBAGENT_ACCESS_LOWERED =
   'Stopped because the access of this chat was lowered. This agent cannot change it while it works.'
@@ -338,7 +354,18 @@ type SideChatView = {
 
 type HistoryEntry = { seq: number; event: DomainEvent }
 type HistoryRead = { events: HistoryEntry[]; serializedEvents?: string | undefined }
+/** What an agent that goes on from a chat is told of it. */
+type Conversation = {
+  entries: HistoryEntry[]
+  /** Only for a chat too long to read whole: the row it began with, and what `entries` lack. */
+  start?: number | undefined
+  unread?: UnreadConversation | undefined
+}
 
+/** The most of a chat that is taken into memory at once, as it is stored: it takes about four times that. */
+const WHOLE_HISTORY_BYTES = 64_000_000
+/** The most of the user's older messages that goes along with the newest part of such a chat. */
+const OLDER_MESSAGES_BYTES = 4_000_000
 /** How far back a continued chat's first prompt follows chats that continued one another. */
 const MAX_CONTINUED_CHATS = 8
 /**
@@ -538,7 +565,10 @@ type AttachedThreadRuntime = {
   thread: Thread
   session: AgentSession
   projectPath: string
+  /** Its session can be opened again once this process is gone. */
   resumable: boolean
+  /** Its chat goes on once this process is gone: in that session, or in a new one told of it. */
+  replaceable: boolean
   discarded?: true
   worktree?: Worktree
 }
@@ -859,6 +889,12 @@ export class Orchestrator {
   #planAsked = new Set<string>()
   /** Turns in a row that finished sub-agents started in a chat, since the user last wrote. */
   #wakesInARow = new Map<string, number>()
+  /** The chats that go on by themselves because the server before this one crashed. */
+  #afterCrash: GoOnAfterCrash
+  /** The prompt with which each of them goes on now, until its turn runs. */
+  #goingOn = new Map<string, string>()
+  /** Reads what happened in a chat outside the app, as a prompt from a window has it read. */
+  #loadBeforeGoingOn: (threadId: string) => Promise<void> = async () => {}
   /** Sub-agents' own checkouts being saved and removed. */
   #settlingCheckouts = new Map<string, Promise<SubagentCheckoutLeft>>()
   /** What the app itself asks in a chat, about something that outlives the turn. */
@@ -972,7 +1008,15 @@ export class Orchestrator {
    * those a restart left waiting, once an access mode change has attached the chat's agent.
    */
   #heldQueues = new Set<string>()
-  /** Never retry a refused prompt just because another message arrived. */
+  /**
+   * The same from before this server started. Every queue waits for the user after a restart; this
+   * tells the ones that did already, which a chat going on by itself must not let go.
+   */
+  #heldBefore = new Set<string>()
+  /**
+   * Never retry a refused prompt just because another message arrived, or the server started
+   * again: the chat goes on around it.
+   */
   #refusedPrompts = new Map<string, Set<string>>()
   #resumingThreads = new Map<string, Promise<void>>()
   /** The runtime generation each resume started in; a Stop moves the thread past it. */
@@ -1009,6 +1053,10 @@ export class Orchestrator {
       said now. */
   #leavesHelpers = new Set<string>()
   #onAccountPick: (threadId: string, moved: boolean) => void
+  /** The commands an agent last listed in a project, by `provider:agent@project`. */
+  #agentCommands = new Map<string, CommandInventory['commands']>()
+  /** What the last sign-in check of an agent said, by `provider:agent`. */
+  #agentsSignedIn = new Map<string, boolean>()
   /**
    * The turn that carried a chat's handover, until it ends. An engine that
    * runs a process per turn accepts the prompt before it reads it, so a turn
@@ -1046,17 +1094,20 @@ export class Orchestrator {
   /** Where limit-reset terminals run; absent, beside the database (read when one opens). */
   readonly #attachmentPath: (file: string) => string
   #limitResetRoot: string | undefined
+  readonly #wholeHistoryBytes: number
   readonly #defaultSkillsRoot: string | undefined
   #defaultSkills: DefaultSkills | undefined
   #onEvent: RecordedEventHandler
   #onSideEvent: RecordedEventHandler
   #onQueue: (threadId: string, state: QueueState) => void
-  #onBackgroundTasks: (tasks: BackgroundTask[]) => void
+  #onBackgroundTasks: (tasks: BackgroundTask[], ended: EndedBackgroundTask[]) => void
   #onChatRow: () => void
   /** The chats that change files in the same checkout as this one right now, by chat. */
   #writingBeside = new Map<string, readonly string[]>()
   /** Each chat's background work a user can see and stop, by chat, in the order it started. */
   #backgroundTaskLists = new Map<string, BackgroundTask[]>()
+  readonly #taskEnds: TaskEnds
+  readonly #taskEndsWrite: LatestWrite<string>
   #onLog: (line: string) => void
   #onLogin: (
     provider: ProviderId,
@@ -1164,7 +1215,8 @@ export class Orchestrator {
       /** How the command a chat works towards runs; tests give their own. */
       runUntilCheck?: typeof runUntilCheck
       /** A chat's background work that still runs changed: every chat's, oldest first. */
-      onBackgroundTasks?: (tasks: BackgroundTask[]) => void
+      /** What runs now, and what ended with this or has more known of its end. */
+      onBackgroundTasks?: (tasks: BackgroundTask[], ended: EndedBackgroundTask[]) => void
       /**
        * A chat's row in the list says something new that no event of the chat carries: what it
        * goes on with in the background, what was lost, who writes beside it.
@@ -1246,6 +1298,8 @@ export class Orchestrator {
       controlIdleMs?: number
       /** Test override for how long a stopped turn's agent may take to report its end. */
       stopSettleMs?: number
+      /** Test override for when and how often chats go on by themselves after a crash. */
+      goOnLimits?: Partial<GoOnLimits>
       /** Waited on before an uncached limit read; the server holds it while a turn streams. */
       beforeLimitRead?: () => Promise<void>
       /** Test override for the provider services behind settings and inventories. */
@@ -1254,6 +1308,8 @@ export class Orchestrator {
       createCodex?: ProviderControlsOptions['createCodex']
       /** Names the binary a provider's own model lists come from (path and version). */
       providerBinary?: (provider: ProviderId) => Promise<string | undefined>
+      /** Whether a provider's own CLI is on this computer, without starting it; absent: it is. */
+      providerInstalled?: (provider: ProviderId) => Promise<boolean>
 
       /** Where a file a queued message names is now; absent, where the message says. */
       attachmentPath?: (file: string) => string
@@ -1262,6 +1318,8 @@ export class Orchestrator {
       worktreeRoot?: string
       /** Under which folder each limit reset gets its own (limit-reset.ts `openInFreshFolder`); absent, beside the database. */
       limitResetRoot?: string
+      /** The most of a chat that is read whole; the server's own bound unless a test sets it. */
+      wholeHistoryBytes?: number
       /** The folder of the skills that ship with TasteCode; absent, sessions get none. */
       defaultSkillsRoot?: string
     },
@@ -1284,6 +1342,28 @@ export class Orchestrator {
       changed: (threadId) => this.#chatRowChanged(threadId),
       log: (line) => handlers.onLog(line),
     })
+    this.#taskEndsWrite = new LatestWrite({
+      name: 'how background tasks ended',
+      write: (value) => store.setTaskEndsSnapshot(value),
+      onLog: (message) => handlers.onLog(message),
+    })
+    this.#taskEnds = new TaskEnds({
+      read: () => store.taskEndsSnapshot(),
+      write: (value) => this.#taskEndsWrite.write(value),
+      exists: (threadId) => store.thread(threadId) !== undefined,
+      log: (line) => handlers.onLog(line),
+    })
+    this.#afterCrash = new GoOnAfterCrash(
+      {
+        read: () => store.goOnSnapshot(),
+        write: (value) => store.setGoOnSnapshot(value),
+        holds: (threadId) => this.#holdsAfterCrash(threadId),
+        prepare: (threadId) => this.#loadBeforeGoingOn(threadId),
+        start: (threadId) => this.#goOnByItself(threadId),
+        log: (line) => handlers.onLog(line),
+      },
+      handlers.goOnLimits,
+    )
     this.#recordedDeltas = new RecordedDeltaBuffer(
       (threadId, event) => this.#commitRecordedDelta(threadId, event),
       { commitBatch: (records) => this.#commitRecordedDeltas(records) },
@@ -1296,6 +1376,7 @@ export class Orchestrator {
     this.#worktreeRoot = handlers.worktreeRoot ?? checkoutsFolder()
     this.#attachmentPath = handlers.attachmentPath ?? ((file) => file)
     this.#limitResetRoot = handlers.limitResetRoot
+    this.#wholeHistoryBytes = handlers.wholeHistoryBytes ?? WHOLE_HISTORY_BYTES
     this.#defaultSkillsRoot = handlers.defaultSkillsRoot
     this.#onEvent = handlers.onEvent
     this.#onSideEvent = handlers.onSideEvent ?? handlers.onEvent
@@ -1305,7 +1386,14 @@ export class Orchestrator {
       {
         parent: (threadId) => this.#subagentParent(threadId),
         choices: () => this.#agentModelChoices(),
-        otherProvidersAllowed: () => this.#store.subagentSettings().otherProviders === true,
+        otherProvidersAllowed: () => this.#store.subagentSettings().otherProviders !== false,
+        unfit: async (choice) =>
+          this.#knownSignedOut(choice)
+            ? 'signed_out'
+            : choice.agent === undefined &&
+                (await handlers.providerInstalled?.(choice.provider)) === false
+              ? 'missing'
+              : undefined,
         canPlan: async (provider) => (await declaredCapabilities(provider))?.plan !== undefined,
         placeChild: (request) => this.#placeSubagent(request),
         accountFailure: (provider, accountId) => this.#subagentAccountFailure(provider, accountId),
@@ -1336,7 +1424,7 @@ export class Orchestrator {
           )
         },
         steerChild: (threadId, text) => this.#steerSubagent(threadId, text),
-        hasBackgroundWork: (threadId) => this.hasBackgroundWork(threadId),
+        hasBackgroundWork: (threadId) => this.#reportsBackgroundWork(threadId),
         parentWakeMode: (threadId) => this.#parentWakeMode(threadId),
         saveRunOptions: (itemId, options) => this.#store.subagents.setOptions(itemId, options),
         wakeParent: (threadId, options) => this.#wakeWithResults(threadId, options),
@@ -1854,7 +1942,7 @@ export class Orchestrator {
   async #untilAnswering(threadId: string): Promise<void> {
     if (!this.#incomingSubmissions.has(threadId) && !this.isTurnRunning(threadId)) return
     // It may have begun before anything waited here; its next word can be a long command away.
-    if (this.#store.history(threadId).some(({ event }) => saysSomething(event))) return
+    if (this.#store.someEvent(threadId, saysSomething)) return
     const answered = untilEnded()
     const waiting = this.#untilAnswered.get(threadId) ?? new Set()
     this.#untilAnswered.set(threadId, waiting.add(answered.end))
@@ -2223,6 +2311,10 @@ export class Orchestrator {
     const chat = own?.thread ?? (threadId === undefined ? undefined : this.#store.thread(threadId))
     const accountId = chat?.provider === provider ? chat.accountId : undefined
     const control = this.#scope(provider, accountId).controls.forProvider(provider)
+    // A provider's agents (ACP agents, custom harnesses) have commands of their own.
+    const agentOf = (id: string) => this.#store.thread(id)?.agent
+    const agent =
+      threadId !== undefined && chat?.provider === provider ? agentOf(threadId) : undefined
     const active: [string, AttachedThreadRuntime] | undefined =
       threadId !== undefined &&
       own?.session.listCommands &&
@@ -2232,19 +2324,29 @@ export class Orchestrator {
         : this.#findProjectRuntime(
             provider,
             projectPath,
-            ({ session }) => session.listCommands !== undefined,
+            ({ session, thread }) =>
+              session.listCommands !== undefined && agentOf(thread.id) === agent,
             accountId,
           )
+    // Only a running agent says which it has; between two messages it rests, and they stay.
+    const kept = agent ? `${provider}:${agent}@${projectPath}` : undefined
     const readActive = active
-      ? () =>
-          this.#withThreadRuntimeOperation(active[0], () =>
+      ? async () => {
+          const commands = await this.#withThreadRuntimeOperation(active[0], () =>
             active[1].session.listCommands!(active[1].thread.id),
           )
+          if (kept) this.#agentCommands.set(kept, commands)
+          return commands
+        }
       : undefined
     if (control.listCommands) this.watchProvider(provider, projectPath, ['commands'], accountId)
     const inventory: CommandInventory = control.listCommands
       ? await control.listCommands(projectPath, readActive)
-      : { commands: readActive ? await readActive() : [], loading: false }
+      : {
+          commands:
+            (await readActive?.()) ?? (kept ? this.#agentCommands.get(kept) : undefined) ?? [],
+          loading: false,
+        }
     return control.capabilities.defaultSkillsPlugin
       ? this.#withBundledCommands(inventory)
       : inventory
@@ -3035,7 +3137,7 @@ export class Orchestrator {
         scope.modelLists.invalidate(provider)
         this.#signInChanged(provider, scope.accountId)
       }
-    }
+    } else this.#agentsSignedIn.set(`${provider}:${agent}`, account.signedIn)
     return account
   }
 
@@ -3423,6 +3525,12 @@ export class Orchestrator {
    * notice in the transcript marks the move.
    */
   async changeProvider(threadId: string, target: MoveTarget): Promise<Thread> {
+    this.#staysAfterCrash(threadId)
+    return this.#changeProvider(threadId, target)
+  }
+
+  /** The move itself, also one the chat makes by itself (`#goToPicked`). */
+  async #changeProvider(threadId: string, target: MoveTarget): Promise<Thread> {
     const stored = this.#store.thread(threadId)
     if (!stored || !sameAgent(stored, target) || this.#accountMoves.has(threadId))
       return this.#moveThread(threadId, target)
@@ -3467,6 +3575,7 @@ export class Orchestrator {
   ): Promise<boolean> {
     const stored = this.#store.thread(threadId)
     if (!stored || stored.closedAt !== undefined) throw new Error(`no such thread: ${threadId}`)
+    this.#staysAfterCrash(threadId)
     if (!sameAgent(stored, target))
       throw new Error('Wait for the current turn to finish, or stop it, before the chat moves.')
     const accountId = accountForNewThread(
@@ -3484,7 +3593,7 @@ export class Orchestrator {
       this.#pickAccount(threadId, undefined)
       const generations = [this.#panicGeneration, this.#disposeGeneration]
       try {
-        await this.changeProvider(threadId, target)
+        await this.#changeProvider(threadId, target)
         return false
       } catch (error) {
         // Its agent began to work by itself meanwhile: the chat moves after that turn.
@@ -3590,7 +3699,7 @@ export class Orchestrator {
     const { provider, agent } = stored
     const generations = [this.#panicGeneration, this.#disposeGeneration]
     try {
-      await this.changeProvider(threadId, {
+      await this.#changeProvider(threadId, {
         provider,
         agent,
         accountId,
@@ -4286,7 +4395,7 @@ export class Orchestrator {
     const storedParent = this.#store.thread(parentThreadId)
     if (!storedParent) throw new Error(`no such thread: ${parentThreadId}`)
     if (storedParent.ephemeral) throw new Error('Side chat cannot be opened inside Side chat.')
-    const parentHistory = await this.history(parentThreadId)
+    const parentHistory = (await this.#conversation(parentThreadId)).entries
 
     const provider = storedParent.provider
     const workspacePath =
@@ -4510,7 +4619,7 @@ export class Orchestrator {
       throw new Error('This chat is closed.')
     if (this.#activeTurnIds.get(threadId) === check.turnId)
       throw new Error('This turn is still running.')
-    const items = projectHistoryItems(this.#store.history(threadId)).filter(
+    const items = projectHistoryItems(this.#store.turnHistory(threadId, check.turnId)).filter(
       (item) => item.turnId === check.turnId && !item.subagent?.check,
     )
     const task = turnCheckTask(items, this.#store.turnDiff(threadId, check.turnId))
@@ -4544,6 +4653,132 @@ export class Orchestrator {
       const folder = this.#subagentCheckout(threadId)?.path
       if (folder === undefined || !existsSync(folder)) continue
       await this.#subagents.settleLeftCheckout(threadId)
+    }
+  }
+
+  /**
+   * This server started, and what the last one's end cut off is settled. `crashed`: the desktop
+   * says that it ended by itself. `cut`: the chats whose turn ended with it. They and the ones
+   * that lost background work with it then go on (`goOnAfterCrash`), unless they waited for an
+   * answer: what they asked stands above their card.
+   */
+  noteStart({ crashed, cut }: { crashed: boolean; cut: readonly string[] }): void {
+    // A version that did not note it leaves them all in doubt: they wait.
+    this.#heldBefore = new Set(this.#store.heldQueues() ?? this.#store.queuedThreadIds())
+    this.#refusedPrompts = this.#store.refusedPrompts()
+    this.#saveHeldQueues()
+    if (!crashed) return this.#afterCrash.started(undefined)
+    const chats = new Set([...cut, ...this.#background.endedAtStart()])
+    this.#afterCrash.started(
+      [...chats].filter(
+        (threadId) =>
+          this.#store.thread(threadId)?.ephemeral === false && !this.#store.askedWhenCut(threadId),
+      ),
+    )
+  }
+
+  /** The server serves: after a crash the chats it cut off go on by themselves in a moment. */
+  goOnAfterCrash(loadHistory: (threadId: string) => Promise<void>): void {
+    this.#loadBeforeGoingOn = loadHistory
+    this.#afterCrash.begin()
+  }
+
+  /**
+   * Why a chat a crash cut off must not go on by itself now; undefined when it may. What holds
+   * it leaves its card with Continue, or shows that the person or the chat was faster.
+   */
+  #holdsAfterCrash(threadId: string): string | undefined {
+    if (this.#store.subagentSettings().continueAfterRestart === false) return 'it is switched off'
+    const stored = this.#store.thread(threadId)
+    if (!stored) return 'it was deleted'
+    if (stored.closedAt !== undefined || stored.lifecycle.state !== 'active')
+      return 'it was put away'
+    // The app goes on with its sub-agents' chats itself, and a Side chat ends with the app.
+    if (stored.ephemeral || stored.ownerThreadId !== undefined) return 'it is no chat of its own'
+    if (this.#panicStopping) return 'everything is being stopped'
+    const status = this.inboxStatus(threadId)
+    if (status === 'approval' || status === 'input') return 'it waits for an answer'
+    if (this.#heldQueues.has(threadId)) return 'messages wait in it'
+    if (this.#heldBefore.has(threadId) && this.#hasQueuedTurns(threadId))
+      return 'messages wait in it'
+    if (
+      this.isTurnRunning(threadId) ||
+      this.#drainingQueues.has(threadId) ||
+      this.#settlingStops.has(threadId) ||
+      this.#changingProvider.has(threadId) ||
+      this.#restoringThreads.has(threadId) ||
+      this.#reviewingDiffs.has(threadId)
+    )
+      return 'it works already'
+    // A turn nobody asked for would end the Undo, and with it the messages taken back.
+    if (this.#store.hasRestoreUndo(threadId)) return 'its last restore can still be undone'
+    // A turn read from the agent's own saved session, as at this start, tells nothing of ours,
+    // but that the person went on in the agent's own program when it began after ours ended.
+    const latest = this.#store.latestTurnState(threadId, { own: true })
+    if (latest?.importedAt !== undefined && latest.importedAt >= latest.endedAt)
+      return 'it went on in the agent’s own program'
+    const cut = latest?.status === 'restart_interrupted'
+    // Behind a turn that was cut off they waited for its end, which comes now. At rest they
+    // waited for the person already.
+    if (!cut && this.#hasQueuedTurns(threadId)) return 'messages wait in it'
+    if (latest && !cut) {
+      if (!this.#background.lostOfAgent(threadId)) return 'nothing is left to go on with'
+      // As with sub-agents that finish: not after a Stop or a failure, or beside a plan.
+      if (latest.status !== 'completed' || latest.plan)
+        return 'its last turn was stopped, failed or made a plan'
+    }
+    const account = this.#store.nextAccount(threadId) ?? stored.accountId ?? DEFAULT_ACCOUNT_ID
+    if (stored.agent === undefined && this.#heldSignIn(stored.provider, account) === false)
+      return 'its account is signed out'
+    if (this.#accountFull(stored.provider, account)) return 'its account is at its limit'
+    return undefined
+  }
+
+  /**
+   * The person took the chat over, stopped it or put it away: it does not go on by itself any
+   * more. A start under way is refused before its prompt reaches the agent.
+   */
+  #staysAfterCrash(threadId: string): void {
+    this.#afterCrash.overtaken(threadId)
+    const goingOn = this.#goingOn.get(threadId)
+    if (goingOn) this.#takenBack.add(goingOn)
+  }
+
+  /**
+   * What Continue on the chat's card does, without the person: a turn on the chat's own settings
+   * whose prompt says what was lost. Anything sent to the chat before that turn runs takes its
+   * place (`#takenBack`).
+   */
+  async #goOnByItself(threadId: string): Promise<void> {
+    const id = `${WENT_ON_PREFIX}${crypto.randomUUID()}`
+    const { approval: _approval, ...options } = this.#store.threadSettings(threadId)
+    // A turn that only planned goes on planning.
+    const latest = this.#store.latestTurnState(threadId, { own: true })
+    const plan = latest?.status === 'restart_interrupted' && latest.plan
+    this.#goingOn.set(threadId, id)
+    try {
+      await this.submitTurn(
+        threadId,
+        WENT_ON_LINE,
+        [],
+        { ...options, ...(plan ? { plan: true } : {}) },
+        id,
+      )
+      // What waits behind it goes once it ends, no longer when the person sends again.
+      if (this.#hasQueuedTurns(threadId)) this.#pushQueue(threadId)
+    } catch (error) {
+      // It is no use to them: they wait for the person as after any restart.
+      if (
+        !this.#takenBack.has(id) &&
+        !this.isTurnRunning(threadId) &&
+        !this.#drainingQueues.has(threadId)
+      )
+        this.#holdQueue(threadId, 'a restart')
+      throw error
+    } finally {
+      this.#goingOn.delete(threadId)
+      // What was sent meanwhile may wait behind it.
+      if (this.#takenBack.delete(id)) void this.#drainQueue(threadId)
     }
   }
 
@@ -4733,14 +4968,19 @@ export class Orchestrator {
     const roster = this.#store.providerRoster()
     const hidden = new Set(this.#store.hiddenModels())
     const choices: AgentModelChoice[] = []
-    const add = (provider: ProviderId, agent: string | undefined, listed: readonly Model[]) => {
+    const add = (
+      provider: ProviderId,
+      agent: string | undefined,
+      listed: readonly Model[],
+      runsUnnamed = false,
+    ) => {
       const key = agent === undefined ? provider : `${provider}:${agent}`
       const models = listed.filter(
         (model) =>
           !hidden.has(`${key}:${model.id}`) &&
           !hidden.has(`${key}:${encodeURIComponent(model.id)}`),
       )
-      if (models.length === 0) return
+      if (models.length === 0 && !(runsUnnamed && listed.length === 0)) return
       choices.push({
         provider,
         ...(agent !== undefined ? { agent } : {}),
@@ -4765,7 +5005,11 @@ export class Orchestrator {
           harness !== undefined
             ? harness.provider === provider
             : roster === null || roster.includes(`${provider}:${agent}`)
-        if (offered) add(provider, agent, models)
+        // One that names no models runs what it is set up to run, as the model picker has it.
+        // An agent that is signed out names none either: only one known to be signed in counts.
+        const runsUnnamed =
+          harness !== undefined || this.#agentsSignedIn.get(`${provider}:${agent}`) === true
+        if (offered) add(provider, agent, models, runsUnnamed)
       }
     }
     return choices
@@ -4856,6 +5100,17 @@ export class Orchestrator {
     } catch {
       return undefined
     }
+  }
+
+  /**
+   * Whether the last sign-in check of every account of a provider said signed out. An
+   * agent signs in by itself, so nothing is known of its sign-in here.
+   */
+  #knownSignedOut({ provider, agent }: Pick<AgentModelChoice, 'provider' | 'agent'>): boolean {
+    if (agent !== undefined || !PROVIDER_CAPABILITIES[provider].account) return false
+    const listed = this.#accounts.accounts?.(provider) ?? []
+    const ids = listed.length > 0 ? listed.map(({ id }) => id) : [DEFAULT_ACCOUNT_ID]
+    return ids.every((id) => this.#heldSignIn(provider, id) === false)
   }
 
   /** Whether the account's held model list offers the model; undefined without a list. */
@@ -5083,7 +5338,7 @@ export class Orchestrator {
       await this.trackSubmission(threadId, () =>
         this.#submitTurn(
           threadId,
-          count === 1 ? 'A sub-agent finished' : `${count} sub-agents finished`,
+          count === 1 ? 'A subagent finished' : `${count} subagents finished`,
           [],
           {
             ...(settings.model ? { model: settings.model } : {}),
@@ -5166,9 +5421,10 @@ export class Orchestrator {
             ])
           : undefined
       const commits = counted?.code === 0 ? Number(counted.stdout.trim()) : undefined
-      const reportedPaths = [threadId, ...this.#store.ownedThreadIds(threadId)].flatMap((id) =>
-        this.#writtenAfter(id, 0).filter((file) => !file.endsWith('/')),
-      )
+      const reportedPaths: string[] = []
+      for (const id of [threadId, ...this.#store.ownedThreadIds(threadId)])
+        for (const file of await this.#writtenAfter(id, 0))
+          if (!file.endsWith('/')) reportedPaths.push(file)
       // The project's own local files are no work of the sub-agent's.
       const local = { ...worktree, repoPath: ownerFolder }
       await dropLocalCopies(local).catch(() => undefined)
@@ -5329,7 +5585,7 @@ export class Orchestrator {
         provider: spec.provider,
         ...(spec.agent !== undefined ? { agent: spec.agent } : {}),
         ...(thread.accountId ? { accountId: thread.accountId } : {}),
-        title: spec.name ?? 'Sub-agent',
+        title: spec.name ?? 'Subagent',
         createdAt: thread.createdAt,
         ephemeral: true,
         ownerThreadId: spec.parentThreadId,
@@ -5395,7 +5651,7 @@ export class Orchestrator {
 
   /** What a sub-agent's turn left, read once when it ends, never per delta. */
   #subagentOutcome(threadId: string, turnId: string): SubagentOutcome {
-    const items = projectHistoryItems(this.#store.history(threadId)).filter(
+    const items = projectHistoryItems(this.#store.turnHistory(threadId, turnId)).filter(
       (item) => item.turnId === turnId,
     )
     const message = items.findLastIndex(
@@ -5437,7 +5693,8 @@ export class Orchestrator {
     into: 'new turn' | 'running turn',
   ): void {
     // Results that started a turn are no word of the user, and go on with what they last asked.
-    if (submissionId?.startsWith(WAKE_PREFIX)) return
+    // Nor is what goes on after a crash.
+    if (startsItself(submissionId)) return
     // Nor is what the app sends on towards a command: only the user ends a row of such turns.
     const untilPrompt = submissionId?.startsWith(UNTIL_PROMPT_PREFIX) === true
     if (!untilPrompt) this.#wakesInARow.delete(threadId)
@@ -5511,6 +5768,7 @@ export class Orchestrator {
       this.#store.threadNeedsContinueContext(threadId)
     // Nobody typed this one: `text` is only the line the transcript shows for it.
     const woken = submission?.id.startsWith(WAKE_PREFIX) === true
+    const wentOn = submission?.id.startsWith(WENT_ON_PREFIX) === true
     // Sub-agent results its agent has not read go in front of the prompt.
     const unreadSubagents = this.#subagents.unreadResults(threadId, woken)
     if (woken && !unreadSubagents) throw new Error('its sub-agents’ results were read meanwhile')
@@ -5612,7 +5870,7 @@ export class Orchestrator {
           this.#store.threadNeedsRestoreContext(threadId)) &&
         !woken &&
         (await this.#isProviderCommand(threadId, entry, text))
-      const words = woken ? '' : `${text}${creatify}`
+      const words = woken ? '' : wentOn ? GO_ON_PROMPT : `${text}${creatify}`
       const own = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
       const ownPrompt = instructed ? `${PLAN_ONLY_INSTRUCTION}${own}` : own
       let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
@@ -5764,6 +6022,10 @@ export class Orchestrator {
       })
     // Written to: from here on its agent is one like any other.
     if (this.#preparedThread === threadId) this.#preparedThread = undefined
+    if (!clientSubmissionId?.startsWith(WENT_ON_PREFIX)) {
+      // Whoever sent it was faster than the chat that was to go on by itself.
+      this.#staysAfterCrash(threadId)
+    }
     return this.trackSubmission(threadId, async () => {
       const generation = this.#disposeGeneration
       const panic = this.#panicGeneration
@@ -6089,7 +6351,7 @@ export class Orchestrator {
     }
     // At once, before it waits for anything, and without releasing what the Stop held.
     stoppedOnTheWay()
-    const woken = clientSubmissionId?.startsWith(WAKE_PREFIX) === true
+    const byItself = startsItself(clientSubmissionId)
     // The user is writing again after a Stop: what they queued before it may go, in order.
     // A prompt that was already on its way when the Stop came is not that.
     const sentBeforeAStop =
@@ -6199,8 +6461,8 @@ export class Orchestrator {
       this.#store.nextAccount(threadId) !== undefined
     const enqueue = (before: boolean) => {
       const currentQueue = this.#queueEntries(threadId)
-      // Whatever came first takes the results along.
-      if (woken) throw new Error('the chat works again already')
+      // Whatever came first takes the results, or the note about lost work, along.
+      if (byItself) throw new Error('the chat works again already')
       const queuedTurn: QueuedTurnEntry = {
         id: id ?? crypto.randomUUID(),
         text,
@@ -6232,7 +6494,9 @@ export class Orchestrator {
       return { queued: true as const, queuedTurn: this.#publicQueuedTurn(queuedTurn) }
     }
     const waited = waitedSince !== undefined
-    if (underWay || (queue.length > 0 && !waited))
+    // What a chat goes on with is the turn those messages waited for.
+    const goesOn = clientSubmissionId?.startsWith(WENT_ON_PREFIX) === true
+    if (underWay || (queue.length > 0 && !waited && !goesOn))
       return enqueue(first || waited || (ahead && !underWay))
 
     // Its turn started when it was sent: the chat counted the working time
@@ -6302,7 +6566,18 @@ export class Orchestrator {
 
   #forgetRefusal(threadId: string, id: string): void {
     const refused = this.#refusedPrompts.get(threadId)
-    if (refused?.delete(id) && !refused.size) this.#refusedPrompts.delete(threadId)
+    if (!refused?.delete(id)) return
+    if (!refused.size) this.#refusedPrompts.delete(threadId)
+    this.#saveRefusedPrompts()
+  }
+
+  /** For the next server, which would take them for waiting ones like any other. */
+  #saveRefusedPrompts(): void {
+    try {
+      this.#store.setRefusedPrompts(this.#refusedPrompts)
+    } catch (error) {
+      this.#onLog(`the refused prompts could not be noted: ${errorMessage(error)}`)
+    }
   }
 
   #sendsHeldQueue(threadId: string): boolean {
@@ -6444,6 +6719,7 @@ export class Orchestrator {
     if (draining) draining.stoppedBy ??= by
     if (!this.#hasQueuedTurns(threadId) || this.#heldQueues.has(threadId)) return
     this.#heldQueues.add(threadId)
+    this.#saveHeldQueues()
     if (by === 'a plan limit') {
       const thread = this.#store.thread(threadId)
       if (thread) {
@@ -6460,12 +6736,27 @@ export class Orchestrator {
     this.#pushQueue(threadId)
   }
 
+  /** Which queues wait for the user, for the next server. The chat itself never waits for this. */
+  #saveHeldQueues(): void {
+    try {
+      this.#store.setHeldQueues(
+        [...new Set([...this.#heldBefore, ...this.#heldQueues])].filter((threadId) =>
+          this.#hasQueuedTurns(threadId),
+        ),
+      )
+    } catch (error) {
+      this.#onLog(`the queues that wait could not be noted: ${errorMessage(error)}`)
+    }
+  }
+
   /** Ends a Stop's hold on the queue, and tells clients what that does to its actions. */
   #releaseHeldQueue(threadId: string, by: string): void {
     this.#cancelContinue(threadId)
     delete this.#drainingQueues.get(threadId)?.stoppedBy
-    if (!this.#heldQueues.has(threadId)) return
-    this.#heldQueues.delete(threadId)
+    const heldBefore = this.#heldBefore.delete(threadId)
+    const held = this.#heldQueues.delete(threadId)
+    if (held || heldBefore) this.#saveHeldQueues()
+    if (!held) return
     this.#logQueue(
       threadId,
       `released ${this.#queueEntries(threadId).length} held prompt(s) by ${by}`,
@@ -7118,7 +7409,7 @@ export class Orchestrator {
 
   #recordUserSubmission(threadId: string, turnId: string, submission: UserSubmission): void {
     this.#serverOwnedUserTurns.add(userTurnKey(threadId, turnId))
-    if (submission.id.startsWith(WAKE_PREFIX)) {
+    if (startsItself(submission.id)) {
       // The user wrote nothing: a line says what started the turn.
       this.#record(threadId, {
         type: 'item.completed',
@@ -7247,29 +7538,95 @@ export class Orchestrator {
     await this.#restoringThreads.get(threadId)
     this.#touchThreadRuntime(threadId)
     this.#flushDeltas(threadId)
-    if (afterSeq === 0) {
-      const snapshot = this.#store.tailReplaySnapshotForResponse(threadId)
-      if (snapshot) {
-        return {
-          events: snapshot.entries,
-          serializedEvents: snapshot.serializedEntries,
-        }
+    if (afterSeq !== 0) return { events: this.#store.history(threadId, afterSeq) }
+    return this.#wholeHistory(threadId) ?? { events: await this.#newestHistory(threadId) }
+  }
+
+  /** All of a chat, as it is shown; undefined when that is more than this process may hold. */
+  #wholeHistory(threadId: string): HistoryRead | undefined {
+    const most = this.#wholeHistoryBytes
+    const snapshot = this.#store.tailReplaySnapshotForResponse(threadId, most)
+    if (snapshot) {
+      return {
+        events: snapshot.entries,
+        serializedEvents: snapshot.serializedEntries,
       }
-      // A thread deleted meanwhile, for example under an older-page cursor, has no
-      // replay to build; saving it used to fail on the missing thread, and so does this.
-      if (!this.#store.thread(threadId)) throw new Error('Thread not found')
-      const base = this.#store.replaySnapshotBase(threadId)
-      const tail = this.#store.history(threadId, base?.seq ?? 0)
-      const compacted = compactHistoryReplay(base ? [...base.entries, ...tail] : tail)
-      const seq = tail.at(-1)?.seq ?? base?.seq ?? 0
-      // History skips unreadable and retired rows, so `seq` can name an older
-      // event than the thread's newest row; this replay still read to the end.
-      const serializedEvents = this.#store.saveReplaySnapshot(threadId, seq, compacted, {
-        readToEnd: true,
-      })
-      return { events: compacted, serializedEvents }
     }
-    return { events: this.#store.history(threadId, afterSeq) }
+    // A thread deleted meanwhile, for example under an older-page cursor, has no
+    // replay to build; saving it used to fail on the missing thread, and so does this.
+    if (!this.#store.thread(threadId)) throw new Error('Thread not found')
+    // A saved replay counts as well: a chat with one never reached the bound by its newer rows.
+    const base = this.#store.replaySnapshotBase(
+      threadId,
+      (seq, bytes) =>
+        bytes <= most && this.#store.historyWithin(threadId, seq, most - bytes) === seq,
+    )
+    const from = base?.seq ?? 0
+    if (!base && this.#store.historyWithin(threadId, 0, most) > 0) return undefined
+    const tail = this.#store.history(threadId, from)
+    const compacted = compactHistoryReplay(base ? [...base.entries, ...tail] : tail)
+    const seq = tail.at(-1)?.seq ?? base?.seq ?? 0
+    // History skips unreadable and retired rows, so `seq` can name an older
+    // event than the thread's newest row; this replay still read to the end.
+    const serializedEvents = this.#store.saveReplaySnapshot(threadId, seq, compacted, {
+      readToEnd: true,
+      most,
+    })
+    return { events: compacted, serializedEvents }
+  }
+
+  /** The newest turns of a chat too long to read whole, or as much of the newest one as fits. */
+  async #newestHistory(threadId: string): Promise<HistoryEntry[]> {
+    const store = this.#store
+    const before = store.lastSeq(threadId) + 1
+    const part = await store.newestPart(threadId, this.#wholeHistoryBytes, before)
+    const opening = await store.historyOpening(threadId, part)
+    const rows = await store.historyInSlices(threadId, part.newest)
+    // What came meanwhile was told to the client already, so it has to be in the answer.
+    this.#flushDeltas(threadId)
+    const newest = compactHistoryReplay([
+      ...opening,
+      ...rows,
+      ...store.history(threadId, before - 1),
+    ])
+    // The last row says how far the answer goes, also where older turns were saved after it.
+    const last = newest.at(-1)
+    if (last && last.seq < before - 1 && store.historyHasImportedTurns(threadId))
+      newest[newest.length - 1] = { ...last, seq: before - 1 }
+    return newest
+  }
+
+  /**
+   * A chat as an agent that goes on from it is told of it, up to before the row `before`. One too
+   * long to read whole gives its newest part, whatever turn that begins in, and in front of it
+   * what the user said earlier: the first message says what the work is, and the rules in it hold.
+   */
+  async #conversation(threadId: string, before = Number.MAX_SAFE_INTEGER): Promise<Conversation> {
+    await this.#restoringThreads.get(threadId)
+    this.#touchThreadRuntime(threadId)
+    this.#flushDeltas(threadId)
+    const whole = this.#wholeHistory(threadId)
+    if (whole) return { entries: whole.events.filter((entry) => entry.seq < before) }
+    const store = this.#store
+    const end = Math.min(before, store.lastSeq(threadId) + 1)
+    const part = await store.newestPart(threadId, this.#wholeHistoryBytes, end, { anywhere: true })
+    const start = store.historyStart(threadId)
+    const rows = await store.historyInSlices(threadId, part.newest)
+    const newest = store.historyHasImportedTurns(threadId)
+      ? compactOrderedReplay(rows)
+      : compactHistoryReplay(rows)
+    if (part.older.length === 0) return { entries: newest, start }
+    const said = store.userMessagesIn(threadId, part.older, OLDER_MESSAGES_BYTES)
+    const items = store.itemsIn(threadId, part.older)
+    const told = said.entries.length + said.left
+    return {
+      entries: [...said.entries, ...newest],
+      start,
+      unread: {
+        messages: said.left,
+        others: items === undefined ? undefined : Math.max(0, items - told),
+      },
+    }
   }
 
   async diff(threadId: string): Promise<SessionDiff> {
@@ -7494,6 +7851,20 @@ export class Orchestrator {
     return this.#backgroundWorkThreads.has(threadId)
   }
 
+  /** Whether the agent starts a turn of its own once that work is done. */
+  #reportsBackgroundWork(threadId: string): boolean {
+    return (
+      this.hasBackgroundWork(threadId) &&
+      this.#threads.get(threadId)?.session.reportsBackgroundWork?.() !== false
+    )
+  }
+
+  /** Whether a chat at rest works again without the person: its command ends, or it goes on after
+      a crash. */
+  startsByItself(threadId: string): boolean {
+    return this.#reportsBackgroundWork(threadId) || this.#afterCrash.waits(threadId)
+  }
+
   /**
    * Whether the chat has native background agents still running or awaiting their follow-up turn
    * (excluding long-lived background shell commands, dev servers, and monitors).
@@ -7509,16 +7880,43 @@ export class Orchestrator {
     return [...this.#backgroundTaskLists.values()].flat().sort((a, b) => a.startedAt - b.startedAt)
   }
 
+  /** The last background tasks that ended, oldest first, with what is known of their end. */
+  endedBackgroundTasks(): EndedBackgroundTask[] {
+    return this.#taskEnds.list()
+  }
+
   /** Ends one background task of a chat's agent; one that already ended is no error. */
   async stopBackgroundTask(threadId: string, taskId: string): Promise<void> {
-    if (!this.#backgroundTaskLists.get(threadId)?.some((task) => task.id === taskId)) {
+    this.#staysAfterCrash(threadId)
+    if (!this.#runsTask(threadId, taskId)) {
       // Asked for from a list that is out of date: every window hears the current one.
-      this.#onBackgroundTasks(this.backgroundTasks())
+      this.#onBackgroundTasks(this.backgroundTasks(), [])
       return
     }
     const session = this.#threads.get(threadId)?.session
     if (!session?.stopBackgroundTask) throw new Error('This agent cannot stop a background task.')
-    await session.stopBackgroundTask(taskId)
+    this.#taskEnds.stopAsked(threadId, taskId, true)
+    try {
+      await session.stopBackgroundTask(taskId)
+    } catch (error) {
+      if (this.#runsTask(threadId, taskId)) this.#taskEnds.stopAsked(threadId, taskId, false)
+      throw error
+    }
+  }
+
+  #runsTask(threadId: string, taskId: string): boolean {
+    return this.#backgroundTaskLists.get(threadId)?.some((task) => task.id === taskId) === true
+  }
+
+  /** Ends one sub-agent the chat's engine runs, named by its row; one that ended is no error. */
+  async stopSubagent(threadId: string, itemId: string): Promise<void> {
+    this.#staysAfterCrash(threadId)
+    const { subagent } = await this.historyItem(threadId, itemId)
+    if (subagent?.state !== 'running') return
+    if (subagent.threadId !== undefined) return this.interrupt(subagent.threadId)
+    const session = this.#threads.get(threadId)?.session
+    if (!session?.stopSubagent) throw new Error('This agent cannot stop a single subagent.')
+    await session.stopSubagent(subagent.id)
   }
 
   /** What a chat goes on with outside its turn, for its row in the list. */
@@ -7585,7 +7983,14 @@ export class Orchestrator {
       return
     if (next.length) this.#backgroundTaskLists.set(threadId, next)
     else this.#backgroundTaskLists.delete(threadId)
-    this.#onBackgroundTasks(this.backgroundTasks())
+    for (const { id } of next)
+      if (!was.some((task) => task.id === id)) this.#taskEnds.runs(threadId, id)
+    this.#onBackgroundTasks(
+      this.backgroundTasks(),
+      was.flatMap((task) =>
+        next.some((one) => one.id === task.id) ? [] : [this.#taskEnds.ended(task, now)],
+      ),
+    )
   }
 
   /** Whether the agent is inside a turn, rather than merely attached to the session. */
@@ -7595,6 +8000,11 @@ export class Orchestrator {
       this.#acceptedTurnStarts.has(threadId) ||
       this.#startingTurns.has(threadId)
     )
+  }
+
+  /** How many chats and agents of chats are inside a turn. */
+  runningTurns(): number {
+    return this.#activeTurns.size
   }
 
   /** Whether a chat is on its way to another account or agent, whose session no chat has yet. */
@@ -7657,15 +8067,9 @@ export class Orchestrator {
     }
     let projection = this.#inboxProjections.get(threadId)
     if (this.#staleInboxProjectionThreads.delete(threadId)) {
-      projection = emptyInboxProjection()
-      for (const { event } of this.#store.history(threadId))
-        applyInboxProjectionEvent(projection, event)
-      if (isEmptyInboxProjection(projection)) {
-        this.#inboxProjections.delete(threadId)
-        projection = undefined
-      } else {
-        this.#inboxProjections.set(threadId, projection)
-      }
+      projection = this.#store.inboxProjection(threadId)
+      if (projection) this.#inboxProjections.set(threadId, projection)
+      else this.#inboxProjections.delete(threadId)
     }
     return projection
   }
@@ -7688,6 +8092,7 @@ export class Orchestrator {
     this.#reviewUndos.delete(threadId)
     this.#turnUndos.delete(threadId)
     this.#background.forget(threadId)
+    this.#taskEnds.forget(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#planAsked.delete(threadId)
     this.#until.stop(threadId)
@@ -7715,6 +8120,7 @@ export class Orchestrator {
         this.#unsavedEvents.discard(childId)
         this.#subagentParents.delete(childId)
         this.#background.forget(childId)
+        this.#taskEnds.forget(childId)
       }
     }
     this.#inboxProjections.delete(threadId)
@@ -7736,15 +8142,18 @@ export class Orchestrator {
   }
 
   /** The files a chat's agent said it wrote after `seq`, as it named them. */
-  #writtenAfter(threadId: string, seq: number): string[] {
+  async #writtenAfter(threadId: string, seq: number): Promise<string[]> {
     const shell = this.#shellOf(threadId)
-    for (const ran of this.#store.commandsUpTo(threadId, seq)) {
-      const failed = ran.status !== 'completed' || Number(ran.exitCode ?? 0) !== 0
-      const told = ran.background === null ? undefined : Boolean(ran.background)
-      const stays = failed || ranBehind(told, ran.answered)
-      shell.ran(ran.id, ran.command, ran.cwd ?? undefined, stays)
-    }
-    return writtenPaths(this.#store.writesAfter(threadId, seq), shell)
+    // What ran before only tells where a shell stands that goes on from command to command.
+    if (shell.keepsFolder)
+      await this.#store.readCommands(threadId, seq, (ran) => {
+        const failed = ran.status !== 'completed' || (ran.exitCode ?? 0) !== 0
+        const stays = failed || ranBehind(ran.background ?? undefined, ran.answered)
+        shell.ran(ran.id, ran.command, ran.cwd ?? undefined, stays)
+      })
+    const written = new WrittenPaths(shell)
+    await this.#store.readWrites(threadId, seq, (event) => written.add(event))
+    return written.paths()
   }
 
   /** The shell of a chat that has run no command yet. */
@@ -7888,6 +8297,8 @@ export class Orchestrator {
   }
 
   #notifyLifecycle(threadId: string, lifecycle: ThreadLifecycle): ThreadLifecycle {
+    // Not even when that is taken back at once.
+    if (lifecycle.state !== 'active') this.#staysAfterCrash(threadId)
     this.#onLifecycle(threadId, lifecycle)
     this.#onLifecycleScheduleChanged()
     return lifecycle
@@ -8353,6 +8764,7 @@ export class Orchestrator {
             const ids = this.#refusedPrompts.get(threadId) ?? new Set<string>()
             ids.add(next.id)
             this.#refusedPrompts.set(threadId, ids)
+            this.#saveRefusedPrompts()
           }
           this.#pushQueue(threadId)
           if (refused) {
@@ -8694,6 +9106,8 @@ export class Orchestrator {
 
       // What a move hid in the chat is told by rows the restore can take out.
       await this.#store.returnHiddenImportsOf(threadId)
+      // With its index complete, the chat is not read whole for what the restore takes out.
+      await this.#store.indexHistory(threadId)
       const removedSubagents = this.#store.subagentRunsAfter(threadId, checkpoint.seq)
       const dismissedSubagents = await this.#subagents.dismissForRestore(
         threadId,
@@ -8707,16 +9121,17 @@ export class Orchestrator {
         this.#subagents.showDismissed(dismissedSubagents.map(({ itemId }) => itemId))
       }
       const repoPath = this.#repoPath(threadId)
-      const replaced = await this.#restoreSnapshotWithRecovery(
-        threadId,
-        repoPath,
-        checkpoint.commit,
-        this.#restoredFiles(threadId, checkpoint),
-        { guardUnpairedMoves: true, expectedVersion: version?.slice(String(seq).length + 1) },
-      ).catch((error: unknown) => {
-        keepSubagents()
-        throw error
-      })
+      const replaced = await this.#restoredFiles(threadId, checkpoint)
+        .then((files) =>
+          this.#restoreSnapshotWithRecovery(threadId, repoPath, checkpoint.commit, files, {
+            guardUnpairedMoves: true,
+            expectedVersion: version?.slice(String(seq).length + 1),
+          }),
+        )
+        .catch((error: unknown) => {
+          keepSubagents()
+          throw error
+        })
 
       // Rolling the files back without this would leave the transcript
       // describing work that no longer exists on disk.
@@ -8758,7 +9173,10 @@ export class Orchestrator {
    * Undefined (the whole folder) for the checkpoint a failed restore leaves:
    * it holds the folder as it was before, and is there to bring all of it back.
    */
-  #restoredFiles(threadId: string, checkpoint: StoredCheckpoint): string[] | undefined {
+  async #restoredFiles(
+    threadId: string,
+    checkpoint: StoredCheckpoint,
+  ): Promise<string[] | undefined> {
     if (checkpoint.label === RECOVERY_CHECKPOINT_LABEL) return undefined
     const folder = this.#repoPath(threadId)
     const root = canonicalCheckoutRoot(folder)
@@ -8768,7 +9186,9 @@ export class Orchestrator {
       const own = this.#repoPath(id)
       return existsSync(own) && canonicalCheckoutRoot(own) === root
     })
-    const written = [threadId, ...beside].flatMap((id) => this.#writtenAfter(id, checkpoint.seq))
+    const written: string[] = []
+    for (const id of [threadId, ...beside])
+      for (const file of await this.#writtenAfter(id, checkpoint.seq)) written.push(file)
     return checkoutFiles(folder, written)
   }
 
@@ -8833,13 +9253,14 @@ export class Orchestrator {
    * prompt stays as it is.
    */
   async #promptWithEarlierChat(threadId: string, prompt: string): Promise<string> {
-    const chats = await this.#earlierChats(threadId)
+    const { chats, unread } = await this.#earlierChats(threadId)
     const continued = chats.pop()
     if (!continued) return prompt
     const thread = this.#store.thread(threadId)
     return (
       continuationPromptFromReplay(continued, prompt, {
         earlier: chats,
+        unread,
         changes: this.earlierChanges(threadId),
         movedFrom:
           thread?.continuedFrom === undefined
@@ -8859,8 +9280,9 @@ export class Orchestrator {
   async #earlierChats(
     threadId: string,
     laterStart = Number.POSITIVE_INFINITY,
-  ): Promise<HistoryEntry[][]> {
+  ): Promise<{ chats: HistoryEntry[][]; unread: UnreadConversation[] }> {
     const chats: HistoryEntry[][] = []
+    const unread: UnreadConversation[] = []
     const seen = new Set([threadId])
     let earlierId = this.#store.thread(threadId)?.continuedFrom
     while (
@@ -8870,12 +9292,14 @@ export class Orchestrator {
       this.#store.thread(earlierId)
     ) {
       seen.add(earlierId)
-      const history = (await this.history(earlierId)).filter((entry) => entry.seq < laterStart)
-      chats.unshift(history)
-      for (const entry of history) laterStart = Math.min(laterStart, entry.seq)
+      const chat = await this.#conversation(earlierId, laterStart)
+      chats.unshift(chat.entries)
+      if (chat.unread) unread.push(chat.unread)
+      if (chat.start !== undefined) laterStart = Math.min(laterStart, chat.start)
+      for (const entry of chat.entries) laterStart = Math.min(laterStart, entry.seq)
       earlierId = this.#store.thread(earlierId)?.continuedFrom
     }
-    return chats
+    return { chats, unread }
   }
 
   /**
@@ -8892,8 +9316,8 @@ export class Orchestrator {
   ): Promise<string> {
     const stored = this.#store.thread(threadId)
     // git and the engine answer while the history is read; the prompt waits on all three.
-    const [history, workspace, modelWindow] = await Promise.all([
-      this.history(threadId),
+    const [conversation, workspace, modelWindow] = await Promise.all([
+      this.#conversation(threadId, through + 1),
       workspaceChanges(this.#repoPath(threadId)).catch(() => undefined),
       session.modelContextWindow
         ? abortable(
@@ -8902,15 +9326,16 @@ export class Orchestrator {
           ).catch(() => undefined)
         : undefined,
     ])
-    const own = history.filter((entry) => entry.seq <= through)
-    const earlier = await this.#earlierChats(threadId, own[0]?.seq)
+    const own = conversation.entries
+    const earlier = await this.#earlierChats(threadId, conversation.start ?? own[0]?.seq)
     const context = stored
       ? this.#contextRuntimeOptions(stored.provider, stored.agent, stored.accountId).context
       : undefined
     // The user's chosen window first, then what the engine knows of this model,
     // then the engine's default.
     return handoverPrompt({
-      conversations: [...earlier, own],
+      conversations: [...earlier.chats, own],
+      unread: [...earlier.unread, ...(conversation.unread ? [conversation.unread] : [])],
       request,
       budget: handoverBudget({
         contextWindow: context?.window ?? modelWindow ?? session.capabilities.context?.windows[0],
@@ -9006,8 +9431,9 @@ export class Orchestrator {
     if (!stored || !checkpoint || checkpoint.threadId !== threadId) {
       throw new Error('no such checkpoint')
     }
-    const own = this.#restoredFiles(threadId, checkpoint)
+    // Before the list: what comes while it is made has to make its version an old one.
     const seq = this.#store.lastSeq(threadId)
+    const own = await this.#restoredFiles(threadId, checkpoint)
     const preview = await restorePreview(this.#repoPath(threadId), checkpoint.commit, own)
     return { files: preview.files, version: seq + ':' + preview.version }
   }
@@ -9355,6 +9781,8 @@ export class Orchestrator {
   }
 
   async interrupt(threadId: string, by: StopCause = 'client'): Promise<void> {
+    // Also one that was pressed before the app was back and reaches this server only now.
+    this.#staysAfterCrash(threadId)
     // Every Stop of the chat ends its computer use, "Always" included.
     this.#computerUse.stopped(threadId)
     this.#appAsks.withdrawAll(threadId)
@@ -9456,13 +9884,13 @@ export class Orchestrator {
       if (!stop) throw error
       // The turn has ended meanwhile, by the agent or with its process.
       if (this.#settlingStops.get(threadId) !== stop) return
-      if (!entry.resumable) {
+      if (!entry.replaceable) {
         // The agent runs on and nothing can end it without losing the chat; say so.
         this.#finishSettlingStop(threadId, stop)
         throw error
       }
       // The chat already shows the turn as stopped, so end the agent that refused to stop.
-      // The next prompt resumes the session in a new process.
+      // The next prompt resumes the session in a new process, or hands the chat to a new one.
       await this.#endUnconfirmedStop(
         threadId,
         stop,
@@ -9475,7 +9903,7 @@ export class Orchestrator {
    * A Stop waits for the prompt before it to start, so that it reaches the turn. An agent that
    * never answers that start would keep the Stop waiting for good: once the settle deadline has
    * passed, its process ends as one that never ends a stopped turn does. An agent whose chat
-   * could not resume keeps running, and the Stop reaches its turn when it starts.
+   * could not go on keeps running, and the Stop reaches its turn when it starts.
    */
   #endStartOverdueAtStop(threadId: string): OverdueStart {
     const overdue: OverdueStart = { clear: () => clearInterval(timer) }
@@ -9485,7 +9913,7 @@ export class Orchestrator {
       const entry = this.#threads.get(threadId)
       const barrier = this.#turnStartBarriers.get(threadId)
       const abandon = barrier?.abandon
-      if (!entry?.resumable || !abandon) return
+      if (!entry?.replaceable || !abandon) return
       const why = `The agent did not answer a turn's start within ${Math.ceil(this.#stopSettleMs / 1000)} s of a Stop`
       // Some agents report the turn they begin before they answer the request for it.
       const begun = this.#settleStoppedTurn(threadId, entry)
@@ -9635,13 +10063,14 @@ export class Orchestrator {
 
   /**
    * The agent did not end a stopped turn in time, or refused the Stop: end its process, as
-   * a disconnect would. A resumable chat continues in a new one with its next prompt.
+   * a disconnect would. The chat continues in a new one with its next prompt: an agent that
+   * cannot open its session again gets the conversation in a new session.
    */
   #endUnconfirmedStop(threadId: string, stop: SettlingStop, why: string): Promise<void> {
     if (this.#settlingStops.get(threadId) !== stop) return Promise.resolve()
-    if (this.#threads.get(threadId) !== stop.entry || !stop.entry.resumable) {
+    if (this.#threads.get(threadId) !== stop.entry || !stop.entry.replaceable) {
       if (this.#threads.get(threadId) === stop.entry)
-        this.#onLog(`${why}; it keeps its process because the chat could not resume without it`)
+        this.#onLog(`${why}; it keeps its process because the chat could not go on without it`)
       this.#finishSettlingStop(threadId, stop)
       return Promise.resolve()
     }
@@ -9685,6 +10114,7 @@ export class Orchestrator {
     // Every sub-agent ends as stopped; the busy chats below include theirs.
     this.#subagents.release()
     this.#until.stopAll()
+    this.#afterCrash.forget()
     // No chat keeps the computer; the busy chats below stop.
     this.#computerUse.release()
     try {
@@ -9789,6 +10219,7 @@ export class Orchestrator {
       await this.closeSideThread(threadId)
       return
     }
+    this.#staysAfterCrash(threadId)
     const sideThreadId = this.#sideThreads.get(threadId)
     const runtimeDisposed = this.#disposeThreadRuntime(threadId)
     this.#flushDeltas(threadId)
@@ -10258,7 +10689,9 @@ export class Orchestrator {
   }
 
   async disposeAll(): Promise<void> {
+    this.#store.noteClosing()
     this.#disposeGeneration += 1
+    this.#afterCrash.close()
     for (const timer of this.#queueTimers.values()) clearTimeout(timer)
     this.#queueTimers.clear()
     this.#queueResets.clear()
@@ -10311,6 +10744,7 @@ export class Orchestrator {
     this.#unsavedEvents.close()
     this.#untilWrite.close()
     this.#backgroundWrite.close()
+    this.#taskEndsWrite.close()
     this.#recordedDeltas.flushAll()
     this.#threads.clear()
     this.#runtimeThreadIdsByProject.clear()
@@ -10614,7 +11048,7 @@ export class Orchestrator {
     })
     let freshSessionId: string | undefined
     // The provider has no saved conversation for this chat's session. With no turn ever
-    // completed there is nothing to carry; otherwise (another account's folder, a moved file)
+    // begun there is nothing to carry; otherwise (another account's folder, a moved file)
     // the conversation goes to the new session as a handover, and the transcript says so.
     let missingSession: { carried: boolean } | undefined
     const startFresh = () =>
@@ -10632,7 +11066,7 @@ export class Orchestrator {
             ...sessionStart,
           }).catch((error: unknown) => {
             if (!isProviderSessionMissing(error)) throw error
-            missingSession = { carried: !this.#store.threadHasCompletedTurn(threadId) }
+            missingSession = { carried: !this.#store.threadHasEndedTurn(threadId) }
             this.#onLog(
               `[resume] ${errorMessage(error)}; continuing in a new ${stored.provider} session${missingSession.carried ? '' : ' with the conversation so far'}`,
             )
@@ -11188,6 +11622,7 @@ export class Orchestrator {
       session,
       projectPath,
       resumable: resumable && session.resumable !== false,
+      replaceable: resumable,
       ...(worktree ? { worktree } : {}),
     }
     this.#threads.set(thread.id, entry)
@@ -11239,6 +11674,14 @@ export class Orchestrator {
     })
     // A final loss report also counts during dispose, after the runtime has been detached.
     const disposeGeneration = this.#disposeGeneration
+    session.onBackgroundTaskEnded?.((end) => {
+      // One that is over may be told of late, also by a session that was let go meanwhile.
+      if (this.#disposeGeneration !== disposeGeneration) return
+      const running = this.#runsTask(thread.id, end.id)
+      if (running && this.#threads.get(thread.id)?.session !== session) return
+      const more = this.#taskEnds.told(thread.id, end, running)
+      if (more) this.#onBackgroundTasks(this.backgroundTasks(), [more])
+    })
     session.onBackgroundTasksLost?.((tasks) => {
       if (
         !tasks.length ||
@@ -11252,7 +11695,8 @@ export class Orchestrator {
       if (this.#threads.get(thread.id)?.session !== session) return
       if (session.hasBackgroundWork?.() === true) {
         this.#backgroundWorkThreads.add(thread.id)
-        this.#subagents.childBackgroundWorkChanged(thread.id, true)
+        if (this.#reportsBackgroundWork(thread.id))
+          this.#subagents.childBackgroundWorkChanged(thread.id, true)
         return
       }
       if (!this.#backgroundWorkThreads.delete(thread.id)) return

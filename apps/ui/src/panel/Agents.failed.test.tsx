@@ -68,8 +68,8 @@ describe('a failed helper in the Helpers overview', () => {
     listed.helpers = [failed('The disk is on fire.\nat write (disk.ts:3)')]
     await act(async () => root.render(<HelpersPane active />))
     const row = host.querySelector<HTMLElement>('.f-subagents-row')!
-    expect(row.querySelector('.f-subagents-when')!.textContent).toBe('Failed · 5m ago')
-    expect(row.querySelector('.f-subagents-task')!.textContent).toBe('Read the tests')
+    expect(row.querySelector('.f-subagents-when')!.textContent).toMatch(/^Failed · \d/)
+    expect(row.querySelector('.f-subagents-name')!.textContent).toBe('Read the tests')
     expect(row.querySelector('.f-subagents-why')!.textContent).toBe('The disk is on fire.')
     expect(row.title).toBe('The disk is on fire.\nat write (disk.ts:3)')
   })
@@ -78,50 +78,20 @@ describe('a failed helper in the Helpers overview', () => {
     listed.helpers = [failed()]
     await act(async () => root.render(<HelpersPane active />))
     const row = host.querySelector<HTMLElement>('.f-subagents-row')!
-    expect(row.querySelector('.f-subagents-when')!.textContent).toBe('Failed · 5m ago')
+    expect(row.querySelector('.f-subagents-when')!.textContent).toMatch(/^Failed · \d/)
     expect(row.querySelector('.f-subagents-why')).toBeNull()
-    expect(row.hasAttribute('title')).toBe(false)
-  })
-})
-
-describe('a subagent’s row', () => {
-  const draw = async (over: Partial<ChatHelper>) => {
-    listed.helpers = [{ item: 'call-3', state: 'done', at: Date.now(), ...over }]
-    // Mounted anew: the test page has no animations for the list to move its rows with.
-    await act(async () => root.render(<HelpersPane key={JSON.stringify(over)} active />))
-    return host.querySelector<HTMLElement>('.f-subagents-row')!
-  }
-
-  it('has its agent’s logo beside the agent’s name and model, then its work', async () => {
-    const row = await draw({ agent: 'codex', on: 'Codex · GPT-5.6 Sol', tools: 3, tokens: 2400 })
-    const source = row.querySelector('.f-subagents-source')!
-    expect(source.querySelector<HTMLElement>('.yl-logo')?.dataset['tone']).toBe('openai')
-    expect(source.textContent).toBe('Codex · GPT-5.6 Sol · 3 tools · 2.4k tokens')
-  })
-
-  it('keeps the running animation as its mark, not the logo', async () => {
-    const row = await draw({ agent: 'codex', on: 'Codex', state: 'running' })
-    const mark = row.querySelector('.f-subagents-mark')!
-    expect(mark.querySelector('.yl-run')).not.toBeNull()
-    expect(mark.querySelector('.yl-logo')).toBeNull()
-  })
-
-  it('has no logo, and no gap for one, where its agent isn’t known', async () => {
-    const row = await draw({ on: 'kimi · Model not reported' })
-    expect(row.querySelector('.yl-logo')).toBeNull()
-    expect(row.querySelector('.f-subagents-source')!.textContent).toBe('kimi · Model not reported')
+    expect(row.title).toBe('Read the tests')
   })
 })
 
 describe('a helper that waits its turn', () => {
-  it('says so in place of a time, and counts as running', async () => {
+  it('says so in place of what it does, has no time yet, and is not counted as working', async () => {
     listed.helpers = [
       { item: 'call-2', name: 'Fixer', state: 'running', queued: true, at: Date.now() - 60_000 },
     ]
     await act(async () => root.render(<HelpersPane active />))
-    expect(host.querySelector('.f-subagents-group')!.textContent).toBe('Running1')
-    // Counted once.
-    expect(host.textContent!.match(/running/gi)).toHaveLength(1)
-    expect(host.querySelector('.f-subagents-when')?.textContent).toBe('Waiting its turn')
+    expect(host.querySelector('.yl-pane__detail')!.textContent).toBe('1 waiting')
+    expect(host.querySelector('.f-subagents-doing')?.textContent).toBe('Waiting its turn')
+    expect(host.querySelector('.f-subagents-when')).toBeNull()
   })
 })

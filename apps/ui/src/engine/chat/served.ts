@@ -3,6 +3,7 @@
  * http://localhost:5173/"), for the row of the command to open. An address in an error, in a
  * file or a commit it prints (cat, git), or one it asks something of (curl), is no page to open.
  */
+import { scriptOf } from '../../chat/command-words'
 import { isLoopbackHostname } from '../lib/browser-url'
 
 /** A server says its address as it starts, and again as it starts over: of a long output, its
@@ -29,9 +30,6 @@ const SERVES_NOTHING = new Set(
     'for done fi true false',
   ].flatMap((line) => line.split(' ')),
 )
-const SHELL = /^(?:bash|sh|zsh|dash|fish|pwsh|powershell|cmd)$/
-/** What a shell is told to run: `bash -lc "…"`, `powershell -Command "…"`, `cmd /c …`. */
-const TOLD = /\s(?:-[a-z]*c|-command|\/c)\s+(\S[\s\S]*)$/i
 /** What stands before a program: a bracket, a variable for it, a word that runs what follows. */
 const BEFORE =
   /^(?:[\s(){}!]|\w+=(?:"[^"]*"|'[^']*'|[^\s"']*)\s|(?:sudo|command|exec|env|time|nohup|do|then|else|if|while|until)\s)+/
@@ -82,12 +80,11 @@ function programOf(command: string): string {
     .toLowerCase()
 }
 
-/** What a shell is told to run, without the quotes around it. */
-function unquoted(told: string): string {
-  const quote = told[0]!
-  if (quote !== '"' && quote !== "'") return told
-  const end = told.lastIndexOf(quote)
-  return told.slice(1, end > 0 ? end : undefined).replaceAll(`\\${quote}`, quote)
+/** The command asked about last: one that prints a lot is asked about for every piece of it. */
+let asked: { command: string; serves: boolean } | undefined
+function couldServe(command: string): boolean {
+  if (asked?.command !== command) asked = { command, serves: mayServe(scriptOf(command)) }
+  return asked.serves
 }
 
 /** Whether a command starts anything that could serve a page. */
@@ -96,8 +93,9 @@ function mayServe(command: string): boolean {
     const line = one.replace(BEFORE, '')
     const program = programOf(line)
     if (!program || SERVES_NOTHING.has(program) || /^(?:#|\$env:)/.test(program)) continue
-    const told = SHELL.test(program) ? TOLD.exec(line)?.[1] : undefined
-    if (told === undefined || mayServe(unquoted(told))) return true
+    // What a shell in the middle of a line is told to run.
+    const told = scriptOf(line)
+    if (told === line.trim() || mayServe(told)) return true
   }
   return false
 }
@@ -106,7 +104,7 @@ function mayServe(command: string): boolean {
     first (Vite's "/__inspect/" comes after the page itself). */
 export function servedPage(command: string | undefined, output: string): string | undefined {
   // Asked again each time a command prints something: most print no address at all.
-  if (!output.includes('://') || (command && !mayServe(command))) return undefined
+  if (!output.includes('://') || (command && !couldServe(command))) return undefined
   const read =
     output.length > HEAD + TAIL ? `${output.slice(0, HEAD)}\n${output.slice(-TAIL)}` : output
   const pages = new Map<string, string>()

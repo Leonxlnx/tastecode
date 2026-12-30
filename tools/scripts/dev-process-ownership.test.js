@@ -169,6 +169,8 @@ test('validates every occupied port before returning any stop targets', () => {
   )
   const mixed = new Map([...listeners, [4311, new Set([4])]])
   assert.throws(() => devStopTargets(mixed, processes, root), /PID 4.*no process was stopped/)
+  // An agent working in the installed app reads this, and that app's server holds the port.
+  assert.throws(() => devStopTargets(mixed, processes, root), /an agent leaves it alone/)
 })
 
 test('force stop permits only previously verified descendants with unchanged identities', () => {

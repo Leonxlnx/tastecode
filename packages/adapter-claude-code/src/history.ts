@@ -1097,6 +1097,13 @@ export async function transcriptEvents(
 let workerSlots: Promise<void> = Promise.resolve()
 
 /**
+ * All threads of a process share one heap of 4 GB, and a worker that fills it ends the whole
+ * process, every working chat with it. One that reaches this limit ends alone, and only its
+ * chat cannot be read. Twice what the largest transcripts seen (260 MB) need.
+ */
+const WORKER_HEAP_MB = 2_048
+
+/**
  * The same read in a worker thread, queued behind the one running. `open` throws when its
  * source closed meanwhile; `running` holds the worker until it has exited, so a dispose can
  * stop it and wait for it.
@@ -1133,7 +1140,11 @@ function startWorker(
   return new Promise((resolve, reject) => {
     let worker: Worker
     try {
-      worker = new Worker(url, { workerData: { locator, session }, name: 'harness-claude-history' })
+      worker = new Worker(url, {
+        workerData: { locator, session },
+        name: 'harness-claude-history',
+        resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
+      })
     } catch (error) {
       release()
       reject(error)

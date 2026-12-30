@@ -77,6 +77,8 @@ export class BackgroundLedger {
   /** The answers, kept as the same objects until they change (the chat list compares them). */
   readonly #shown = new Map<string, ThreadBackground>()
   readonly #shownLost = new Map<string, LostBackground>()
+  /** The chats whose agent's own work ended with the server that saved it, not one before. */
+  readonly #endedAtStart = new Set<string>()
   #saved: string | undefined
 
   constructor(deps: LedgerDeps) {
@@ -94,6 +96,7 @@ export class BackgroundLedger {
       this.#deps.log('The saved background work could not be read; it starts empty.')
       return
     }
+    const known: z.infer<typeof SavedSchema> = {}
     // Whatever ran when it was saved ended with the server that saved it, but for the
     // sub-agents that go on.
     for (const [threadId, { running = [], lost = [] }] of Object.entries(parsed.data)) {
@@ -106,6 +109,7 @@ export class BackgroundLedger {
         if (at !== -1) goesOn.splice(at, 1)
         return at === -1
       })
+      if (ended.some((one) => !one.reported)) this.#endedAtStart.add(threadId)
       this.#setLost(
         threadId,
         [...lost, ...ended].map(({ name, reported }) => ({
@@ -113,7 +117,15 @@ export class BackgroundLedger {
           ...(reported ? { reported } : {}),
         })),
       )
+      const still = running.filter((one) => !ended.includes(one))
+      const gone = this.#lost.get(threadId)
+      known[threadId] = {
+        ...(still.length ? { running: still } : {}),
+        ...(gone ? { lost: [...gone] } : {}),
+      }
     }
+    // Lost from here on, so that the next start does not take it for work this server ran.
+    if (this.#endedAtStart.size) this.#write(JSON.stringify(known))
   }
 
   /** What a chat goes on with now; undefined for nothing. */
@@ -124,6 +136,16 @@ export class BackgroundLedger {
   /** What a chat lost and its agent has not heard of; undefined for nothing. */
   lost(threadId: string): LostBackground | undefined {
     return this.#shownLost.get(threadId)
+  }
+
+  /** The chats whose agent's own work was still running when the server before this one ended. */
+  endedAtStart(): readonly string[] {
+    return [...this.#endedAtStart]
+  }
+
+  /** Whether the chat's agent has not heard of all the work that ended with its process. */
+  lostOfAgent(threadId: string): boolean {
+    return this.#lost.get(threadId)?.some((one) => !one.reported) === true
   }
 
   /** All of a chat's work from one source, as it now runs; known work keeps its start. */
@@ -249,7 +271,10 @@ export class BackgroundLedger {
         ...(lost ? { lost: [...lost] } : {}),
       }
     }
-    const value = JSON.stringify(saved)
+    this.#write(JSON.stringify(saved))
+  }
+
+  #write(value: string): void {
     if (value === (this.#saved ?? '{}')) return
     this.#deps.write(value)
     this.#saved = value

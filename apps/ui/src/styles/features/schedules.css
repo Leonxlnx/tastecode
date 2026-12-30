@@ -54,33 +54,6 @@
   user-select: text;
 }
 
-/* A date and a time are typed: they stand in a field, so it shows that they can be. */
-.f-set__body .yl-np__input:is([type='date'], [type='time']) {
-  flex: none;
-  width: auto;
-  height: 28px;
-  margin-left: auto;
-  padding: 0 9px;
-  border: 1px solid rgb(var(--yl-fg) / 11%);
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: var(--f-set-fill);
-  color: var(--nd-text);
-  font: 500 13.5px / 1 var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  color-scheme: light dark;
-}
-
-.f-set__body .yl-np__input:is([type='date'], [type='time']):is(:hover, :focus) {
-  border-color: rgb(var(--yl-fg) / 24%);
-}
-
-.f-set__body .yl-np__input::-webkit-calendar-picker-indicator {
-  margin: 0 0 0 6px;
-  padding: 0;
-  opacity: 0.55;
-}
-
 /* Nothing planned yet: what it is, and three to begin with. */
 .f-sched-first {
   display: flex;

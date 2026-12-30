@@ -38,6 +38,38 @@ export const BellIcon = () => (
   </Solid>
 )
 
+/** A model: the solid the Models page has. */
+export const ModelIcon = () => (
+  <Solid>
+    <g stroke="currentColor" strokeWidth=".9" strokeLinejoin="round">
+      <path d="M8 1.7 13.5 4.5 8 7.3 2.5 4.5Z" />
+      <path d="M1.9 6.5 7.2 9.2v5.2L1.9 11.7Z" />
+      <path d="M14.1 6.5 8.8 9.2v5.2l5.3-2.7Z" />
+    </g>
+  </Solid>
+)
+
+/** How far something is turned up. */
+export const EffortIcon = () => (
+  <Solid cut={<path d="M4.7 10.3a4 4 0 1 1 6.6 0M8 8.6l1.7-2.2" strokeWidth="1.4" />}>
+    <Disc />
+  </Solid>
+)
+
+/** A sound: a loudspeaker and what comes out of it. */
+export const SoundIcon = () => (
+  <Solid>
+    <path d="M8.6 2.6v10.8c0 .8-.9 1.2-1.5.7L4.3 11.7H2.6a1.4 1.4 0 0 1-1.4-1.4V5.7c0-.8.6-1.4 1.4-1.4h1.7L7.1 1.9c.6-.5 1.5-.1 1.5.7Z" />
+    <path
+      d="M10.9 5.7a3.4 3.4 0 0 1 0 4.6M12.9 3.8a6.2 6.2 0 0 1 0 8.4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+    />
+  </Solid>
+)
+
 /** Sends one now. */
 export const TryIcon = () => (
   <Solid cut={<path d="M6.7 5.6v4.8L10.6 8Z" fill="#000" strokeWidth="1" />}>

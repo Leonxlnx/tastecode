@@ -104,6 +104,41 @@ function setup() {
 }
 
 const id = 'external:claude-code:native'
+
+describe('a saved session that is read on', () => {
+  it('goes on from the mark of the last read, also after a restart', async () => {
+    const { history, source } = setup()
+    const reads: Array<string | undefined> = []
+    let revision = 1
+    source.list = async () => [{ ...session, revision: String(revision) }]
+    source.readOn = async (_session, options) => {
+      reads.push(options?.since)
+      return options?.since
+        ? { events: transcript('More of it', 'completed'), later: true, mark: 'second' }
+        : { events: transcript('Working on it', 'interrupted'), mark: 'first' }
+    }
+    await history.refresh()
+    await history.load(id)
+    expect(store.providerHistoryProgress(id)?.mark).toBe('first')
+    revision = 2
+    await history.refresh()
+    await history.load(id)
+    expect(store.providerHistoryProgress(id)?.mark).toBe('second')
+    expect(JSON.stringify(store.history(id))).toContain('More of it')
+
+    revision = 3
+    const again = new ProviderHistory(store, [{ provider: 'claude-code', history: source }], {
+      isBusy: () => false,
+      changed: () => undefined,
+      log: () => undefined,
+    })
+    histories.push(again)
+    await again.refresh()
+    await again.load(id)
+    expect(reads).toEqual([undefined, 'first', 'second'])
+    expect(source.read).not.toHaveBeenCalled()
+  })
+})
 const ends = () =>
   withOpenTurn(store.history(id), undefined).flatMap(({ event }) =>
     event.type === 'turn.completed' ? [event.status] : [],

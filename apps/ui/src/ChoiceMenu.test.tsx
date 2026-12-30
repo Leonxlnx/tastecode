@@ -248,7 +248,7 @@ describe('the menu of a row', () => {
               actions={[
                 {
                   id: 'delete',
-                  label: 'Delete chat…',
+                  label: 'Delete chat',
                   icon: null,
                   confirm: { detail: 'It goes for good.', verb: 'Delete' },
                   onSelect: onDelete,

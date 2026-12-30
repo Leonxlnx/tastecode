@@ -142,6 +142,40 @@ export class HistoryOrder {
     this.forget(threadId)
   }
 
+  /** The rows after `seq` of a provider's turns that began in a span of time, as parts of the log. */
+  savedTurns(
+    threadId: string,
+    seq: number,
+    span: { after: number; before: number },
+  ): HistoryRange[] {
+    const runs = this.#runs.all(threadId) as HistoryRun[]
+    const began = new Map<string, number>()
+    for (const { turn, kind, at } of runs) if (kind === START) began.set(turn, Number(at))
+    return runs.flatMap((run, index) => {
+      const from = Math.max(Number(run.first_seq), seq + 1)
+      const to = Number(runs[index + 1]?.first_seq ?? Number.MAX_SAFE_INTEGER)
+      const at = began.get(run.turn)
+      if (to <= from || run.kind === CHAT || !isImported(run.turn) || at === undefined) return []
+      return at > span.after && at < span.before ? [{ from, to, turn: run.turn }] : []
+    })
+  }
+
+  /** Every row after `seq` went but these, oldest first. */
+  removeAfterBut(threadId: string, seq: number, stay: readonly number[]): void {
+    const runs = (this.#runs.all(threadId) as HistoryRun[]).filter((run) => run.first_seq > seq)
+    this.#deleteAfter.run(threadId, seq)
+    let next = 0
+    for (const [index, run] of runs.entries()) {
+      while (stay[next]! < run.first_seq) next += 1
+      const first = stay[next]
+      if (first === undefined) break
+      // A run whose first row went begins with the first that stayed.
+      if (first < (runs[index + 1]?.first_seq ?? Infinity))
+        this.#insert.run(threadId, first, run.turn, run.kind, run.at)
+    }
+    this.forget(threadId)
+  }
+
   remove(threadId: string): void {
     this.#delete.run(threadId)
     this.forget(threadId)

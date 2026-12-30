@@ -182,13 +182,12 @@ function blockToItem(
 
 type ToolInput = Record<string, unknown>
 
-/** What Claude Code gives a shell command that names no time of its own: its setting, or the
-    two minutes its Bash tool documents. */
-const SHELL_TIMEOUT_MS = 120_000
-
-function shellTimeout(named: unknown): number {
+/** The time Claude Code gives a shell command, where that is known: what the call names, or its
+    setting. With neither it is nobody's to say here: the documented two minutes can be set to
+    something else in Claude's own settings file, and a command that works on is then called late. */
+function shellTimeout(named: unknown): { timeoutMs?: number } {
   const ms = [named, process.env['BASH_DEFAULT_TIMEOUT_MS']].map(Number).find((one) => one > 0)
-  return ms ?? SHELL_TIMEOUT_MS
+  return ms === undefined ? {} : { timeoutMs: ms }
 }
 
 /**
@@ -218,7 +217,7 @@ export function toolUseItemFields(
     if (typeof command !== 'string') return { type: 'command', command: '' }
     // One sent to the background answers at once and has no limit.
     if (input['run_in_background'] === true) return { type: 'command', command, background: true }
-    return { type: 'command', command, timeoutMs: shellTimeout(input['timeout']) }
+    return { type: 'command', command, ...shellTimeout(input['timeout']) }
   }
   if (EDIT_TOOLS.has(name)) {
     const path = String(input['file_path'] ?? input['notebook_path'] ?? '')

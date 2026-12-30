@@ -586,6 +586,8 @@ export type ChatEnding = {
   /** The agent began it by itself (a wake-up, background work that ended) and changed no file:
       nothing worth calling anyone for. */
   minor?: true
+  /** It was stopped, or failed. */
+  cut?: true
 }
 
 export type ChatSummary = {
@@ -829,6 +831,9 @@ export type ChatItem =
       file?: ChatFile
       hunks?: ChatHunk[]
       parent?: string
+      /** The step's own id, where its row began as another's (the question whether it may run, the
+          script that started it): what the server calls the step by. */
+      step?: string
       /** A helper agent's call: the helper, as it stands. */
       helper?: ChatHelper
       /** An app setting the agent changed (`app_change`): the value Undo puts back. */
@@ -857,6 +862,8 @@ export type ChatItem =
       kind: 'turn'
       state: 'done' | 'stopped' | 'failed'
       ms: number
+      /** When it ended, where that is known. */
+      ended?: number
       tokens?: number
       files: ChatFile[]
       /** Its changes were undone since: `files` is what it had changed. */
@@ -967,8 +974,12 @@ export type DesktopBridge = {
   pathForFile(file: File): string
   popOut(): void
   setPinned(pinned: boolean): void
-  notify(note: { title: string; body: string; tag: string }): void
+  /** `silent`: without the sound the system plays with a notification. */
+  notify(note: { title: string; body: string; tag: string; silent?: boolean }): void
   onNotificationClick(listener: (tag: string) => void): void
+  /** A notification that isn't silent came up on a desktop that plays no sound of its own with
+      one (Linux): the page plays it. */
+  onNotificationSound?(listener: () => void): void
   /** Shows the menu of a right click in a terminal: Copy (of what is selected) and Paste. */
   terminalMenu(selected: boolean): void
   theme(source: 'system' | 'light' | 'dark'): Promise<boolean>

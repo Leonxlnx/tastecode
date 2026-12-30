@@ -94,11 +94,12 @@
    wraps the name onto a second line its height cuts off, leaving the icon (the name stays in
    the chip's label). The chips give way before the title. */
 .yl-thread__title {
+  flex-shrink: 100;
   min-width: calc-size(max-content, min(size, 3.8em));
 }
 
 .yl-thread__where {
-  flex-shrink: 100000;
+  flex-shrink: 10000000;
   min-width: 29px;
 }
 
@@ -335,7 +336,8 @@ html[data-render='soft'] .yl-thread__scroll {
   height: 32px;
   padding: 0 4px 4px 6px;
   color: var(--nd-text-2);
-  font: 400 13px / 1 var(--font-ui);
+  /* As high as .yl-now__doing: on lines of 13 px the time and the steps stood one pixel lower. */
+  font: 400 13px / 18px var(--font-ui);
 }
 
 .yl-now__mark {
@@ -434,6 +436,25 @@ html[data-render='soft'] .yl-thread__scroll {
 
 @container yl-now (width < 420px) {
   .yl-now__steps {
+    display: none;
+  }
+}
+
+/* What is wrong with what runs, in the line's own quiet ink, and the way out right after it (off
+   the words by enough for the focus ring of the button). */
+.yl-now__late {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  white-space: nowrap;
+  animation: yl-fade 200ms ease-out backwards;
+}
+
+/* In the narrowest chats what is happening was cut to "Runn": the chat box has a Stop, too. */
+@container yl-now (width < 300px) {
+  .yl-now__late > button {
     display: none;
   }
 }
@@ -546,11 +567,13 @@ html[data-render='soft'] .yl-thread__scroll {
   }
 }
 
-.yl-plan__task[data-state='running'] {
+/* The one the agent is on: the only one in full ink. */
+.yl-plan__task[aria-current] {
   color: var(--nd-text);
+  font-weight: 500;
 }
 
-.yl-plan__task[data-state='running'] .yl-plan__mark,
+.yl-plan__task[aria-current] .yl-plan__mark,
 .yl-plan__task[data-state='done'] .yl-plan__mark {
   color: var(--nd-text);
 }
@@ -655,8 +678,13 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-msg__li {
   display: block;
-  padding-left: 1.05em;
+  padding-inline-start: 1.05em;
   text-indent: -1.05em;
+}
+
+/* Words that read from the right (chat/direction.ts) start at that side of the bubble. */
+.yl-msg__bubble span[dir='rtl'] {
+  display: block;
 }
 
 /* A long prompt folds to its first seven lines, its words fading out within the last line and a
@@ -1000,12 +1028,12 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-md :is(ul, ol) {
   margin: 0 0 12px;
-  padding-left: 22px;
+  padding-inline-start: 22px;
 }
 
 .yl-md li {
   margin: 4px 0;
-  padding-left: 2px;
+  padding-inline-start: 2px;
 }
 
 .yl-md ol > li::marker {
@@ -1038,7 +1066,7 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-md__box {
   position: absolute;
   top: 5px;
-  left: -19px;
+  inset-inline-start: -19px;
   width: 12px;
   height: 12px;
   border-radius: 4px;
@@ -1064,6 +1092,46 @@ html[data-render='soft'] .yl-thread__scroll {
    after a word, instead of a pill's padding away. */
 .yl-md :not(pre) > code[data-tight] {
   margin-right: -3px;
+}
+
+/* A key, as code is shown; small letters above and below leave the line as high as it was. */
+.yl-md kbd {
+  padding: 2px 5px;
+  border-radius: calc(5px * var(--th-round, 1));
+  background: rgb(var(--yl-fg) / 6.5%);
+  color: var(--nd-text);
+  font: 500 12px / 1 var(--font-ui);
+}
+
+.yl-md :is(sub, sup) {
+  font-size: 0.75em;
+  line-height: 0;
+}
+
+/* Words that read from the right (chat/direction.ts). Code in them, and what is no text (a block
+   of code, a formula, a drawing), keeps reading from the left. */
+.yl-md [dir='rtl'] :is(code, kbd) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.yl-md [dir='rtl'] :is(.yl-md__code, .yl-md__math, .yl-glide, .yl-math) {
+  direction: ltr;
+}
+
+/* What follows such code stands on its left, except in words within it that read from the left. It
+   is not drawn closer there: a full stop on the ground of `config.ts` made it `.config.ts`. */
+.yl-md [dir='rtl'] code[data-tight] {
+  margin: 0;
+}
+
+.yl-md [dir='rtl'] [dir='ltr'] code[data-tight] {
+  margin: 0 -3px 0 0;
+}
+
+/* A step in another script stays by its number. */
+.yl-md :is(ul, ol)[dir='rtl'] > li > p[dir='ltr'] {
+  text-align: right;
 }
 
 .yl-md__code {
@@ -1113,8 +1181,9 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-md blockquote {
   margin: 0 0 12px;
-  padding: 1px 0 1px 15px;
-  border-left: 2px solid rgb(var(--yl-fg) / 16%);
+  padding: 1px 0;
+  padding-inline-start: 15px;
+  border-inline-start: 2px solid rgb(var(--yl-fg) / 16%);
   color: color-mix(in oklab, var(--nd-text) 72%, var(--nd-text-2));
 }
 
@@ -1178,6 +1247,39 @@ html[data-render='soft'] .yl-thread__scroll {
   overflow-x: auto;
 }
 
+/* A wider one ended at the column's edge as if that were all of it (its scroll bar shows under the
+   pointer only): it fades out on a side with more to see, as the row of tabs does (panel.css). */
+@supports (animation-timeline: scroll()) {
+  .yl-md__table {
+    --yl-fade-top: 0px;
+    --yl-fade-end: 0px;
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 var(--yl-fade-top),
+      #000 calc(100% - var(--yl-fade-end)),
+      transparent
+    );
+    animation:
+      yl-tabs-start linear both,
+      yl-tabs-end linear both;
+    animation-timeline: scroll(self x), scroll(self x);
+    animation-range:
+      0 24px,
+      calc(100% - 24px) 100%;
+  }
+
+  .yl-md__sheet[dir='rtl'] > .yl-md__table {
+    mask-image: linear-gradient(
+      to left,
+      transparent,
+      #000 var(--yl-fade-top),
+      #000 calc(100% - var(--yl-fade-end)),
+      transparent
+    );
+  }
+}
+
 /* The table and, under the pointer or the keys, its Copy (the code block's): right beside its
    head row where there's room, else over its corner. */
 .yl-md__sheet {
@@ -1194,7 +1296,7 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-md__sheet-end > .f-code-pill {
   position: absolute;
   top: -2px;
-  right: 0;
+  inset-inline-end: 0;
   background: var(--yl-paper);
   opacity: 0;
 }
@@ -1218,15 +1320,21 @@ html[data-render='soft'] .yl-thread__scroll {
    at once. A column is never narrower than its longest word, and what is too wide scrolls in the
    table's own box. */
 .yl-md :is(th, td) {
-  padding: 6px 24px 6px 0;
+  padding: 6px 0;
+  padding-inline-end: 24px;
   border-bottom: 1px solid var(--yl-menu-line);
-  text-align: left;
+  text-align: start;
   vertical-align: top;
   overflow-wrap: break-word;
 }
 
 .yl-md :is(th, td)[data-align='end'] {
-  text-align: right;
+  text-align: end;
+}
+
+/* A figure keeps its unit beside it ("1.2 ms"), also where a wide column takes the room. */
+.yl-md td[data-short] {
+  white-space: nowrap;
 }
 
 .yl-md :is(th, td)[data-align='center'] {
@@ -1234,7 +1342,7 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-md :is(th, td):last-child {
-  padding-right: 8px;
+  padding-inline-end: 8px;
 }
 
 .yl-md tr:last-child > td {
@@ -1307,6 +1415,18 @@ html[data-render='soft'] .yl-thread__scroll {
   animation: yl-step-in 220ms ease-out backwards;
 }
 
+/* A step asked for from elsewhere (chat/to-step.ts): marked for a moment where it stands. */
+.yl-tl[data-led-to] > .yl-tl__paper > .yl-tl__row {
+  animation: yl-step-found 1600ms ease-out;
+}
+
+@keyframes yl-step-found {
+  0%,
+  40% {
+    background-color: var(--yl-menu-hover);
+  }
+}
+
 @keyframes yl-step-in {
   from {
     opacity: 0;
@@ -1341,7 +1461,7 @@ html[data-render='soft'] .yl-thread__scroll {
   height: 20px;
 }
 
-.yl-tl[data-card] > .yl-tl__paper > .yl-tl__row .yl-tl__words {
+.yl-tl[data-card] > .yl-tl__paper > .yl-tl__row > :is(.yl-tl__words, .yl-tl__note, .yl-tl__time) {
   height: auto;
 }
 
@@ -1396,6 +1516,17 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-tl__time:has(> :empty) {
   display: none;
+}
+
+/* On the base line of the words before them: in a box as high as theirs, on a line that begins
+   in their size. Centred for themselves they stood a pixel lower in Windows' own letters. */
+.yl-tl__row > :is(.yl-tl__note, .yl-tl__time) {
+  height: 20px;
+}
+
+.yl-tl__row > :is(.yl-tl__note, .yl-tl__time)::before {
+  content: '\200b';
+  font-size: 13px;
 }
 
 /* Under a closed step, on its words' line: why it failed, or the newest line a command printed. */
@@ -1552,6 +1683,11 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-tl__full[data-mono] {
   font: 400 11.5px / 18px var(--font-mono);
+}
+
+/* A hyphen of a command and the letter after it (CommandText.tsx): no line ends between them. */
+.yl-tl__hyphen {
+  white-space: nowrap;
 }
 
 /* An opened Read: the numbers in their own quiet column, a long line wraps under its text. */
@@ -1769,6 +1905,23 @@ html[data-render='soft'] .yl-thread__scroll {
   margin: 0 6px 6px;
 }
 
+/* All that is asked for and why, under the first letter of the card's row. */
+.yl-tl[data-card] .yl-tl__full,
+.yl-tl[data-card] .yl-tl__why {
+  margin: 0 10px 8px 34px;
+  color: var(--nd-text);
+}
+
+.yl-tl__why {
+  max-height: 300px;
+  margin: 2px 8px 8px 32px;
+  overflow: auto;
+  font: 400 13px / 19px var(--font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .yl-q__card {
   padding: 6px;
 }
@@ -1927,7 +2080,8 @@ html[data-render='soft'] .yl-thread__scroll {
   gap: 8px;
   width: 100%;
   height: 28px;
-  padding: 0 10px 0 34px;
+  /* Under the words of the card's title: its edge, its icon and the gap after that. */
+  padding: 0 10px 0 32px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   font: 400 13px / 18px var(--font-ui);
@@ -2005,6 +2159,62 @@ html[data-render='soft'] .yl-thread__scroll {
   pointer-events: auto;
 }
 
+/* When it was, seen while the pointer or the focus is on it, also under the newest answer, whose
+   Copy and Fork always stand there. After those it has what is left of the line, and where that is
+   too little for all of it, it drops to a second line that is cut off: it is there whole or not at
+   all, and nothing makes room for it. */
+.yl-said-at {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 18px;
+  overflow: clip;
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.yl-said-at::before {
+  width: 0;
+  height: 18px;
+  content: '';
+}
+
+.yl-msg:is(:hover, :focus-within) .yl-said-at,
+.yl-turn:is(:hover, :focus-within) .yl-said-at,
+.yl-thread__col > :hover > .yl-turn .yl-said-at {
+  opacity: 1;
+}
+
+/* The pointer on your message is not on its answer. */
+.yl-msg:hover ~ .yl-turn .yl-said-at {
+  opacity: 0;
+}
+
+/* At the end under a message of yours and under the box of a failed turn, in the gap before the
+   next row: there is room for it whatever stands in them. */
+:is(.yl-msg__row, .yl-turn[data-state='failed']) > .yl-said-at {
+  position: absolute;
+  top: 100%;
+  height: 14px;
+  line-height: 14px;
+}
+
+.yl-msg__row > .yl-said-at {
+  right: 6px;
+}
+
+.yl-turn[data-state='failed'] > .yl-said-at {
+  top: calc(100% + 2px);
+  right: 8px;
+}
+
 .yl-turn__error {
   min-width: 0;
   max-height: 240px;
@@ -2026,6 +2236,7 @@ html[data-render='soft'] .yl-thread__scroll {
 /* A failed turn: a quiet notice of its own (after Sable's), the warm mark carrying the colour,
    its way on a real secondary button. */
 .yl-turn[data-state='failed'] {
+  position: relative;
   align-self: stretch;
   gap: 10px;
   margin-top: 2px;
@@ -2124,10 +2335,16 @@ html[data-render='soft'] .yl-thread__scroll {
   animation: none;
 }
 
-/* The turn's own line under the answer keeps only its Copy and Fork: no empty row at rest. */
+/* The turn's own line under the answer keeps only its Copy and Fork: no empty row at rest, so
+   its time alone is no row either. */
 .yl-turn[data-folded] {
   min-height: 0;
   margin-top: -4px;
+}
+
+.yl-turn[data-folded] > .yl-said-at {
+  align-self: flex-start;
+  margin-bottom: -18px;
 }
 
 .yl-wrap__card {
@@ -2233,12 +2450,15 @@ html[data-render='soft'] .yl-thread__scroll {
   }
 }
 
+/* Beside a panel the head has less room than that: its field gives way once the title and the
+   chips have, so Close and Chat info stay inside the chat. */
 .yl-find {
   position: relative;
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   justify-content: flex-end;
   width: 288px;
+  min-width: 150px;
   height: 28px;
 }
 
@@ -2246,7 +2466,7 @@ html[data-render='soft'] .yl-thread__scroll {
   display: flex;
   flex: none;
   align-items: center;
-  width: 288px;
+  width: 100%;
   height: 100%;
   padding: 0 2px 0 6px;
   border-radius: var(--yl-r-control);
@@ -2350,22 +2570,6 @@ html[data-render='soft'] .yl-thread__scroll {
   background-color: var(--nd-text);
   color: var(--yl-on-ink);
 }
-.yl-now__stuck {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-left: 8px;
-  padding: 0 8px;
-  height: 22px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: rgb(var(--yl-warn-rgb) / 10%);
-  color: var(--yl-warn-3);
-  font: 500 12px / 22px var(--font-ui);
-  white-space: nowrap;
-  animation: yl-q-line-in 300ms ease backwards;
-}
-
 .yl-chat__over {
   position: absolute;
   right: 0;
@@ -5239,6 +5443,7 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-queue__row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -5308,8 +5513,7 @@ html[data-render='soft'] .yl-thread__scroll {
   transition: opacity 140ms ease;
 }
 
-.yl-queue__row:hover .yl-queue__one,
-.yl-queue__one:focus-visible {
+.yl-queue__row:is(:hover, :has(:focus-visible)) .yl-queue__one {
   opacity: 1;
 }
 
@@ -5340,8 +5544,20 @@ html[data-render='soft'] .yl-thread__scroll {
     color var(--dur-hover) ease;
 }
 
-.yl-queue__row:is(:hover, :focus-within) .yl-queue__acts .yl-act {
+.yl-queue__row:is(:hover, :has(:focus-visible)) .yl-queue__acts .yl-act {
   opacity: 1;
+}
+
+/* Until they show they take no room: the words of a waiting message have the whole row (in a
+   narrow chat the unseen controls left room for two words). */
+.yl-queue__row:not(:is(:hover, :has(:focus-visible))) > :is(.yl-queue__one, .yl-queue__acts) {
+  position: absolute;
+  right: 6px;
+}
+
+/* Gone at once: fading out they would lie over the words, which have the row back already. */
+.yl-queue__row:not(:is(:hover, :has(:focus-visible))) :is(.yl-queue__one, .yl-queue__acts .yl-act) {
+  transition: none;
 }
 
 /* The rail at the column's right edge: one mark per message you sent, the one at the view's top
@@ -5558,6 +5774,10 @@ html[data-render='soft'] .yl-thread__scroll {
   margin-top: 0;
 }
 
+.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] > .yl-said-at {
+  margin-top: 4px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .yl-act__said,
   .f-code-icon {
@@ -5578,10 +5798,12 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* A turn's "Worked for" line starts on the column's edge in both its forms: where it can open,
    its chevron hangs into the margin (as a list marker does) instead of pushing the words in.
+   "Earlier work" stands among the rows of a turn under way, on their two columns: only the
+   line of a turn that is over has a state.
    Not found by :has(.yl-tl__chev): each step that came in with one then had the browser work
    out the styles of the whole page again. */
-.yl-work__head:not(:disabled) {
-  margin-left: -22px;
+.yl-work[data-state] > .yl-work__head:not(:disabled) {
+  margin-left: -24px;
 }
 
 /* TasteCode's: a step reads as the quiet working part of a turn (after Sable): its name in the

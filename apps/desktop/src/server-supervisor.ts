@@ -58,6 +58,52 @@ export const END_TERMINALS_MESSAGE = 'harness:endTerminals'
 /** This process's answer; mirrored in apps/server/src/desktop-message.ts. */
 export const TERMINALS_ENDED_MESSAGE = 'harness:terminalsEnded'
 
+/** How the server is doing, every few seconds; mirrored in apps/server/src/pulse.ts. */
+export const PULSE_MESSAGE = 'harness:pulse'
+/**
+ * Tells a server that the person did not end the one before it: it ended by itself, with the
+ * whole app or for an update. The chats it cut off go on; mirrored in
+ * apps/server/src/go-on-after-crash.ts.
+ */
+export const AFTER_CRASH_VARIABLE = 'HARNESS_AFTER_CRASH'
+/** An error the server went on after; mirrored in apps/server/src/keep-serving.ts. */
+export const SURVIVED_MESSAGE = 'harness:survivedError'
+
+/** What the server last said of itself: numbers and its own names, nothing of a chat. */
+export type ServerPulse = {
+  heapMb: number
+  heapLimitMb: number
+  /** The longest it could not answer since the pulse before. */
+  pauseMs: number
+  /** Background work that was under way, and the kind of request that came last. */
+  work: string
+  asked: string
+  chats: number
+}
+
+/** The server's pulse, or undefined for anything else: exactly its fields. */
+export function serverPulse(value: unknown): ServerPulse | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const { type, ...said } = value as Record<string, unknown>
+  const { heapMb, heapLimitMb, pauseMs, chats, work, asked } = said
+  if (type !== PULSE_MESSAGE || Reflect.ownKeys(value).length !== 7) return undefined
+  if (![heapMb, heapLimitMb, pauseMs, chats].every((number) => Number.isSafeInteger(number)))
+    return undefined
+  // Names of the server's own: letters and a few signs, so nothing else can pass as one.
+  const named = (text: unknown, most: number) =>
+    typeof text === 'string' && text.length <= most && /^[\w ,.'-]*$/.test(text)
+  if (!named(work, 200) || !named(asked, 60)) return undefined
+  return { heapMb, heapLimitMb, pauseMs, chats, work, asked } as ServerPulse
+}
+
+/** What the server says of an error it went on after, or undefined for anything else. */
+export function survivedError(value: unknown): string | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const { type, text } = value as Record<string, unknown>
+  if (type !== SURVIVED_MESSAGE || Reflect.ownKeys(value).length !== 2) return undefined
+  return typeof text === 'string' && text.length <= 4_000 ? text : undefined
+}
+
 /** The server's request, or undefined for anything else: exactly its fields. */
 export function endTerminalsRequest(value: unknown): { seq: number; folder: string } | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
@@ -110,6 +156,8 @@ export type ServerExit = {
   ranForMs: number
   /** Its last stderr lines as it wrote them; what may be kept of them is up to the reader. */
   stderr: readonly string[]
+  /** What it last said of itself, and when. */
+  pulse?: (ServerPulse & { at: number }) | undefined
 }
 
 /**
@@ -146,6 +194,8 @@ function plainReason(line: string): string {
 }
 
 type SupervisorCallbacks = {
+  /** The app's last run was not ended by the person (run-mark.ts), and its server went with it. */
+  afterCrash?: boolean | undefined
   onLog: (line: string) => void
   /**
    * The server came to its end by itself (never through `stop()`), with whether it had said
@@ -153,6 +203,10 @@ type SupervisorCallbacks = {
    */
   onCrashed?: ((ready: boolean) => void) | undefined
   onExited?: ((exit: ServerExit) => void) | undefined
+  /** The server met an error nobody handled and went on; its stack, for the crash log. */
+  onSurvivedError?: ((text: string) => void) | undefined
+  /** `stop()` had to end it by force: it did not save and close in time. */
+  onForced?: ((pulse: ServerExit['pulse']) => void) | undefined
   /**
    * A launch attempt ended before its server said it listens, or the restarts ended because a
    * server that starts keeps stopping (never for one that ran and stopped once). After a taken
@@ -209,7 +263,8 @@ export type SupervisedServerProcess = {
 }
 
 type ProcessSupervisorOptions = {
-  launch: () => SupervisedServerProcess
+  /** `marks`: what this launch's server finds in its environment besides the usual. */
+  launch: (marks: NodeJS.ProcessEnv) => SupervisedServerProcess
 }
 
 export type SupervisorOptions = SupervisorCallbacks &
@@ -258,6 +313,8 @@ export class ServerSupervisor {
   /** The running child wrote its ready line. Reset by every launch attempt. */
   #ready = false
   #readyWaiters = new Set<() => void>()
+  /** What the running server last said of itself. */
+  #pulse: ServerExit['pulse']
   /** The running server last said an agent uses the computer. */
   #usingComputer = false
   /** What the current attempt's server last wrote on stderr, and a port it said was taken. */
@@ -267,9 +324,16 @@ export class ServerSupervisor {
   #lastWords: { text: string; at: number } | undefined
   #orphanCleanup: Promise<void> | undefined
   #startingAfterCleanup = false
+  /**
+   * A server that served ended by itself, in this run of the app or with the last one. Every later
+   * launch follows from that, also when one in between never came to listen; a quit or an update
+   * never launches from here again.
+   */
+  #afterCrash: boolean
 
   constructor(options: SupervisorOptions) {
     this.#options = options
+    this.#afterCrash = options.afterCrash === true
   }
 
   /** True after restarts stopped and before a deliberate restart. */
@@ -394,13 +458,15 @@ export class ServerSupervisor {
     this.#ready = false
     this.#lastError = undefined
     this.#takenPort = undefined
+    this.#pulse = undefined
     this.#startedAt = Date.now()
+    const marks = this.#afterCrash ? { [AFTER_CRASH_VARIABLE]: '1' } : {}
     const child =
       'launch' in this.#options
-        ? this.#options.launch()
+        ? this.#options.launch(marks)
         : supervisedChildProcess(
             (this.#options.spawnFn ?? spawn)(this.#options.command, this.#options.args, {
-              env: this.#options.env,
+              env: { ...this.#options.env, ...marks },
               ...(this.#options.cwd ? { cwd: this.#options.cwd } : {}),
               stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
               windowsHide: true,
@@ -464,11 +530,12 @@ export class ServerSupervisor {
       if (reported || !this.#options.onExited) return
       reported = true
       const ranForMs = Date.now() - startedAt
+      const pulse = this.#pulse
       ended = () => {
         ended = undefined
         clearTimeout(drain)
         try {
-          this.#options.onExited?.({ code, signal, ready, ranForMs, stderr: [...stderr] })
+          this.#options.onExited?.({ code, signal, ready, ranForMs, stderr: [...stderr], pulse })
         } catch (error) {
           this.#options.onLog(`crash could not be recorded: ${String(error)}`)
         }
@@ -525,6 +592,11 @@ export class ServerSupervisor {
       forced = true
       clearTimeout(timer)
       const deadPid = child.pid
+      try {
+        this.#options.onForced?.(this.#pulse)
+      } catch (error) {
+        this.#options.onLog(`forced stop could not be recorded: ${String(error)}`)
+      }
       if (child.killTree) {
         // The app still quits when taskkill is slow on a loaded PC.
         const budget = setTimeout(finish, SERVER_TREE_STOP_BUDGET_MS)
@@ -564,11 +636,19 @@ export class ServerSupervisor {
   }
 
   /**
-   * The server's notice about computer use: the pill and key follow it, and the server hears
+   * What the server says over the private channel: how it is doing, kept for the crash log, and
+   * its notice about computer use. For that one the pill and key follow it, and the server hears
    * whether the pill is shown, since it acts only once it is. The window's page has no part.
    */
   #serverMessage(child: SupervisedServerProcess, value: unknown): void {
     if (this.#child !== child) return
+    const pulse = serverPulse(value)
+    if (pulse) {
+      this.#pulse = { ...pulse, at: Date.now() }
+      return
+    }
+    const survived = survivedError(value)
+    if (survived !== undefined) return this.#options.onSurvivedError?.(survived)
     const ending = endTerminalsRequest(value)
     if (ending) return this.#endTerminals(child, ending)
     const notice = computerUseNotice(value)
@@ -626,6 +706,7 @@ export class ServerSupervisor {
     // This attempt is over: its waiters go and find out what holds the port.
     this.#releaseReadyWaiters()
     if (this.#stopped) return
+    if (!startFailed) this.#afterCrash = true
     // Reap detached agent groups of the dead server immediately, even if we back off or give up.
     const cleanup = this.#options.onReapOrphans ? this.#reapOrphans(deadPid) : undefined
     try {

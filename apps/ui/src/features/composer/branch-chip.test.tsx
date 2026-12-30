@@ -16,6 +16,8 @@ const APP = 'E:/work/app'
 /** The folder as git has it, and what the window asked of the host and the server. */
 const world = vi.hoisted(() => ({
   branch: 'main' as string | null,
+  /** Whether the folder is a repository. */
+  repo: true,
   sent: [] as { type: string; [key: string]: unknown }[],
   heard: new Set<(message: unknown) => void>(),
   /** The branches it asked to be switched to, or started. */
@@ -40,9 +42,14 @@ vi.mock('../../host', async (original) => ({
     path,
     display: path,
     branch: world.branch,
-    branches: ['feature', 'main', 'old'],
+    branches: world.repo ? ['feature', 'main', 'old'] : [],
   }),
-  readChanges: async () => ({ repo: true, root: APP, branch: world.branch, files: [] }),
+  readChanges: async () => ({
+    repo: world.repo,
+    root: APP,
+    branch: world.branch,
+    files: [],
+  }),
   request: (make: (id: string) => { type: string; branch?: string }) => {
     const { type, branch } = make('1')
     if (type !== 'branch.switch' && type !== 'repo.branch') return new Promise(() => {})
@@ -66,6 +73,7 @@ localStorage.setItem(
   ]),
 )
 const { Composer } = await import('../../Composer')
+const { setFixed } = await import('../defaults/fixed')
 
 const claude = {
   id: 'claude',
@@ -124,6 +132,7 @@ async function send(text: string) {
 
 beforeEach(() => {
   world.branch = 'main'
+  world.repo = true
   world.sent.length = 0
   world.moves.length = 0
   host = document.createElement('div')
@@ -136,6 +145,36 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
+})
+
+describe('a worktree chosen for every new chat (Settings)', () => {
+  const runs = () => host.querySelector('[aria-label^="Runs:"]')!.getAttribute('aria-label')
+  afterEach(() => setFixed({ place: undefined }))
+
+  it('is what a new chat is sent to, and one box can say otherwise', async () => {
+    setFixed({ place: 'worktree' })
+    await draw()
+    expect(runs()).toBe('Runs: Worktree')
+    expect(await send('do it')).toMatchObject({ where: { isolate: true } })
+    await pick('Runs', /^Local/)
+    expect((await send('and this here'))!['where']).toBeUndefined()
+
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await draw()
+    expect(runs()).toBe('Runs: Worktree')
+  })
+
+  it('gives way to the folder itself where there is no Git', async () => {
+    world.repo = false
+    world.branch = null
+    setFixed({ place: 'worktree' })
+    await draw()
+    expect(runs()).toBe('Runs: Local')
+    const sent = await send('do it')
+    expect(sent).toBeDefined()
+    expect(sent!['where']).toBeUndefined()
+  })
 })
 
 describe('the branch a new chat shows', () => {

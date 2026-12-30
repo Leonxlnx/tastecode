@@ -242,6 +242,8 @@ export interface ScheduleHost {
   atLimit(setup: ScheduleSetup): boolean
   /** The chat still has a turn going (or waiting to go). */
   busy(threadId: string): boolean
+  /** The chat is at rest, but its agent will start a turn of its own there. */
+  startsByItself?(threadId: string): boolean
   /** Whether the chat still exists and is open (neither closed nor deleted). */
   chatOpen?(threadId: string): boolean
   /** Start a new chat for the run and send its prompt; resolves with the chat's id. */
@@ -283,6 +285,11 @@ export const SCHEDULE_WRITES: ReadonlySet<string> = new Set([
   // It reads the address too, and whoever has that can start the schedule.
   'schedules.webhook',
 ])
+
+/** The chat of the run that started last, while that is not over. */
+function underWay({ lastRun }: Schedule): string | undefined {
+  return lastRun?.outcome === 'started' && !lastRun.over ? lastRun.threadId : undefined
+}
 
 /** A schedule change that came from neither the app's own window nor a paired phone. */
 export class ScheduleWindowOnlyError extends Error {
@@ -518,6 +525,8 @@ export class ScheduleBook {
   readonly #asks = new Map<string, AppAsk>()
   /** How the last turn of a run's chat ended, until its next step takes it. */
   readonly #ended = new Map<string, StepEnd>()
+  /** Chats at rest whose agent was to start a turn of its own when they were last looked at. */
+  readonly #startsByItself = new Set<string>()
   /** Chats on their way for a run: one can be done before the run knows its id. */
   #chatsStarting = 0
   /** Runs the last process left under way, until the first check takes them on. */
@@ -538,7 +547,8 @@ export class ScheduleBook {
     if (this.#started || this.#disposed) return
     this.#started = true
     // With nothing waiting there is nothing to look for, and no time zone to ask.
-    if (this.#earliest() !== undefined || this.#leftRuns.size > 0) this.#wait(firstCheckDelayMs)
+    if (this.#earliest() !== undefined || this.#leftRuns.size > 0 || this.#ended.size > 0)
+      this.#wait(firstCheckDelayMs)
   }
 
   /** Stop for good: no run starts after this, and nothing is written. */
@@ -705,11 +715,14 @@ export class ScheduleBook {
     return this.#view(this.#entry(id))
   }
 
-  /** Whether a run waits for this chat's turn to end, or may once its chat has started. */
+  /** Whether a run waits for this chat's turn to end, or is over with it, or may be once its chat
+      has started. */
   follows(threadId: string): boolean {
     if (this.#starting.size > 0 || this.#chatsStarting > 0) return true
-    for (const { run } of this.#entries.values())
+    for (const { run, schedule } of this.#entries.values()) {
       if (run?.state === 'running' && run.threadId === threadId) return true
+      if (!run && underWay(schedule) === threadId) return true
+    }
     return false
   }
 
@@ -717,7 +730,10 @@ export class ScheduleBook {
   chatEnded(threadId: string, end: StepEnd): void {
     if (this.#disposed || !this.follows(threadId)) return
     this.#ended.set(threadId, end)
+    this.#startsByItself.delete(threadId)
     this.#advanceRuns()
+    // What it left running can end without another turn, and nobody says so.
+    this.#arm()
   }
 
   /**
@@ -726,8 +742,11 @@ export class ScheduleBook {
    */
   chatGone(threadId: string, reason: 'closed' | 'deleted' = 'deleted'): void {
     if (this.#disposed) return
-    this.#ended.delete(threadId)
-    for (const [id, { run }] of this.#entries) {
+    // Its turn had ended and only what it left running held the run open: nobody looks again.
+    const ended = this.#ended.delete(threadId)
+    this.#startsByItself.delete(threadId)
+    for (const [id, { run, schedule }] of this.#entries) {
+      if (ended && !run && underWay(schedule) === threadId) this.#setRun(id, undefined)
       if (!run || run.state === 'stopped' || run.threadId !== threadId) continue
       this.#leftRuns.delete(id)
       this.#takeBackAsk(id)
@@ -900,7 +919,17 @@ export class ScheduleBook {
   #advanceRuns(): void {
     if (this.#disposed) return
     this.#reapGoneChats()
-    for (const [id, { run }] of this.#entries) {
+    for (const [id, { run, schedule }] of this.#entries) {
+      const alone = run ? undefined : underWay(schedule)
+      if (alone !== undefined && this.#ended.has(alone) && !this.#host.busy(alone)) {
+        // Not before the last turn its agent starts by itself: that may ask the person for
+        // something. It begins a moment after what it waits for ended, so one more look is due.
+        if (this.#host.startsByItself?.(alone)) this.#startsByItself.add(alone)
+        else if (!this.#startsByItself.delete(alone)) {
+          this.#ended.delete(alone)
+          this.#setRun(id, undefined)
+        }
+      }
       if (run?.state !== 'running') continue
       const end = this.#ended.get(run.threadId)
       // It works on: a queued prompt, or sub-agents whose results start it again.
@@ -1044,6 +1073,10 @@ export class ScheduleBook {
 
   #setRun(id: string, run: StoredRun | undefined): void {
     this.#putRun(id, run)
+    const entry = this.#entries.get(id)
+    const last = entry?.schedule.lastRun
+    // None of it is left: what its chat does from now on is the person's.
+    if (entry && !run && last?.outcome === 'started') this.#record(entry, { ...last, over: true })
     this.#commit()
   }
 
@@ -1109,7 +1142,10 @@ export class ScheduleBook {
       // for the zone here would hold up the start.
       if (parsed.success) {
         this.#entries.set(parsed.data.schedule.id, parsed.data)
+        const alone = underWay(parsed.data.schedule)
         if (parsed.data.run) this.#leftRuns.add(parsed.data.schedule.id)
+        // The turn of one without steps ended with the last process, which told nobody.
+        else if (alone !== undefined) this.#ended.set(alone, { status: 'stopped' })
       } else this.#host.log?.('[schedules] one saved schedule could not be read and was left out')
     }
   }
@@ -1135,7 +1171,10 @@ export class ScheduleBook {
     if (!this.#started || this.#disposed) return
     const earliest = this.#earliest()
     if (earliest === undefined) {
-      if ([...this.#entries.values()].some(({ run }) => run?.state === 'running'))
+      if (
+        this.#ended.size > 0 ||
+        [...this.#entries.values()].some(({ run }) => run?.state === 'running')
+      )
         this.#wait(MAX_WAIT_MS)
       else this.#clearTimer()
       return

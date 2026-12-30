@@ -64,6 +64,7 @@ import { scanClaudeSessionRecords } from './history.js'
 import type { SavedRecord } from './history-items.js'
 import { PartialPath } from './partial-path.js'
 import { carryClaudeSession } from './session-copy.js'
+import { taskEnd, taskOutput, type ClaudeTaskEnd } from './task-end.js'
 import {
   claudeSdkSpawner,
   createClaudeQuery,
@@ -75,7 +76,7 @@ import {
 import { mapClaudeRateLimitEvent, type ProviderLimit } from './limits.js'
 import { asksIn, PERMISSION_MODE } from './permission-mode.js'
 import { readOnlyOptions } from './read-only.js'
-import { ClaudeSubagents } from './subagents.js'
+import { ClaudeSubagents, SYNTHETIC_MODEL } from './subagents.js'
 import { ClaudeWaits } from './waits.js'
 import { nextCronFire, parseCron, type CronMatch } from './cron.js'
 
@@ -153,11 +154,6 @@ const WAKE_HOLD_MS = 60 * 60_000
 const WAKE_GRACE_MS = 2 * 60_000
 const DAY_MS = 24 * 60 * 60_000
 const WAKE_TOOLS = new Set(['ScheduleWakeup', 'CronCreate', 'CronDelete'])
-/**
- * The model Claude Code names on a message it made up itself, such as an API error
- * (claude 2.1.332). No model ran it, so it says nothing about the turn's model.
- */
-const SYNTHETIC_MODEL = '<synthetic>'
 const ScheduleWakeupResultSchema = z.object({
   scheduledFor: z.number().optional(),
   stopped: z.boolean().optional(),
@@ -696,6 +692,8 @@ export type ClaudeAdapterEvents = {
   backgroundWorkChanged: []
   /** The process ended before its last reported tasks delivered their results. */
   backgroundTasksLost: [readonly string[]]
+  /** How one of `backgroundTaskList` ended: at once, and what it printed a moment later. */
+  backgroundTaskEnded: [ClaudeTaskEnd]
   /** The background work that still runs changed (`backgroundTaskList`, `backgroundAgentList`). */
   backgroundTasksChanged: []
   /** A run was refused because the account is signed out or its sign-in ran out. */
@@ -1129,6 +1127,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #backgroundTasks: Array<string | undefined> = []
   /** The live background tasks a user can see and stop: no helper, nothing ambient. */
   #stoppableTasks: BackgroundRow[] = []
+  /** Every task that was in that list and whose last report has not come, and its kind. */
+  readonly #listedTasks = new Map<string, unknown>()
   /** The live background helpers and workflows. */
   #backgroundAgents: BackgroundRow[] = []
   /** Those a Stop at rest ended: Claude starts no turn about them. */
@@ -1981,6 +1981,16 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     await query.stopTask(taskId)
   }
 
+  /** Ends one subagent (Claude's stop_task) while the chat's turn goes on; one that already
+      ended is no error. */
+  async stopSubagent(id: string): Promise<void> {
+    const taskId = this.#subagents.runningTask(id)
+    if (!taskId) return
+    const query = this.#requireQuery()
+    if (!query.stopTask) throw new Error('This Claude Code cannot stop a single subagent.')
+    await query.stopTask(taskId)
+  }
+
   /**
    * The background helpers and workflows of this process that still work, as Claude last
    * reported them. A workflow is one of `backgroundTaskList` too, where a user can stop it.
@@ -2027,10 +2037,26 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.emit('backgroundTasksChanged')
   }
 
+  /** Tells how a listed task ended: Claude says so before the list loses it, or right after. */
+  #onTaskEnd(message: unknown): void {
+    const told = taskEnd(message)
+    if (!told || !this.#listedTasks.has(told.end.id)) return
+    const { id } = told.end
+    // What a workflow writes is no output but its own notes.
+    const prints = this.#listedTasks.get(id) !== 'local_workflow'
+    if (told.last) this.#listedTasks.delete(id)
+    this.emit('backgroundTaskEnded', told.end)
+    if (!told.file || !prints) return
+    void taskOutput(id, told.file).then((output) => {
+      if (output) this.emit('backgroundTaskEnded', { id, output: this.#redactor.redact(output) })
+    })
+  }
+
   /** The process ended, and with it its background work and the wake-ups it scheduled. */
   #endBackgroundWork(): void {
     const lost = this.#backgroundTasks.filter((label) => label !== undefined)
     this.#setBackgroundLists([], [])
+    this.#listedTasks.clear()
     this.#clearPendingAgentFollowUp()
     this.#changeBackgroundWork(() => {
       this.#backgroundTasks = []
@@ -2950,6 +2976,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       return
     }
 
+    if (message.type === 'system') this.#onTaskEnd(message)
     if (message.type === 'system' && this.#subagents.onTaskMessage(message)) {
       if (
         message.subtype === 'task_notification' &&
@@ -3026,6 +3053,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
             ]
           : [],
       )
+      for (const { type, row } of rows)
+        if (type !== 'local_agent') this.#listedTasks.set(row.id, type)
       this.#setBackgroundLists(
         // What a user can see and stop: a shell command, a monitor, a workflow. A helper
         // (local_agent) already shows as its call's helper.

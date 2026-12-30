@@ -2,6 +2,25 @@
    Settings › Devices, built from Settings' own sheets, rows, forms and tray (desktop.css).
    Only what those don't have is here: every class is f-dev-*, every value one of theirs. */
 
+/* This device's name gives way to whether it hosts: some computers have a very long one. */
+.f-set__body .f-dev-this > .yl-set__agent-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-block: -2px;
+  padding-block: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.f-set__body .f-dev-this > .yl-set__version {
+  flex: none;
+}
+
+/* A reason gives way to a long name (desktop.css), down to nothing: "Offline" before it went too. */
+.f-set__body .yl-set__state.f-dev-state {
+  min-width: 64px;
+}
+
 /* Where others reach this device, under its name and lined up with it. */
 .f-dev-reach {
   display: flex;

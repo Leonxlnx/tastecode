@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { listedAs, usedNames } from './listed-as'
+import { listedAs, usedNames, usedNamesOf } from './listed-as'
 
 const list = (...models: [id: string, name: string][]) => models.map(([id, name]) => ({ id, name }))
 const GEMINI = list(
@@ -69,5 +69,24 @@ describe('usedNames', () => {
       'gemini-4-carbon-low',
       'gemini-4-carbon-high',
     ])
+  })
+})
+
+describe('usedNamesOf', () => {
+  it('says whose model it is where several agents are counted together', () => {
+    const agents = [
+      {
+        name: 'Kiro',
+        models: [
+          { id: 'auto', name: 'Auto' },
+          { id: 'deep-2', name: 'Deep 2' },
+        ],
+      },
+      { name: 'Droid', models: [{ id: 'auto', name: 'Auto' }] },
+      { name: 'Kilo' },
+    ]
+    const used = ['deep-2', 'auto', 'gone-1'].map((name) => ({ name }))
+    // Both list "Auto", so nobody knows whose it was; the last one is listed no longer.
+    expect(usedNamesOf(agents, used)).toEqual(['Deep 2 · Kiro', 'Auto', 'gone-1'])
   })
 })

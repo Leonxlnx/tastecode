@@ -31,6 +31,7 @@ import {
   ownAccount,
   providerOf,
   pushedFor,
+  toolAgentFor,
   toolAgents,
 } from './agents'
 
@@ -266,8 +267,7 @@ export function createMcpService(deps: {
 
   /** Settles what's shown from what was asked and the agents there are; reads on a change. */
   const settle = (force = false) => {
-    const agents = toolAgents(roster)
-    const agent = agents.some((one) => one.id === asked.agent) ? asked.agent : (agents[0]?.id ?? '')
+    const agent = toolAgentFor(roster, toolAgents(roster), asked.agent)
     const account = accountOf(roster, providerOf(roster, agent), asked.account)
     const changed = agent !== shown.agent || asked.cwd !== shown.cwd || account !== shown.account
     if (changed) {

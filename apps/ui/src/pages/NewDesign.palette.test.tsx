@@ -9,15 +9,25 @@ import type { PaletteItem } from '../Palette'
 const nothing = () => null
 const given = vi.hoisted(() => ({
   find: undefined as ((query: string) => Promise<PaletteItem[]>) | undefined,
+  items: undefined as (() => PaletteItem[]) | undefined,
 }))
 vi.mock('../Palette', () => ({
-  Palette: ({ findMessages }: { findMessages: (query: string) => Promise<PaletteItem[]> }) => {
-    given.find = findMessages
+  Palette: (props: {
+    itemsOf: () => PaletteItem[]
+    findMessages: (query: string) => Promise<PaletteItem[]>
+  }) => {
+    given.find = props.findMessages
+    given.items = props.itemsOf
     return null
   },
 }))
 vi.mock('../chat/store', async (real) => {
-  const chats = [{ id: 'old', title: 'An old chat', cwd: '/work/app', at: 1, state: 'idle' }]
+  const chat = { cwd: '/work/app', created: 1, updated: 1 }
+  const chats = [
+    { ...chat, id: 'old', title: 'An old chat', updated: 3, state: 'idle' },
+    { ...chat, id: 'works', title: 'One at work', state: 'running' },
+    { ...chat, id: 'asks', title: 'One that asks', updated: 2, state: 'waiting' },
+  ]
   return {
     ...(await real<typeof import('../chat/store')>()),
     useChats: () => chats,
@@ -30,7 +40,7 @@ vi.mock('../chat/store', async (real) => {
 })
 vi.mock('../chat/ChatView', () => ({ ChatView: nothing }))
 vi.mock('../Composer', () => ({ Composer: nothing }))
-vi.mock('../ChatList', () => ({ ChatList: nothing }))
+vi.mock('../ChatList', () => ({ ChatList: nothing, Mark: nothing }))
 vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
 vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))
 vi.mock('../Welcome', () => ({ Welcome: nothing }))
@@ -72,7 +82,7 @@ afterEach(async () => {
   document.body.innerHTML = ''
 })
 
-it('gives every message found in a chat that is not loaded a row of its own', async () => {
+const openSearch = async () => {
   const mac = /Mac/.test(navigator.platform)
   await act(async () => root.render(<NewDesign />))
   await act(async () => {
@@ -88,6 +98,20 @@ it('gives every message found in a chat that is not loaded a row of its own', as
     )
   })
   await vi.waitFor(() => expect(given.find).toBeDefined(), { timeout: 10_000 })
+}
+
+it('says which chats need you and which are at work, these first', async () => {
+  await openSearch()
+  const chats = given.items!().filter((one) => one.group === 'Chats')
+  expect(chats.map((one) => `${one.label}: ${one.detail}`)).toEqual([
+    'One that asks: app · needs you',
+    'One at work: app · working',
+    'An old chat: app',
+  ])
+})
+
+it('gives every message found in a chat that is not loaded a row of its own', async () => {
+  await openSearch()
   const rows = await given.find!('ring')
   expect(rows.map((row) => row.label)).toEqual([
     'the first ring',

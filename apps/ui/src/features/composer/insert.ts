@@ -1,7 +1,7 @@
 /**
  * Programmatic text insertion into the chat box (`.yl-chat__field`): Arrow Up recall
- * (Composer.tsx), Edit as a new message (chat/refill.ts) and Edit on a waiting message
- * (chat/Queued.tsx).
+ * (Composer.tsx), Edit as a new message (chat/refill.ts), Edit on a waiting message
+ * (chat/Queued.tsx) and a saved prompt picked from the slash menu (Composer.tsx).
  *
  * Chromium splits `document.execCommand('insertText')` on every line break into separate
  * inserts and fires an `input` event for each line and break. For a 1,000+ line paste that
@@ -122,5 +122,45 @@ export function insertInField(field: HTMLElement, text: string, mode: InsertMode
     field.focus({ preventScroll: true })
   }
   if (mode !== 'prepend') field.scrollTop = field.scrollHeight
+  field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
+}
+
+/** Scrolls the field's own text to the caret: only typing makes the browser do that. */
+function toCaret(field: HTMLElement) {
+  const selection = getSelection()
+  if (!selection?.rangeCount) return
+  const caret = selection.getRangeAt(0)
+  const after = endOf(field)
+  after.setStart(caret.endContainer, caret.endOffset)
+  if (!after.toString().trim()) field.scrollTop = field.scrollHeight
+  else {
+    const below = caret.getBoundingClientRect().bottom - field.getBoundingClientRect().bottom
+    if (below > 0) field.scrollTop += below + 4
+  }
+}
+
+/**
+ * Inserts `text` where the caret is, over what is selected there, in one step that Undo takes
+ * back as one, and notifies the box once.
+ */
+export function insertHere(field: HTMLElement, text: string) {
+  const normalized = text.replace(/\r\n?/g, '\n')
+  const over = getSelection()?.toString().length ?? 0
+  const length = (field.textContent ?? '').length - over + normalized.length
+  inserting.add(field)
+  try {
+    let ok = false
+    if (normalized.includes('\n') && preservesNewlines(field)) {
+      ok = document.execCommand('insertHTML', false, escapeHtml(normalized))
+      if (ok && (field.textContent ?? '').length !== length) {
+        document.execCommand('undo')
+        ok = false
+      }
+    }
+    if (!ok) document.execCommand('insertText', false, normalized)
+  } finally {
+    inserting.delete(field)
+  }
+  toCaret(field)
   field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
 }

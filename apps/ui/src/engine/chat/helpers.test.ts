@@ -2,6 +2,7 @@ import type { ChatHelper, ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item, Subagent } from '../core/dev'
 import { endedWithTurn, HelperRows, helperList, helperOf, savedEvents } from './helpers'
+import { toolRow } from './items'
 import { ChatMirror } from './mirror'
 
 const agent = (over: Partial<Subagent> = {}): Subagent => ({
@@ -72,9 +73,15 @@ describe('helperOf', () => {
   it('keeps how long a finished one took, and not the tool it was on', () => {
     const one = helperOf(
       { id: 'c1', createdAt: 1000 },
-      agent({ state: 'completed', durationMs: 41_000, lastTool: 'Read', attention: 'approval' }),
+      agent({
+        state: 'completed',
+        durationMs: 41_000,
+        endedAt: 90_000,
+        lastTool: 'Read',
+        attention: 'approval',
+      }),
     )
-    expect(one).toMatchObject({ state: 'done', ms: 41_000 })
+    expect(one).toMatchObject({ state: 'done', ms: 41_000, ended: 90_000 })
     expect(one).not.toHaveProperty('now')
     expect(one).not.toHaveProperty('needs')
   })
@@ -172,10 +179,39 @@ describe('the rows a mirror makes', () => {
   })
 })
 
+describe('the row of a helper', () => {
+  it('counts one that was stopped as stopped, not as failed', () => {
+    const state = (subagent: Subagent) => toolRow('r', call('c1', subagent, 'completed'), '').state
+    expect(state(agent({ state: 'interrupted' }))).toBe('done')
+    expect(state(agent({ state: 'failed' }))).toBe('failed')
+  })
+})
+
 describe('endedWithTurn', () => {
   it('leaves a helper that had ended as it was', () => {
     const done = helper({ item: 'c', state: 'done', ms: 5 })
     expect(endedWithTurn(done, 'failed')).toBe(done)
+  })
+
+  it('says that one its turn cut off ended with that, not as it began', () => {
+    const chat = new ChatMirror({
+      cwd: '',
+      setup: { agent: 'x', model: '', effort: '', mode: 'ask' },
+      now: () => 900_000,
+    })
+    const events: DomainEvent[] = [
+      {
+        type: 'turn.started',
+        turn: { id: 't1', threadId: 'c', status: 'running', createdAt: 1000 },
+      },
+      { type: 'item.started', item: call('c1', agent()) },
+      { type: 'turn.completed', turnId: 't1', status: 'interrupted', completedAt: 700_000 },
+    ]
+    events.forEach((event, at) => chat.apply(event, at + 1))
+    expect(chat.history().items.find((item) => item.id === 'c1')).toMatchObject({
+      state: 'done',
+      helper: { state: 'stopped', at: 1000, ended: 700_000 },
+    })
   })
 })
 

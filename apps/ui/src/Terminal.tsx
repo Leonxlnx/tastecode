@@ -9,6 +9,7 @@ import { PRODUCT_NAME } from './product'
 import { chosenInTerminal } from './features/shortcuts/keys'
 import { terminalPaint } from './features/themes/store'
 import { copiesByKey, terminalMenu } from './terminalCopy'
+import { countWidths } from './terminalWidths'
 import { onLook, shownLook, type Look } from './theme'
 
 const FONT = '"Geist Mono Variable", ui-monospace, Menlo, Consolas, monospace'
@@ -203,13 +204,14 @@ function mount(
     cursorStyle: 'bar',
     cursorWidth: 2,
     scrollback: 5000,
-    allowProposedApi: false,
+    allowProposedApi: true,
     windowsPty: windowsPty() ?? {},
   })
   // false: xterm skips the key and it goes on to the window's own shortcuts.
   term.attachCustomKeyEventHandler((e) => !leftToApp(e) && !copiesByKey(term, e))
   const fit = new FitAddon()
   term.loadAddon(fit)
+  countWidths(term)
   term.open(container)
 
   try {

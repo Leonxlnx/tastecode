@@ -197,3 +197,65 @@ it('reads a long chat that keeps growing elsewhere a fifth of the time, however 
     client.terminate()
   }
 }, 60_000)
+
+it('shows a chat with the first part of its session, and closes before the last', async () => {
+  const workspacePath = (folder = await mkdtemp(path.join(os.tmpdir(), 'history-rest-')))
+  let asked = false
+  state.source = {
+    list: async () => [
+      {
+        id: 'native',
+        workspacePath,
+        title: 'From the terminal',
+        createdAt: 1000,
+        updatedAt: 9000,
+        revision: 'long',
+      },
+    ],
+    read: () => Promise.reject(new Error('Too long to be read at once')),
+    readOn: async (_, options) => {
+      if (!options?.since) return { events: transcript(workspacePath, 2), mark: 'one', until: 6000 }
+      asked = true
+      // The rest takes minutes, and nothing ends it.
+      return new Promise(() => undefined)
+    },
+  } satisfies ProviderHistorySource
+  running = startServer({ port: 0 })
+  const listener = state.servers.at(-1)!
+  await once(listener, 'listening')
+  const address = listener.address()
+  if (!address || typeof address === 'string') throw new Error('Missing listener address')
+  const client = new WebSocket(`ws://127.0.0.1:${address.port}`)
+  const answer = (method: string, params: unknown) =>
+    new Promise<{ events?: Array<{ event: DomainEvent }> } | undefined>((resolve) => {
+      const id = `${method} ${JSON.stringify(params)}`
+      client.on('message', (raw) => {
+        const message = JSON.parse(String(raw)) as { id?: string; result?: object }
+        if (message.id === id) resolve(message.result)
+      })
+      client.send(JSON.stringify({ id, method, params }))
+    })
+  await once(client, 'message')
+  try {
+    await answer('projects.add', { path: workspacePath })
+    // The first scan finds the chat a moment after the window has its projects.
+    await vi.waitFor(
+      async () => {
+        const page = await answer('thread.history', { threadId: THREAD, page: { turnLimit: 10 } })
+        const said = page?.events?.flatMap(({ event }) =>
+          event.type === 'item.completed' ? [event.item.text] : [],
+        )
+        expect(said).toEqual(['Part 1', 'Part 2'])
+      },
+      { timeout: 20_000, interval: 250 },
+    )
+    expect(asked).toBe(true)
+    // The desktop ends a server by force that needs more than three seconds.
+    const closing = performance.now()
+    await running.close()
+    running = undefined
+    expect(performance.now() - closing).toBeLessThan(2_500)
+  } finally {
+    client.terminate()
+  }
+}, 30_000)

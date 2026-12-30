@@ -327,6 +327,21 @@ describe('provider accounts', () => {
     accounts.recordIdentity('grok', undefined, { signedIn: true, email: 'grok@x.dev' })
     expect(changed).toEqual(['codex', 'codex', 'codex'])
   })
+
+  it('names a plan saved under its old name by the new one, without telling of a switch', () => {
+    const { accounts } = setup()
+    const shown = () => accounts.list('claude-code').accounts[0]
+    accounts.recordIdentity('claude-code', undefined, {
+      signedIn: true,
+      email: 'me@x.dev',
+      plan: 'Max x20',
+    })
+    expect(shown()).toMatchObject({ email: 'me@x.dev', plan: 'Ultra' })
+
+    // The next read names the plan alone: the same account, so its email stays.
+    accounts.recordIdentity('claude-code', undefined, { signedIn: true, plan: 'Ultra' })
+    expect(shown()).toMatchObject({ email: 'me@x.dev', plan: 'Ultra' })
+  })
 })
 
 describe('finding further accounts on the machine', () => {

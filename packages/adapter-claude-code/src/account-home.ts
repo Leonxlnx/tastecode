@@ -36,22 +36,29 @@ export function withClaudeAccount(
 }
 
 /**
+ * A plan by the name Anthropic gives it since 2026-10-30, when Max 20x became
+ * Ultra and Max 5x just Max. Labels from before are still saved with accounts.
+ */
+export function claudePlanName(plan: string): string {
+  if (plan === 'Max x20') return 'Ultra'
+  return plan === 'Max x5' ? 'Max' : plan
+}
+
+/**
  * How much a plan holds against Pro, per window, for the account pool. From
- * Anthropic's published limits as of 2026-11-03: Max is 5x Pro; Ultra (older
- * CLIs still say "Max x20") is 10x Pro per week and has no 5-hour window;
- * Team Standard is 1.25x Pro per session, its weekly size is not published.
- * The labels are the ones `claudePlanLabel` makes. Other plans have no known size.
+ * Anthropic's published limits as of 2026-11-03: Max is 5x Pro; Ultra is 10x
+ * Pro per week and has no 5-hour window; Team Standard is 1.25x Pro per
+ * session, its weekly size is not published. The labels are the ones
+ * `claudePlanLabel` makes, the older ones too. Other plans have no known size.
  */
 export function claudePlanWeights(
   plan: string | undefined,
 ): { session?: number; weekly?: number } | undefined {
-  switch (plan) {
+  switch (plan && claudePlanName(plan)) {
     case 'Pro':
       return { session: 1, weekly: 1 }
     case 'Max':
-    case 'Max x5':
       return { session: 5, weekly: 5 }
-    case 'Max x20':
     case 'Ultra':
       return { weekly: 10 }
     case 'Team':

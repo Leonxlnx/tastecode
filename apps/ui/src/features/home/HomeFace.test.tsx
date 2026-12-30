@@ -4,7 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -64,6 +64,10 @@ const kept = (): Face => JSON.parse(localStorage.getItem('yolren.home.face')!)
 const keep = (face: Partial<Face>) => localStorage.setItem('yolren.home.face', JSON.stringify(face))
 const $ = <T extends HTMLElement>(selector: string) => host.querySelector<T>(selector)!
 const click = (selector: string) => act(async () => $(selector).click())
+
+// Its first load reads the whole page's files, which can take a busy machine longer than one test
+// has: that test ran out, and every one after it with it.
+beforeAll(async () => void (await fresh()), 60_000)
 
 beforeEach(() => {
   localStorage.clear()
@@ -429,6 +433,28 @@ describe('its editor', () => {
     expect(document.activeElement).toBe($('.yl-chat__field'))
   })
 
+  // What was half written about one stood in the other's field, and would have been asked of it.
+  it('keeps what is to change about a drawing with that drawing', async () => {
+    const drawn = (id: string) => ({ id, wish: `a ${id}`, svg: '<svg/>', chat: id, state: 'done' })
+    localStorage.setItem('yolren.home.drawings', JSON.stringify([drawn('cat'), drawn('sun')]))
+    await open({ face: 'drawn', drawing: 'cat' })
+    const field = () => $<HTMLTextAreaElement>('.f-panel:not([inert]) .f-wish textarea')
+    await tab('own')
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      set.call(field(), 'it with a hat')
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await tab('style')
+    await click("[data-look='sun']")
+    await tab('own')
+    expect(field().value).toBe('')
+    await tab('style')
+    await click("[data-look='cat']")
+    await tab('own')
+    expect(field().value).toBe('it with a hat')
+  })
+
   it('stays within reach with no face at all', async () => {
     await open({ face: 'none' })
     expect(host.querySelector('.f-face > *')).toBeNull()
@@ -475,6 +501,60 @@ const rule = (selector: RegExp) =>
 const PAGE = '.nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome))'
 const plain = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ')
 const page = (rest: string) => plain.split(`${PAGE}${rest} { `)[1]?.split('}')[0] ?? ''
+
+// Letters whose ink is their background, and all under a mask, are painted in their box only. How
+// far the font's own go, in em, is measured over every width and weight it has.
+describe('its letters are whole', () => {
+  const em = (text: string, name: string) =>
+    Number(new RegExp(`(?:^|[\\s;{])${name}:\\s*(-?[\\d.]+)em`).exec(text)?.[1])
+  /** What a "j" and an "Î" reach past their place. */
+  const BESIDE = 0.1
+  /** An "Å" over the line the letters stand on, and a "Ç" under it. */
+  const [OVER, UNDER] = [1.02, 0.27]
+  /** That line in a line box: the font's own ascent and descent, in the middle of it. */
+  const baseline = (line: number) => (line - (1.09 + 0.32)) / 2 + 1.09
+
+  // The user circled it: the lower dot of the colon had no foot.
+  it('has the colon in all of its line, not in the shorter row of the digits', () => {
+    const time = rule(/\n\.f-clock__time/)
+    const colon = rule(/\n\.f-clock__colon/)
+    const line = em(time, 'line-height')
+    const raised = Number(/margin:\s*-([\d.]+)em/.exec(colon)?.[1])
+    const stretched = !/align-self:\s*(?:start|flex-start|baseline|end)/.test(colon)
+    const tall = stretched ? em(time, 'height') + raised : line
+    // The dots go 0.016 em under the line they stand on.
+    expect(tall).toBeGreaterThan(baseline(line) + 0.016)
+  })
+
+  it('has room beside a letter for what is wider than its place, and takes none for it', () => {
+    const beside = rule(/\n\.f-clock__colon,\n\.f-letter/)
+    expect(em(beside, '--beside')).toBeGreaterThan(BESIDE)
+    expect(beside).toMatch(/padding-inline: var\(--beside\);/)
+    expect(beside).toMatch(/margin-inline: calc\(-1 \* var\(--beside\)\);/)
+    // Between the braces the first and the last one are clear of the soft edge, too.
+    const words = rule(/\n\.f-braces__words/)
+    expect(Number(/padding:\s*0 ([\d.]+)em/.exec(words)?.[1])).toBeGreaterThan(BESIDE)
+  })
+
+  it('has the mask go on under the dots, as far as those of a "g" hang down', () => {
+    expect(rule(/\n\.f-face/)).not.toMatch(/no-clip/)
+    expect(em(rule(/\n\.f-face\[data-face='dots'\]/), '--f-home-under')).toBeGreaterThanOrEqual(
+      -em(rule(/\n\.f-dots/), 'margin-bottom'),
+    )
+  })
+
+  it('has rows of dots for the highest letter and for the lowest one', () => {
+    const source = readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), 'DotsFace.tsx'),
+      'utf8',
+    )
+    const value = (name: string) =>
+      Number(new RegExp(`const ${name} = ([\\d.]+)`).exec(source)?.[1])
+    const [pitch, rows, under] = [value('PITCH'), value('ROWS'), value('ROWS_UNDER')]
+    expect((rows - under) * pitch).toBeGreaterThan(OVER)
+    expect(under * pitch).toBeGreaterThan(UNDER)
+  })
+})
 
 describe('where it stands', () => {
   it('is not shown while the first-run sheet is up, and the page keeps its own layout then', () => {

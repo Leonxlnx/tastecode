@@ -31,6 +31,22 @@ export type MacMenuOptions = {
 
 const LINE: Item = { type: 'separator' }
 
+/**
+ * macOS 26 gives the system's own item the key fn F and puts a second one with the known key
+ * below it, and without that item it adds one itself. So the system's stays out of sight, and the
+ * row that is seen is this one.
+ */
+const FULL_SCREEN: Item[] = [
+  { role: 'togglefullscreen', visible: false },
+  {
+    label: 'Toggle Full Screen',
+    accelerator: 'Control+Command+F',
+    click: (_item, window) => {
+      if (window?.fullScreenable) window.setFullScreen(!window.isFullScreen())
+    },
+  },
+]
+
 const FIRST: MenuBar = {
   file: [{ label: 'New Chat', id: 'new-chat', key: 'Command+N', icon: 'square.and.pencil' }],
 }
@@ -130,7 +146,7 @@ export function macMenuTemplate(options: MacMenuOptions): Item[] {
         },
       ]),
     },
-    { label: 'View', submenu: tidy([...rows('view'), LINE, { role: 'togglefullscreen' }]) },
+    { label: 'View', submenu: tidy([...rows('view'), LINE, ...FULL_SCREEN]) },
     { label: 'Go', submenu: own('go') },
     { label: 'Chat', submenu: own('chat') },
     { label: 'Agent', submenu: own('agent') },

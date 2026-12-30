@@ -334,10 +334,15 @@ export function lineBefore(field: HTMLElement) {
   return text.slice(text.lastIndexOf('\n') + 1)
 }
 
-export function replaceBefore(count: number, text: string) {
+/** Selects the `count` characters before the caret. */
+export function selectBefore(count: number) {
   const selection = getSelection()
-  if (!selection) return
-  for (let i = 0; i < count; i++) selection.modify('extend', 'backward', 'character')
+  for (let i = 0; i < count; i++) selection?.modify('extend', 'backward', 'character')
+}
+
+export function replaceBefore(count: number, text: string) {
+  if (!getSelection()) return
+  selectBefore(count)
   if (text) document.execCommand('insertText', false, text)
   else document.execCommand('delete')
 }

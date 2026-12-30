@@ -52,10 +52,11 @@ it('keeps active, unread and selected chats visible and unfolds quiet chats in s
   ]
   vi.spyOn(store, 'useChats').mockReturnValue(chats)
   render(list('k'))
-  const folded = ['a', 'b', 'c', 'd', 'f', 'g', 'i', 'j', 'k']
+  // What works or waits comes first, and folds away none of those that were in sight before.
+  const folded = ['a', 'b', 'c', 'd', 'f', 'i', 'g', 'j', 'k']
   expect(visible()).toEqual(folded)
   fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }))
-  expect(visible()).toEqual(chats.map((one) => one.id))
+  expect(visible()).toEqual(['a', 'b', 'c', 'd', 'f', 'i', 'e', 'g', 'h', 'j', 'k'])
   fireEvent.click(screen.getByRole('button', { name: 'Show less' }))
   expect(visible()).toEqual(folded)
 })
@@ -88,3 +89,20 @@ it.each(['activity', 'date'] as const)(
     expect(screen.queryByText(/Show .* more/)).toBeNull()
   },
 )
+
+it('says how old a chat is in a letter or two in every view: a day’s name would cut its own', () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 30, 14, 20), toFake: ['Date'] })
+  const at = new Date(2026, 11, 29, 9, 5).getTime()
+  vi.spyOn(store, 'useChats').mockReturnValue([{ ...chat('a'), created: at, updated: at }])
+  const words = () => {
+    render(list())
+    const row = document.querySelector('.yl-crow')!.textContent
+    cleanup()
+    return row
+  }
+  for (const organize of ['date', 'list', 'project'] as const) {
+    saveView({ organize, sort: 'updated', collapsed: [], more: [] })
+    expect(words()).toBe('a1d')
+  }
+  vi.useRealTimers()
+})

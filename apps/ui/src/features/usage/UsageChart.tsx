@@ -31,6 +31,8 @@ export type ChartPart = {
   tokens: number
   value: number
   slots: readonly { tokens: number; value: number }[]
+  /** Some of it is by models without a known price. */
+  unpriced: boolean
 }
 
 /** An axis line's own number: "$150", "1.5B". */
@@ -76,7 +78,11 @@ export function UsageChart({
   const totals = axis.slots.map((_, slot) =>
     parts.reduce((sum, part) => sum + (part.slots[slot]?.[figure] ?? 0), 0),
   )
-  const top = niceTop(Math.max(0, ...totals))
+  // A day whose models have no price was used all the same: the lowest bar, not an empty place.
+  const used = axis.slots.map((_, slot) =>
+    parts.some((part) => (part.slots[slot]?.tokens ?? 0) > 0),
+  )
+  const top = niceTop(Math.max(0, ...totals), figure === 'value' ? 0.01 : 1)
   const heightOf = (amount: number) => (top > 0 ? (amount / top) * 100 : 0)
 
   const slotAt = (e: PointerEvent<HTMLDivElement>) => {
@@ -132,7 +138,7 @@ export function UsageChart({
           <span key={slot} className="f-usage-chart__slot" data-read={slot === at || undefined}>
             <span
               className="f-usage-chart__bar"
-              data-none={amount <= 0 || undefined}
+              data-none={(amount <= 0 && !used[slot]) || undefined}
               style={{
                 height: `${heightOf(amount)}%`,
                 animationDelay: `${(slot / count) * 140}ms`,

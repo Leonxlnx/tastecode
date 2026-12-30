@@ -49,6 +49,7 @@ async function background(args: string[]) {
   const cli = fileURLToPath(new URL('./cli.js', import.meta.url))
   const child = spawnOwned(process.execPath, [cli, 'devices', 'start', ...args], {
     runsPastExit: true,
+    ownProgram: true,
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     env: { ...process.env, SYNTAX_HOST_INTERACTIVE: process.stdout.isTTY ? '1' : '0' },
   })

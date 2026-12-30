@@ -130,20 +130,20 @@ describe('Codex rate-limit source', () => {
         'utf8',
       ),
     ) as JsonRpcValue
-    const sparkRead = {
+    const laneRead = {
       ...emptyRateLimits,
       rateLimitsByLimitId: {
-        spark: {
+        lane: {
           ...emptyRateLimits.rateLimits,
-          limitId: 'spark',
-          limitName: 'GPT-5.3-Codex-Spark',
+          limitId: 'lane',
+          limitName: 'GPT Fast Lane',
           primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: null },
         },
       },
     }
-    const sparkUpdate = (usedPercent: number) => ({
+    const laneUpdate = (usedPercent: number) => ({
       rateLimits: {
-        limitId: 'spark',
+        limitId: 'lane',
         limitName: null,
         primary: { usedPercent, windowDurationMins: 300, resetsAt: null },
         secondary: null,
@@ -201,21 +201,21 @@ describe('Codex rate-limit source', () => {
 
     it('keeps the read name of a bucket that a sparse update leaves out', async () => {
       const memory = new CodexLimitMemory()
-      const { adapter, rpc, updated } = liveAdapter({ rateLimitsResponse: sparkRead }, memory)
+      const { adapter, rpc, updated } = liveAdapter({ rateLimitsResponse: laneRead }, memory)
       await adapter.start()
       await adapter.rateLimitSource()
 
-      rpc.emitNotification('account/rateLimits/updated', sparkUpdate(40))
+      rpc.emitNotification('account/rateLimits/updated', laneUpdate(40))
       // A null window is unknown in this update, not gone.
       rpc.emitNotification('account/rateLimits/updated', {
-        rateLimits: { limitId: 'spark', primary: null, secondary: null },
+        rateLimits: { limitId: 'lane', primary: null, secondary: null },
       })
 
       expect(updated).toHaveBeenCalledExactlyOnceWith([
         {
-          id: 'spark:primary',
+          id: 'lane:primary',
           overall: false,
-          label: 'GPT-5.3-Codex-Spark 5 hours',
+          label: 'GPT Fast Lane 5 hours',
           usedPercent: 40,
           windowMinutes: 300,
         },
@@ -226,7 +226,7 @@ describe('Codex rate-limit source', () => {
     it('shares the newest read with a chat process in the same home, and only that home', async () => {
       const memory = new CodexLimitMemory()
       const control = liveAdapter(
-        { rateLimitsResponse: sparkRead, home: 'C:\\fixture\\.codex' },
+        { rateLimitsResponse: laneRead, home: 'C:\\fixture\\.codex' },
         memory,
       )
       await control.adapter.start()
@@ -235,16 +235,16 @@ describe('Codex rate-limit source', () => {
 
       const chat = liveAdapter({ home: 'C:\\fixture\\.codex' }, memory)
       await chat.adapter.start()
-      chat.rpc.emitNotification('account/rateLimits/updated', sparkUpdate(20))
+      chat.rpc.emitNotification('account/rateLimits/updated', laneUpdate(20))
       const other = liveAdapter({ home: 'D:\\other\\.codex' }, memory)
       await other.adapter.start()
-      other.rpc.emitNotification('account/rateLimits/updated', sparkUpdate(20))
+      other.rpc.emitNotification('account/rateLimits/updated', laneUpdate(20))
 
       expect(chat.updated.mock.lastCall?.[0]).toMatchObject([
-        { id: 'spark:primary', overall: false, label: 'GPT-5.3-Codex-Spark 5 hours' },
+        { id: 'lane:primary', overall: false, label: 'GPT Fast Lane 5 hours' },
       ])
       expect(other.updated.mock.lastCall?.[0]).toMatchObject([
-        { id: 'spark:primary', overall: false, label: 'Spark 5 hours' },
+        { id: 'lane:primary', overall: false, label: 'Lane 5 hours' },
       ])
       chat.adapter.dispose()
       other.adapter.dispose()

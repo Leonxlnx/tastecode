@@ -53,14 +53,15 @@ import { useShortcutCloses } from './menuKeys'
 import { toneOf } from './logo-tones'
 import { profilePick, profileRows } from './features/entries'
 import { useCanSendFeedback } from './features/feedback/feedback'
-import { LimitBar } from './features/usage/LimitBar'
+import { LimitBars } from './features/usage/LimitBar'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 
 const MAC = navigator.userAgent.includes('Mac')
 const EXIT_MS = 100
 /** Before an account's key: the row that puts new chats on it. */
 const USE = 'use:'
-/** "Ctrl /" is wider than "⌘/", so the Windows and Linux menu is a little wider to fit the row. */
+/** At least this wide; an agent with a long name and plan makes it wider (.yl-who). "Ctrl /" is
+    wider than "⌘/", so on Windows and Linux it is a little more. */
 export const menuWidth = (mac: boolean) => (mac ? 216 : 232)
 const WIDTH = menuWidth(MAC)
 const ICON_MID = 4 + 10 + 8
@@ -110,7 +111,7 @@ export function ProfileMenu({
   const [shown, setShown] = useState(open)
   const [closing, setClosing] = useState(false)
   const [host, setHost] = useState<HTMLElement | null>(null)
-  const [place, setPlace] = useState({ left: 0, top: 0, width: 0 })
+  const [place, setPlace] = useState({ left: 0, top: 0, minWidth: 0 })
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [active, setActive] = useState<string | null>(null)
   const sheet = useRef<HTMLDivElement>(null)
@@ -141,7 +142,11 @@ export function ProfileMenu({
     const box = switcher.getBoundingClientRect()
     const face = switcher.querySelector('.nd-workspace__avatar')?.getBoundingClientRect()
     const left = face ? face.left + face.width / 2 - ICON_MID : box.left
-    setPlace({ left: Math.max(4, Math.round(left)), top: Math.round(box.bottom + 4), width: WIDTH })
+    setPlace({
+      left: Math.max(4, Math.round(left)),
+      top: Math.round(box.bottom + 4),
+      minWidth: WIDTH,
+    })
   }, [shown, anchor])
 
   useEffect(() => {
@@ -293,7 +298,7 @@ export function ProfileMenu({
   return createPortal(
     <div
       ref={sheet}
-      className="yl-dd nd-menu"
+      className="yl-dd yl-who nd-menu"
       role="menu"
       aria-label="Profile"
       tabIndex={-1}
@@ -385,8 +390,8 @@ export function ProfileMenu({
                 <span className="yl-dd__icon">
                   <Logo src={logoFor(agent)} />
                 </span>
-                <span className="yl-dd__label">
-                  {name}
+                <span className="yl-dd__label yl-dd__who">
+                  <span className="yl-dd__who-name">{name}</span>
                   {account.id === agent.active &&
                     usage.filter((one) => one.agent === agent).length > 1 && (
                       <span className="yl-dd__inuse" aria-label="In use" />
@@ -409,15 +414,7 @@ export function ProfileMenu({
               below(
                 key,
                 <div className="yl-usage">
-                  {account.limits.map((limit) => (
-                    <LimitBar
-                      key={limit.id}
-                      name={name}
-                      limit={limit}
-                      display={display}
-                      now={now}
-                    />
-                  ))}
+                  <LimitBars name={name} limits={account.limits} display={display} now={now} />
                   {account.limits.length === 0 && (
                     <div className="yl-limit__resets">
                       {account.metered ? 'Billed by use: no plan limits.' : 'Limits not read yet.'}

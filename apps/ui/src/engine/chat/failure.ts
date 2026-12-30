@@ -30,6 +30,17 @@ const BARE = /^\W*(?:FAIL(?:ED|URE)?|ERROR)\W*$/i
 /** How Claude Code marks a tool's refusal. */
 const MARKS = /<\/?tool_use_error>/g
 
+/** What an agent's own programs write over what a step gave, and what is no answer at all. */
+const OVER_IT =
+  /^(?:Script (?:failed|completed)\b.*|Wall time\b.*|Chunk ID:.*|Original token count:.*|Output:|(?:Exit code|Process exited with code):? -?\d+|null|undefined|\[object Object\])$/
+/** A field of data, which is no sentence. */
+const FIELD = /^"[\w.-]+":/
+/** The words in an answer that is data (`{"error":{"code":-32602,"message":"…"}}`): what says it
+    best by its name, wherever it stands. */
+const IN_DATA = ['message', 'error', 'reason', 'detail', 'text'].map(
+  (name) => new RegExp(String.raw`"${name}"\s*:\s*"((?:\\.|[^"\\])+)`, 'i'),
+)
+
 const WHY_MAX = 200
 
 /**
@@ -40,13 +51,25 @@ const WHY_MAX = 200
 export function failureOf(type: Item['type'], text: string | undefined): string | undefined {
   const said = type === 'file_change' ? afterDiff(text) : text
   if (!said) return undefined
-  const lines = said
-    .replace(MARKS, '')
+  const plain = said.replace(MARKS, '')
+  const lines = ((type === 'command' ? undefined : inData(plain)) ?? plain)
     .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => WORDS.test(line))
-  const line = type === 'command' ? wrongIn(lines) : lines[0]
+    .map((line) => (type === 'command' ? line : line.replace(/^\s*error:(?= )/, '')).trim())
+    .filter((line) => WORDS.test(line) && !OVER_IT.test(line))
+  const line = type === 'command' ? wrongIn(lines) : lines.find((one) => !FIELD.test(one))
   return line && line.length > WHY_MAX ? `${line.slice(0, WHY_MAX)}…` : line
+}
+
+/** What data says went wrong; undefined for a text that is none, or names nothing. */
+function inData(text: string): string | undefined {
+  // Its first field can stand in front of the rest already (tool-call-text.ts).
+  if (!/^\s*(?:\w+:\s*)?[[{]\s*["{[]/.test(text)) return undefined
+  const start = text.slice(0, 4000)
+  for (const words of IN_DATA) {
+    const said = words.exec(start)?.[1]
+    if (said && WORDS.test(said)) return said.replace(/\\[nrt]/g, '\n').replace(/\\(.)/g, '$1')
+  }
+  return undefined
 }
 
 function wrongIn(lines: string[]): string | undefined {

@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -396,9 +398,26 @@ describe('setting an agent up', () => {
     draw()
     expect(button('Details')).toBeUndefined()
     act(() => vi.advanceTimersByTime(10_000))
+    const seen = vi.fn()
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      seen(this.className)
+    }
     press('Details')
     await vi.waitFor(() =>
       expect(host.querySelector('.terminal')?.textContent).toBe('https://example.test/go'),
+    )
+    // It opens under all the rows.
+    expect(seen).toHaveBeenCalledWith('f-onboard__terminal')
+  })
+
+  // The box grew with the terminal, and Back and Next went out of a small window.
+  it('keep the box as high as it is, whatever opens in them', () => {
+    const css = readFileSync(
+      path.join(import.meta.dirname, '../../styles/features/onboard.css'),
+      'utf8',
+    )
+    expect(css).toMatch(
+      /\.f-onboard__step:is\(\[data-step='agents'\], \[data-step='chats'\]\) \{\s*max-height: var\(--f-step-height\);\s*overflow: hidden auto;/,
     )
   })
 })

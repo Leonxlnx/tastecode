@@ -180,6 +180,10 @@ describe('ACP agent library', () => {
     }
   })
 
+  it('starts Muse Code with the setting that turns its ACP on', () => {
+    expect(findAgentSpec('muse')?.env).toEqual({ MUSE_EXPERIMENTAL_ACP: 'on' })
+  })
+
   it('checks a sign-in for every listed agent, so none shows a sign-in it cannot know', () => {
     for (const agent of LISTED_AGENTS) {
       expect(

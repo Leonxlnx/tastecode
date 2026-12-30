@@ -58,3 +58,29 @@ describe('"Resets" under the rings of a list', () => {
     expect(isShort(box)).toBe(false)
   })
 })
+
+describe('a very long plan beside its limits', () => {
+  /** A limit's name that needs `text`, with the room it has as things are and with the plan held short. */
+  const limitIn = (text: number, room: number, held: number) => {
+    const box = document.createElement('div')
+    box.innerHTML = '<div class="f-ring__words"><span>Opus weekly</span></div>'
+    document.body.append(box)
+    const now = () => (box.dataset.tight === undefined ? room : held)
+    Object.defineProperties(box.querySelector('span')!, {
+      clientWidth: { get: now },
+      scrollWidth: { get: () => Math.max(text, now()) },
+      getBoundingClientRect: { value: () => new DOMRect(0, 0, now(), 17) },
+    })
+    fitResets(box)
+    return box.dataset.tight !== undefined
+  }
+
+  it('is held short where a limit could not be read for it', () => {
+    expect(limitIn(80, 60, 90)).toBe(true)
+  })
+
+  it('is said whole where every limit has its room, or none is helped', () => {
+    expect(limitIn(80, 90, 120)).toBe(false)
+    expect(limitIn(300, 120, 120)).toBe(false)
+  })
+})

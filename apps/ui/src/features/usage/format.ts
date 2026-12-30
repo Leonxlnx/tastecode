@@ -5,6 +5,7 @@
  * them, so the two read the same.
  */
 import type { UsagePeriod, UsageSlot } from '@yolren/contracts'
+import { plainYear } from '../../locale'
 
 export const PERIODS: { id: UsagePeriod; label: string; within: string }[] = [
   { id: '7d', label: 'Last 7 days', within: 'in the last 7 days' },
@@ -46,9 +47,13 @@ export function formatTokens(value: number): string {
 export const formatValue = (value: number) =>
   value > 0 && value < 0.005 ? 'under $0.01' : money.format(value)
 
-/** The round number an axis ends on, its half as round: 1, 2, 4, 5, 6 or 8 of a power of ten. */
-export function niceTop(value: number): number {
+/** The round number an axis ends on, its half as round: 1, 2, 4, 5, 6 or 8 of a power of ten.
+    `least` is the smallest amount that is written (a cent, a token): the half is never less, or
+    both lines of a first cheap day would say "$0.01". */
+export function niceTop(value: number, least = 1): number {
   if (value <= 0) return 0
+  const pairs = Math.ceil((value / least) * 0.4995)
+  if (pairs < 5) return pairs * 2 * least
   const power = 10 ** Math.floor(Math.log10(value))
   const step = [1, 2, 3, 4, 5, 6, 8, 10].find((one) => one * power >= value * 0.999) ?? 10
   return step * power
@@ -79,12 +84,14 @@ const monthName = new Intl.DateTimeFormat('en-US', { month: 'short' })
 /** "Oct 3", "Sat, Oct 3", with the year when it isn't the reference year. */
 export function dayText(key: string, referenceYear: number, withWeekday = false): string {
   const date = dateFromKey(key)
-  return new Intl.DateTimeFormat('en-US', {
-    ...(withWeekday ? { weekday: 'short' } : {}),
-    month: 'short',
-    day: 'numeric',
-    ...(date.getFullYear() === referenceYear ? {} : { year: 'numeric' }),
-  }).format(date)
+  return plainYear(
+    new Intl.DateTimeFormat('en-US', {
+      ...(withWeekday ? { weekday: 'short' } : {}),
+      month: 'short',
+      day: 'numeric',
+      ...(date.getFullYear() === referenceYear ? {} : { year: 'numeric' }),
+    }).format(date),
+  )
 }
 
 /** "Oct 6 – 12", "Sep 29 – Oct 5", with the year when it isn't the reference year. */
@@ -93,7 +100,7 @@ export function rangeText(start: string, end: string, referenceYear: number): st
   const from = dateFromKey(start)
   const to = dateFromKey(end)
   if (from.getFullYear() === to.getFullYear() && from.getMonth() === to.getMonth()) {
-    const year = to.getFullYear() === referenceYear ? '' : `, ${to.getFullYear()}`
+    const year = to.getFullYear() === referenceYear ? '' : ` ${to.getFullYear()}`
     return `${monthDay.format(from)} – ${to.getDate()}${year}`
   }
   const head = dayText(
@@ -132,17 +139,6 @@ export function axisTicks(slots: readonly UsageSlot[], span: 1 | 7): AxisTick[] 
     }
   }
   return ticks
-}
-
-/** "just now", "5 min ago", "3 h ago", "2 days ago". */
-export function ago(at: number, now: number): string {
-  const minutes = Math.floor(Math.max(0, now - at) / 60_000)
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes} min ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours} h ago`
-  const days = Math.floor(hours / 24)
-  return `${days} ${days === 1 ? 'day' : 'days'} ago`
 }
 
 /** "Codex", "Codex and Grok", "Claude Code, Codex and Grok". */

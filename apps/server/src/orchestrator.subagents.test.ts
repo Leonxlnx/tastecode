@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import os from 'node:os'
@@ -15,12 +16,14 @@ import {
   type Capabilities,
   type DomainEvent,
   type Item,
+  type Model,
   type ProviderId,
 } from '@harness/contracts'
 import type { AgentSession, ProviderRuntime, StartOptions, TurnOptions } from './adapters.js'
 import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
+import type { CodexControlAdapter } from './provider-controls.js'
 import { Store } from './store.js'
 import type { UntilCheck } from './until.js'
 import { SUBAGENT_INSTRUCTIONS, withoutUnreadSubagentResults } from './subagent-broker.js'
@@ -77,21 +80,53 @@ class FakeSession implements AgentSession {
   }
 }
 
+const MODELS: Model[] = [
+  {
+    id: 'gpt-5.5',
+    displayName: 'GPT-5.5',
+    isDefault: true,
+    reasoningEfforts: ['low', 'high'],
+    serviceTiers: [],
+  },
+]
+
+/** Codex lists its models from a process of its own; no test may start a real one. */
+class CodexControl extends EventEmitter {
+  async start() {}
+  async dispose() {}
+  onUsageChanged() {}
+  async listModels() {
+    return [...MODELS]
+  }
+}
+
 const cleanups: Array<() => Promise<void> | void> = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-/** `otherProviders`: the user allows sub-agents on other providers, as most of these tests need. */
+/** `otherProviders`: false once the user switched sub-agents on other providers off. */
 function harness({
   otherProviders = true,
   opened = () => {},
+  providerInstalled,
+  signedIn,
+  agentSignedIn,
+  noModels = false,
   database = ':memory:',
   directory = mkdtempSync(path.join(os.tmpdir(), 'harness-subagents-')),
   worktrees,
   runUntilCheck,
 }: {
   otherProviders?: boolean
+  /** Whether a provider's CLI is on this computer. */
+  providerInstalled?: (provider: ProviderId) => Promise<boolean>
+  /** What a sign-in check of Grok says. */
+  signedIn?: boolean
+  /** What a sign-in check of an ACP agent says. */
+  agentSignedIn?: boolean
+  /** The agents name no models of theirs. */
+  noModels?: boolean
   database?: string
   /** The project's folder, when it is an earlier harness's. */
   directory?: string
@@ -103,7 +138,7 @@ function harness({
   runUntilCheck?: () => Promise<UntilCheck>
 } = {}) {
   const store = new Store(database)
-  if (otherProviders) store.setSubagentOtherProviders(true)
+  if (!otherProviders) store.setSubagentOtherProviders(false)
   const resumed: Array<{ threadId: string; workspacePath: string }> = []
   const sessions: FakeSession[] = []
   const started: Array<{ provider: ProviderId; workspacePath: string; options: StartOptions }> = []
@@ -136,17 +171,7 @@ function harness({
         session,
       }
     },
-    async listModels() {
-      return [
-        {
-          id: 'gpt-5.5',
-          displayName: 'GPT-5.5',
-          isDefault: true,
-          reasoningEfforts: ['low', 'high'],
-          serviceTiers: [],
-        },
-      ]
-    },
+    listModels: async () => (noModels ? [] : [...MODELS]),
   })
   const orchestrator = new Orchestrator(store, {
     onChatRow,
@@ -160,10 +185,12 @@ function harness({
     },
     ...(worktrees ? { worktreeRoot: worktrees({ directory }) } : {}),
     ...(runUntilCheck ? { runUntilCheck } : {}),
+    ...(providerInstalled ? { providerInstalled } : {}),
     onLog: () => {},
     onLogin: () => {},
     mcpConfig: new McpConfigStore(path.join(directory, 'mcp.json')),
     readCredential: (reference) => `secret:${reference}`,
+    createCodex: () => new CodexControl() as unknown as CodexControlAdapter,
     runtimeFor,
     providerServices: {
       'claude-code': {
@@ -172,7 +199,11 @@ function harness({
           discover: async () => ({ commands: [], servers: [] }),
         },
       },
+      ...(agentSignedIn === undefined
+        ? {}
+        : { acp: { account: async () => ({ signedIn: agentSignedIn }) } }),
       grok: {
+        ...(signedIn === undefined ? {} : { account: async () => ({ signedIn }) }),
         projectInventory: {
           mcpCapabilities: GROK_MCP_CAPABILITIES,
           skillCapabilities: { inventory: true, configure: false, install: false },
@@ -405,6 +436,28 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     ])
   })
 
+  it.each([
+    ['at once beside a server its agent knows nothing of', false, 'completed'],
+    ['only with the turn its agent starts when its own work ends', undefined, 'running'],
+  ] as const)('ends %s', async (_, reports, state) => {
+    let changed = () => {}
+    const h = harness({
+      opened: (session, provider) => {
+        if (provider !== 'claude-code') return
+        Object.assign(session, {
+          hasBackgroundWork: () => true,
+          ...(reports === undefined ? {} : { reportsBackgroundWork: () => reports }),
+          onBackgroundWorkChanged: (listener: () => void) => (changed = listener),
+        })
+      },
+    })
+    const { parent, childSession, childId } = await runningChild(h)
+    changed()
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+    expect(h.orchestrator.subagents(parent.id)).toMatchObject([{ subagent: { state } }])
+    expect(h.orchestrator.startsByItself(childId)).toBe(state === 'running')
+  })
+
   it('keeps the default model on the row until the provider reports the one it ran', async () => {
     const h = harness()
     const { parent, childSession, childId } = await runningChild(h)
@@ -477,7 +530,7 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
       providers: Array<Record<string, unknown>>
     }
     expect(listed.providers).toContainEqual(
-      expect.objectContaining({ provider: 'acp', agent: 'kimi', name: 'Kimi CLI' }),
+      expect.objectContaining({ provider: 'acp', agent: 'kimi', name: 'Kimi Code' }),
     )
     await expect(
       callTool(parentOptions, 'start_agent', { provider: 'acp', agent: 'kimi', task: 'Review' }),
@@ -503,6 +556,46 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     expect(h.started[2]!.provider).toBe('claude-code')
     expect(h.started[2]!.options.agent).toBeUndefined()
   })
+
+  it.each([true, false])(
+    'offers an agent that names no models once it is signed in (%s)',
+    async (agentSignedIn) => {
+      const h = harness({ noModels: true, agentSignedIn })
+      await h.orchestrator.listModels('acp', 'kilo')
+      await h.orchestrator.account('acp', 'kilo')
+      const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+        approval: 'full',
+      })
+      h.sessions[0]!.emit({
+        type: 'turn.started',
+        turn: { id: 'parent-turn', threadId: parent.id, status: 'running', createdAt: Date.now() },
+      })
+      const parentOptions = h.started[0]!.options
+      const { providers } = (await callTool(parentOptions, 'list_agent_models', {})) as {
+        providers: unknown[]
+      }
+      const start = callTool(parentOptions, 'start_agent', { provider: 'acp/kilo', task: 'Review' })
+      if (!agentSignedIn) {
+        expect(providers).toEqual([])
+        await expect(start).resolves.toMatchObject({
+          error: expect.stringContaining('"acp/kilo" is not available'),
+        })
+        return
+      }
+      expect(providers).toEqual([
+        {
+          provider: 'acp',
+          agent: 'kilo',
+          name: 'Kilo',
+          models: [],
+          note: 'It names no models. Start it without one.',
+        },
+      ])
+      await expect(start).resolves.toMatchObject({ status: 'running', agent: 'kilo' })
+      await until(() => h.sessions[1]?.sent.length === 1)
+      expect(h.started[1]!.options.model).toBeUndefined()
+    },
+  )
 
   it('offers agent tools to every active provider and omits them for removed or ephemeral chats', async () => {
     const h = harness()
@@ -914,8 +1007,17 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
 })
 
 describe('independent chats started by an agent', () => {
-  async function chat(approval: ApprovalMode, text = 'Start a new chat with Claude Code.') {
-    const h = harness({ otherProviders: false })
+  async function chat(
+    approval: ApprovalMode,
+    text = 'Start a new chat with Claude Code.',
+    claudeOpened = () => {},
+  ) {
+    const h = harness({
+      otherProviders: false,
+      opened: (_session, provider) => {
+        if (provider === 'claude-code') claudeOpened()
+      },
+    })
     await h.orchestrator.listModels('claude-code')
     await h.orchestrator.listModels('codex')
     const parent = await h.orchestrator.startThread('codex', h.directory, { approval })
@@ -987,6 +1089,22 @@ describe('independent chats started by an agent', () => {
     expect(h.sessions).toHaveLength(2)
   })
 
+  it('says in plain words that the chosen agent is not installed, and leaves no chat', async () => {
+    const h = await chat('full', 'Start a new chat with Claude Code.', () => {
+      throw Object.assign(new Error('spawn /usr/bin/claude ENOENT'), {
+        code: 'ENOENT',
+        syscall: 'spawn /usr/bin/claude',
+      })
+    })
+    await expect(h.start()).resolves.toEqual({
+      error:
+        "Could not start a chat with Claude Code: Claude Code isn't installed on this computer, or can't be found. Check it in Settings › Agents.",
+    })
+    expect(h.store.sidebarThreads().map((t) => t.id)).toEqual([h.parent.id])
+    // The chat that asked goes on, and can start one that is there.
+    await expect(h.start({ provider: 'codex' })).resolves.toMatchObject({ status: 'started' })
+  })
+
   it('waits for the user in Ask first and starts the chosen chat once approved', async () => {
     const h = await chat('ask')
     const launched = h.start()
@@ -1049,10 +1167,75 @@ describe('independent chats started by an agent', () => {
   })
 })
 
-describe('sub-agents on another provider without the setting', { timeout: 30_000 }, () => {
+describe(
+  'sub-agents on another provider with the setting never touched',
+  { timeout: 30_000 },
+  () => {
+    /** A Claude Code chat in a turn whose words name nobody. */
+    async function chat(options: Parameters<typeof harness>[0] = {}) {
+      const h = harness(options)
+      const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+        approval: 'full',
+      })
+      const session = h.sessions[0]!
+      await h.orchestrator.sendTurn(parent.id, 'Review src/a.ts and fix what fails.')
+      session.emit({
+        type: 'turn.started',
+        turn: { id: session.turnId, threadId: parent.id, status: 'running', createdAt: Date.now() },
+      })
+      const call = (name: string, args: Record<string, unknown> = {}) =>
+        callTool(h.started[0]!.options, name, args)
+      return { ...h, call }
+    }
+
+    it('starts one, and nothing before the agent asks for it', async () => {
+      const h = await chat()
+      await h.orchestrator.listModels('opencode')
+      await expect(h.call('list_agent_models')).resolves.toMatchObject({
+        providers: [{ provider: 'opencode' }],
+        other_providers: 'allowed when another provider or model fits the task better',
+      })
+      expect(h.started).toHaveLength(1)
+      await expect(
+        h.call('start_agent', { provider: 'opencode', task: 'Review src/a.ts' }),
+      ).resolves.toMatchObject({ status: 'running', provider: 'opencode' })
+    })
+
+    it('offers and starts none that was last seen signed out', async () => {
+      const h = await chat({ signedIn: false })
+      await h.orchestrator.listModels('opencode')
+      await h.orchestrator.listModels('grok')
+      const offered = async () =>
+        ((await h.call('list_agent_models')).providers as { provider: string }[]).map(
+          (one) => one.provider,
+        )
+      // Nothing is held against one whose sign-in was never read.
+      expect((await offered()).sort()).toEqual(['grok', 'opencode'])
+      await h.orchestrator.account('grok')
+      expect(await offered()).toEqual(['opencode'])
+      const refused = await h.call('start_agent', { provider: 'grok', task: 'Review src/a.ts' })
+      expect(refused.error).toContain('Grok is not signed in')
+      expect(h.started).toHaveLength(1)
+    })
+
+    it('offers and starts none whose CLI is not here', async () => {
+      const h = await chat({ providerInstalled: async (provider) => provider !== 'opencode' })
+      await h.orchestrator.listModels('opencode')
+      await h.orchestrator.listModels('grok')
+      await expect(h.call('list_agent_models')).resolves.toMatchObject({
+        providers: [{ provider: 'grok' }],
+      })
+      const refused = await h.call('start_agent', { provider: 'opencode', task: 'Review src/a.ts' })
+      expect(refused.error).toContain('OpenCode is not installed on this computer')
+      expect(h.started).toHaveLength(1)
+    })
+  },
+)
+
+describe('sub-agents on another provider with the setting off', { timeout: 30_000 }, () => {
   it("starts one only when the user's prompt asks for that provider", async () => {
     const h = harness({ otherProviders: false })
-    expect(h.store.subagentSettings()).toEqual({})
+    expect(h.store.subagentSettings()).toEqual({ otherProviders: false })
     await h.orchestrator.listModels('opencode')
     const parent = await h.orchestrator.startThread('claude-code', h.directory, {
       approval: 'full',
@@ -1578,7 +1761,7 @@ describe('results that start a chat again', { timeout: 30_000 }, () => {
       .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item] : []))
     expect(items.filter((item) => item.role === 'user')).toEqual([])
     expect(items.filter((item) => item.type === 'notice')).toMatchObject([
-      { text: 'A sub-agent finished' },
+      { text: 'A subagent finished' },
     ])
     // Read once: the end of that turn starts no other.
     session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })

@@ -17,10 +17,11 @@ const RELEASE_PROVIDERS: readonly ProviderId[] = ['claude-code', 'codex', 'grok'
 
 /**
  * The v1 roster of the developer edition (Leon, 2026-12-20): Claude Code, Codex, Grok,
- * Cursor, OpenCode and Antigravity, plus API connections. Pi and the agents through ACP
- * wait until after v1; their code stays, and their old chats stay readable. This is the
- * one switch: set it to `undefined` and the developer edition offers every provider again.
- * The release edition is not affected (RELEASE_PROVIDERS above).
+ * Cursor, OpenCode and Antigravity, plus API connections, and since 2026-12-30 the agents
+ * through ACP. None of those is listed before somebody adds it. Pi waits until after v1; its
+ * code stays, and its old chats stay readable. This is the one switch: set it to `undefined`
+ * and the developer edition offers every provider again. The release edition is not affected
+ * (RELEASE_PROVIDERS above).
  */
 export const DEV_V1_PROVIDERS: readonly ProviderId[] | undefined = [
   'claude-code',
@@ -29,6 +30,7 @@ export const DEV_V1_PROVIDERS: readonly ProviderId[] | undefined = [
   'cursor',
   'opencode',
   'antigravity',
+  'acp',
   'api',
 ]
 

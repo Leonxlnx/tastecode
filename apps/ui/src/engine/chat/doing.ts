@@ -16,7 +16,8 @@
  * beside it says more.
  *
  * It also knows when what runs is past its own time limit: a command that hangs read as work for
- * as long as it hung.
+ * as long as it hung. Only a limit the agent named itself counts: a build may take an hour, and a
+ * guessed limit called one that worked stuck.
  */
 import { runningHelpers } from './words'
 
@@ -26,17 +27,13 @@ type Running = {
   wait?: boolean
   thought?: boolean
   behind?: boolean
-  /** Since when it is past its time limit; none: it has none. */
-  overdue?: number
+  /** When it began, at the latest that can be, and the time its agent gives it (none: no limit). */
+  began?: number
+  limit?: number
 }
 
-/** What a command gets whose agent names no limit: builds and test runs take their time. */
-const LIMIT_MS = 10 * 60_000
 /** How long past its limit a command may take to be stopped by its agent. */
 const GRACE_MS = 30_000
-
-/** When a command that began at `at` should have ended, by its agent's own `limit`. */
-export const overdueFrom = (at: number, limit = LIMIT_MS) => at + limit + GRACE_MS
 
 export class Doing {
   /** By row, in the order they started. */
@@ -46,9 +43,11 @@ export class Doing {
   private leadDone = false
 
   /** A step runs, or one that does has other words (its file has come). */
-  runs(row: string, step: Pick<Running, 'words' | 'helper' | 'overdue'>): void {
+  runs(row: string, step: Pick<Running, 'words' | 'helper' | 'began' | 'limit'>): void {
     if (this.leadDone && !this.running.has(row)) this.lead = ''
-    this.running.set(row, { ...this.running.get(row), ...step })
+    const was = this.running.get(row)
+    const began = Math.max(was?.began ?? 0, step.began ?? 0)
+    this.running.set(row, { ...was, ...step, began })
   }
 
   /** The agent waits for something of its own. */
@@ -61,10 +60,13 @@ export class Doing {
     this.running.set(row, { ...this.running.get(row), words, thought: true })
   }
 
-  ended(row: string): void {
+  /** `at`: when, for a step that ran. What an agent asks for in one go is all told at once, but
+      may run one after another: what is left then began no earlier than this for certain. */
+  ended(row: string, at = 0): void {
     const was = this.running.get(row)
     if (was && !was.wait && !was.thought && !was.behind) this.leadDone = true
     this.running.delete(row)
+    if (was) for (const one of this.running.values()) one.began = Math.max(one.began ?? 0, at)
   }
 
   /** The agent's text is whole, and calls what comes next so ('': it announced nothing). */
@@ -90,8 +92,8 @@ export class Doing {
     let last = 0
     for (const one of this.running.values()) {
       if (one.behind || one.thought) continue
-      if (one.overdue === undefined) return 0
-      last = Math.max(last, one.overdue)
+      if (one.limit === undefined) return 0
+      last = Math.max(last, (one.began ?? 0) + one.limit + GRACE_MS)
     }
     return last
   }

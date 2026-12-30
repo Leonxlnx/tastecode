@@ -29,7 +29,6 @@ import {
   type ReactNode,
 } from 'react'
 import type { ChatSetup, ChatSummary } from '@yolren/contracts'
-import { ago } from '../chats'
 import { Markdown } from '../chat/Markdown'
 import { Notice, Question, Steps } from '../chat/items'
 import { Compacting } from '../chat/Compacting'
@@ -63,6 +62,7 @@ import {
 import { NO_AGENT } from '../engine/agents/words'
 import { keepDraft, keptDraft } from '../features/drafts/kept'
 import { deleteLater, openedAgain, undoDelete, useGoing } from '../features/sidechat/later'
+import { dropSideUp, keepSideUp, sideUp, upKey } from '../features/sidechat/up'
 import { play, QUICK_LEAVE, snapshot, type Snapshot } from '../flip'
 import { Fold } from '../Fold'
 import { useLinger } from '../linger'
@@ -90,8 +90,9 @@ import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { Empty, PaneHead, Tool, useFolder } from './parts'
 import { placeName } from '../workspace'
+import { isGoing, latestChats, listed } from '../chats'
+import { ageInDay, spanOf } from '../when'
 
-const DAY = 24 * 60 * 60 * 1000
 const NONE: string[] = []
 /** --dur-page-out. */
 const START_GONE_MS = 120
@@ -138,19 +139,14 @@ function loadPicked() {
   return localStorage.getItem(MODEL_KEY) ?? ''
 }
 
-function dayOf(at: number, now: number) {
-  const today = new Date(now).setHours(0, 0, 0, 0)
-  if (at >= today) return 'Today'
-  if (at >= today - DAY) return 'Yesterday'
-  if (at >= today - 7 * DAY) return 'Previous 7 days'
-  return 'Earlier'
-}
-
 const busy = (chat: ChatSummary | null) => chat?.state === 'running' || chat?.state === 'waiting'
 
 export function SideChatPane({
   active,
+  chat: chatBeside,
+  chosen = true,
   close,
+  place,
   windowed: windowedIn,
 }: PaneProps & {
   windowed?: boolean
@@ -159,7 +155,14 @@ export function SideChatPane({
   const all = useSideChats()
   const going = useGoing()
   const threads = all.filter((one) => one.id !== going?.id)
-  const [handed] = useState(() => (windowed ? readHandoff(localStorage.getItem(OUT)) : null))
+  // The chat it stands beside: it isn't told while another tab is in front.
+  const [beside, setBeside] = useState(chatBeside ?? null)
+  if (chatBeside !== undefined && chatBeside !== beside) setBeside(chatBeside)
+  const upAs = upKey(beside, place)
+  // Out of the panel, or what was up here as the app closed.
+  const [handed] = useState(() =>
+    windowed ? readHandoff(localStorage.getItem(OUT)) : (sideUp(upAs) ?? null),
+  )
   const [current, setCurrent] = useState<string | null>(handed?.thread ?? null)
   const [opened, setOpened] = useState<{ id: string; count: number } | null>(null)
   const [history, setHistory] = useState(false)
@@ -185,8 +188,10 @@ export function SideChatPane({
   const summary = useSummary(current)
   const data = useChat(current)
   const chat = current && summary ? summary : null
-  // The greeting: once a chat is up it fades where it was.
-  const start = useLinger(chat ? NONE : ['start'], String, START_GONE_MS)[0]
+  // The greeting: once a chat is up it fades where it was. Not for the moment until the chats are
+  // known, when one is to come up.
+  const coming = !!current && !known
+  const start = useLinger(chat || coming ? NONE : ['start'], String, START_GONE_MS)[0]
   const working = busy(chat)
   const { rows } = rowsOf(data.items, working)
   // The agents' models arrive from the agents service: read again when they change.
@@ -203,6 +208,15 @@ export function SideChatPane({
   useEffect(() => {
     if (current) openChat(current)
   }, [current])
+
+  const [pane] = useState(() => ({}))
+  useEffect(() => {
+    if (windowed) return
+    return () => dropSideUp(upAs, pane)
+  }, [windowed, upAs, pane])
+  useEffect(() => {
+    if (!windowed) keepSideUp(upAs, pane, current, text)
+  }, [windowed, upAs, pane, current, text])
 
   // A question that wasn't sent comes back to the box, after what was typed there since: this
   // chat's, and that of a new one that didn't start, which leaves nothing else behind.
@@ -283,11 +297,17 @@ export function SideChatPane({
     window.close()
   }
 
+  // The typing goes to it where the person brought it up, or turns to its history and back. Where it
+  // came along with the tab it stands beside, that tab's own box has the typing: what was typed
+  // after Ctrl+Tab would else be asked here.
+  const wasHistory = useRef(history)
   useEffect(() => {
-    if (!active) return
+    const turned = wasHistory.current !== history
+    wasHistory.current = history
+    if (!active || (!chosen && !turned)) return
     if (history) search.current?.focus({ preventScroll: true })
     else field.current?.focus({ preventScroll: true })
-  }, [active, history])
+  }, [active, chosen, history])
 
   const last = data.items.at(-1)
   const follower = useRef<Follower | null>(null)
@@ -382,14 +402,20 @@ export function SideChatPane({
   const now = Date.now()
   const words = query.trim().toLowerCase()
   const found = words ? threads.filter((one) => one.title.toLowerCase().includes(words)) : threads
-  const sorted = [...found].sort((a, b) => b.updated - a.updated)
-  const days: { day: string; at: number; threads: { one: ChatSummary; at: number }[] }[] = []
+  const sorted = latestChats(found)
+  const days: {
+    day: string
+    at: number
+    threads: { one: ChatSummary; at: number; going: boolean }[]
+  }[] = []
   sorted.forEach((one, i) => {
-    const day = dayOf(one.updated, now)
+    // One that works now is today's, whenever it began.
+    const going = isGoing(listed(one))
+    const day = going ? 'Today' : spanOf(one.updated, now)
     const group = days.at(-1)
     const at = i + days.length + (group?.day === day ? 0 : 1)
-    if (group?.day === day) group.threads.push({ one, at })
-    else days.push({ day, at: at - 1, threads: [{ one, at }] })
+    if (group?.day === day) group.threads.push({ one, at, going })
+    else days.push({ day, at: at - 1, threads: [{ one, at, going }] })
   })
 
   const writing = last?.kind === 'text' && last.live
@@ -695,7 +721,7 @@ export function SideChatPane({
                   >
                     {day}
                   </h3>
-                  {some.map(({ one, at }) => (
+                  {some.map(({ one, at, going }) => (
                     <div
                       key={one.id}
                       className="yl-hist"
@@ -721,7 +747,9 @@ export function SideChatPane({
                           </span>
                         </span>
                       </button>
-                      <span className="yl-hist__time">{ago(one.updated, now)}</span>
+                      <span className="yl-hist__time">
+                        {going ? 'now' : ageInDay(one.updated, now)}
+                      </span>
                       <button
                         className="yl-hist__delete"
                         aria-label={`Delete “${one.title}”`}

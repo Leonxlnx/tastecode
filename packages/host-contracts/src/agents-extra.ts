@@ -69,6 +69,9 @@ export type AgentExtras = {
   /** How it signs in: on a page in the browser, or through its own command-line tool.
       Absent: it can't be signed in from here (an API connection keeps its key elsewhere). */
   login?: 'browser' | 'cli'
+  /** A 'cli' sign-in that is known to end on a page in the browser. Absent: its tool may ask for
+      everything in its own terminal, which is shown in the app. */
+  loginOpensPage?: boolean
   /** Why it can't be used now, in words to show as they are. */
   problem?: string
   /** Why the last account to be added could not be, until the next try. */

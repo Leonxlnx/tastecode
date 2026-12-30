@@ -26,6 +26,7 @@ import type {
 } from '@yolren/contracts'
 import { agentsNow, useAgents, useNow } from '../agents'
 import { newSetup, runs } from '../chat/outgoing'
+import { useSummary } from '../chat/store'
 import { copyText } from '../clipboard'
 import {
   askWebhook,
@@ -33,6 +34,8 @@ import {
   DATE_PATTERN,
   dayName,
   endRun,
+  hourText,
+  inOrder,
   lastText,
   nameOf,
   pauseSchedule,
@@ -40,7 +43,6 @@ import {
   readSchedules,
   removeSchedule,
   runSchedule,
-  runTime,
   saveSchedule,
   showAllSchedules,
   TIME_PATTERN,
@@ -56,7 +58,10 @@ import { modelById, modelKey, defaultModel, parseModelKey } from '../models'
 import { ChevronIcon } from '../pages/NavIcons'
 import { folderName, PERMISSIONS } from '../places'
 import { Field, PageTop, Toggle } from '../Settings'
+import { createStill } from '../features/sidebar/still'
+import { dayAndTime } from '../when'
 import { allProjects, useWorkspace } from '../workspace'
+import { whenCut } from './cut'
 import { useEscapeCloses } from './escape'
 import { Arrows, GoSign, Pick, SettingRow, Sign, useInSight, Words } from './parts'
 import { ClockIcon } from './RowIcons'
@@ -107,14 +112,14 @@ type Start = {
 const STARTS: Start[] = [
   {
     title: 'Morning check',
-    about: 'Weekdays at 09:00. What changed and what needs you',
+    about: `Weekdays at ${hourText('09:00')}. What changed and what needs you`,
     prompt: 'Look at new issues, pull requests and failed checks, and tell me what needs me today.',
     repeat: 'work',
     time: '09:00',
   },
   {
     title: 'Fresh packages',
-    about: 'Mondays at 10:00. Updates them, then runs the tests',
+    about: `Mondays at ${hourText('10:00')}. Updates them, then runs the tests`,
     prompt: 'Update the packages, run the tests and fix what breaks.',
     repeat: 'some',
     days: [1],
@@ -122,7 +127,7 @@ const STARTS: Start[] = [
   },
   {
     title: 'Week in short',
-    about: 'Fridays at 16:00. What got done, in plain words',
+    about: `Fridays at ${hourText('16:00')}. What got done, in plain words`,
     prompt: 'Sum up what changed in this project this week, in plain words.',
     repeat: 'some',
     days: [5],
@@ -130,8 +135,19 @@ const STARTS: Start[] = [
   },
 ]
 
+/** The rows' places while someone is at them: one that is paused or run would go to its new place
+    from under the pointer, and the next press would meet another one. */
+const still = createStill<string[]>()
+const useHeldOrder = still.useHeld
+/** One made meanwhile comes last, next to the form it was made in. */
+const heldAt = (held: string[], one: ScheduledChat) => {
+  const at = held.indexOf(one.id)
+  return at < 0 ? held.length : at
+}
+
 export function Schedules() {
   const schedules = useSchedules()
+  const held = useHeldOrder()
   const only = useSchedulesProject()
   const { opened } = useWorkspace()
   const [chosen, setEditing] = useState<ScheduledChat | null>(null)
@@ -194,7 +210,12 @@ export function Schedules() {
   const onlyName = only
     ? (allProjects(opened).find((one) => one.id === only)?.name ?? only)
     : undefined
-  const shown = only ? schedules.list.filter((one) => one.cwd === only) : schedules.list
+  const sorted = inOrder(only ? schedules.list.filter((one) => one.cwd === only) : schedules.list)
+  const shown = held ? sorted.toSorted((a, b) => heldAt(held, a) - heldAt(held, b)) : sorted
+  const atRows = () => {
+    still.stir()
+    still.hold(() => shown.map((one) => one.id))
+  }
   return (
     <>
       <PageTop title="Schedules" />
@@ -207,7 +228,12 @@ export function Schedules() {
         </div>
       )}
       <div className="yl-set__sheet">
-        <div className="yl-set__card">
+        <div
+          className="yl-set__card"
+          onPointerMove={atRows}
+          onPointerLeave={still.leave}
+          onKeyDownCapture={atRows}
+        >
           <FoldEach items={shown} keyOf={(schedule) => schedule.id}>
             {(schedule) => (
               <ScheduleRow
@@ -322,20 +348,35 @@ function ScheduleRow({
   const [open, setOpen] = useState(false)
   const [asking, setAsking] = useState(false)
   useEscapeCloses(asking, () => setAsking(false))
-  useNow()
+  const now = useNow()
   const { opened } = useWorkspace()
   const project = allProjects(opened).find((one) => one.id === schedule.cwd)
   const { progress, steps } = schedule
+  /** One without steps has no `progress`: the chat it started last says whether that is at work,
+      until its run is over and the chat is the person's. */
+  const { last } = schedule
+  const chat = useSummary(last?.outcome === 'started' && !last.over ? last.chat : null)?.state
+  const works = chat === 'running' || chat === 'waiting'
+  /** Its one time has come: nothing more does, and there is nothing to pause. */
+  const over = !schedule.paused && schedule.next === undefined && schedule.when.kind === 'once'
   const state =
     progress?.state === 'asking'
       ? 'Needs you'
-      : schedule.paused
-        ? 'Paused'
-        : schedule.next !== undefined
-          ? `Next ${runTime(schedule.next)}`
-          : schedule.when.kind === 'webhook'
-            ? 'Started by a program'
-            : 'Done'
+      : progress?.state === 'stopped'
+        ? 'Stopped'
+        : schedule.paused
+          ? 'Paused'
+          : schedule.next !== undefined
+            ? `Next ${dayAndTime(schedule.next, now)}`
+            : chat === 'waiting'
+              ? 'Needs you'
+              : progress || works
+                ? 'Running'
+                : schedule.when.kind === 'webhook'
+                  ? 'Started by a program'
+                  : last?.outcome === 'skipped'
+                    ? 'Didn’t run'
+                    : 'Done'
   return (
     <div className="yl-set__account" data-open={open || undefined}>
       <div className="yl-set__line">
@@ -349,11 +390,11 @@ function ScheduleRow({
         >
           <span
             className="yl-set__icon yl-set__status"
-            data-status={schedule.paused ? undefined : 'connected'}
+            data-status={schedule.paused || (over && !progress && !works) ? undefined : 'connected'}
           >
             <span className="yl-set__dot" />
           </span>
-          <span className="yl-set__name" title={schedule.name}>
+          <span className="yl-set__name" {...whenCut(schedule.name)}>
             {schedule.name}
           </span>
           <span className="yl-set__state">{state}</span>
@@ -402,7 +443,7 @@ function ScheduleRow({
             {schedule.when.kind === 'webhook' && (
               <Webhook id={schedule.id} address={address} busy={busy !== undefined} />
             )}
-            {schedule.last && <p className="yl-set__note">{lastText(schedule.last)}</p>}
+            {schedule.last && <p className="yl-set__note">{lastText(schedule.last, now)}</p>}
             <Fold>{started && <p className="yl-set__note">Started a new chat.</p>}</Fold>
             <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             {asking || busy === 'remove' ? (
@@ -435,13 +476,15 @@ function ScheduleRow({
                   {busy === 'run' && <RunningIcon kind="chase" />}
                   Run now
                 </button>
-                <button
-                  className="yl-set__btn"
-                  disabled={busy !== undefined}
-                  onClick={() => pauseSchedule(schedule.id, !schedule.paused)}
-                >
-                  {schedule.paused ? 'Resume' : 'Pause'}
-                </button>
+                {!over && (
+                  <button
+                    className="yl-set__btn"
+                    disabled={busy !== undefined}
+                    onClick={() => pauseSchedule(schedule.id, !schedule.paused)}
+                  >
+                    {schedule.paused ? 'Resume' : 'Pause'}
+                  </button>
+                )}
                 <button
                   className="yl-set__btn"
                   disabled={busy !== undefined}
@@ -568,11 +611,12 @@ function ScheduleForm({
   const modelButton = useRef<HTMLButtonElement>(null)
   // The form closes once a save it sent is through, and stays with the server's reason when
   // it was refused. Through: the engine has spoken since it was sent, and is no longer saving.
-  const [phase, setPhase] = useState<'idle' | 'sent'>('idle')
+  const [phase, setPhase] = useState<'idle' | 'sent' | 'refused'>('idle')
   const sentWith = useRef<SchedulesState | null>(null)
+  const [sent, setSent] = useState('')
   useEffect(() => {
     if (phase !== 'sent' || stamp === sentWith.current || saving) return
-    if (failed) setPhase('idle')
+    if (failed) setPhase('refused')
     else onDone()
   }, [phase, stamp, saving, failed, onDone])
 
@@ -596,13 +640,15 @@ function ScheduleForm({
     steps.every((step) => step.prompt.trim() !== '') &&
     (mode !== 'full' || confirmFull) &&
     !saving &&
-    phase === 'idle'
+    phase !== 'sent'
   const picked = parseModelKey(model)
   const entry = modelById(model)
   const chosenModel = picked
     ? modelName(picked.agent, picked.model)
     : entry.name || 'Choose a model'
 
+  /** What stands in the form: an answer is of what was sent, and leaves once that is changed. */
+  const filled = JSON.stringify([name, prompt, cwd, when, model, mode, steps])
   const submit = () => {
     // newSetup puts the default agent in place of one that can't run now; a schedule must
     // never be moved to another agent behind the person's back, so such a model is sent as
@@ -634,6 +680,7 @@ function ScheduleForm({
       ...(mode === 'full' ? { confirmFull: true } : {}),
     })
     sentWith.current = stamp
+    setSent(filled)
     setPhase('sent')
   }
 
@@ -794,7 +841,9 @@ function ScheduleForm({
         </button>
       )}
       <Fold>
-        {failed && phase === 'idle' && (
+        {/* Only what came of this form's own save: the engine keeps the reason of the last one, also
+            of a form that has been closed. */}
+        {failed && phase === 'refused' && sent === filled && (
           <p className="yl-set__note yl-set__note--error" role="alert">
             {failed}
           </p>
@@ -848,7 +897,8 @@ function StepFields({
         </button>
       </div>
       <Words
-        label={`Step ${number}`}
+        label="Prompt"
+        name={`Step ${number}`}
         value={step.prompt}
         placeholder="Then what?"
         focus={step.prompt === ''}

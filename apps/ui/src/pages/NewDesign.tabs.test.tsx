@@ -56,7 +56,13 @@ vi.mock('../Palette', () => ({
 // The line at the sidebar's foot stands in as the notice it would show.
 vi.mock('../features/sidebar/ConnectionLine', async () => {
   const { useNotice } = await import('../features/sidebar/store')
-  return { ConnectionLine: () => <p className="stub-line">{useNotice()?.text}</p> }
+  return {
+    ConnectionLine: ({ float }: { float?: boolean }) => (
+      <p className="stub-line" data-float={String(float)}>
+        {useNotice()?.text}
+      </p>
+    ),
+  }
 })
 vi.mock('../ZoomPill', () => ({ ZoomPill: nothing }))
 vi.mock('../ImagePeek', () => ({ ImagePeek: nothing }))
@@ -368,6 +374,20 @@ describe('a page chosen while the chat is hidden behind the right panel', () => 
     expect(onLabel()).toBe('Fix the login loop')
     expect(hidden()).toBe(false)
   })
+
+  it('comes into view when the panel itself asks for the chat, which gets no second tab', async () => {
+    const panel = { open: true, tabs: [], pane: null, wide: true }
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({ tabs: [{ page: 'chat:c1', panel }, { page: 'new-chat' }], on: 0 }),
+    )
+    await start()
+    expect(hidden()).toBe(true)
+    const before = labels()
+    await act(async () => void askTab({ page: 'chat:c1' }))
+    expect(labels()).toEqual(before)
+    expect(hidden()).toBe(false)
+  })
 })
 
 describe('Open folder in the palette', () => {
@@ -409,6 +429,53 @@ describe('closing the tab in front with its key', () => {
     await vi.waitFor(() =>
       expect(document.activeElement).toBe(stubs()[0]!.querySelector('.yl-address__field')),
     )
+  })
+})
+
+describe('the line at the sidebar’s foot', () => {
+  it('is told to float over the page once the sidebar is closed', async () => {
+    const line = () => host.querySelector<HTMLElement>('.stub-line')!.dataset.float
+    const width = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    await start()
+    expect(line()).toBe('false')
+    await press('b')
+    expect(line()).toBe('true')
+    await press('b')
+    expect(line()).toBe('false')
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+  })
+})
+
+describe('the key that reopens a closed tab', () => {
+  it('brings the tab closed last back in front, and Search offers it while there is one', async () => {
+    const offered = () =>
+      palette.open!.itemsOf().find((one) => one.label === 'Reopen closed tab') !== undefined
+    await start()
+    await press('k')
+    expect(offered()).toBe(false)
+    await fromPalette('Fix the login loop')
+    await press('t')
+    await press('1')
+    await press('w')
+    expect(labels()).toEqual(['New chat'])
+    await press('k')
+    expect(offered()).toBe(true)
+    await press('t', { altKey: true })
+    expect(labels()).toEqual(['Fix the login loop', 'New chat'])
+    expect(onLabel()).toBe('Fix the login loop')
+    await press('t', { altKey: true })
+    expect(labels()).toHaveLength(2)
+    // Held down, it brings back no second one.
+    await press('w')
+    await press('t', { altKey: true, repeat: true })
+    expect(labels()).toEqual(['New chat'])
+    await press('t', { altKey: true })
+    expect(labels()).toHaveLength(2)
+    // AltGr and T is a letter in some languages.
+    await press('w')
+    if (!MAC) await press('ŧ', { code: 'KeyT', altKey: true })
+    if (!MAC) expect(labels()).toEqual(['New chat'])
   })
 })
 

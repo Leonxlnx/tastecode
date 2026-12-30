@@ -119,6 +119,28 @@ describe('history maintenance', () => {
     }
   })
 
+  it('archives the messages a restore withdrew, of the chats it archives', () => {
+    const { store, root } = setup()
+    for (const id of ['old', 'active']) {
+      const seq = store.lastSeq(id)
+      store.append(id, { type: 'thread.error', threadId: id, message: `withdrawn from ${id}` })
+      store.saveRestoreUndo(id, seq, 'commit')
+      expect(JSON.stringify(store.history(id))).not.toContain('withdrawn')
+    }
+    const withdrawn = (file: string) =>
+      readFileSync(file, 'utf8')
+        .split('\n')
+        .flatMap((line) => line.match(/withdrawn from \w+/g) ?? [])
+        .sort()
+    const exported = path.join(root, 'export.ndjson')
+    store.exportHistory(exported)
+    expect(withdrawn(exported)).toEqual(['withdrawn from active', 'withdrawn from old'])
+    const archive = path.join(root, 'pruned.ndjson')
+    expect(store.pruneHistory(Date.now() + 1000, archive)).toBe(1)
+    expect(withdrawn(archive)).toEqual(['withdrawn from old'])
+    store.close()
+  })
+
   it('exports real rows, previews cleanup, then removes only closed tasks without a checkout', async () => {
     const { store, root } = setup()
     expect(store.historyStorage()).toMatchObject({ threads: 3, closedThreads: 2, events: 3 })

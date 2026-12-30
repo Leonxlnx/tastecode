@@ -47,15 +47,23 @@ export type UsageHistorySource<Provider extends string, Entry> = {
   discover(root: string): Promise<UsageArchive<Entry>>
 }
 
+/** Logs a CLI packs once they are old: `log.jsonl` then lies there as `log.jsonl<ending>`. */
+export type PackedLogs<Entry> = {
+  ending: string
+  /** Describes a packed log; under its plain name and size it is the log that was counted before. */
+  file(filePath: string): Promise<UsageArchiveFile<Entry> | undefined>
+}
+
 /** Every non-empty `.jsonl` file below a directory, for per-session logs. */
 export async function discoverJsonlArchive<Entry>(
   root: string,
   read: UsageArchiveFile<Entry>['read'],
   readFrom?: UsageLogReader<Entry>,
+  packed?: PackedLogs<Entry>,
 ): Promise<UsageArchive<Entry>> {
   const rootStat = await stat(root)
   if (!rootStat.isDirectory()) return { available: false, files: [] }
-  return { available: true, files: await listJsonlFiles(root, read, readFrom) }
+  return { available: true, files: await listJsonlFiles(root, read, readFrom, packed) }
 }
 
 /** One log file; an empty file counts as no archive. */
@@ -99,6 +107,7 @@ async function listJsonlFiles<Entry>(
   root: string,
   read: UsageArchiveFile<Entry>['read'],
   readFrom: UsageLogReader<Entry> | undefined,
+  packed: PackedLogs<Entry> | undefined,
 ): Promise<UsageArchiveFile<Entry>[]> {
   const result: UsageArchiveFile<Entry>[] = []
   const pending = [root]
@@ -111,6 +120,12 @@ async function listJsonlFiles<Entry>(
     } catch {
       continue
     }
+    const names = new Set(entries.map(({ name }) => name))
+    /** Whether a log is there packed only: beside its plain one it holds the same once more. */
+    const isPacked = (name: string) =>
+      packed !== undefined &&
+      name.endsWith(`.jsonl${packed.ending}`) &&
+      !names.has(name.slice(0, -packed.ending.length))
     await Promise.all(
       entries.map(async (entry) => {
         const fullPath = path.join(directory, entry.name)
@@ -118,8 +133,14 @@ async function listJsonlFiles<Entry>(
           pending.push(fullPath)
           return
         }
-        if (!entry.isFile() || !entry.name.endsWith('.jsonl')) return
+        if (!entry.isFile()) return
         try {
+          if (isPacked(entry.name)) {
+            const file = await packed?.file(fullPath)
+            if (file) result.push(file)
+            return
+          }
+          if (!entry.name.endsWith('.jsonl')) return
           const file = await usageArchiveFile(fullPath, read)
           if (file) result.push(readFrom ? { ...file, readFrom } : file)
         } catch {

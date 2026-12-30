@@ -34,6 +34,30 @@ export function withoutLostTasksNotice(text: string): string {
   return /"(?: and [1-9]\d* more)?$/.test(labels) ? text.slice(end + 2) : text
 }
 
+/**
+ * What a chat's agent is told when the chat goes on by itself after a crash or an update, so
+ * it names neither. Never change it: saved sessions hold it, and provider history knows the prompt
+ * by it.
+ */
+export const GO_ON_PROMPT =
+  'The app closed and opened again, which started this turn; the user wrote nothing new. Continue where you left off. When nothing is left to do, say so briefly.'
+
+/** The line the chat shows for that turn: nobody typed it. */
+export const WENT_ON_LINE = 'Went on after the app restarted'
+
+/**
+ * The line of an imported chat in place of the prompt that subagents started as they finished.
+ * Never change it: an earlier version that opens the database writes a line it words otherwise
+ * anew, and the end of its turn with it. The window says it as people read it now (`mirror.ts`).
+ */
+export const SUBAGENTS_FINISHED_LINE = 'Sub-agents finished'
+
+/** What that line said for a day. Chats imported then keep it (`Store.mergeProviderHistory`). */
+export const SUBAGENTS_FINISHED_LINE_ONCE = 'Subagents finished'
+
+/** Whether a stored prompt is GO_ON_PROMPT, whatever notes went in front of it. */
+export const isGoOnPrompt = (text: string): boolean => text.trimEnd().endsWith(GO_ON_PROMPT)
+
 const restoreContextNotice = (name: string) =>
   `${name} restored the conversation and workspace to a saved checkpoint (or undid a restore). Your provider memory may still include turns that are no longer part of this conversation. Treat those later turns as superseded, inspect the current files, and follow the request below rather than continuing removed work.\n\n`
 

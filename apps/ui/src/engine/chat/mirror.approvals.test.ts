@@ -1,6 +1,7 @@
 import type { ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import { chatRowsOf } from '../../chat/rows'
+import { PRODUCT_NAME } from '../../product'
 import type { DomainEvent, Item } from '../core/dev'
 import {
   approvalRequested,
@@ -251,6 +252,16 @@ describe('S053: a second Codex approval reusing the same id shows again', () => 
     expect(items[0]).toMatchObject({ id: 'cmd-1', state: 'failed' })
     expect(items[1]).toMatchObject({ id: 'ask:cmd-1', state: 'asking', detail: 'ls' })
     expect(chat.approvalOf('ask:cmd-1')).toBe('cmd-1')
+  })
+
+  it('says a command once where the agent gives it as its own reason', () => {
+    const asked = (reason: string) =>
+      applyAll([
+        turnStarted(),
+        approvalRequested({ id: 'a', kind: 'command', command: 'ls', reason, createdAt: 1 }),
+      ]).history().items[0]
+    expect(asked('ls')).not.toHaveProperty('output')
+    expect(asked('Look at the folder')).toMatchObject({ output: 'Look at the folder' })
   })
 
   it('replays a retried approval with resolvedAt cleanly onto the live command row', () => {
@@ -529,5 +540,62 @@ describe('S077: multi-file file_change expands to one row per file', () => {
       chat.whole(chat.shortened('turn:t1', 'd.ts')[0]!.row, whole)
       expect(rowsOf(chat)).toEqual(each)
     })
+  })
+})
+
+describe('a question the app was closed over', () => {
+  const command = { id: 'c1', type: 'command' as const, command: 'node build.mjs' }
+  const change = fileChange('fc-1')
+  const asks = [
+    cmdAsk('c1', command.command),
+    approvalRequested({ id: 'q1', kind: 'file_change', path: change.path!, createdAt: 1002 }),
+  ]
+  // What the server writes at its next start (store.ts, recoverInterruptedThreads).
+  const restart: DomainEvent[] = [
+    { type: 'approval.resolved', id: 'c1' },
+    { type: 'approval.resolved', id: 'q1' },
+    turnCompleted('t1', 'interrupted'),
+    {
+      type: 'thread.error',
+      threadId: 'th-1',
+      message: `Turn interrupted: ${PRODUCT_NAME} restarted. Send a new message to continue.`,
+    },
+  ]
+  const ended = [
+    itemCompleted({ ...command, status: 'failed' }),
+    itemCompleted({ ...change, status: 'failed' }),
+  ]
+  const states = (chat: ChatMirror) =>
+    chat.history().items.flatMap((item) => (item.kind === 'tool' ? [item.state] : []))
+
+  it('leaves steps that were not allowed, not steps that look done', () => {
+    // As it is told, and as the server sends the log: each step where it began, as it ended.
+    const begun = [itemStarted(command), itemStarted(change)]
+    const told = [turnStarted(), ...begun, ...asks, ...ended, ...restart]
+    expect(states(replayAll(told))).toEqual(['denied', 'denied'])
+    expect(states(applyAll(told))).toEqual(['denied', 'denied'])
+    const folded = [turnStarted(), ...ended, ...asks, ...restart]
+    expect(states(replayAll(folded))).toEqual(['denied', 'denied'])
+  })
+
+  it('says nothing of a step that was allowed before', () => {
+    const answered: DomainEvent = { type: 'approval.resolved', id: 'c1', resolvedAt: 1003 }
+    const log = [turnStarted(), ended[0]!, asks[0]!, answered, ...restart.slice(2)]
+    expect(states(replayAll(log))).toEqual(['done'])
+  })
+
+  it('says nothing of an answered step in a log from before answers had their time', () => {
+    const answered: DomainEvent = { type: 'approval.resolved', id: 'c1' }
+    const after = itemCompleted({ ...command, id: 'c2', command: 'node lint.mjs' })
+    // The turn went on after the answer, so there was one.
+    const went = [turnStarted(), ended[0]!, asks[0]!, answered, after, ...restart.slice(2)]
+    expect(states(replayAll(went))).toEqual(['failed', 'done'])
+    // Nothing came after it, but the step itself did something.
+    const failed = itemCompleted({ ...command, status: 'failed', exitCode: 1, text: '3 failed' })
+    const last = [turnStarted(), failed, asks[0]!, answered, ...restart.slice(2)]
+    expect(states(replayAll(last))).not.toContain('denied')
+    const cut = itemCompleted({ ...command, status: 'failed', text: 'Building' })
+    const output = [turnStarted(), cut, asks[0]!, answered, ...restart.slice(2)]
+    expect(states(replayAll(output))).not.toContain('denied')
   })
 })

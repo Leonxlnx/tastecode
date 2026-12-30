@@ -219,8 +219,9 @@
   min-height: 96px;
 }
 
-/* A message about unread sources can take several lines below the list. Keep Send in place. */
-.f-onboard__step[data-step='chats'] {
+/* A message about unread sources can take several lines below the list, and a sign-in's terminal
+   stands under all the agents. Keep Send in place: under a higher box it would be out of the window. */
+.f-onboard__step:is([data-step='agents'], [data-step='chats']) {
   max-height: var(--f-step-height);
   overflow: hidden auto;
 }

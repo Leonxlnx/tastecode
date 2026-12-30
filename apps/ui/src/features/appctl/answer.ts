@@ -1,10 +1,12 @@
 /**
  * The page's side of the agent tools `app_read`, `app_change` and `theme_use`
- * (engine/lib/app-control.ts): it reads four look and comfort settings, sets the two the contract
- * allows (theme, bullet lists) and turns to a theme of the themes folder, nothing else. A change
- * says what was before it, so its step in the chat can offer Undo (`undoAppSetting`).
+ * (engine/lib/app-control.ts): it reads five look and comfort settings, sets the three the contract
+ * allows (theme, bullet lists, the words over New chat) and turns to a theme of the themes folder,
+ * nothing else. A change says what was before it, so its step in the chat can offer Undo
+ * (`undoAppSetting`).
  */
 import {
+  AppSettingChangeSchema,
   ThemeSelectionSchema,
   type AppCommand,
   type AppResult,
@@ -16,6 +18,7 @@ import {
 import { answerAppCommands } from '../../engine/lib/app-control'
 import { notifyLevel, setBullets, whileWorking } from '../../chat/store'
 import { setThemeChoice, shownLook, themeChoice } from '../../theme'
+import { face, LONGEST_PHRASE, MOST_PHRASES, phrasesText, setFace, wordsIn } from '../home/face'
 import { missingFonts } from '../themes/fonts'
 import { chooseTheme, restoreSelection, themeById, themesView } from '../themes/store'
 import { WAITING_WORDS } from '../waiting/items'
@@ -33,12 +36,15 @@ function settings(): AppSettingState[] {
       allowed: ['all', 'needs-you', 'off'],
     },
     { key: 'bulletLists', changeable: true, value: bulletsOn(), allowed: [true, false] },
+    { key: 'homeWords', changeable: true, value: phrasesText(face().words), allowed: [] },
     { key: 'whileWorking', changeable: false, value: whileWorking(), allowed: ['queue', 'now'] },
   ]
 }
 
-/** Sets one allowed setting and says what it was. */
-export function applyAppSetting(change: AppSettingChange): { before: string | boolean } {
+/** Sets one allowed setting and says what it was, or why it stays. */
+export function applyAppSetting(
+  change: AppSettingChange,
+): { before: string | boolean } | { refused: string } {
   switch (change.key) {
     case 'theme': {
       const before = themeChoice()
@@ -48,6 +54,16 @@ export function applyAppSetting(change: AppSettingChange): { before: string | bo
     case 'bulletLists': {
       const before = bulletsOn()
       setBullets(change.value)
+      return { before }
+    }
+    case 'homeWords': {
+      const before = phrasesText(face().words)
+      const words = wordsIn(change.value)
+      if (!words)
+        return {
+          refused: `Nothing changed: there is room for ${MOST_PHRASES} phrases of at most ${LONGEST_PHRASE} characters each, and none with a rude word.`,
+        }
+      setFace({ words })
       return { before }
     }
   }
@@ -81,12 +97,8 @@ export function undoAppSetting(key: string, value: string | boolean): boolean {
     return before !== undefined
   }
   // Checked as a change of its own: a step whose words were altered cannot set anything else.
-  const change = { key, value } as AppSettingChange
-  const setting = settings().find((one) => one.key === key && one.changeable)
-  const allowed = setting?.allowed ?? []
-  if (!allowed.includes(value)) return false
-  applyAppSetting(change)
-  return true
+  const change = AppSettingChangeSchema.safeParse({ key, value })
+  return change.success && 'before' in applyAppSetting(change.data)
 }
 
 /** What is in front, in a word; never a chat's title or content. */
@@ -117,11 +129,12 @@ export async function answer(
       ok: true,
       used: await useTheme(command.theme, command.look, command.show),
     }
-  const { before } = applyAppSetting(command.change)
+  const done = applyAppSetting(command.change)
+  if ('refused' in done) return { commandId: command.commandId, ok: false, error: done.refused }
   return {
     commandId: command.commandId,
     ok: true,
-    changed: { key: command.change.key, before, after: command.change.value },
+    changed: { key: command.change.key, before: done.before, after: command.change.value },
   }
 }
 

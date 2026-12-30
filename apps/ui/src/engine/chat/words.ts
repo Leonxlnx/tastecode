@@ -6,6 +6,7 @@
  * used (the file and what it's for is named at each); otherwise the desktop host's
  * (apps/desktop/src/host/chat). The few that neither had are marked "new".
  */
+import { shownCommand } from '../../chat/command-words'
 import { shortDetail, verbAndObject } from '../../chat/step-text'
 import { PRODUCT_NAME } from '../../product'
 import type { ApprovalMode } from '../core/dev'
@@ -17,6 +18,8 @@ export const TOOL = {
   edit: 'Edit',
   write: 'Write',
   agent: 'Subagent',
+  /** Subagents a script starts and gathers, as one step. */
+  workflow: 'Workflow',
   startThread: 'Start a new chat',
   read: 'Read',
   search: 'Search',
@@ -31,6 +34,27 @@ export const TOOL = {
   todos: 'Update the task list',
   /** The agent asking you something (its question card follows). Sable's words. */
   question: 'Ask a question',
+  /** What agents do beside their steps, by the many names they have for it (known-tools.ts). A
+      look at a command under way, words typed into it, and its end. New. */
+  waitCommand: 'Wait for a running command',
+  typeCommand: 'Type into a running command',
+  stopCommand: 'Stop a running command',
+  checkWork: 'Check on work in the background',
+  stopWork: 'Stop work in the background',
+  pause: 'Wait a moment',
+  /** A step whose agent gave it no name. New. */
+  some: 'Use a tool',
+  /** A script the agent wrote to call its tools. New. */
+  script: 'Run a script',
+  list: 'List files',
+  picture: 'Look at a picture',
+  makePicture: 'Make a picture',
+  tellAgent: 'Write to a subagent',
+  waitAgents: 'Wait for subagents',
+  stopAgent: 'Stop a subagent',
+  hook: 'Read a hook’s message',
+  reviewStarts: 'Start a review',
+  reviewEnds: 'Finish the review',
   /** The app's own Browser and computer tools, in what they do. New (they read "Browser open"
       and the like before, after the tool's id). */
   browserOpen: 'Open a page in the Browser',
@@ -59,6 +83,9 @@ export const TOOL = {
   event: 'Event',
 } as const
 
+/** What `app_change` names a setting whose key says nothing to a person. */
+export const HOME_WORDS = 'Words over New chat'
+
 /** What the line over the chat box says while a step runs, by the step's name: the verb in
     the designer's own demo words ("Reading src/sidebar.ts", "Editing src/sidebar.ts",
     "Running the typecheck", chat/demo.ts), followed by what it's on. New. */
@@ -72,6 +99,7 @@ const DOING: Record<string, string | ((on: string) => string)> = {
   [TOOL.webSearch]: 'Searching the web for',
   [TOOL.skill]: 'Using the skill',
   [TOOL.agent]: 'Subagent:',
+  [TOOL.workflow]: 'Workflow:',
   [TOOL.startThread]: (on) => `Starting a new chat · ${on}`,
   [TOOL.browserOpen]: (on) => `Opening ${on} in the Browser`,
   [TOOL.browserClick]: (on) => `Clicking ${on} in the Browser`,
@@ -83,6 +111,13 @@ const DOING: Record<string, string | ((on: string) => string)> = {
   [TOOL.appChange]: (on) => `Changing a setting: ${on}`,
   [TOOL.plan]: () => 'Writing the plan',
   [TOOL.planFile]: () => 'Writing the plan',
+  [TOOL.todos]: () => 'Updating the task list',
+  [TOOL.findTools]: (on) => `Finding tools · ${on}`,
+  [TOOL.typeCommand]: (on) => `Typing ${on} into a running command`,
+  [TOOL.list]: 'Listing files in',
+  [TOOL.picture]: 'Looking at',
+  [TOOL.makePicture]: (on) => `Making a picture · ${on}`,
+  [TOOL.tellAgent]: (on) => `Writing to a subagent · ${on}`,
 }
 
 /** A step with nothing it's on: what it does, in plain words, never a bare verb. A streamed
@@ -98,11 +133,27 @@ const UNNAMED: Record<string, { row?: string; doing: string }> = {
   [TOOL.webSearch]: { row: 'Search the web', doing: 'Searching the web' },
   [TOOL.skill]: { row: 'Use a skill', doing: 'Using a skill' },
   [TOOL.agent]: { row: 'Start a subagent', doing: 'Starting a subagent' },
+  [TOOL.workflow]: { row: 'Start a workflow', doing: 'Starting a workflow' },
   [TOOL.startThread]: { doing: 'Starting a new chat' },
   [TOOL.question]: { doing: 'Asking you a question' },
   [TOOL.plan]: { doing: 'Writing the plan' },
   [TOOL.planFile]: { doing: 'Writing the plan' },
   [TOOL.todos]: { doing: 'Updating the task list' },
+  [TOOL.findTools]: { doing: 'Finding tools' },
+  [TOOL.waitCommand]: { doing: 'Waiting for a running command' },
+  [TOOL.typeCommand]: { doing: 'Typing into a running command' },
+  [TOOL.stopCommand]: { doing: 'Stopping a running command' },
+  [TOOL.checkWork]: { doing: 'Checking on work in the background' },
+  [TOOL.stopWork]: { doing: 'Stopping work in the background' },
+  [TOOL.pause]: { doing: 'Waiting a moment' },
+  [TOOL.script]: { doing: 'Running a script' },
+  [TOOL.some]: { doing: 'Using a tool' },
+  [TOOL.list]: { doing: 'Listing files' },
+  [TOOL.picture]: { doing: 'Looking at a picture' },
+  [TOOL.makePicture]: { doing: 'Making a picture' },
+  [TOOL.tellAgent]: { doing: 'Writing to a subagent' },
+  [TOOL.waitAgents]: { doing: 'Waiting for subagents' },
+  [TOOL.stopAgent]: { doing: 'Stopping a subagent' },
   [TOOL.browserOpen]: { doing: 'Opening a page in the Browser' },
   [TOOL.browserClick]: { doing: 'Clicking in the Browser' },
   [TOOL.browserType]: { doing: 'Typing in the Browser' },
@@ -124,16 +175,20 @@ export const rowTitle = (step: { title: string; detail?: string }): string =>
   step.detail ? step.title : (UNNAMED[step.title]?.row ?? step.title)
 
 /** The line's words for a running step: "Editing index.html", "Running npm test". What
-    follows the verb is exactly what the step's row shows after its own (chat/step-text.ts): a
-    file by its name, a command by its first words cut at a word, a search by its start; the
-    whole of it stays inside the opened row. Any other tool (an MCP server's, another agent's)
+    follows the verb is what the step's row shows after its own (chat/step-text.ts): a file by its
+    name, a command by its first words cut at a word (without the folder it goes to first), a
+    search by its start; the whole of it stays inside the opened row. Any other tool (an MCP server's, another agent's)
     reads as its row does: "List issues · github". */
-export function doingOf(step: {
-  tool: string
-  title: string
-  detail?: string
-  file?: unknown
-}): string {
+export function doingOf(
+  step: {
+    tool: string
+    title: string
+    detail?: string
+    full?: string
+    file?: unknown
+  },
+  cwd = '',
+): string {
   if (!step.detail) {
     // A title that carries its object ("Web search: tide tables") is cut as the row cuts it.
     const { verb, object } = verbAndObject(step.title)
@@ -141,10 +196,20 @@ export function doingOf(step: {
     return `${verb} · ${shortDetail(step.tool, object)}`
   }
   const pathy = step.tool === 'read' || (step.tool === 'edit' && Boolean(step.file))
-  const on = shortDetail(step.tool, step.detail, pathy ? step.detail : undefined)
+  const detail = step.tool === 'run' ? whatRuns(step.detail, step.full, cwd) : step.detail
+  const on = shortDetail(step.tool, detail, pathy ? detail : undefined)
   const verb = DOING[step.title]
   if (typeof verb === 'function') return verb(on)
   return verb ? `${verb} ${on}` : `${step.title} · ${on}`
+}
+
+/** A command without going to another folder first ("cd <folder>; npm test"): the folder took all
+    the room of the line, and what runs was cut off. The step's row still says both. */
+function whatRuns(detail: string, full: string | undefined, cwd: string): string {
+  // The folder can stand on a line of its own, with what runs under it.
+  const [all, more] = full && detail.endsWith(' …') ? [full, ' …'] : [detail, '']
+  const [line = '', ...rest] = shownCommand(all, cwd, true).split('\n')
+  return line.trim() + (rest.length > 0 ? more : '')
 }
 
 /** Several helpers at work at once: how many, not the newest one's name. New. */

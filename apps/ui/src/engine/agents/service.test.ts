@@ -180,6 +180,46 @@ describe('agents service', () => {
     expect(api.login).toBeUndefined()
   })
 
+  it('lets an agent that names no models run, once it is signed in', async () => {
+    let answerModels: () => void = () => {}
+    let signedIn = false
+    let hold = false
+    const { service, transport, agent, state } = start(
+      (state) => {
+        state.roster = ['codex', 'acp:gemini']
+        state.models['acp:gemini'] = []
+        state.signedIn.delete('acp:gemini@default')
+      },
+      {
+        around: (method, answer) => {
+          // Held: the list its sign-in asks for, once the refresh's own are read.
+          if (method === 'auth.status') hold = signedIn
+          if (method !== 'models.list' || !hold) return answer()
+          return new Promise((resolve) => (answerModels = () => resolve(answer())))
+        },
+      },
+    )
+    const models = () => {
+      const { models = [], modelsState } = agent('acp:gemini')!
+      return [modelsState, ...models.map((model) => model.name)]
+    }
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    // Signed out, it is the sign-in that is missing.
+    expect(models()).toEqual(['ready'])
+
+    state.signedIn.add('acp:gemini@default')
+    signedIn = true
+    service.handle({ type: 'agents.refresh', now: true })
+    await settle()
+    // The list from before the sign-in says nothing: it is asked again.
+    expect(models()).toEqual(['loading'])
+    answerModels()
+    await settle()
+    expect(models()).toEqual(['ready', 'Provider default'])
+    expect(asked(transport, 'models.list')).toContainEqual({ provider: 'acp', agent: 'gemini' })
+  })
+
   it('says a provider that reports no limits has none to show', async () => {
     const { service, agent } = start((state) => {
       state.signedIn.add('claude-code@default')
@@ -313,6 +353,36 @@ describe('agents service', () => {
     await settle()
     expect(agent('claude-code')?.accounts[0]).toMatchObject({ signedIn: true })
     expect(agent('claude-code')?.accounts[0]?.signingIn).toBeUndefined()
+  })
+
+  it('does not call an account signed out while its new sign-in is read', async () => {
+    const reads: (() => void)[] = []
+    let slow = false
+    const { service, transport, agent, state } = start(undefined, {
+      around: (method, answer) =>
+        slow && method === 'auth.status'
+          ? new Promise((done) => reads.push(() => done(answer())))
+          : answer(),
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    expect(agent('claude-code')?.accounts[0]).toMatchObject({ signedIn: false })
+    service.handle({ type: 'agents.signIn', agent: 'claude-code', account: 'default' })
+    await settle()
+    slow = true
+    state.signedIn.add('claude-code@default')
+    transport.emit('auth.event', {
+      provider: 'claude-code',
+      loginId: 'login-1',
+      success: true,
+      error: null,
+    })
+    await settle()
+    expect(agent('claude-code')?.accounts[0]?.signingIn).toBeUndefined()
+    expect(agent('claude-code')?.accounts[0]).toMatchObject({ signedIn: null })
+    for (const read of reads) read()
+    await settle()
+    expect(agent('claude-code')?.accounts[0]).toMatchObject({ signedIn: true })
   })
 
   describe('models after a sign-in', () => {
@@ -592,16 +662,19 @@ describe('agents service', () => {
   })
 
   it('leaves the page to a CLI that opens it itself, and keeps its address', async () => {
-    for (const itself of [false, true]) {
+    for (const itself of [undefined, false, true]) {
       resetInstalls()
       const opened: string[] = []
       vi.stubGlobal('window', { open: (url: string) => opened.push(url) })
       const { service, transport, agent } = start((state) => {
         const setup = state.providers.find((one) => one.id === 'pi')!.setup!
-        setup.loginOpensBrowser = itself
+        if (itself === undefined) delete setup.loginOpensBrowser
+        else setup.loginOpensBrowser = itself
       })
       service.handle({ type: 'agents.watch' })
       await settle()
+      // Only where a page is sure to open may the window promise one.
+      expect(agent('pi')?.loginOpensPage).toBe(itself === undefined ? undefined : true)
       service.handle({ type: 'agents.signIn', agent: 'pi', account: 'default' })
       await settle()
       const page = 'https://example.test/oauth/authorize?state=1'

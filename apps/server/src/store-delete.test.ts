@@ -148,10 +148,10 @@ it('deletes a chat with the event-reference indexes exactly as without them', ()
   for (const name of EVENT_REFERENCE_INDEXES) raw.exec(`DROP INDEX ${name}`)
   raw.close()
 
-  // The delete stamps when the chat left its session; both copies get the same time.
+  // The delete stamps when the chat left its session, and closing notes its time; both copies get
+  // the same.
   const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000)
   for (const store of [withIndexes, without]) store.deleteThread('gone', { keepSessionOut: true })
-  now.mockRestore()
   const query = (store: Store) => ({
     search: store.searchSessions({ query: 'searchable' }),
     usage: ['keep', 'imported'].map((id) => store.usageSummary(id, 0)),
@@ -161,6 +161,7 @@ it('deletes a chat with the event-reference indexes exactly as without them', ()
   expect(query(withIndexes).search.results.length).toBeGreaterThan(0)
   withIndexes.close()
   without.close()
+  now.mockRestore()
 
   const after = contents(indexed)
   expect(after).toEqual(contents(plain))

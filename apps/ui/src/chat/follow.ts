@@ -52,8 +52,24 @@ const WALK = 16
     place when the column gets shorter above them.) */
 const followers = new Map<
   HTMLElement,
-  { glides: () => boolean; follows: () => boolean; keep: () => void }
+  {
+    glides: () => boolean
+    follows: () => boolean
+    keep: () => void
+    shifted: (from: number) => void
+  }
 >()
+/**
+ * Moves the view of `box` by as much as came or went above what is in sight, to leave the words
+ * where they are (KeepPlace.tsx, window.ts, LongRows.tsx). Its follower is told: any other scroll
+ * up is the reader's, whose hand it can't always see (a key pressed with the focus on the page,
+ * the middle button).
+ */
+export function shiftView(box: HTMLElement, by: number): void {
+  const from = box.scrollTop
+  box.scrollTop += by
+  followers.get(box)?.shifted(from)
+}
 /**
  * Something under the views (the chat box) was laid out smaller and is drawn at its old size again,
  * from where it glides: the browser pulled each view up by the difference meanwhile, which read as
@@ -111,7 +127,7 @@ export type Follower = {
 export function followEnd(
   box: HTMLElement,
   inner: HTMLElement,
-  onFar?: (far: number) => void,
+  tell?: (far: number) => void,
 ): Follower {
   let stuck = true
   let frame = 0
@@ -150,10 +166,18 @@ export function followEnd(
   let spotUntil = 0
   let moving = 0
   const end = () => box.scrollHeight - box.clientHeight
+  // An answer faster than the glide is hundreds of pixels ahead of it: followed, the end is not far,
+  // and nobody needs the way back to it (Latest). Sent there, it is until it's there.
+  const onFar = tell && ((far: number) => tell(stuck && !sent ? 0 : far))
   const place = (top: number) => {
     at = top
     put = Math.round(top)
     box.scrollTop = top
+  }
+  /** It goes on from where the view is now. */
+  const onward = () => {
+    at = box.scrollTop
+    put = Math.round(at)
   }
   const forget = () => {
     spot = null
@@ -344,6 +368,20 @@ export function followEnd(
       place(end())
       return onFar?.(0)
     }
+    // The box is taller than when its size was last told (what was typed under it is gone, a card
+    // there went), and the browser pulled the view up to the end of that moment. Text that came in
+    // since is below it: heard before the observer, this read as the reader having scrolled away.
+    const taller = box.clientHeight - tall
+    if (stuck && tall > 0 && taller > 0 && box.scrollTop >= bottom - taller - 1) {
+      onward()
+      return onFar?.(end() - at)
+    }
+    // The reader went further down on the way to the end (the wheel, to be sure to see the last
+    // words): that is not away from it, however far ahead a fast answer is. It goes on from there.
+    if (frame && stuck && box.scrollTop > put) {
+      onward()
+      return onFar?.(end() - at)
+    }
     if (frame) {
       cancelAnimationFrame(frame)
       frame = 0
@@ -394,6 +432,8 @@ export function followEnd(
     // At the end of a wider column since, and it goes on there: that is its place now.
     else if (spot && stuck) forget()
     else if (spot && !placeStands(spot)) look()
+    // Opened at the end, it has not scrolled since: what stands at its top is its place now.
+    else if (!spot && held && !stuck && performance.now() >= moving) look()
     if (held) {
       cancelAnimationFrame(settling)
       // Only once it stands still for a frame: following a fold that still closes, the view
@@ -447,6 +487,11 @@ export function followEnd(
     keep: () => {
       if (stuck) place(frame ? Math.min(Math.max(at, before), end()) : end())
       before = 0
+    },
+    // On its way to the end it goes on from there: taken for the reader scrolling away, the rest
+    // of a fast answer stayed under the chat box. Unless they did, and it is not heard yet.
+    shifted: (from) => {
+      if (stuck && Math.min(put, end()) - from <= 2) onward()
     },
   })
   watch.observe(inner)

@@ -32,18 +32,16 @@ import {
   setReplyFirst,
   useSetup,
 } from '../features/agentset/store'
+import { ago } from '../when'
 import { ApiConnections } from './ApiConnection'
 import { ComputerUse } from './ComputerUse'
+import { whenCut } from './cut'
 import { Sign } from './parts'
 import '../styles/features/agentset.css'
 
-/** When a folder was last used, as "used 3 days ago" (in the interface's own words, not the
-    system's language). */
-function usedAgo(at: number | undefined, now: number) {
-  if (at === undefined) return ''
-  const ago = Math.max(0, Math.floor((now - at) / 86_400_000))
-  return ` · used ${ago === 0 ? 'today' : ago === 1 ? 'yesterday' : `${ago} days ago`}`
-}
+/** When a folder was last used. */
+const usedAgo = (at: number | undefined, now: number) =>
+  at === undefined ? '' : ` · used ${ago(at, now)}`
 
 function FoundRow({ found, agentName }: { found: FoundAccount; agentName: string }) {
   const [busy, setBusy] = useState(false)
@@ -61,7 +59,7 @@ function FoundRow({ found, agentName }: { found: FoundAccount; agentName: string
           <span className="yl-set__label">
             {agentName} · {found.name}
           </span>
-          <span className="yl-set__about" title={about}>
+          <span className="yl-set__about" {...whenCut(about)}>
             {about}
           </span>
         </span>
@@ -131,7 +129,7 @@ function HowTheyWork({
           <Toggle
             icon={<ChatIcon />}
             label="Say what they’ll do first"
-            info="They answer briefly, then start working"
+            info="A sentence or two before they start working"
             on={replyFirst}
             onChange={setReplyFirst}
           />
@@ -141,7 +139,7 @@ function HowTheyWork({
             <Toggle
               icon={<HandOnIcon />}
               label="Hand work to your other agents"
-              info="Claude Code may ask Codex for help"
+              info="An agent can give a part of its task to another one"
               on={helpers}
               onChange={allowHelpers}
             />
@@ -149,7 +147,7 @@ function HowTheyWork({
               <Toggle
                 icon={<ProfileIcon />}
                 label="Hand work to your other accounts"
-                info="Check that its terms allow it"
+                info="Check first that the agent’s terms allow it"
                 on={accounts}
                 onChange={allowHelperAccounts}
               />
@@ -157,7 +155,8 @@ function HowTheyWork({
             {goOn !== undefined && (
               <Toggle
                 icon={<AgainIcon />}
-                label="Finish that work after a restart"
+                label="Continue after a restart"
+                info="Chats go on after a crash or an update, subagents after any restart"
                 on={goOn}
                 onChange={letHelpersGoOn}
               />

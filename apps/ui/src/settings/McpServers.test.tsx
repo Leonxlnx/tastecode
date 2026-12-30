@@ -15,6 +15,11 @@ vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 const shown = vi.hoisted(() => ({
   state: null as AgentMcpState | null,
   asked: [] as string[],
+  agents: [] as { id: string; name: string; installed: boolean }[],
+}))
+vi.mock('../agents', async (original) => ({
+  ...(await original<object>()),
+  useAgents: () => ({ known: true, agents: shown.agents }),
 }))
 vi.mock('../features/mcp/store', async (original) => ({
   ...(await original<object>()),
@@ -62,6 +67,35 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   page.remove()
+})
+
+describe("Settings › Connections on an agent's own page", () => {
+  const agents = (...names: string[]) =>
+    names.map((name) => ({ id: `acp:${name.toLowerCase()}`, name, installed: true }))
+
+  it('names the agent, not what it is reached through, and says who else gets them', () => {
+    shown.state = state('acp', 'ACP', { listed: false, add: true, hide: false })
+    shown.agents = agents('Kiro', 'Devin', 'Droid')
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="acp:kiro" />))
+    expect(page.textContent).toContain('Give Kiro your tools')
+    expect(page.textContent).toContain('Devin and Droid use these too.')
+    expect(page.textContent).not.toContain('ACP')
+
+    shown.agents = agents('Kiro')
+    act(() => root.render(<McpServers cwd="E:/repo" project="again" only="acp:kiro" />))
+    expect(page.textContent).not.toContain('these too')
+    shown.agents = agents('Kiro', 'Devin', 'Droid', 'Kilo', 'Goose')
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="acp:kiro" />))
+    expect(page.textContent).toContain('Devin, Droid and 2 more use these too.')
+  })
+
+  it("shows nobody else's where the agent has none", () => {
+    shown.state = { ...state('', '', { listed: false, add: false, hide: false }), known: false }
+    shown.agents = [{ id: 'cursor', name: 'Cursor', installed: false }]
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="cursor" />))
+    expect(page.textContent).toContain('Cursor isn’t installed')
+    expect(page.textContent).not.toContain('Add a connection')
+  })
 })
 
 describe('Settings › Connections: an agent without MCP', () => {
@@ -172,5 +206,42 @@ describe('Settings › Connections: an agent without MCP', () => {
     shown.state = state('codex', 'Codex', { listed: true, add: true, hide: true })
     act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
     expect(page.textContent).toContain('Nothing connected yet')
+  })
+})
+
+describe('Settings › Connections: adding one', () => {
+  const type = (label: string, words: string) =>
+    act(() => {
+      const input = [...page.querySelectorAll('label')]
+        .find((one) => one.textContent?.startsWith(label))!
+        .querySelector('input')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, words)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  const open = () => {
+    shown.state = state('codex', 'Codex', { listed: true, add: true, hide: false })
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    act(() => page.querySelector<HTMLElement>('.yl-set__add')!.click())
+  }
+
+  it('says why a name can’t be used, not only a gray Add', () => {
+    open()
+    type('Name', 'My tools')
+    type('Address or command', 'https://mcp.example.com/mcp')
+    const add = page.querySelector<HTMLButtonElement>('form [type="submit"]')!
+    expect(add.disabled).toBe(true)
+    expect(page.querySelector('[role="alert"]')!.textContent).toContain('can’t have spaces')
+    type('Name', 'my-tools')
+    expect(add.disabled).toBe(false)
+  })
+
+  it('brings its form into view: it opens at the end of a long list', () => {
+    vi.useFakeTimers()
+    const seen = vi.fn()
+    HTMLElement.prototype.scrollIntoView = seen
+    open()
+    act(() => vi.advanceTimersByTime(300))
+    expect(seen).toHaveBeenCalledOnce()
+    vi.useRealTimers()
   })
 })

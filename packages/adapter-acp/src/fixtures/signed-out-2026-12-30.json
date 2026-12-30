@@ -1,0 +1,217 @@
+{
+  "bob": {
+    "version": "2.2.0",
+    "initialize": {
+      "protocolVersion": 1,
+      "agentCapabilities": {
+        "_meta": {
+          "bob/extensions": {
+            "version": 3
+          }
+        },
+        "loadSession": true,
+        "sessionCapabilities": {
+          "list": {},
+          "delete": {},
+          "resume": {},
+          "close": {}
+        },
+        "promptCapabilities": {
+          "embeddedContext": true,
+          "image": true
+        },
+        "mcpCapabilities": {
+          "http": true
+        }
+      },
+      "authMethods": [
+        {
+          "id": "sso",
+          "name": "Log in with SSO",
+          "description": "Opens your browser to authenticate with IBM SSO"
+        }
+      ],
+      "agentInfo": {
+        "name": "bob-shell",
+        "title": "Bob",
+        "version": "2.2.0"
+      }
+    },
+    "refused": {
+      "code": -32000,
+      "message": "Authentication required"
+    }
+  },
+  "minimax": {
+    "version": "0.9.4",
+    "initialize": {
+      "protocolVersion": 1,
+      "agentCapabilities": {
+        "loadSession": true,
+        "mcpCapabilities": {
+          "http": true,
+          "sse": true
+        },
+        "promptCapabilities": {
+          "image": true,
+          "audio": false,
+          "embeddedContext": false
+        },
+        "sessionCapabilities": {
+          "list": {},
+          "fork": {},
+          "resume": {},
+          "close": {}
+        }
+      },
+      "agentInfo": {
+        "name": "minimax-code",
+        "title": "MiniMax Code",
+        "version": "0.9.4"
+      },
+      "_meta": {
+        "minimax-code/profile": "default",
+        "promptQueueing": {
+          "supported": true
+        },
+        "sideQuestion": {
+          "supported": true
+        },
+        "minimax-code/extensions": {
+          "version": 1,
+          "methods": [
+            "session/activate",
+            "mcode/session/activate",
+            "mcode/session/steer",
+            "mcode/session/btw",
+            "mcode/session/queue/list",
+            "mcode/session/queue/enqueue",
+            "mcode/session/queue/update",
+            "mcode/session/queue/delete",
+            "mcode/session/queue/steer",
+            "mcode/session/goal/get",
+            "mcode/session/goal/create",
+            "mcode/session/goal/patch",
+            "mcode/session/goal/clear",
+            "mcode/session/delegation/get",
+            "mcode/session/delegation/stop",
+            "mcode/session/delegation/message",
+            "mcode/session/delegation/transcript"
+          ],
+          "notifications": [
+            "mcode/session/current_session_update",
+            "mcode/session/queue_update",
+            "mcode/session/goal_update",
+            "mcode/session/delegation_update"
+          ]
+        }
+      }
+    },
+    "refused": {
+      "code": -32000,
+      "message": "Authentication required: Run `mcode login` and try again."
+    }
+  },
+  "droid": {
+    "version": "1.42.0",
+    "initialize": {
+      "protocolVersion": 1,
+      "agentCapabilities": {
+        "loadSession": true,
+        "sessionCapabilities": {
+          "list": {},
+          "resume": {},
+          "close": {},
+          "fork": {}
+        },
+        "promptCapabilities": {
+          "image": true,
+          "embeddedContext": true
+        },
+        "mcpCapabilities": {
+          "http": true,
+          "sse": true
+        },
+        "auth": {
+          "logout": {},
+          "status": {}
+        },
+        "_meta": {
+          "terminal-auth": true,
+          "factory": {
+            "modelsList": true,
+            "promptWhileRunning": true,
+            "messageRetraction": true
+          }
+        }
+      },
+      "agentInfo": {
+        "name": "@factory/cli",
+        "title": "Factory Droid",
+        "version": "1.42.0"
+      },
+      "authMethods": [
+        {
+          "id": "device-pairing",
+          "name": "Login",
+          "description": "Authenticate with Factory using a device pairing code in your browser."
+        },
+        {
+          "id": "factory-api-key",
+          "name": "Factory API Key",
+          "description": "Authenticate using a Factory API key set in the FACTORY_API_KEY environment variable."
+        }
+      ]
+    },
+    "refused": {
+      "code": -32000,
+      "message": "Authentication required: \n\nYour code: ABCD-EFGH\n\nClick the \"Login\" button to authenticate, or set a FACTORY_API_KEY environment variable."
+    }
+  },
+  "qoder": {
+    "version": "1.2.7",
+    "initialize": {
+      "protocolVersion": 1,
+      "authMethods": [
+        {
+          "id": "qodercli-login",
+          "name": "Use qodercli login",
+          "description": "Use your existing qodercli login for this agent. If needed, sign in from qodercli first."
+        }
+      ],
+      "agentInfo": {
+        "name": "qoder-cli",
+        "title": "Qoder CLI",
+        "version": "1.2.7"
+      },
+      "agentCapabilities": {
+        "loadSession": true,
+        "sessionCapabilities": {
+          "additionalDirectories": {},
+          "close": {},
+          "delete": {},
+          "fork": {},
+          "list": {},
+          "resume": {}
+        },
+        "promptCapabilities": {
+          "image": true,
+          "embeddedContext": true
+        },
+        "mcpCapabilities": {
+          "http": true,
+          "sse": true
+        },
+        "_meta": {
+          "qoder": {
+            "promptQueueing": true
+          }
+        }
+      }
+    },
+    "refused": {
+      "code": -32000,
+      "message": "Authentication required: Authentication is required."
+    }
+  }
+}

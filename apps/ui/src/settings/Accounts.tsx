@@ -18,9 +18,10 @@ import {
   signOut,
   when,
 } from '../agents'
-import { isElapsed } from '../engine/agents/limits'
+import { shortLimit } from '../engine/agents/limit-words'
+import { isElapsed, planLimits } from '../engine/agents/limits'
 import { renameAccount, useSetup } from '../features/agentset/store'
-import { LimitBar } from '../features/usage/LimitBar'
+import { LimitBars } from '../features/usage/LimitBar'
 import { showLimit, useLimitDisplay, type LimitDisplay } from '../features/usage/limitDisplay'
 import { Fold } from '../Fold'
 import { KeyIcon, PencilIcon, PlusIcon, RunningIcon, TrashIcon } from '../icons'
@@ -34,20 +35,21 @@ import { Acts } from './Acts'
 import { useEscapeCloses } from './escape'
 import { AgentRunRows, InstallAct } from './InstallCard'
 import { Sign } from './parts'
-import { isExternalKeyProblem, isRawProblem, isSignInProblem, plainProblem } from './problem'
+import {
+  CHECK_FAILED,
+  checkFailed,
+  isExternalKeyProblem,
+  isRawProblem,
+  needsSignIn,
+  plainProblem,
+  whyItFailed,
+} from './problem'
 import { SigningIn } from './SigningIn'
 
 /** Loaded only while a limit reset's dialog is open: it brings the terminal. */
 const SignInScreen = lazy(() => import('./SignInScreen'))
 /** The terminal's place while it loads, as high as it will be (its 12 lines). */
 const SCREEN_ROOM = <div className="f-agentset-signin" style={{ minHeight: 242 }} />
-
-/** Whether signing in is what it takes to use it. */
-export const needsSignIn = (account: AgentAccount) =>
-  !isExternalKeyProblem(account.problem) &&
-  (!account.signedIn || isSignInProblem(account.problem)) &&
-  // Its sign-in is still being looked at: nothing to do yet.
-  !(account.signedIn === null && !account.problem)
 
 /** What an account's row says about it. `whole`: never cut (the time a limit lifts is the
     point of the line; the name gives way instead), so it is said short, as the sidebar's
@@ -72,7 +74,7 @@ export function standingText(
       whole: true,
     }
   }
-  const shared = (account.limits ?? []).filter((limit) => limit.kind !== 'model')
+  const shared = planLimits(account.limits ?? [])
   const current = shared.filter((limit) => !isElapsed(limit, now))
   const limit = current.reduce<AgentLimit | undefined>(
     (most, one) => (!most || one.percent > most.percent ? one : most),
@@ -83,7 +85,7 @@ export function standingText(
     return { text: 'Signed in' }
   }
   const { text, high } = showLimit(limit, display)
-  return { text, of: limit.label, high }
+  return { text, of: shortLimit(limit.label), high }
 }
 
 /** Whether its row has anything to open: its limits, or a word about them or about what is wrong. */
@@ -95,6 +97,27 @@ const opens = (agent: Agent, account: AgentAccount) =>
 /** An agent nobody is signed in to: the one thing to do, and nothing else. */
 function SignInFirst({ agent, account }: { agent: Agent; account: AgentAccount }) {
   const { problem } = account
+  if (problem && checkFailed(account))
+    return (
+      <div className="f-set__empty f-acc-first">
+        <Sign>
+          <ProviderLogo src={logoFor(agent)} />
+        </Sign>
+        <b>{CHECK_FAILED}</b>
+        <span title={problem}>{whyItFailed(agent.name, problem)}</span>
+        <span className="f-acc-first__acts">
+          <button className="yl-set__btn" onClick={refreshAgents}>
+            Look again
+          </button>
+          {/* Some say no more than this while nobody is signed in. */}
+          {agent.login && (
+            <button className="yl-set__btn" onClick={() => signIn(agent.id, account.id)}>
+              Sign in
+            </button>
+          )}
+        </span>
+      </div>
+    )
   return (
     <div className="f-set__empty f-acc-first">
       <Sign>
@@ -104,8 +127,10 @@ function SignInFirst({ agent, account }: { agent: Agent; account: AgentAccount }
       {agent.login ? (
         <>
           <span title={problem && isRawProblem(problem) ? problem : undefined}>
-            {problem ? `${plainProblem(problem).replace(/\.$/, '')}. ` : ''}Your browser opens. Sign
-            in there and come back.
+            {problem ? `${plainProblem(problem).replace(/\.$/, '')}. ` : ''}
+            {agent.login === 'browser' || agent.loginOpensPage
+              ? 'Your browser opens. Sign in there and come back.'
+              : `Follow what ${agent.name} asks, here or in your browser.`}
           </span>
           <button className="yl-set__btn" data-ink="" onClick={() => signIn(agent.id, account.id)}>
             Sign in
@@ -167,7 +192,11 @@ function Account({
     if (value === null) return
     const next = value.trim()
     if (next === (account.label ?? '')) return
-    void renameAccount(agent.id, account.id, next).then((error) => setRenameError(error ?? ''))
+    void renameAccount(agent.id, account.id, next).then((error) => {
+      setRenameError(error ?? '')
+      // It is said under the row, which may be closed.
+      if (error) setOpen(true)
+    })
   }
   const externalKeyProblem = isExternalKeyProblem(account.problem)
   const signedOut = needsSignIn(account)
@@ -209,7 +238,8 @@ function Account({
 
   const who = [
     account.label && account.email,
-    account.plan && planName(account.plan),
+    // One without a name or an address goes by its plan: that is said once.
+    (account.label || account.email) && planName(account.plan),
     account.org,
   ].filter(Boolean)
   // Alone, its limits are right under it: the row says only what they don't.
@@ -384,9 +414,7 @@ function Account({
           <div className="f-acc-more">
             {account.limits.length > 0 && (
               <div className="f-acc-limits">
-                {account.limits.map((limit) => (
-                  <LimitBar key={limit.id} name={name} limit={limit} display={display} now={now} />
-                ))}
+                <LimitBars name={name} limits={account.limits} display={display} now={now} />
               </div>
             )}
             {account.signedIn && account.limits.length === 0 && agent.can?.limits !== false && (

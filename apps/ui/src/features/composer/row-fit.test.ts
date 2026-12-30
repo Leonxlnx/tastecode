@@ -97,6 +97,19 @@ describe('the row as it is measured', () => {
     expect(least).toEqual(all)
   })
 
+  it('keeps the account and the access mode beside a model whose name is a sentence', () => {
+    rects()
+    const row = rowOf(true)
+    const usual = measureRow(row)!
+    const name = row.querySelector('.yl-chat__part--model .nd-swap__measure')!
+    name.setAttribute('data-w', '220')
+    const long = measureRow(row)!
+    expect(long.account).toBe(usual.account + 220 - 56)
+    // From there on the name takes what the others leave, and says how much of it there is.
+    name.setAttribute('data-w', '460')
+    expect(measureRow(row)).toEqual({ ...long, model: 460 })
+  })
+
   it('says how wide the effort is up to its mode’s name', () => {
     rects()
     expect(measureRow(rowOf(true))?.short).toBe(63)
@@ -111,6 +124,27 @@ describe('the row as it is measured', () => {
     voice.style.minWidth = '130px'
     voice.innerHTML = '<button data-w="32"></button><span data-w="110"></span>'
     expect(measureRow(row)!.effort).toBe(before.effort + 130)
+  })
+
+  it('says where the model and then its effort have no room beside a recording', () => {
+    rects()
+    const row = rowOf(true)
+    const { tight, name, level } = measureRow(row)!
+    // Both arrows are gone by then, and four letters of the model's name are enough.
+    const least = tight - 56 - 2 * 17
+    expect(name).toBe(least + 40)
+    // The effort has the room of the model's button and of the hairline too, for all of its word.
+    expect(level).toBe(least - 17 - 9)
+  })
+
+  it('is the same once these have given up their own room, so neither comes and goes', () => {
+    rects()
+    const row = rowOf(true)
+    const before = measureRow(row)
+    const [model, effort] = row.querySelectorAll<HTMLElement>('.yl-chat__model > button')
+    model!.style.cssText = '--yl-sides: 17px; padding: 0'
+    effort!.style.cssText = '--yl-sides: 16px; padding: 0'
+    expect(measureRow(row)).toEqual(before)
   })
 
   it('does not count the room a second button beside Send glides into', () => {

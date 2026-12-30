@@ -1,6 +1,6 @@
 /**
  * Deleting a chat whose private checkout holds work nobody committed (TasteCode's, the
- * classic client's CheckoutDiscardDialog): the chat list's own "Delete chat…" question,
+ * classic client's CheckoutDiscardDialog): the chat list's own "Delete chat" question,
  * asked in place as ever, says so when that's the case, and its verb throws the work away
  * with the checkout before the chat goes. Nothing is discarded without that answer: the
  * engine refuses to delete such a chat otherwise.

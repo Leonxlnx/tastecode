@@ -12,9 +12,10 @@
  */
 import { Fold, FoldEach } from '../Fold'
 import { Acts } from './Acts'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AgentMcpAction, AgentMcpServer, AgentMcpState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
+import { SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
 import { fromText, removeText, setText } from '../features/mcp/origin'
 import {
   addServer,
@@ -33,9 +34,10 @@ import { PRODUCT_NAME } from '../product'
 import { FailedIcon, PlusIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, PageTop } from '../Settings'
-import { Nothing } from './parts'
+import { Nothing, useInSight } from './parts'
 import { Tip } from '../Tip'
 import { useEscapeCloses } from './escape'
+import { whenCut } from './cut'
 import { Looking } from './Looking'
 import '../styles/features/mcp.css'
 import { possessive } from '../possessive'
@@ -150,7 +152,7 @@ function ServerRow({
               <span className="yl-set__dot" />
             )}
           </span>
-          <span className="yl-set__name" title={server.name}>
+          <span className="yl-set__name" {...whenCut(server.name)}>
             {server.name}
           </span>
           {server.detail && <span className="yl-set__plan">{server.detail}</span>}
@@ -361,7 +363,17 @@ function AddServer({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEscapeCloses(adding, () => setAdding(false))
+  const box = useRef<HTMLFormElement>(null)
+  useInSight(box, adding)
   const nameOk = /^[\w.-]{1,64}$/.test(form.name.trim())
+  // "My tools" only left Add gray, and nothing said why.
+  const wrong = nameOk
+    ? ''
+    : form.name.trim().length > 64
+      ? 'This name is too long.'
+      : form.name.trim()
+        ? 'The name can’t have spaces or special characters. A dash works, like my-tools.'
+        : ''
   // What looks like an address is one; anything else is a command on this computer.
   const target = form.target.trim()
   const kind = /^https?:\/\//i.test(target) ? 'http' : 'stdio'
@@ -395,6 +407,7 @@ function AddServer({
       <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
         <div className="yl-acc__inner">
           <form
+            ref={box}
             className="yl-set__form"
             aria-label={`Add a connection for ${agentName}`}
             onSubmit={(e) => {
@@ -405,7 +418,7 @@ function AddServer({
             <Field
               label="Name"
               value={form.name}
-              placeholder="github"
+              placeholder="For example: github"
               focus={adding}
               onChange={(value) => setForm({ ...form, name: value })}
             />
@@ -431,7 +444,13 @@ function AddServer({
                 Add
               </button>
             </div>
-            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
+            <Fold>
+              {(wrong || error) && (
+                <p className="yl-set__note yl-set__note--error" role="alert">
+                  {wrong || error}
+                </p>
+              )}
+            </Fold>
           </form>
         </div>
       </div>
@@ -455,6 +474,8 @@ function TurnOffByName({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEscapeCloses(open, () => setOpen(false))
+  const box = useRef<HTMLFormElement>(null)
+  useInSight(box, open)
   const ok = !!name.trim()
   const turnOff = async () => {
     if (!ok || busy) return
@@ -482,11 +503,12 @@ function TurnOffByName({
         <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
           <PlusIcon />
         </span>
-        Turn off one of {possessive(agentName)} own…
+        Turn off one of {possessive(agentName)} own
       </button>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
           <form
+            ref={box}
             className="yl-set__form"
             onSubmit={(e) => {
               e.preventDefault()
@@ -496,7 +518,7 @@ function TurnOffByName({
             <Field
               label={`Its name in ${possessive(agentName)} settings`}
               value={name}
-              placeholder="github"
+              placeholder="For example: github"
               focus={open}
               onChange={setName}
             />
@@ -535,6 +557,7 @@ export function McpServers({
   const agent = only ?? picked
   const [made, setMade] = useState('')
   const [more, setMore] = useState(false)
+  const { name: agentName, others, none } = useToolsOf(state, only)
 
   useEffect(() => {
     if (host.engine) watchMcp(agent, cwd)
@@ -543,7 +566,6 @@ export function McpServers({
 
   if (!host.engine || !state) return null
   const current = state.cwd === cwd ? state : null
-  const agentName = state.agents.find((one) => one.id === state.agent)?.name ?? ''
   const pick = (id: string) => {
     keepAgent(id)
     setAgent(id)
@@ -599,6 +621,15 @@ export function McpServers({
           <Fold>
             {!state.agentsKnown ? (
               <Looking className="yl-set__loading" running />
+            ) : none ? (
+              <Nothing
+                of="connections"
+                title={
+                  none === 'missing'
+                    ? `${agentName} isn’t installed`
+                    : `${agentName} can’t use connections`
+                }
+              />
             ) : !state.agent ? (
               <Nothing
                 of="connections"
@@ -687,6 +718,7 @@ export function McpServers({
       {current?.error && servers && servers.length > 0 && (
         <p className="yl-set__hint yl-set__hint--after f-mcp-error">{current.error}</p>
       )}
+      {current?.known && !noMcp && <SharedWith others={others} />}
       {current?.known && !current.listed && !noMcp && (
         <p className="yl-set__hint yl-set__hint--after">
           Connections from {possessive(agentName)} own settings work in its chats too, but can’t be

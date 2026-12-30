@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askedFor, optionFor, type PermissionOption } from './approvals.js'
+import { askedFor, grantOf, optionFor, type PermissionOption } from './approvals.js'
 
 /** The exact option set gemini-cli offers for a shell command. */
 const GEMINI: PermissionOption[] = [
@@ -50,6 +50,25 @@ describe('optionFor', () => {
 
   it('never expands Allow once into a lasting grant', () => {
     expect(optionFor([{ optionId: 'always', kind: 'allow_always' }], 'approve')).toBeUndefined()
+  })
+})
+
+describe('grantOf', () => {
+  const run = (command: string) => grantOf({ kind: 'execute', title: 'npm', rawInput: { command } })
+
+  it('is the same only for the very same thing', () => {
+    expect(run('npm test')).toBe(run('npm test'))
+    expect(run('npm test')).not.toBe(run('npm publish'))
+    const change = (path: string, newText: string) =>
+      grantOf({ kind: 'edit', content: [{ type: 'diff', path, newText }] })
+    expect(change('a.ts', 'one')).toBe(change('a.ts', 'two'))
+    expect(change('a.ts', 'one')).not.toBe(change('b.ts', 'one'))
+  })
+
+  it('has none for a call that does not say what it does', () => {
+    expect(grantOf({ kind: 'execute' })).toBeUndefined()
+    expect(grantOf({ kind: 'execute', title: 'npm run bui...h --all' })).toBeUndefined()
+    expect(grantOf({ kind: 'edit', title: 'write' })).toBeUndefined()
   })
 })
 

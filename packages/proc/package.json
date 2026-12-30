@@ -36,6 +36,10 @@
       "types": "./dist/locate.d.ts",
       "default": "./dist/locate.js"
     },
+    "./login-path": {
+      "types": "./dist/login-path.d.ts",
+      "default": "./dist/login-path.js"
+    },
     "./kill": {
       "types": "./dist/kill.d.ts",
       "default": "./dist/kill.js"
@@ -51,6 +55,10 @@
     "./priority": {
       "types": "./dist/priority.d.ts",
       "default": "./dist/priority.js"
+    },
+    "./own-environment": {
+      "types": "./dist/own-environment.d.ts",
+      "default": "./dist/own-environment.js"
     },
     "./output": {
       "types": "./dist/output.d.ts",

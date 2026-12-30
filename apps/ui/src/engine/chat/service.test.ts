@@ -15,7 +15,7 @@ import {
 import { createProjectsStore } from '../core/projects'
 import type { Kept, RosterStore, Source } from '../core/types'
 import { COMMAND_HOLDS_MS } from '../shell/background'
-import { AWAY_MS, createChatService, FLUSH_MS, picks, STARTED_MS } from './service'
+import { AWAY_MS, createChatService, FLUSH_MS, picks, STARTED_MS, firstWords } from './service'
 
 type Projects = ResultOf<'projects.list'>['projects']
 
@@ -189,6 +189,20 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+})
+
+describe('the first name of a chat', () => {
+  it('ends with a whole word', () => {
+    const asked = 'Run exactly this command with the Bash tool in the foreground and wait for it'
+    expect(firstWords(asked)).toBe('Run exactly this command with the Bash tool in the foreground')
+    expect(firstWords('Fix the queue,\n  then\ttell me')).toBe('Fix the queue, then tell me')
+    expect(firstWords(`${'word '.repeat(12)}one, two`)).toBe(`${'word '.repeat(12)}one`)
+  })
+
+  it('cuts an address where it must, and no emoji in two', () => {
+    expect(firstWords('x'.repeat(80))).toBe('x'.repeat(64))
+    expect(firstWords(`${'x'.repeat(63)}🌊${'x'.repeat(9)}`)).toBe('x'.repeat(63))
+  })
 })
 
 describe('a second window of the app', () => {
@@ -646,7 +660,7 @@ describe('chat.open', () => {
     const [history] = of('chat.history')
     expect(history?.items).toEqual([
       { id: 'm1', kind: 'text', text: 'Hello' },
-      { id: 'turn:t1', kind: 'turn', state: 'done', ms: 1000, files: [] },
+      { id: 'turn:t1', kind: 'turn', state: 'done', ms: 1000, ended: 2000, files: [] },
     ])
     expect(history?.info.setup).toEqual({ agent: 'codex', model: '', effort: '', mode: 'auto' })
     expect(history?.info.can).toEqual({
@@ -3567,6 +3581,37 @@ describe('what else the window asks', () => {
         ],
       },
     ])
+  })
+
+  it('lists what one of a provider’s agents announces once a chat of it is there', async () => {
+    let sessions = [session({ id: 'th-1', title: 'First', lastActiveAt: 300 })]
+    const { service, of, asked, transport } = engine({
+      'projects.list': () => ({ projects: [{ ...PROJECTS[0]!, sessions }] }),
+      'commands.list': () => ({
+        commands: [{ name: 'compact', description: 'Compact', source: 'builtin' }],
+        loading: false,
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.commands', cwd: 'E:/work/app', agent: 'acp:kiro' })
+    await wait()
+    expect(asked('commands.list')).toEqual([])
+    expect(of('chat.commands').at(-1)).toMatchObject({ agent: 'acp:kiro', commands: [] })
+
+    sessions = [
+      ...sessions,
+      session({ id: 'th-k', title: 'K', provider: 'acp', agent: 'kiro', lastActiveAt: 400 }),
+    ]
+    transport.emit('projects.changed', {})
+    await wait(200)
+    transport.emit('commands.changed', { provider: 'acp', projectPath: 'E:/work/app' })
+    await wait()
+    const ask = { provider: 'acp', projectPath: 'E:/work/app', threadId: 'th-k' }
+    expect(asked('commands.list')).toEqual([ask, ask])
+    expect(of('chat.commands').at(-1)).toMatchObject({
+      agent: 'acp:kiro',
+      commands: [{ name: 'compact', description: 'Compact' }],
+    })
   })
 
   it('refuses a fork by taking the listed copy out again', () => {

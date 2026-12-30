@@ -1,9 +1,10 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { PRODUCT_NAME } from '@harness/contracts'
+import { spawnOwned } from '@harness/proc'
 import { ComputerDriverError, type ComputerDriver, type MouseButton } from './driver.js'
 import type { KeyCombo, Point, Size } from './geometry.js'
 import { WINDOWS_HELPER_SCRIPT } from './windows-helper.js'
@@ -71,10 +72,10 @@ export function windowsPowerShell(): string {
 }
 
 function startPowerShell(scriptPath: string): HelperProcess {
-  return spawn(
+  return spawnOwned(
     windowsPowerShell(),
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-    { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+    { stdio: ['pipe', 'pipe', 'pipe'] },
   )
 }
 
@@ -273,10 +274,14 @@ export class WindowsComputerDriver implements ComputerDriver {
       helper.pending.delete(id)
       waiting.resolve(answer)
     })
-    child.once('error', (error) => {
+    const failed = (error: Error) => {
       clearTimeout(readyTimer)
       this.#end(helper, new ComputerDriverError(`The computer-use helper failed: ${error.message}`))
-    })
+    }
+    child.once('error', failed)
+    // A helper that is gone breaks the pipe before its exit is seen on a busy computer; with
+    // nobody listening, that error would end the whole server.
+    child.stdin.on('error', failed)
     child.once('exit', (code) => {
       clearTimeout(readyTimer)
       const detail = stderr.trim().split(/\r?\n/).at(-1)

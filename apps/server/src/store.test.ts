@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from './sqlite.js'
@@ -932,6 +932,65 @@ describe('recovering interrupted turns', () => {
     }
   })
 
+  it('ends an interrupted turn when the app closed, however long its command said nothing', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-interrupted-silent-'))
+    const file = path.join(dir, 'harness.db')
+    const began = (store: Store, id: string, at: number) => {
+      vi.setSystemTime(at)
+      seedThread(store, id, `${id}-turn`)
+      store.append(id, lifecycleItem(`${id}-command`, `${id}-turn`, 'command'))
+    }
+    const endings = (store: Store, id: string) =>
+      store
+        .history(id)
+        .flatMap(({ event }) => (event.type === 'turn.completed' ? [event.completedAt] : []))
+    try {
+      const first = new Store(file)
+      first.recoverInterruptedThreads()
+      first.addProject('/repo')
+      began(first, 'works', 10_000)
+      // Waited for the user all the time: nothing worked.
+      began(first, 'asks', 11_000)
+      first.append('asks', {
+        type: 'approval.requested',
+        request: { id: 'ask', kind: 'command', createdAt: 11_000 },
+      })
+      vi.setSystemTime(2_000_000)
+      first.noteClosing()
+      // Its agents took a while to end.
+      vi.setSystemTime(2_003_000)
+      first.close()
+
+      vi.setSystemTime(3_000_000)
+      const second = new Store(file)
+      second.recoverInterruptedThreads()
+      expect(endings(second, 'works')).toEqual([2_000_000])
+      expect(endings(second, 'asks')).toEqual([11_000])
+      // This one ends by itself, and notes nothing: the note of the one before is older.
+      began(second, 'crashed', 4_000_000)
+      const lost = path.join(dir, 'lost.db')
+      for (const end of ['', '-wal']) copyFileSync(`${file}${end}`, `${lost}${end}`)
+      second.close()
+
+      // A history command on what the crash left closes the database too, but no app.
+      vi.setSystemTime(4_500_000)
+      const command = new Store(lost)
+      command.historyStorage()
+      command.close()
+
+      vi.setSystemTime(5_000_000)
+      const third = new Store(lost)
+      third.recoverInterruptedThreads()
+      const ended = endings(third, 'crashed')
+      third.close()
+      expect(ended).toEqual([4_000_000])
+    } finally {
+      vi.useRealTimers()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
   it('backfills active recovery state for an existing event log', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-recovery-index-'))
     const file = path.join(dir, 'harness.db')
@@ -1217,7 +1276,7 @@ describe('a database written by a newer build', () => {
       expect(reopened.history('mixed').map(({ event }) => event)).toEqual([
         message('before the unknown rows'),
       ])
-      expect(await reopened.localHistory('mixed')).toEqual(reopened.history('mixed'))
+      expect(await reopened.localHistory('mixed')).toEqual([])
       // The unreadable row is skipped; the readable open turn still recovers.
       expect(reopened.recoverInterruptedThreads()).toEqual(['good'])
       // The tombstoned rows stay stored for a build that can read them.

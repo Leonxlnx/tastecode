@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { commandVersion, invalidateCommandCache, locateCommand } from '@harness/proc/cli'
 import { expireWindowsPath } from '@harness/proc/desktop-path'
+import { expireLoginPath } from '@harness/proc/login-path'
 
 /**
  * One answer to "is this CLI installed, and which version is it" for every
@@ -253,6 +254,7 @@ export const cliProbe = new CliProbe()
  */
 export function invalidateCliProbes(): void {
   expireWindowsPath()
+  expireLoginPath()
   invalidateCommandCache()
   cliProbe.invalidate()
 }

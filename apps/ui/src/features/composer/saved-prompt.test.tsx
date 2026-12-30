@@ -28,10 +28,9 @@ vi.mock('../../Tip', () => ({ Tip: () => null }))
 // happy-dom's selection can't be extended by characters.
 vi.mock('../../message', async (original) => ({
   ...(await original<typeof import('../../message')>()),
-  replaceBefore: (count: number, text: string) => {
-    const box = document.querySelector<HTMLElement>('.yl-chat__field')!
-    box.textContent = `${(box.textContent ?? '').slice(0, -count)}${text}`
-    box.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  selectBefore: (count: number) => {
+    const words = document.querySelector('.yl-chat__field')!.lastChild as Text
+    getSelection()!.setBaseAndExtent(words, words.length - count, words, words.length)
   },
 }))
 
@@ -72,6 +71,7 @@ const info = {
 let root: Root
 let host: HTMLElement
 const realExec = document.execCommand
+const commands: string[] = []
 
 beforeEach(() => {
   Element.prototype.animate ??= (() => ({
@@ -83,12 +83,23 @@ beforeEach(() => {
   host.className = 'nd'
   document.body.append(host)
   root = createRoot(host)
-  // happy-dom has no editing commands: insertText puts the words at the end of the focused field.
-  document.execCommand = ((command: string, _ui: boolean, text?: string) => {
+  // happy-dom has no editing commands. As Chromium's: over what is selected, insertText line by
+  // line with an event for each, insertHTML in one step.
+  commands.length = 0
+  document.execCommand = ((command: string, _ui: boolean, text = '') => {
     const field = document.activeElement as HTMLElement | null
-    if (command !== 'insertText' || !field) return false
-    field.append(document.createTextNode(text ?? ''))
-    field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
+    if (!field || !['insertText', 'insertHTML'].includes(command)) return false
+    commands.push(command)
+    const range = getSelection()!.getRangeAt(0)
+    range.deleteContents()
+    const holder = document.createElement('div')
+    if (command === 'insertHTML') holder.innerHTML = text
+    const pieces = command === 'insertHTML' ? [holder.textContent] : text.split(/(\n)/)
+    for (const piece of pieces) {
+      range.insertNode(document.createTextNode(piece))
+      range.collapse(false)
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: command }))
+    }
     return true
   }) as typeof document.execCommand
 })
@@ -125,7 +136,7 @@ describe('a saved prompt', () => {
       field().dispatchEvent(new InputEvent('input', { bubbles: true }))
     })
   }
-  const given = async () => {
+  const given = async (text = TEXT) => {
     await draw()
     await act(async () => {
       for (const listener of heard)
@@ -134,7 +145,7 @@ describe('a saved prompt', () => {
           prompts: {
             known: true,
             available: true,
-            list: [{ id: 'p1', name: 'Überblick der Änderungen', text: TEXT }],
+            list: [{ id: 'p1', name: 'Überblick der Änderungen', text }],
           },
         })
     })
@@ -147,6 +158,26 @@ describe('a saved prompt', () => {
     await press('Enter')
     expect(field().textContent).toBe(TEXT)
     expect(sent.some((message) => message.type === 'chat.send')).toBe(false)
+  })
+
+  it('goes in as one step, after the words before it, however many lines it has', async () => {
+    const long = Array.from({ length: 200 }, (_, i) => `Line ${i + 1}: <b> & keep it`).join('\n')
+    await given(long)
+    field().style.whiteSpace = 'pre-wrap'
+    await type('First /über')
+    // The caret stands after what was typed: that is how the menu knows the command.
+    const words = field().lastChild as Text
+    await act(async () => {
+      getSelection()!.setBaseAndExtent(words, words.length, words, words.length)
+      field().dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
+    Object.defineProperty(field(), 'scrollHeight', { value: 4000 })
+    await press('Enter')
+    expect(field().textContent).toBe(`First ${long}`)
+    // You go on typing behind it: that is what the box shows.
+    expect(field().scrollTop).toBe(4000)
+    // Line by line took Chromium 5 seconds for 200 lines, with the window frozen.
+    expect(commands).toEqual(['insertHTML'])
   })
 
   it('is not found by a word of its text, as a path would', async () => {

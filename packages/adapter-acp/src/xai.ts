@@ -33,6 +33,13 @@ const XaiTaskSnapshotSchema = z.object({
   description: optStr,
   kind: optStr,
 })
+/** The snapshot of a task that ended: its code and all it printed. */
+const XaiEndedTaskSchema = XaiTaskSnapshotSchema.extend({
+  status: optStr,
+  exit_code: z.number().int().nullable().optional().catch(undefined),
+  output: optStr.catch(undefined),
+})
+export type XaiEndedTask = z.infer<typeof XaiEndedTaskSchema>
 export type XaiTaskSnapshot = z.infer<typeof XaiTaskSnapshotSchema>
 
 export function isWakePromptId(promptId: string | undefined): boolean {
@@ -150,12 +157,12 @@ export const XaiSessionUpdateSchema = z.discriminatedUnion('sessionUpdate', [
   }),
   z.object({
     sessionUpdate: z.literal('task_completed'),
-    task_snapshot: XaiTaskSnapshotSchema.optional(),
+    task_snapshot: XaiEndedTaskSchema.optional(),
     will_wake: z.boolean().optional(),
   }),
   z.object({
     sessionUpdate: z.literal('background_tasks'),
-    tasks: z.array(XaiTaskSnapshotSchema.extend({ status: optStr })),
+    tasks: z.array(XaiEndedTaskSchema),
   }),
   z.object({
     sessionUpdate: z.literal('subagent_spawned'),

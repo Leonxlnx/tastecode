@@ -53,14 +53,30 @@ export function matching<T extends SlashCommand>(
   return [...exact, ...exactAlias, ...starts, ...words, ...inside, ...about].slice(0, SHOWN)
 }
 
-const whose = (command: ChatCommand) =>
+/** Whose a command is. The app's own are known by what they say, not as the objects they are:
+    /model and /effort are copies with a hint of their own (commands.ts). `agent`: the name of
+    the agent in use, whose built-in ones the rest are. */
+const whose = (command: ChatCommand, agent = '') =>
   command.text !== undefined
     ? 'Saved prompt'
-    : OWN.some((own) => own === command)
+    : OWN.some((own) => own.name === command.name && own.description === command.description)
       ? PRODUCT_NAME
       : command.own
         ? 'Yours'
-        : 'Claude Code'
+        : agent
+
+/** Letters of a choice that surely stand on one line of the card. */
+const CHOICE_LINE = 24
+
+/** What a command takes, to be broken between its choices and not inside one ("Opus 5.5"). A
+    sentence, as other agents and your own commands have it, breaks between its words. */
+const unbroken = (hint: string) => {
+  const choices = hint.replace(/\|(?=\S)/g, '|\u200b').split(' | ')
+  if (choices.length < 2) return choices[0]
+  return choices
+    .map((one) => (one.length > CHOICE_LINE ? one : one.replaceAll(' ', '\u00a0')))
+    .join('\u00a0| ')
+}
 
 /** What the sheet lists, when it isn't the slash commands: the skills under `$` and the MCP
     servers under `@` (ResourceMenu.tsx), each row named with its marker. */
@@ -71,7 +87,7 @@ export type MenuKind = {
   none: string
   /** The card's foot: what Enter does with one, and whose it is. */
   does: (command: ChatCommand) => string
-  whose: (command: ChatCommand) => string
+  whose: (command: ChatCommand, agent?: string) => string
   /** One that can't be picked now (shown quieter). */
   off?: (command: ChatCommand) => boolean
 }
@@ -93,6 +109,7 @@ export function SlashMenu({
   onActive,
   onPick,
   kind = SLASH,
+  agent,
 }: {
   open: boolean
   anchor: RefObject<HTMLElement | null>
@@ -101,6 +118,8 @@ export function SlashMenu({
   onActive: (at: number) => void
   onPick: (command: ChatCommand) => void
   kind?: MenuKind
+  /** The name of the agent whose commands these are. */
+  agent?: string
 }) {
   const sheet = useRef<HTMLDivElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
@@ -259,7 +278,7 @@ export function SlashMenu({
                 <p className="yl-slash__about-name">
                   {kind.marker}
                   {lit.name}
-                  {lit.hint && <span className="yl-slash__about-hint">{lit.hint}</span>}
+                  {lit.hint && <span className="yl-slash__about-hint">{unbroken(lit.hint)}</span>}
                 </p>
                 {lit.description && <p className="yl-slash__desc">{lit.description}</p>}
               </div>
@@ -272,10 +291,10 @@ export function SlashMenu({
                 {kind.does(lit)}
               </span>
               <span
-                key={`whose:${kind.whose(lit)}`}
+                key={`whose:${kind.whose(lit, agent)}`}
                 className="yl-slash__about-whose yl-slash__words"
               >
-                {kind.whose(lit)}
+                {kind.whose(lit, agent)}
               </span>
             </div>
           </div>

@@ -57,6 +57,11 @@ export default defineConfig({
   },
   build: {
     target: 'esnext',
+    // With no browser named, the style sheets are made smaller in ways no browser takes yet: what an
+    // animation follows (`animation-timeline`) went into the short form of `animation`, the whole line
+    // was dropped, and every soft edge of what scrolls was hard. Firefox is named for that rule: with
+    // Chrome alone it is still joined.
+    cssTarget: ['chrome150', 'firefox150'],
     modulePreload: { polyfill: false },
     reportCompressedSize: false,
     // The CSP has no data: fonts, so a font is never inlined; other assets keep the default.

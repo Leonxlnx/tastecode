@@ -74,6 +74,27 @@ describe("the box's row", () => {
     )
   })
 
+  it('has the effort whole or not at all beside a recording', () => {
+    const composer = readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), 'features/composer.css'),
+      'utf8',
+    ).replace(/\s+/g, ' ')
+    const beside = '.f-composer-voice[data-state] ~ .yl-chat__model'
+    expect(composer).toContain(
+      `${beside} > .nd-effort-trigger > .nd-swap { max-width: clamp(0px, var(--yl-leveled), var(--yl-w-effort, 100cqi)); }`,
+    )
+    // What the two buttons say their own room is, is what they have in the row otherwise.
+    const roomOf = (button: string) =>
+      [...css.matchAll(new RegExp(`\\n${button} \\{([^}]*)\\}`, 'g'))]
+        .map(([, body]) => /padding: 0 (\d+)px 0 (\d+)px/.exec(body!))
+        .flatMap((found) => (found ? [Number(found[1]) + Number(found[2])] : []))
+    const model = roomOf(String.raw`\.yl-chat__part--model`)
+    const effort = roomOf(String.raw`\.yl-chat__model \.nd-effort-trigger`)
+    expect([model.length, effort.length]).toEqual([1, 1])
+    expect(composer).toContain(`.yl-chat__part--model { --yl-sides: ${model[0]}px`)
+    expect(composer).toContain(`.nd-effort-trigger { --yl-sides: ${effort[0]}px`)
+  })
+
   it("cuts what an effort says after its mode's name, the name staying whole", () => {
     expect(css.replace(/\s+/g, ' ')).toContain(
       '.yl-chat__model .nd-effort-trigger > .nd-swap { max-width: max( var(--yl-w-effort, 100cqi), clamp(0px, (var(--yl-row) - var(--yl-fit-effort, 0px)) * 1000, 100cqi) );',

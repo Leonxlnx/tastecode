@@ -14,6 +14,6 @@ export const ABOUT_APP_INSTRUCTIONS = [
   '- Files, a Terminal tab, and a Browser tab (yours to drive where you have the browser_ tools); there the person can pick an element and send a note, or ask for a Critique.',
   '- Computer use, only when the person turned it on (the computer_ tools).',
   '- Modes (Ask first, Auto-approve, Auto-review, Full access): the person chooses; you never change them.',
-  '- Side chats, Waiting (everything that waits for them), schedules (a chat that starts at a set time), skills, MCP servers and sub-agents.',
+  '- Side chats, Waiting (everything that waits for them), schedules (a chat that starts at a set time), skills, MCP servers and subagents.',
   'Point to these by name when it helps the person; do not describe the app unasked.',
 ].join('\n')

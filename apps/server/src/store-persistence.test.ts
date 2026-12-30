@@ -258,7 +258,9 @@ describe('durable history ownership', () => {
       updatedAt: 2,
       revision: 'latest',
     })
+    const own: DomainEvent = { type: 'turn.completed', turnId: 'turn', status: 'completed' }
     store.append('thread', message('local'))
+    store.append('thread', own)
     const seq = store.lastSeq('thread')
     store.mergeProviderHistory('thread', 'old', [{ key: 'old', event: message('retired') }])
     store.mergeProviderHistory('thread', 'latest', [{ key: 'new', event: message('visible') }])
@@ -266,9 +268,7 @@ describe('durable history ownership', () => {
     const token = store.saveRestoreUndo('thread', seq, 'a'.repeat(40))
     store.applyRestoreUndo('thread', token)
     expect(store.history('thread')).toEqual(before)
-    expect((await store.localHistory('thread')).map(({ event }) => event)).toEqual([
-      message('local'),
-    ])
+    expect((await store.localHistory('thread')).map(({ event }) => event)).toEqual([own])
     expect(store.searchSessions({ query: 'retired' }).results).toEqual([])
     expect(store.searchSessions({ query: 'visible' }).results).toHaveLength(1)
     const raw = new DatabaseSync(location)
@@ -541,6 +541,27 @@ describe('durable history ownership', () => {
       expect(store.history('thread').map(({ event }) => event)).toEqual(
         [filler + 0, ...short].map((text) => message(text)),
       )
+    })
+    it('cuts the write-ahead log back after one large write', () => {
+      const { store, location } = setup()
+      const large = new DatabaseSync(location)
+      try {
+        large.exec('PRAGMA wal_autocheckpoint = 0')
+        large.exec('CREATE TABLE large (bytes BLOB)')
+        large.exec(`INSERT INTO large VALUES (zeroblob(${80 * 1024 * 1024}))`)
+        large.exec('DROP TABLE large')
+      } finally {
+        large.close()
+      }
+      expect(statSync(`${location}-wal`).size).toBeGreaterThan(80 * 1024 * 1024)
+      // The first copies the log into the database, the second begins it anew.
+      store.append('thread', message('first'))
+      store.append('thread', message('second'))
+      expect(statSync(`${location}-wal`).size).toBeLessThanOrEqual(64 * 1024 * 1024)
+      expect(store.history('thread').map(({ event }) => event)).toEqual([
+        message('first'),
+        message('second'),
+      ])
     })
     it('retires every active link of a changed key, not only its newest', () => {
       // Writes keep one active link per key; a database that has two anyway

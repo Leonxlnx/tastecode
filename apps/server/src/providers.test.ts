@@ -352,7 +352,7 @@ describe('detectProviders', () => {
     const providers = await detectProviders(
       system({
         acpAgents: async () => [
-          { name: 'Kimi CLI', installed: true },
+          { name: 'Kimi Code', installed: true },
           { name: 'Qwen Code', installed: true },
         ],
       }),
@@ -360,7 +360,7 @@ describe('detectProviders', () => {
 
     const acp = find(providers, 'acp')
     expect(acp.installed).toBe(true)
-    expect(acp.version).toBe('Kimi CLI, Qwen Code')
+    expect(acp.version).toBe('Kimi Code, Qwen Code')
     // The composer sends only to a provider that declares what it can do.
     expect(acp.capabilities).toMatchObject({ interrupt: true, approvals: true, steer: false })
   })
@@ -383,7 +383,7 @@ describe('detectProviders', () => {
       const providers = await detectProviders(
         system({
           isInstalled: async () => installed,
-          acpAgents: async () => [{ name: 'Kimi CLI', installed }],
+          acpAgents: async () => [{ name: 'Kimi Code', installed }],
         }),
       )
 
@@ -432,9 +432,7 @@ describe('install command resolution', () => {
   })
 
   it('resolves nightly CLI and ACP installs from trusted tables', async () => {
-    await expect(installCommandFor('acp', 'kimi')).resolves.toBe(
-      'npm install -g @moonshot-ai/kimi-code',
-    )
+    await expect(installCommandFor('acp', 'bob')).resolves.toBe('npm install -g @ibm/bob')
     await expect(installCommandFor('opencode')).resolves.toBe('npm install -g opencode-ai')
     await expect(installCommandFor('acp', 'gemini')).resolves.toBe(
       'npm install -g @google/gemini-cli',
@@ -478,7 +476,7 @@ describe('sign-in launch command resolution', () => {
     await expect(launchCommandFor('opencode')).resolves.toBe('opencode auth login')
     await expect(launchCommandFor('pi')).resolves.toBe('pi')
     await expect(launchCommandFor('acp', 'gemini')).resolves.toBe('gemini')
-    await expect(launchCommandFor('acp', 'kimi')).resolves.toBe('kimi')
+    await expect(launchCommandFor('acp', 'kimi')).resolves.toBe('kimi login')
     await expect(launchCommandFor('acp', 'qwen')).resolves.toBe('qwen')
     // An agent with a login command of its own signs in through it.
     await expect(launchCommandFor('acp', 'devin')).resolves.toBe('devin auth login')

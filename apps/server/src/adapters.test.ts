@@ -351,6 +351,35 @@ describe('resumable provider setup', () => {
     },
   )
 
+  it('shows and stops what an Antigravity agent left running', async () => {
+    const { session } = await providerRuntime('antigravity', () => {}).start('/repo', {})
+    const stopBackgroundTask = vi.fn(async () => {})
+    const on = vi.fn()
+    Object.assign(turnAdapters.at(-1)!, {
+      hasBackgroundWork: () => true,
+      reportsBackgroundWork: () => false,
+      backgroundTasks: () => [{ id: 'c1', description: 'npm run dev' }],
+      stopBackgroundTask,
+      on,
+    })
+    expect(session.hasBackgroundWork!()).toBe(true)
+    expect(session.reportsBackgroundWork!()).toBe(false)
+    expect(session.backgroundTasks!()).toEqual([{ id: 'c1', description: 'npm run dev' }])
+    await session.stopBackgroundTask!('c1')
+    expect(stopBackgroundTask).toHaveBeenCalledWith('c1')
+    const listener = () => {}
+    session.onBackgroundWorkChanged!(listener)
+    session.onBackgroundTasksChanged!(listener)
+    session.onBackgroundTaskEnded!(listener)
+    session.onBackgroundTasksLost!(listener)
+    expect(on.mock.calls.map(([event]) => event)).toEqual([
+      'backgroundWorkChanged',
+      'backgroundTasksChanged',
+      'backgroundTaskEnded',
+      'backgroundTasksLost',
+    ])
+  })
+
   it('passes on how long a prompt a command-line engine can take', async () => {
     const { session } = await providerRuntime('cursor', () => {}).start('/repo', {})
     expect(session.promptLimit).toBe(15_000)
@@ -466,6 +495,14 @@ describe('resumable provider setup', () => {
     expect([mcp.mock.calls.length, commands.mock.calls.length]).toEqual([1, 1])
   })
 
+  it('forwards how a background task of a live Claude session ended', async () => {
+    const { session } = await providerRuntime('claude-code', () => {}).start('/repo', {})
+    const on = vi.spyOn(turnAdapters.at(-1) as FakeClaudeCodeAdapter, 'on')
+    const heard = vi.fn()
+    session.onBackgroundTaskEnded!(heard)
+    expect(on).toHaveBeenCalledWith('backgroundTaskEnded', heard)
+  })
+
   it.each([false, true])(
     'passes Claude MCP options and cleans up a failed open (resume: %s)',
     async (resume) => {
@@ -519,10 +556,10 @@ describe('resumable provider setup', () => {
             ? await runtime.resume!('existing-thread', 'C:\\repo', options)
             : await runtime.start('C:\\repo', options)
           const adapter = turnAdapters.at(-1)!
-          const { model, approval, instructions } = options
+          const { model, effort, approval, instructions } = options
           const expected =
             provider === 'acp'
-              ? { model, approval, instructions }
+              ? { model, effort, approval, instructions }
               : populated
                 ? {
                     approval,
@@ -592,7 +629,7 @@ describe('resumable provider setup', () => {
     ['codex', 'session', undefined, undefined],
     ['opencode', 'initialize', 'start its server', 'start its server'],
     ['opencode', 'session', 'create a session', 'resume its session'],
-    ['acp', 'session', 'complete the ACP session handshake', 'resume the ACP session'],
+    ['acp', 'session', 'start a session', 'open its saved session'],
   ] as const)(
     'disposes %s on %s failure and keeps phase errors',
     async (provider, stage, startPhase, resumePhase) => {
@@ -854,6 +891,15 @@ describe('one-shot provider turn options', () => {
     expect(turnAdapters[0]?.launchOptions?.spawn).toEqual(expect.any(Function))
   })
 
+  it('starts and resumes a library agent with the chosen effort', async () => {
+    const runtime = providerRuntime('acp', () => {})
+    const chosen = { agent: 'gemini', model: 'deep', effort: 'low' }
+    await runtime.start('/repo', chosen)
+    expect(turnAdapters.at(-1)!.startOptions).toMatchObject({ model: 'deep', effort: 'low' })
+    await runtime.resume!('acp-gemini-session', '/repo', chosen)
+    expect(turnAdapters.at(-1)!.startOptions).toMatchObject({ model: 'deep', effort: 'low' })
+  })
+
   it('says for a custom source too that its saved session is gone', async () => {
     const runtime = providerRuntime(
       'grok',
@@ -868,7 +914,7 @@ describe('one-shot provider turn options', () => {
       agent: 'my-grok',
     }).catch((cause: unknown) => cause)
     expect(isProviderSessionMissing(error)).toBe(true)
-    expect(String(error)).toContain('My Grok could not resume an ACP session: no such session')
+    expect(String(error)).toContain('My Grok could not open its saved session: no such session')
   })
 
   it('starts Grok through ACP when the project has enabled MCP servers', async () => {

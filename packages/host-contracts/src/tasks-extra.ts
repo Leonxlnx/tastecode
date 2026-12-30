@@ -5,6 +5,7 @@
  */
 
 export type BackgroundTaskRow = {
+  /** The chat's id, as the window knows it. */
   threadId: string
   /** The agent's own id for the task. */
   id: string
@@ -15,6 +16,20 @@ export type BackgroundTaskRow = {
   startedAt: number
 }
 
+/** A task that ended, with what its agent told of the end: what is absent, nobody said. */
+export type EndedTaskRow = {
+  threadId: string
+  id: string
+  endedAt: number
+  how?: 'done' | 'failed' | 'stopped'
+  /** The exit code. */
+  code?: number
+  /** Why it failed, in one line of what it printed. */
+  why?: string
+  /** The last lines it printed. */
+  output?: string
+}
+
 export type TasksClientMessage =
   /** Hear `tasks.list` now and after every change. */
   | { type: 'tasks.watch' }
@@ -22,7 +37,8 @@ export type TasksClientMessage =
   | { type: 'tasks.stop'; threadId: string; taskId: string }
 
 export type TasksHostMessage =
-  /** Every task that still runs, oldest first. */
-  | { type: 'tasks.list'; tasks: BackgroundTaskRow[] }
+  /** Every task that still runs, oldest first. `ended`: all that is known now of the end of
+      those that ended with this, or lately, or of whose end there is more to say. */
+  | { type: 'tasks.list'; tasks: BackgroundTaskRow[]; ended?: EndedTaskRow[] }
   /** A stop the agent refused or could not do, in its words. */
   | { type: 'tasks.stopFailed'; threadId: string; taskId: string; error: string }

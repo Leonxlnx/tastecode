@@ -69,7 +69,10 @@ export const SubagentSchema = z.object({
   toolUses: z.number().int().nonnegative().optional(),
   /** Tokens the subagent has used so far, as the provider counts them. */
   tokens: z.number().int().nonnegative().optional(),
+  /** How long it worked: without the time it rested before it was given more to do. */
   durationMs: z.number().nonnegative().optional(),
+  /** When it ended, where that is known; absent while it runs. */
+  endedAt: z.number().nonnegative().optional(),
   /** Name of the newest tool the subagent called. */
   lastTool: z.string().min(1).optional(),
   /** The provider's short account of progress or of the result. */
@@ -139,9 +142,11 @@ export type SubagentAccounts = z.infer<typeof SubagentAccountsSchema>
 
 /**
  * Where a chat's agent may start sub-agents. `otherProviders`: on providers
- * other than the chat's own. It is absent until the user answers, and absent
- * counts as not allowed: then only a sub-agent on another provider that the
- * user's own prompt asks for may start. `accounts`: see
+ * other than the chat's own, on until the user switches it off; once off, only a
+ * sub-agent on another provider that the user's own prompt asks for may start.
+ * The server always says it, also while the user has not chosen (then `true`).
+ * Absent means the answer of an older server without a choice, where it was
+ * off. `accounts`: see
  * `SubagentAccountsSchema`; absent counts as `same`. `continueAfterRestart`:
  * sub-agents that worked when the app closed go on at its next start; absent
  * counts as on.
@@ -575,6 +580,8 @@ export const CapabilitiesSchema = z.object({
   subagents: z.enum(['summary', 'progress']).optional(),
   /** Can read a native sub-agent's saved conversation without starting a session. */
   subagentTranscript: z.boolean().optional(),
+  /** Can end one of its own sub-agents while its chat goes on (`thread.stopSubagent`). */
+  subagentStop: z.boolean().optional(),
   /**
    * The engine runs signed in as any of several accounts, each with its own
    * config folder, so a user can add accounts beyond the default one.

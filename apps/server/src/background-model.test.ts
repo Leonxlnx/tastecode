@@ -593,6 +593,54 @@ describe('background output shaping', () => {
     ).toBe('Explain the quadratic formula, Euler identity, and integer')
   })
 
+  // What a small model really answered, and what is close to it.
+  it.each([
+    'Task request is embedded in the message and is not a title. The request is to run a command',
+    'Title task: a title for a session that starts two background agents',
+    "I'm ready to name the chat once you share the message",
+    'The message asks for a list of numbers',
+    'User request asks to run a command',
+    'I can help you name this chat',
+    "I'll name the chat after the message",
+    '<message>',
+    'The message asks what this function returns',
+    'The user message asks why the build fails',
+    'The message contains only a greeting',
+    "I'm sorry, but I can't help with that",
+    "I can't help with that",
+    'I need more context to name this chat',
+  ])('takes no answer about the task for a name: %s', (answer) => {
+    expect(cleanGeneratedTitle(answer, 'Run exactly this command')).toBe('Run exactly this command')
+  })
+
+  it.each([
+    ['Title for the landing page', 'Title for the landing page'],
+    ['Session list loads twice', 'Session list loads twice'],
+    ['Request retries in the upload client', 'Request retries in the upload client'],
+    ['User message bubbles too wide', 'User message bubbles too wide'],
+    ['Chat is slow after long answers', 'Chat is slow after long answers'],
+    ...[
+      'User message is sent twice after reconnect',
+      'The message is lost when the socket reconnects',
+      'User request has no timeout in upload client',
+      "I can't log in after the update",
+      "I'm getting a blank window on Windows",
+      'I need a landing page for my bakery',
+      'Title task list overflow in sidebar',
+      'Parse <message> stanzas in the XMPP client',
+      'Nachricht wird nach dem Verbinden doppelt gesendet',
+      'Ich kann mich nach dem Update nicht anmelden',
+      'Le message est envoyé deux fois après la reconnexion',
+      "J'ai besoin d'une page pour ma boulangerie",
+    ].map((name) => [name, name] as const),
+    [
+      'Running a shell command requested by the user as part of a longer test',
+      'Running a shell command requested by the user as part',
+    ],
+  ])('keeps a name about such things, and leaves none hanging: %s', (answer, title) => {
+    expect(cleanGeneratedTitle(answer, 'Fallback')).toBe(title)
+  })
+
   it('renders a bounded structured diff for commit-message drafting', () => {
     const prompt = commitMessagePrompt({
       threadId: 'workspace',

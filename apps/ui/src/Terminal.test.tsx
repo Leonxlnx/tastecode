@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const made = vi.hoisted(() => ({
   handler: undefined as ((e: KeyboardEvent) => boolean) | undefined,
+  unicode: { activeVersion: '6' },
 }))
 
 vi.mock('@xterm/xterm', () => ({
@@ -12,6 +13,7 @@ vi.mock('@xterm/xterm', () => ({
     options: Record<string, unknown> = {}
     cols = 80
     rows = 24
+    unicode = made.unicode
     attachCustomKeyEventHandler(handler: (e: KeyboardEvent) => boolean) {
       made.handler = handler
     }
@@ -72,6 +74,8 @@ describe('Terminal keys', () => {
         <Terminal active />,
       )
     })
+    // Emoji as wide as the shell counts them (terminalWidths.ts).
+    expect(made.unicode.activeVersion).toBe('11')
     const handler = made.handler
     expect(handler).toBeDefined()
     // false: xterm does not take the key, and the window's tab keys see it.

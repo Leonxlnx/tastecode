@@ -924,6 +924,187 @@ describe('full T3 Code import', () => {
     expect(store.thread(ids[1]!)?.lastActiveAt).toBe(wrong)
   })
 
+  // Older builds did not list what Codex had compressed, so an import knew nothing of it.
+  describe('sessions no listing had when their project was imported', () => {
+    const at = (time: string) => Date.parse(`2026-10-${time}Z`)
+    const dated = (id: string, site: string, from: string, to: string) => ({
+      ...session(id, site),
+      createdAt: at(from),
+      updatedAt: at(to),
+    })
+
+    it('stay out like the others that were not chosen, and are offered', async () => {
+      const site = folder('site')
+      const seen = [
+        dated('wanted', site, '02T10:00', '02T11:00'),
+        dated('left', site, '03T10:00', '03T11:00'),
+      ]
+      const { service: importer, run } = await service({ sessions: seen })
+      await importer.scan()
+      await run(['codex:wanted'])
+      const ids = () => store.threads(site).map(({ id }) => id)
+      expect(ids()).toEqual(['external:codex:wanted'])
+      await history.close()
+
+      const compressed = dated('compressed', site, '01T10:00', '01T11:00')
+      const later = dated('later', site, '05T10:00', '05T11:00')
+      const { service: after } = await service({ sessions: [...seen, compressed, later] })
+      expect(ids().toSorted()).toEqual(['external:codex:later', 'external:codex:wanted'])
+      const { chats } = await after.scan()
+      expect(chats.find(({ id }) => id === 'codex:compressed')).toMatchObject({ imported: false })
+    })
+
+    it('do not stand beside the copy of the same chat', async () => {
+      const site = folder('site')
+      const t3 = path.join(root, 't3')
+      t3Database(t3, [{ id: 'thread', folder: site, title: 'Named in T3', native: 'native-1' }])
+      const { service: importer, run } = await service({ t3 })
+      await importer.scan()
+      await run('t3-code')
+      const ids = () => store.threads(site).map(({ id }) => id)
+      expect(ids()).toEqual(['imported:t3-code:thread'])
+      await history.close()
+
+      // Gone on with here: that says nothing about when it was imported.
+      store.setThreadLastActive('imported:t3-code:thread', at('20T10:00'))
+      const later = dated('later', site, '05T10:00', '05T11:00')
+      await service({ t3, sessions: [dated('native-1', site, '02T09:59', '02T10:00'), later] })
+      expect(ids().toSorted()).toEqual(['external:codex:later', 'imported:t3-code:thread'])
+    })
+
+    it('do not stand beside it either in a project with the date of its app', async () => {
+      const site = folder('site')
+      const t3 = path.join(root, 't3')
+      const dir = t3Database(t3, [
+        { id: 'thread', folder: site, title: 'Named in T3', native: 'native-1' },
+      ])
+      const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+      db.exec(`
+        ALTER TABLE projection_projects ADD created_at TEXT;
+        UPDATE projection_projects SET created_at = '2026-08-03';
+      `)
+      db.close()
+      const seen = dated('left', site, '01T20:00', '01T21:00')
+      const { service: importer, run } = await service({ t3, sessions: [seen] })
+      await importer.scan()
+      await run('t3-code')
+      expect(store.project(site)?.createdAt).toBe(Date.parse('2026-08-03'))
+      await history.close()
+
+      await service({ t3, sessions: [seen, dated('native-1', site, '01T10:00', '02T10:00')] })
+      expect(store.threads(site).map(({ id }) => id)).toEqual(['imported:t3-code:thread'])
+    })
+
+    it('are new where they went on since, as one forked in the terminal does', async () => {
+      const site = folder('site')
+      const t3 = path.join(root, 't3')
+      const copied = folder('copied')
+      t3Database(t3, [{ id: 'thread', folder: copied, title: 'Named in T3', native: 'native-1' }])
+      const seen = [
+        dated('wanted', site, '02T10:00', '02T11:00'),
+        dated('left', site, '03T10:00', '03T11:00'),
+      ]
+      const { service: importer, run } = await service({ t3, sessions: seen })
+      await importer.scan()
+      await run(['codex:wanted'])
+      await run('t3-code')
+      await history.close()
+
+      const fork = (id: string, project: string) => ({
+        ...dated(id, project, '02T09:59', '02T10:00'),
+        updatedAt: Date.now() + 60_000,
+      })
+      await service({ t3, sessions: [...seen, fork('fork', site), fork('fork-2', copied)] })
+      expect(store.thread('external:codex:fork')).toBeDefined()
+      expect(store.thread('external:codex:fork-2')).toBeDefined()
+      expect(store.thread('external:codex:left')).toBeUndefined()
+    })
+
+    it('come in once somebody goes on in them, unlike those left out or removed', async () => {
+      const site = folder('site')
+      const wanted = dated('wanted', site, '02T10:00', '02T11:00')
+      const left = dated('left', site, '03T10:00', '03T11:00')
+      const { service: importer, run } = await service({ sessions: [wanted, left] })
+      await importer.scan()
+      await run(['codex:wanted'])
+      const ids = () => store.threads(site).map(({ id }) => id)
+      const listed = async (...sessions: ProviderHistorySession[]) => {
+        await history.close()
+        await service({ sessions })
+        return ids().toSorted()
+      }
+      const compressed = dated('compressed', site, '01T10:00', '01T11:00')
+      expect(await listed(wanted, left, compressed)).toEqual(['external:codex:wanted'])
+
+      const goneOn = (one: ProviderHistorySession, later = 0) => ({
+        ...one,
+        updatedAt: Date.now() + 60_000 + later,
+      })
+      const both = ['external:codex:compressed', 'external:codex:wanted']
+      expect(await listed(wanted, goneOn(left), goneOn(compressed))).toEqual(both)
+      // Now it is a chat like any other: removed, it stays so.
+      store.deleteThread('external:codex:compressed')
+      expect(await listed(wanted, left, goneOn(compressed, 60_000))).toEqual([
+        'external:codex:wanted',
+      ])
+    })
+
+    it('stay out when the copy that stood for them is removed', async () => {
+      const site = folder('site')
+      const t3 = path.join(root, 't3')
+      t3Database(t3, [{ id: 'thread', folder: site, title: 'Named in T3', native: 'native-1' }])
+      const { service: importer, run } = await service({ t3 })
+      await importer.scan()
+      await run('t3-code')
+      const native = dated('native-1', site, '02T09:59', '02T10:00')
+      for (const removed of [false, true]) {
+        if (removed) store.deleteThread('imported:t3-code:thread')
+        await history.close()
+        await service({ t3, sessions: [native] })
+        expect(store.thread('external:codex:native-1')).toBeUndefined()
+      }
+      // A new name in Codex gives it a later date, and its chat stays removed.
+      await history.close()
+      await service({
+        t3,
+        sessions: [{ ...native, title: 'Renamed', updatedAt: Date.now() + 60_000 }],
+      })
+      expect(store.threads(site)).toEqual([])
+    })
+
+    it('stay out when the copy that stood for them is archived, also among sessions left out', async () => {
+      const site = folder('site')
+      const t3 = path.join(root, 't3')
+      t3Database(t3, [{ id: 'thread', folder: site, title: 'Named in T3', native: 'native-1' }])
+      const { service: importer, run } = await service({ t3 })
+      await importer.scan()
+      await run('t3-code')
+      const native = dated('native-1', site, '02T09:59', '02T10:00')
+      // One nobody chose spans the same time, so that rule covers the session as well.
+      history.holdBack('codex', dated('left', site, '02T09:00', '02T12:00'))
+      const listed = async (...sessions: ProviderHistorySession[]) => {
+        await history.close()
+        await service({ t3, sessions })
+        return store.threads(site).map(({ id }) => id)
+      }
+      expect(await listed(native)).toEqual(['imported:t3-code:thread'])
+      store.closeThread('imported:t3-code:thread')
+      expect(await listed({ ...native, updatedAt: Date.now() + 60_000 })).toEqual([
+        'imported:t3-code:thread',
+      ])
+    })
+
+    it('are all there in a project nobody imported', async () => {
+      const site = folder('site')
+      store.addProject(site)
+      const seen = dated('seen', site, '03T10:00', '03T11:00')
+      await service({ sessions: [seen] })
+      await history.close()
+      await service({ sessions: [seen, dated('compressed', site, '01T10:00', '01T11:00')] })
+      expect(store.threads(site)).toHaveLength(2)
+    })
+  })
+
   it('removes the provider chats a copy holds in full, and keeps those that have more', async () => {
     const site = folder('site')
     const t3 = path.join(root, 't3')

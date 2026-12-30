@@ -12,6 +12,7 @@ import { phrasesOf, useFace, type Face } from './face'
 import { FaceEditor } from './FaceEditor'
 import { FAMILY, widestOf } from './letters'
 import { watch } from './make'
+import { tidySuggesting } from './suggest'
 import '../../styles/features/home.css'
 
 /** One file has every width and weight, so any of them asks for it. */
@@ -234,7 +235,10 @@ export function HomeFace() {
     return () => clearTimeout(timer)
   }, [phase])
   // One may have been drawn meanwhile, or is still (make.ts).
-  useEffect(() => watch(), [])
+  useEffect(() => {
+    watch()
+    tidySuggesting()
+  }, [])
 
   const face = useFace()
   const drawings = useDrawings()

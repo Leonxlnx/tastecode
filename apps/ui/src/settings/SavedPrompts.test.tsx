@@ -17,6 +17,7 @@ vi.mock('../features/prompts/prompts', async (real) => ({
 }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 const { SavedPrompts } = await import('./SavedPrompts')
+const { closeInnermost } = await import('./escape')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let host: HTMLElement
@@ -90,6 +91,19 @@ it('opens an empty form while the last one is still closing', () => {
   expect(host.querySelector('input')?.value).toBe('')
 })
 
+it('names both fields where they are typed into, with an example in each', () => {
+  show({})
+  act(() => button('New prompt').click())
+  const fields = [...host.querySelectorAll('form label')].map((label) => [
+    label.querySelector('.yl-np__label')?.textContent,
+    label.querySelector<HTMLInputElement>('input, textarea')?.placeholder,
+  ])
+  expect(fields).toEqual([
+    ['Name', 'For example: Review'],
+    ['Prompt', 'For example: Review the changes and list what needs a fix.'],
+  ])
+})
+
 it('says over the form that it changes a prompt, not that it adds one', () => {
   show({ list: [REVIEW] })
   act(() => button('Edit').click())
@@ -106,4 +120,29 @@ it('removes one only after asking, and shows nothing where none can be kept', ()
   expect(fake.removed).toHaveBeenCalledWith('p1')
   show({ available: false })
   expect(host.textContent).toBe('')
+})
+
+// The next, empty one opened with why the last one was not kept.
+it('says a refusal in the form it was of, not in the next one', () => {
+  show({ failed: 'There is room for 200 saved prompts.' })
+  act(() => button('New prompt').click())
+  expect(host.querySelector('form [role="alert"]')).toBeNull()
+})
+
+// Escape closed all of Settings, and what was typed went with it.
+it('has Escape close the form or the question first', () => {
+  const escape = () => {
+    let closed = false
+    act(() => void (closed = closeInnermost()))
+    return closed
+  }
+  show({ list: [REVIEW] })
+  act(() => button('New prompt').click())
+  expect(escape()).toBe(true)
+  expect(host.querySelector('form')!.closest('[inert]')).not.toBeNull()
+  act(() => button('Remove').click())
+  expect(host.textContent).toContain('Remove Review?')
+  expect(escape()).toBe(true)
+  expect(host.textContent).not.toContain('Remove Review?')
+  expect(escape()).toBe(false)
 })

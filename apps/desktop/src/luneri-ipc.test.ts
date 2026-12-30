@@ -4,6 +4,7 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
   isAllowedLuneriSender,
+  pagePlaysSound,
   parseLuneriNote,
   registerLuneriIpc,
   revealablePagePath,
@@ -148,6 +149,25 @@ describe('parseLuneriNote', () => {
     expect(parseLuneriNote({ title: 'a', body: 'b', tag: 't'.repeat(257) })).toBeUndefined()
     expect(parseLuneriNote({ title: 'a', body: 1, tag: 't' })).toBeUndefined()
     expect(parseLuneriNote('note')).toBeUndefined()
+  })
+
+  it('takes silence only when it is asked for outright', () => {
+    const note = { title: 'a', body: 'b', tag: '' }
+    expect(parseLuneriNote({ ...note, silent: true })).toEqual({ ...note, silent: true })
+    for (const silent of [false, 'yes', 1, undefined])
+      expect(parseLuneriNote({ ...note, silent })).toEqual(note)
+  })
+})
+
+describe('pagePlaysSound', () => {
+  const note = { title: 'a', body: 'b', tag: '' }
+  it('leaves the sound to Windows and macOS, so there is one and not two', () => {
+    expect(pagePlaysSound(note, 'win32')).toBe(false)
+    expect(pagePlaysSound(note, 'darwin')).toBe(false)
+  })
+  it('has the page play it on Linux, and none that is silent', () => {
+    expect(pagePlaysSound(note, 'linux')).toBe(true)
+    expect(pagePlaysSound({ ...note, silent: true }, 'linux')).toBe(false)
   })
 })
 

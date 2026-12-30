@@ -21,6 +21,7 @@ vi.mock('./phone', async (original) => ({
 
 await import('../../Settings')
 const { Phone } = await import('../../settings/Phone')
+const { closeInnermost } = await import('../../settings/escape')
 const { usePhoneActions } = await import('./palette')
 const { onSettingsAsk } = await import('../../settingsAsk')
 
@@ -107,6 +108,48 @@ it('pairs in one press, renews expired codes and only reports addresses while li
     expect(page.textContent).not.toContain('None found')
   } finally {
     act(() => root.unmount())
+  }
+})
+
+it('keeps the keyboard in the row: into the name, back out, and Escape closes only that', () => {
+  const page = document.createElement('div')
+  document.body.append(page)
+  const root = createRoot(page)
+  const button = (text: string) =>
+    Array.from(page.querySelectorAll('button')).find((item) => item.textContent === text)!
+  fake.phone = {
+    known: true,
+    available: true,
+    enabled: true,
+    listening: true,
+    serverName: 'Studio',
+    port: 1,
+    addresses: [],
+    devices: [{ id: 'two', name: 'iPhone', connected: true, pairedAt: 1 }],
+  }
+  try {
+    act(() => root.render(<Phone />))
+    act(() => page.querySelector<HTMLButtonElement>('.yl-set__account button')!.click())
+    button('Rename').focus()
+    act(() => button('Rename').click())
+    expect(document.activeElement).toBe(page.querySelector('input[name=name]'))
+    // The phones are read again and again: that never takes the keyboard from where it went on to.
+    button('Save').focus()
+    fake.phone = { ...fake.phone, devices: [{ ...fake.phone.devices[0]!, connected: false }] }
+    act(() => root.render(<Phone />))
+    expect(document.activeElement?.textContent).toBe('Save')
+    act(() => expect(closeInnermost()).toBe(true))
+    expect(page.querySelector('input[name=name]')).toBeNull()
+    expect(page.contains(document.activeElement)).toBe(true)
+    button('Remove').focus()
+    act(() => button('Remove').click())
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    act(() => expect(closeInnermost()).toBe(true))
+    expect(document.activeElement?.textContent).toBe('Remove')
+    expect(closeInnermost()).toBe(false)
+  } finally {
+    act(() => root.unmount())
+    page.remove()
   }
 })
 

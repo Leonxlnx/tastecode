@@ -11,6 +11,8 @@ const fake = vi.hoisted(() => ({
   state: { status: 'current', currentVersion: '0.4.2' } as UpdateState,
   listeners: new Set<(state: UpdateState) => void>(),
   running: 0,
+  goOn: false,
+  stopped: 0,
   installUpdate: undefined as unknown as Mock,
   checkForUpdates: undefined as unknown as Mock,
 }))
@@ -29,7 +31,10 @@ vi.mock('../../signals', async () => {
         return () => fake.listeners.delete(listener)
       },
     },
-    gate: { runningChats: async () => fake.running, stopRunningChats: async () => {} },
+    gate: {
+      runningChats: async () => ({ count: fake.running, goOn: fake.goOn }),
+      stopRunningChats: async () => void (fake.stopped += 1),
+    },
   })
   return {
     updates,
@@ -71,6 +76,8 @@ beforeEach(async () => {
   document.body.append(host)
   root = createRoot(host)
   fake.running = 0
+  fake.goOn = false
+  fake.stopped = 0
   fake.installUpdate.mockClear()
   fake.checkForUpdates.mockClear()
   toggle.mockClear()
@@ -137,7 +144,7 @@ describe('the update row at the sidebar foot', () => {
     expect(fake.installUpdate).not.toHaveBeenCalled()
     expect(row()!.getAttribute('aria-expanded')).toBe('true')
     expect(menuText()).toContain('Update when they finish')
-    expect(menuText()).toContain('Stop 2 chats and update…')
+    expect(menuText()).toContain('Stop 2 chats and update')
     act(() => updates.installWhenChatsFinish())
     expect(row()!.dataset.state).toBe('waiting')
     expect(row()!.querySelector('.yl-foot__text')!.textContent).toBe('Waits for 2 chats')
@@ -161,6 +168,50 @@ describe('the update row at the sidebar foot', () => {
     await settle()
     expect(menuText()).toContain('Update when they finish')
     expect(menuText()).toContain('Their turns end now and Syntax restarts.')
+  })
+
+  it('updates now without stopping chats that go on after it, and says so', async () => {
+    fake.goOn = true
+    await push(READY)
+    act(() => updates.reportRunningChats(3))
+    await act(async () => row()!.click())
+    await settle()
+    expect(menuText()).toContain('Update when they finish')
+    expect(menuText()).toContain('They go on after the update')
+    expect(menuText()).not.toMatch(/stop|turns? ends?/i)
+    const now = [...document.querySelectorAll<HTMLElement>('[role^="menuitem"], [role="option"]')]
+      .filter((one) => one.textContent?.includes('Update now'))
+      .at(-1)!
+    await act(async () => now.click())
+    await settle()
+    expect(fake.installUpdate).toHaveBeenCalledTimes(1)
+    expect(fake.stopped).toBe(0)
+  })
+
+  it('asks again when Update now would stop chats after all, and goes on waiting', async () => {
+    // The menu's mark moves to the choice that is on, which this DOM can't draw.
+    Element.prototype.animate ??= (() => ({
+      cancel() {},
+      finished: Promise.resolve(),
+    })) as unknown as typeof Element.prototype.animate
+    fake.goOn = true
+    fake.running = 1
+    await push(READY)
+    act(() => updates.reportRunningChats(1))
+    await act(async () => row()!.click())
+    await settle()
+    act(() => updates.installWhenChatsFinish())
+    // "Continue after a restart" was switched off since the menu said that they go on.
+    fake.goOn = false
+    const now = [...document.querySelectorAll<HTMLElement>('[role^="menuitem"], [role="option"]')]
+      .filter((one) => one.textContent?.includes('Update now'))
+      .at(-1)!
+    await act(async () => now.click())
+    await settle()
+    expect(fake.installUpdate).not.toHaveBeenCalled()
+    expect(row()!.getAttribute('aria-expanded')).toBe('true')
+    expect(menuText()).toContain('Stop 1 chat and update')
+    expect(row()!.querySelector('.yl-foot__text')!.textContent).toBe('Waits for 1 chat')
   })
 
   it('says why it failed, and retries', async () => {

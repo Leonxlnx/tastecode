@@ -119,6 +119,35 @@ _Rejected:_ a renderer `fetch` to Trecko (widens the CSP and puts the key in the
 Leaving the key in the server's environment (every child process would inherit it). Compiling
 the key into desktop main (main never needs it).
 
+### What the app knows about itself stays with it
+
+**A program the app starts is not told the app's own data folder, port, window or build.** The
+desktop shell gives its server those in `HARNESS_*` variables, and an agent, a terminal or a
+script that inherited them would point a copy of the app, its tests or `pnpm dev` at the user's
+real data. `packages/proc/src/own-environment.ts` names them once. `spawnOwned`, which `spawnCli`,
+git and every adapter go through, leaves them out of a child's environment; terminals and the few
+direct starts of the desktop shell call the same function. The server keeps them in its own
+`process.env`, where some are read late, and so do its worker threads.
+
+- A variable is left out only while it has the value this process has. What is handed over on
+  purpose arrives: `HARNESS_WORKSPACE_PATH`, a token for one program, or an agent's own
+  environment in Settings, which may name another `HARNESS_DATA_DIR`.
+- Who set it does not matter. A `HARNESS_DATA_DIR` chosen for the headless server is that
+  server's folder, and a copy started by one of its agents must not open it either. A value in a
+  shell's profile still counts in a terminal, because that shell reads the profile itself.
+- A part of the app itself says `ownProgram` and gets everything (the background host).
+- Names that merely start alike pass, since other products use `HARNESS_` too. A test fails when
+  the sources read a name that is not in the list.
+- `PWD` goes too: the shell sets it to the data folder for its server, and a child has a folder of
+  its own.
+
+The tests keep to the same rule. `tools/vitest/config.ts`, which every package that can reach the
+app's data uses, drops these variables and points the data and settings folders at a temporary
+folder before Vitest starts a process.
+
+_Rejected:_ deleting them from the server's `process.env` (late readers would silently fall back
+to the usual folder). Dropping everything that starts with `HARNESS_`.
+
 ### Phones connect over an end-to-end encrypted link
 
 **A paired phone is one more client of the same protocol, reached directly over the local
@@ -645,7 +674,10 @@ directory, and non-secret environment overrides in
 never belong in this file. Provider CLIs, terminals, and custom commands resolve against a
 desktop-safe PATH. GUI-launched Electron apps do not inherit a login shell, so the server
 adds conventional user locations such as `~/.local/bin`, Homebrew's prefix, and
-`%LOCALAPPDATA%/Programs/OpenAI/Codex/bin` rather than sourcing `.zshrc`. Settings can also
+`%LOCALAPPDATA%/Programs/OpenAI/Codex/bin`. On macOS and Linux it also asks the login shell for
+its PATH, once in the background and again after one of that shell's start files changed, or a
+minute and more after it was too slow to answer; only PATH is taken, behind the known locations. A list alone left agents out that the app's own
+Terminal found (MacPorts, nix, a folder of one's own). Settings can also
 name one executable per built-in CLI provider or ACP agent. The server validates it, stores it
 with the app settings and applies it through one override table in `@harness/proc`, so
 detection, version checks, launches, and sign-in and update terminals all reach the same file;
@@ -678,6 +710,17 @@ session id, the adapter emits it as recovery metadata and the server persists it
 Restarted runtimes receive both ids and must return the original TasteCode id; the provider id is
 used only at that adapter's resume boundary. A provider that never reported one fails with a
 recoverable new-chat instruction rather than passing a synthetic TasteCode id to the provider.
+
+**What an agent behind ACP lacks, the app does for it.** One without `session/load` is told to the
+server as a saved session that is gone, so the chat goes on in a new session that gets the
+conversation, and says so; one that ignores a Stop is ended for the same reason. The protocol has
+no word for a command left running after a turn: it is told from the agent's own processes
+(`left-running.ts`), is a background task like any other, and keeps the runtime from being let go
+as idle. No turn follows its end (`reportsBackgroundWork`), so a sub-agent's result never waits
+for one. A program an agent starts for itself while a command runs looks the same. Where an agent offers no lasting permission, the app
+keeps "Always this session" itself, for exactly that command or file, until the session ends or
+the access level changes. A model is chosen through the session's config option, or with
+`session/set_model` where an agent lists its models the older way.
 
 **Completed resumable runtimes are a hardware-scaled warm LRU.** Each attached adapter can own a
 child process, so keeping every completed thread attached makes idle memory grow without a bound.
@@ -878,7 +921,7 @@ project servers starts through the same installed binary's ACP stdio mode and pa
 servers in `session/new`. Print mode is also headless: it cannot ask the user, so under Ask
 first or Auto-approve Grok refuses what it would ask about. A session at one of those access
 levels therefore runs over ACP too, where Grok's permission requests reach the user. This
-includes a sub-agent, which gets no agent tools, and a chat resumed from a print session or
+includes a subagent, which gets no agent tools, and a chat resumed from a print session or
 from Grok's own window: every session lies in one store, so ACP loads it by its id, and one it
 cannot load goes on in print mode. Only full-access sessions without a project
 server, and the product's one-shot background runs, keep the captured streaming-JSON path.
@@ -929,6 +972,11 @@ imported turns by their original time and replaces stale partial client historie
 Provider files stay read-only. Local names, pins, project removal, and deletion remain local
 choices; a deleted chat or closed Side chat keeps an import marker, so a rescan does not bring
 it back. Cloud-only chats and missing native transcript files are outside this local reader.
+A session that a program started and no person asked for (`codex exec`) is marked by its reader
+(`startedByProgram`). The scan makes no chat of it, and takes away one that an older build made
+unless somebody used it: opened, changed or answered it, or chose it in an import. A scan that
+keeps one for that notes it as chosen, so taking a pin off later does not remove it. It stays in
+the import list.
 **Importing chats is a user's explicit step on top of that discovery.** The background scan
 still adds nothing outside projects. Settings lists every saved session, and what apps that are
 not history sources saved (T3 Code, OpenCode), through read-only readers that know one store
@@ -946,6 +994,25 @@ rows, copies supported attachments and recovers messages missing from the turn l
 Background rescans stay cheap: Codex reuses indexed transcript file stats for up to 60 seconds
 while its state index is unchanged, and Grok keeps a parsed session summary until the file's
 size or modification time changes.
+
+**A long Codex session is read in parts, and a part leaves the next one what it knows.** Codex can
+work in one session for weeks; held at once, such a file takes more memory than the server has.
+From 64 MB on it is read from its beginning in parts of whole turns, about 16 million characters
+of steps in each, and a turn too long for its part is read to its end once. A message calls the
+reading off, which goes on after its turn. The merge has to know which rows the chat has already,
+from when they are and which of them are its own. Looked up before every part, that read the whole
+chat from the database each time, 28 GB for a made-up session of 8.6 GB. It is handed on now
+(`ProviderHistoryPart.rows`, `localHistory`), with the count of the rows and the sum of their
+numbers: if those differ, something else changed the chat, and all is looked up again. _Rejected:_
+parts of 64 million characters. They were faster only while every part looked everything up, and
+hold about 350 MB more.
+
+**A session Codex compressed counts as the plain one it was.** Codex packs a rollout nobody wrote
+to for a week into `.jsonl.zst` and unpacks it itself once the thread goes on. Our reader keeps
+its plain name, size and time (`compressed-rollout.ts`), so packing alone has no chat read and no
+usage counted again. The only way to a place in such a file is through all before it: one read in
+parts stays open between them, for a minute, and at most two do. Node takes a cut-off file for a
+whole one, so the frames are followed here and a damaged file is named.
 
 **Checkpoints are git**, captured on turn start and completion. Correct, inspectable with
 tools users already trust, identical across every engine. Non-git directories fall back to a
@@ -995,7 +1062,7 @@ record HEAD instead of the working file. _Rejected:_ a plain `read-tree` for eve
 real index (it hides the same marked files and may lock the index the agent is using).
 
 Consecutive restores keep a stack of undo records per chat. Each record keeps its own
-checkpoint references and the delivery state of the sub-agents it removed. Undo must take
+checkpoint references and the delivery state of the subagents it removed. Undo must take
 the newest record first. Sending a new turn releases the stack. A single record could lose
 the original state after a second restore.
 
@@ -1020,7 +1087,7 @@ being duplicated into the index. A search-index version change drops and recreat
 before the rebuild; deleting every row first would tokenize the old index again.
 
 **Deleting a long chat does not hold the server.** `thread.delete` removes the chat's row, its
-sub-agent chats' rows and every row there is one of per chat in one short transaction with
+subagent chats' rows and every row there is one of per chat in one short transaction with
 foreign keys off, and records the chats in `thread_deletions`. From that commit on the chat is
 gone for every reader: readers of the rows left behind (events, search rows, the indexes built
 from events, history keys, checkpoints) join `threads` or check the mark. Those rows then go in
@@ -1051,7 +1118,7 @@ idle rows, menus, or shelf details. Repeated closed menus mount only their trigg
 positioning and keyboard controller activates on first use and stays warm. Context-menu targets
 share one delegated listener set instead of installing listeners on every visible row.
 The server's cached sidebar rows are dropped only for changes to listed chats: starting a
-sub-agent or Side chat (never listed) keeps them, and a chat's settings change patches its one
+subagent or Side chat (never listed) keeps them, and a chat's settings change patches its one
 row's model. Each used to cost the next `projects.list` about 35 ms with 10,000 chats. The
 provider-history refresh reads only the ids of imported chats and fetches the whole row only for a
 chat that moved to another session.
@@ -1127,7 +1194,7 @@ A turn and the end of that run read at once. Every trigger goes through this one
 **Streamed turn diffs are stored only when they change, and only the newest stays.** Providers can
 resend the same working-tree diff many times during one turn. The orchestrator skips an identical
 repeat for the running turn. A changed one repeats the whole patch, so its row replaces the turn's
-previous row in the same transaction; a sub-agent's row, sent whole at every step, replaces the
+previous row in the same transaction; a subagent's row, sent whole at every step, replaces the
 previous one too, but the first stays because it holds the row's place. An older row stays when a
 checkpoint lies between it and the next, or when it belongs to a provider's own history
 (`superseded-events.ts`). Rows an earlier release kept go in the background after a start, a few
@@ -1301,8 +1368,8 @@ after the last one (Go to file re-sorted every file on each arrow key: 35-49 ms 
 to its chat box are worked out from the render's values and capture nothing that changes with
 every batch (`onCommand` captured the transcript, so the box and about 14 of its children drew
 again with every batch); a callback run on every frame sets state only when its value changes
-(the scroll follower's `away`); the stuck warning keeps its own start time and exists only while
-the chat runs, instead of an effect that set state per batch. Per 60 batches: 181 commits went
+(the scroll follower's `away`); the note on a late command has its own clock and exists only
+while one runs, instead of an effect that set state per batch. Per 60 batches: 181 commits went
 to 64, and the chat box's 60 renders to none (`chat/ChatView.rows.test.tsx` counts them). The
 reveal clock counts a reply's text with the browser's `textContent` less the code labels' and
 finds its positions again in one walk, not four: a 30 KB code-block stream went from 3.5 to
@@ -1313,6 +1380,10 @@ font; its first layout loads a fallback font for about 40 ms, which landed on th
 the model picker, the command palette or the slash menu. `warm.ts` lays it out hidden in the
 warm-up sheet it already draws. _Rejected:_ giving the glyph a font of its own (it would look
 different).
+
+**The build names the browsers it writes style sheets for.** Without `build.cssTarget` it joined
+`animation-timeline` into the short form of `animation`, which Chromium drops whole: every soft
+edge was in the source and in no built app. `styles/built.css.test.ts` looks at the built sheet.
 
 **Opening a chat reads tool output once, by jumps.** The end of a tool result's JSON is found by
 jumping from one quote or bracket to the next, not character by character, and a completed file
@@ -1526,16 +1597,16 @@ same behaviour (`apps/server/src/computer-use/`).
   the screen. What the screen shows reaches the agent as data, not instructions.
 - **Consent.** Off until the user turns it on (app setting `computer-use`); listed only while on
   and only where a driver exists. A chat then asks before its first action in each turn, whatever its
-  access level, through the same server-owned `permissions` approval that sub-agent starts use:
+  access level, through the same server-owned `permissions` approval that subagent starts use:
   approve holds for the turn, approve-session for the chat. Side chats get no agent-tools token
-  and TasteCode's own sub-agents one that reaches only the sub-agent tools, and the turn check
+  and TasteCode's own subagents one that reaches only the subagent tools, and the turn check
   refuses a chat with a parent as well. A
-  provider's own sub-agents call the tools through their parent's token, so the server cannot
+  provider's own subagents call the tools through their parent's token, so the server cannot
   tell them from the parent. Computer use is refused in a chat while its provider reports one of
-  its own sub-agents running (the `subagent` snapshot with state `running` on an item, a shared
+  its own subagents running (the `subagent` snapshot with state `running` on an item, a shared
   contract). That is so for Claude Code's Agent/Task calls. A provider that starts several
   agents in one call, nests them, or does not report them (or reports one only after it acted)
-  is not covered: such a sub-agent then acts under the chat's permission.
+  is not covered: such a subagent then acts under the chat's permission.
 - **Only the computer allows it.** A request counts as the desktop's only when its connection
   proved it is this launch's own app window (the per-launch instance token as WebSocket
   subprotocol). A phone link is a phone; anything else is unknown and treated like a phone. So
@@ -1652,43 +1723,68 @@ did not name. The subagent preference is separate. The first prompt carries
 
 ## Subagents Syntax starts
 
-A chat's agent starts sub-agents on any provider with the agent tools (`agent-tools-mcp.ts`,
+A chat's agent starts subagents on any provider with the agent tools (`agent-tools-mcp.ts`,
 `subagent-broker.ts`). Each is a hidden chat of its own that belongs to the chat that started it.
 
 The Subagents panel uses the launch choice and the model reported in usage. Native subagents
 can report a different model from the chat. The adapters keep that id on the item so the panel
 can show it after a reload. When no model was reported the panel says so.
 
-- **Results start the chat again.** An agent need not wait: once none of a chat's sub-agents
+- **Results start the chat again.** An agent need not wait: once none of a chat's subagents
   works any more, the results its agent has not read start a turn (`wakeParent`). The prompt holds
   the reports and no words of the user; the transcript shows a line, not a message. It runs with
   the chat's settings, takes back computer use, and starts nothing after a Stop, a failed turn, for
   a chat with prompts waiting or an account at its limit, or more than `wakesInARow` times without
   the user. The results then go in front of the next prompt, as before.
-- **Shared or own checkout.** `checkout: own` gives a sub-agent a worktree on a `harness/` branch
+- **Shared or own checkout.** `checkout: own` gives a subagent a worktree on a `harness/` branch
   from the commit its chat is on. When it is done, what it left uncommitted is committed there
   (`saveWork`, no hooks), its agent process ends and the worktree is removed; the report names the
   branch, and a branch without a commit goes too. A follow-up puts the worktree back in the same
   place, since a saved session only goes on where it worked. Nothing is ever merged for the agent.
 - **Room instead of a limit.** `subagentSlots` (one per GB of memory, 4 to 32) work at once; a
   further start waits and is never refused, the chats with the fewest at work first. A run that
-  waits for the user or for its own sub-agents takes no room, or they could block each other. A
+  waits for the user or for its own subagents takes no room, or they could block each other. A
   provider that answers "too many requests" gets the same run again after a pause and fewer at once
   until runs end well there (`subagent-pace.ts`). `openPerChat` only stops an agent in a loop.
-- **Levels.** Sub-agents start their own down to `SUBAGENT_LIMITS.levels`. One is done only when
-  the turn its own sub-agents' results started is. Access, Stop, close and delete follow the user's
+- **Levels.** Subagents start their own down to `SUBAGENT_LIMITS.levels`. One is done only when
+  the turn its own subagents' results started is. Access, Stop, close and delete follow the user's
   chat through every level.
 - **Restarts.** The store leaves runs of the last 12 hours running, unless the setting is off or it
   happened twice to the same run; the server goes on with them once it is up
   (`continueAfterRestart`).
-- **Accounts stay where the user put them.** Sub-agents run on their chat's account and new chats on
+- **Accounts stay where the user put them.** Subagents run on their chat's account and new chats on
   the account the user made active. Until 2026-12-24 both moved to the account with the most room
-  by themselves, which can go against a provider's terms. Sub-agents still can, once the user turns
+  by themselves, which can go against a provider's terms. Subagents still can, once the user turns
   that on (`accounts: 'spread'`).
 
-_Rejected:_ waking the chat for every finished sub-agent (a turn each, most of them only to say
-that others still work). Merging a sub-agent's branch by itself (the agent that asked knows what it
+_Rejected:_ waking the chat for every finished subagent (a turn each, most of them only to say
+that others still work). Merging a subagent's branch by itself (the agent that asked knows what it
 wants of it). A fixed number at once (too many for a small laptop, too few for a workstation).
+
+## Background tasks and how they end
+
+What an agent leaves running (a server, a watcher, a build) is on one list for all chats,
+`backgroundTasks.list` and `.changed`. The list has what runs, so a task that ended is only gone
+from it.
+
+- **How it ended comes from the agent.** Claude Code, Codex and agents over ACP tell it in a
+  message of their own, before or after the task leaves the list. `task-ends.ts` joins the two
+  and sends the end as `ended`: when, and where it is known failed, stopped or done, the exit code
+  and the last output (2,000 characters at most). What the person stopped is stopped, also where the
+  agent calls that a failure.
+- **Nothing is guessed.** An end nobody spoke of has no `how`, and the panel shows no mark for it.
+  Tasks that go with their agent's process count so too.
+- **The last 50 ends are kept in the store**, so a window that comes later still hears of them. They
+  go with a deleted chat.
+
+## Chats that go on after a crash or an update
+
+The desktop marks a server it starts after one that the person did not end (`HARNESS_AFTER_CRASH`):
+it ended by itself, went down with the app or the computer, or made way for an update.
+`go-on-after-crash.ts` then starts the chats that were cut off, one after the other, each at most
+twice an hour, so that a chat that brings the server down cannot do it for ever. That count is saved
+before anything is done for a chat. After a quit or a normal shutdown it is not set. The setting is the
+one for subagents, Continue after a restart.
 
 ## Schedules
 
@@ -1697,7 +1793,7 @@ calls its webhook. The app's own window or a paired phone can change one.
 
 - **Steps.** After its prompt a run can have up to nine steps: the next message of the same chat, or
   a new chat on another agent that gets the earlier answers as data. A step starts when the chat
-  before it is done, its sub-agents included. With `ask`, the run puts a question on that chat and
+  before it is done, its subagents included. With `ask`, the run puts a question on that chat and
   waits. A step that fails stops the run, which can be taken on from there. A run is kept with the
   steps it started with; one the app closed under goes on once.
 - **Webhooks.** `POST /hooks/<id>/<secret>` on the server's own port, so from this computer alone
@@ -1786,6 +1882,7 @@ registry entry, which is deliberately a good first outside contribution.
 
 | Date       | Change                                                                                                                                                                                                                                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-30 | Asked the login shell for its PATH on macOS and Linux, behind the conventional locations, instead of never running it.                                                                                                                                                                                    |
 | 2026-12-24 | Restored the centered composer and compact chat layout. Kept theme selection and removed the in-app theme editor.                                                                                                                                                                                         |
 | 2026-12-24 | Kept pending messages across restarts, retained consecutive Restore steps and added process ownership checks after a crash.                                                                                                                                                                               |
 | 2026-12-04 | Deleted long chats in bounded transactions behind a durable mark instead of one multi-second transaction.                                                                                                                                                                                                 |
@@ -1859,7 +1956,7 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
 | 2026-12-14 | Moved phone pairing into the authenticated Noise session, bounded and rekeyed transport records, and added connection checks on network changes.                                                                                                                                                          |
-| 2026-12-18 | Speed pass: sidebar cache kept on sub-agent starts and settings, per-delta zod fast paths, no schemas in the launch chunk, one chat render per batch. Pi tool updates no longer repeat output.                                                                                                            |
+| 2026-12-18 | Speed pass: sidebar cache kept on subagent starts and settings, per-delta zod fast paths, no schemas in the launch chunk, one chat render per batch. Pi tool updates no longer repeat output.                                                                                                             |
 | 2026-12-22 | Added themes people write themselves: files in the data folder, three colours or everything by name, a checked GLSL wallpaper in a worker, live edits, and agent tools; the app's own look is unchanged.                                                                                                  |
 | 2026-12-22 | Started git from one place that takes no commands from the opened folder, and every program by its full path.                                                                                                                                                                                             |
 | 2026-12-22 | Bounded history pages by size as well as turns: a page can begin inside a turn (`page.opening`), long texts travel shortened, and imported chats are paged from the log through `history_runs` instead of the full read.                                                                                  |
@@ -1867,7 +1964,7 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-22 | Added an always-on local crash log, and started on New chat instead of the last chat after two crashes within ten minutes.                                                                                                                                                                                |
 | 2026-12-22 | The work of a start runs one job after the other once the window is served (`StartWork`), and old rows are deleted in a thread with its own database connection instead of batches on the server’s thread.                                                                                                |
 | 2026-12-23 | Gave the agent's Browser tab a place beside the user's, and had main tell the window what a Browser page was refused, downloaded or would lose.                                                                                                                                                           |
-| 2026-12-24 | Finished sub-agents start their chat again, can have a checkout of their own, take follow-ups, wait for room instead of a limit and go on after a restart; schedules got steps, webhooks and agent tools; work no longer moves between accounts by itself.                                                |
+| 2026-12-24 | Finished subagents start their chat again, can have a checkout of their own, take follow-ups, wait for room instead of a limit and go on after a restart; schedules got steps, webhooks and agent tools; work no longer moves between accounts by itself.                                                 |
 | 2026-12-24 | Added paired computers, host-approved checks and agent workflows with a durable record of each run.                                                                                                                                                                                                       |
 | 2026-12-25 | The installed app starts its server from a few bundled files beside the compiled ones instead of more than 300 modules (`apps/desktop/scripts/build-server.js`): half the processor time until it listens. `pnpm dev` runs the compiled files.                                                            |
 | 2026-12-25 | A chat whose agent works in a tab out of sight keeps what it drew (`chat/heldChat.ts`), and the engine tells text of a chat nothing shows once a second: a tenth of the main thread's time for three such chats.                                                                                          |
@@ -1878,3 +1975,9 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-28 | Voice messages: a recording from the chat box goes to a model that hears audio as the recording itself, on by default with a setting.                                                                                                                                                                     |
 | 2026-12-29 | A silent connection is given up only when the server answers on a second one; prompts are sent again by name and done once (`AnswerBook`), and time limits count the time the app really ran.                                                                                                             |
 | 2026-12-29 | Stop ends the turn in the window at once and counts from a prompt's arrival; `thread.prepare` brings a chat's agent back while its next message is written; a chat's account can change during a turn.                                                                                                    |
+| 2026-12-30 | Programs the app starts no longer inherit its own data folder, port and other variables (`own-environment.ts`), and the repository's tests never open the real data folder.                                                                                                                               |
+| 2026-12-30 | How a background task ended comes from its agent for every chat, and the last 50 ends are kept (`task-ends.ts`).                                                                                                                                                                                          |
+| 2026-12-30 | Chats that a crash or an update cut off go on by themselves, each at most twice an hour (`go-on-after-crash.ts`).                                                                                                                                                                                         |
+| 2026-12-30 | The build names the browsers its style sheets are for (`build.cssTarget`): what follows scrolling was dropped from every built app.                                                                                                                                                                       |
+| 2026-12-30 | A long Codex session read in parts hands on what it knows of the chat's rows, and sessions Codex compressed are read as the plain ones they were (`compressed-rollout.ts`).                                                                                                                               |
+| 2026-12-30 | An agent behind ACP that cannot load a saved session goes on in a new one with the conversation; the commands it leaves running are told from its processes (`left-running.ts`).                                                                                                                          |

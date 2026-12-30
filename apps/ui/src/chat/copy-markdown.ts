@@ -11,6 +11,7 @@ import { isVoiceMessage } from '@harness/contracts/voice-message'
 import type { ChatFile, ChatItem } from '@yolren/contracts'
 import { fileMark } from '../engine/chat/voice-messages'
 import { letGoWords } from '../features/questions/wait'
+import { scriptOf } from './command-words'
 import { compactionOf, compactionWords, withCompactions } from './compaction'
 import { visualsAsMarkdown } from './visualSpec'
 
@@ -89,7 +90,7 @@ function stepsBlock(tools: Tool[], turn: Turn | undefined, cwd: string): string 
   for (const tool of tools) {
     if (tool.tool === 'run')
       lines.push(
-        `- Ran ${inlineCode(commandLine(tool.full ?? tool.detail ?? tool.title))}${OUTCOME[tool.state]}`,
+        `- Ran ${inlineCode(commandLine(scriptOf(tool.full ?? tool.detail ?? tool.title)))}${OUTCOME[tool.state]}`,
       )
     else if (tool.tool === 'agent')
       lines.push(`- Started a subagent: ${tool.helper?.task ?? tool.title}${OUTCOME[tool.state]}`)

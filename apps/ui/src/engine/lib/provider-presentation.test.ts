@@ -1,11 +1,13 @@
 import { ProviderIdSchema, type ProviderId } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import {
+  AGENT_MARK_IDS,
   agentPresentation,
   PROVIDER_ORDER,
   providerPresentation,
   providerRank,
   sessionSourcePresentation,
+  sourceAbout,
   sourcePresentation,
 } from './provider-presentation.js'
 
@@ -33,7 +35,7 @@ describe('provider presentation', () => {
 
   it.each([
     ['gemini', 'Gemini CLI', 'gemini'],
-    ['kimi', 'Kimi CLI', 'kimi'],
+    ['kimi', 'Kimi Code', 'kimi'],
     ['qwen', 'Qwen Code', 'qwen'],
     ['third-party-agent', 'third-party-agent', 'acp'],
   ] as const)('presents the %s ACP source by product name', (agent, label, mark) => {
@@ -72,6 +74,17 @@ describe('provider presentation', () => {
       label: 'Claude Code',
       mark: 'anthropic',
     })
+  })
+
+  it('says in a few words what every agent of the library is', () => {
+    for (const id of [...AGENT_MARK_IDS, 'kimi']) {
+      const about = sourceAbout('acp', id)
+      expect(about, id).toBeTruthy()
+      // It stands on one line of the menu.
+      expect(about!.length, id).toBeLessThanOrEqual(50)
+    }
+    expect(sourceAbout('opencode')).toBe('Models from many makers, some of them free')
+    expect(sourceAbout('acp', 'my-own')).toBeUndefined()
   })
 
   it('ranks every provider exactly once, Claude Code first', () => {

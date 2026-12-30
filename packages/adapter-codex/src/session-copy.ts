@@ -1,10 +1,19 @@
-import { readdir, rm, stat } from 'node:fs/promises'
+import { readdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import {
+  isRollout,
+  packedPath,
+  plainPath,
+  UnreadableRollout,
+  withoutTwins,
+} from './compressed-rollout.js'
 import { object } from './history-values.js'
 import {
   copyRollout,
+  forgetEnds,
   holdsTurnEnd,
+  rolloutBytes,
   savedEnd,
   sessionMeta,
   sharedBytes,
@@ -50,7 +59,13 @@ export type CarriedThread = {
  *
  * Resolves undefined when `from` lacks one of the rollouts.
  */
-export async function copyCodexThread(
+export function copyCodexThread(
+  ...asked: Parameters<typeof copyThread>
+): Promise<CarriedThread | undefined> {
+  return copyThread(...asked).finally(forgetEnds)
+}
+
+async function copyThread(
   threadId: string,
   from: string,
   to: string,
@@ -66,7 +81,8 @@ export async function copyCodexThread(
   }
   const needs = await neededRollouts(saved, threadId)
   if (!needs) return undefined
-  const copies = needs.map(({ file }) => path.join(target, path.relative(source, file)))
+  // By their plain names, whichever form they get there.
+  const copies = needs.map(({ file }) => plainPath(path.join(target, path.relative(source, file))))
   return inTurn(target, async () => {
     const held = await savedRollouts(target)
     // All is decided before anything is written.
@@ -113,8 +129,10 @@ async function release(copies: readonly string[]): Promise<void> {
     }
     users.delete(copy)
     // Codex may hold it open a moment longer; Windows refuses to delete it until then.
-    if (added.delete(copy))
-      await rm(copy, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined)
+    if (!added.delete(copy)) continue
+    // Codex can have unpacked it there.
+    for (const form of [copy, packedPath(copy)])
+      await rm(form, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined)
   }
 }
 
@@ -148,7 +166,14 @@ async function turnSaved(
       const { plain, edited } = rolloutsOf(await savedRollouts(home), threadId)
       files = [...plain, ...edited]
     }
-    for (const file of files) if (await holdsTurnEnd(file, turnId).catch(() => false)) return
+    for (const file of files) {
+      const ended = await holdsTurnEnd(file, turnId).catch((error: unknown) => {
+        // Waiting does not make a damaged file whole.
+        if (error instanceof UnreadableRollout) throw error
+        return false
+      })
+      if (ended) return
+    }
     const left = deadline - performance.now()
     if (left <= 0) throw new Error('Codex has not saved the end of the conversation.')
     await delay(Math.min(pause, left))
@@ -160,11 +185,10 @@ async function savedRollouts(home: string): Promise<string[]> {
   const walk = async (directory: string): Promise<string[]> => {
     const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
     const found = await Promise.all(
-      entries.map((entry) => {
+      withoutTwins(entries, ({ name }) => name).map((entry) => {
         const at = path.join(directory, entry.name)
         if (entry.isDirectory()) return walk(at)
-        const rollout =
-          entry.isFile() && entry.name.startsWith('rollout-') && entry.name.endsWith('.jsonl')
+        const rollout = entry.isFile() && entry.name.startsWith('rollout-') && isRollout(entry.name)
         return rollout ? [at] : []
       }),
     )
@@ -182,7 +206,7 @@ type ThreadRollouts = {
 
 function rolloutsOf(rollouts: readonly string[], threadId: string): ThreadRollouts {
   return {
-    plain: rollouts.filter((file) => file.endsWith(`-${threadId}.jsonl`)),
+    plain: rollouts.filter((file) => plainPath(file).endsWith(`-${threadId}.jsonl`)),
     edited: rollouts.filter((file) => path.basename(file).includes(`-${threadId}_`)),
   }
 }
@@ -252,7 +276,7 @@ async function neededRollouts(
   for (let step = next.shift(); step; step = next.shift()) {
     const { id, bytes } = step
     const { plain, edited } = rolloutsOf(saved, id)
-    const elsewhere = saved.some((file) => file.endsWith(`_${id}.jsonl`))
+    const elsewhere = saved.some((file) => plainPath(file).endsWith(`_${id}.jsonl`))
     if (plain.length === 0 && edited.length === 0 && !elsewhere) return undefined
     // Which of its files Codex goes on from is not known here, unless a header names one.
     const [file] = plain
@@ -315,9 +339,10 @@ async function stepFor(
     throw new Error('The saved conversation lacks turns it was continued from.')
   const inSeveralFiles = held.edited.length > 0 && need.bytes === undefined
   if (held.plain.length === 0 && !inSeveralFiles) return 'add'
-  if (held.plain.length === 1 && held.plain[0] === copy && !inSeveralFiles) {
-    const { size } = await stat(copy)
-    const shared = await sharedBytes(need.file, copy, Math.min(end.bytes, size))
+  const [there] = held.plain
+  if (there && held.plain.length === 1 && plainPath(there) === copy && !inSeveralFiles) {
+    const size = await rolloutBytes(there)
+    const shared = await sharedBytes(need.file, there, Math.min(end.bytes, size))
     if (need.bytes !== undefined && shared >= need.bytes) return 'keep'
     if (shared === end.bytes && size === carried) return 'keep'
     if (shared === size) return 'replace'

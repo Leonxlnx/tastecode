@@ -1,6 +1,7 @@
 /**
- * The sandbox's answers to what New chat asks an agent for (features/home/drawing.ts): drawings made
- * by the rules in that prompt, one for each of the ideas the page offers.
+ * The sandbox's answers to what New chat asks an agent for: drawings (features/home/drawing.ts) made
+ * by the rules in that prompt, one for each of the ideas the page offers, and phrases
+ * (features/home/suggest.ts).
  */
 const CAT = `<svg viewBox="0 0 88 46" shape-rendering="crispEdges">
 <style>.b{animation:b 4s ease-in-out infinite;transform-origin:44px 44px}@keyframes b{50%{transform:scaleY(1.05)}}.z{opacity:0;animation:z 4.5s linear infinite;font:700 9px "Mona Sans"}@keyframes z{10%{opacity:1}60%{opacity:.6}85%,100%{opacity:0;transform:translate(7px,-10px)}}.t{animation:t 4s ease-in-out infinite;transform-origin:20px 40px}@keyframes t{50%{transform:rotate(-4deg)}}</style>
@@ -45,4 +46,20 @@ export function demoDrawing(prompt: string) {
       )
     : drawing
   return `Here it is.\n\n\`\`\`svg\n${larger}\n\`\`\``
+}
+
+const PHRASES = [
+  'one thing at a time',
+  'make it click',
+  'leave it lighter',
+  'mind the gaps',
+  'go on',
+]
+const SPACE = ['small steps', 'dock gently', 'quiet orbit', 'fix the airlock', 'light the engines']
+
+/** "broken" in what they are to be about: an answer with nothing in it that can stand there. */
+export function demoPhrases(prompt: string) {
+  const about = /page, about (.*?)\. They stand/.exec(prompt)?.[1] ?? ''
+  if (/broken/i.test(about)) return 'I would need to know a little more about it first.'
+  return `\`\`\`text\n${(/space|star|moon/i.test(about) ? SPACE : PHRASES).join('\n')}\n\`\`\``
 }

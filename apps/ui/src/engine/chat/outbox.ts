@@ -6,6 +6,7 @@ import type { ChatPart, ChatSetup } from '@yolren/contracts'
 import type { DomainEvent, QueuedTurn } from '../core/dev'
 import type { Kept, SourceId } from '../core/types'
 import { isRecord, isString } from '../lib/fast-validation'
+import { keepStorageNow } from '../lib/keep-storage'
 import { parseSavedStart, type SavedStart } from './failed-starts'
 import { fileMark } from './voice-messages'
 
@@ -170,32 +171,33 @@ export function keptOutbox(kept: Kept) {
     }
   }
 
-  function trySave(list: OutboxEntry[]): boolean {
+  function trySave(list: OutboxEntry[], now: boolean): boolean {
     try {
       const raw = JSON.stringify(list)
       kept.setItem(OUTBOX_KEY, raw)
+      if (now) keepStorageNow()
       return kept.getItem(OUTBOX_KEY) === raw
     } catch {
       return false
     }
   }
 
-  function write(list: OutboxEntry[]) {
+  function write(list: OutboxEntry[], now = true) {
     const trimmed = list.slice(-MOST).map((one) => compactEntry(one, false))
-    if (trySave(trimmed)) return
+    if (trySave(trimmed, now)) return
     // Quota pressure: strip inline image blobs / large pasted blobs while keeping text & paths.
     const compact = trimmed.map((one) => compactEntry(one, true))
-    if (trySave(compact)) return
+    if (trySave(compact, now)) return
     // Still tight: evict oldest entries until the newest fit.
     for (let drop = 1; drop < compact.length; drop += 1) {
-      if (trySave(compact.slice(drop))) return
+      if (trySave(compact.slice(drop), now)) return
     }
   }
 
-  function forgetMatching(matches: (one: OutboxEntry) => boolean) {
+  function forgetMatching(matches: (one: OutboxEntry) => boolean, now = true) {
     const list = read()
     const left = list.filter((one) => !matches(one))
-    if (left.length !== list.length) write(left)
+    if (left.length !== list.length) write(left, now)
   }
 
   return {
@@ -259,6 +261,9 @@ export function keptOutbox(kept: Kept) {
       write(next)
     },
     forget: (id: string) => forgetMatching((one) => one.id === id),
+    /** Its words go back to their box, whose draft reaches the disk within two seconds. This goes
+        with it: on the disk alone, it would leave the words in neither place for that long. */
+    handBack: (id: string) => forgetMatching((one) => one.id === id, false),
     forgetChat: (chat: string) => forgetMatching((one) => one.chat === chat),
   }
 }

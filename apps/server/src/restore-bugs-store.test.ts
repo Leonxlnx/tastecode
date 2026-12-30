@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { WriteEvent } from './restore-scope.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 
@@ -179,7 +180,7 @@ describe('S043: stacked consecutive restores preserve every earlier undo', () =>
     expect(store.applyRestoreUndo('t1', undo1)).toBeUndefined()
   })
 
-  it('includes command items in writesAfter (S041)', () => {
+  it('includes command items in readWrites (S041)', async () => {
     const seq1 = store.append('t1', userMsg('u1', 'turn-1', 'run shell'))
     store.append('t1', {
       type: 'item.completed',
@@ -192,7 +193,8 @@ describe('S043: stacked consecutive restores preserve every earlier undo', () =>
         createdAt: 2,
       },
     })
-    const writes = store.writesAfter('t1', seq1)
+    const writes: WriteEvent[] = []
+    await store.readWrites('t1', seq1, (event) => writes.push(event))
     expect(writes).toHaveLength(1)
     expect(writes[0]!.type === 'item.completed' && writes[0]!.item.type).toBe('command')
   })

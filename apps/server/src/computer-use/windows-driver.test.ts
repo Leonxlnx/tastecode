@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ComputerDriverError } from './driver.js'
 import { WINDOWS_HELPER_SCRIPT } from './windows-helper.js'
 import {
@@ -261,6 +261,17 @@ describe('Windows computer-use driver', () => {
     const next = driver.screen(signal())
     second.ready()
     await expect(next).resolves.toEqual({ width: 800, height: 600 })
+  })
+
+  it('fails the waiting call when the pipe to the helper breaks before its end is seen', async () => {
+    const helper = fakeHelper(() => undefined)
+    const { driver } = driverWith(helper)
+    const waiting = driver.screen(signal())
+    helper.ready()
+    await vi.waitFor(() => expect(helper.requests).toHaveLength(1))
+    helper.child.stdin.emit('error', new Error('write EPIPE'))
+    await expect(waiting).rejects.toThrow(/helper failed: write EPIPE/)
+    expect(helper.killed()).toBe(true)
   })
 
   it('close() ends the helper and whatever it was doing', async () => {

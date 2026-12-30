@@ -3,10 +3,15 @@ import type { SQLOutputValue } from 'node:sqlite'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { ProviderHistorySession } from '@harness/contracts'
 import { splitAttachedFilePaths } from '@harness/proc/attached-files'
-import { object } from './history-values.js'
+import { plainPath } from './compressed-rollout.js'
+import { sessionOrigin, type SessionOrigin } from './history-values.js'
 
-/** `internal` is known only when the index records each thread's source. */
-export type IndexedSession = { session: ProviderHistorySession; name?: string; internal?: boolean }
+/** `origin` is known only when the index records each thread's source. */
+export type IndexedSession = {
+  session: ProviderHistorySession
+  name?: string
+  origin?: SessionOrigin
+}
 
 /** One state database's threads, kept between listings so a change reads only changed rows. */
 export type StateIndex = {
@@ -231,7 +236,7 @@ function entry(row: Row, sources: boolean): IndexedSession | null {
     return null
   return {
     ...(typeof row.name === 'string' && row.name.trim() ? { name: row.name } : {}),
-    ...(sources ? { internal: subagentSource(row.source) } : {}),
+    ...(sources ? { origin: indexedOrigin(row.source) } : {}),
     session: {
       id: row.id,
       workspacePath: row.cwd,
@@ -248,8 +253,10 @@ function entry(row: Row, sources: boolean): IndexedSession | null {
  * How the index and the rollouts found on disk name one rollout file. Windows compares
  * paths without case, and Codex can record a drive or folder in another case than the
  * one the files are listed under (`e:\\…` for `E:\\…`); the indexed title would be lost.
+ * It names a packed rollout like the plain one it was.
  */
-export function rolloutKey(file: string, platform: NodeJS.Platform = process.platform): string {
+export function rolloutKey(name: string, platform: NodeJS.Platform = process.platform): string {
+  const file = plainPath(name)
   return platform === 'win32' ? path.win32.resolve(file).toLowerCase() : path.resolve(file)
 }
 
@@ -267,7 +274,8 @@ function sameEntry(a: IndexedSession | null, b: IndexedSession | null): boolean 
   if (!a || !b) return a === b
   return (
     a.name === b.name &&
-    a.internal === b.internal &&
+    a.origin?.internal === b.origin?.internal &&
+    a.origin?.startedByProgram === b.origin?.startedByProgram &&
     a.session.id === b.session.id &&
     a.session.workspacePath === b.session.workspacePath &&
     a.session.title === b.session.title &&
@@ -278,12 +286,12 @@ function sameEntry(a: IndexedSession | null, b: IndexedSession | null): boolean 
 }
 
 /** The index stores a plain label (`cli`) or the rollout's JSON source object. */
-function subagentSource(value: unknown): boolean {
-  if (typeof value !== 'string' || !value.startsWith('{')) return false
+function indexedOrigin(value: unknown): SessionOrigin {
+  if (typeof value !== 'string' || !value.startsWith('{')) return sessionOrigin(value)
   try {
-    return 'subagent' in object(JSON.parse(value))
+    return sessionOrigin(JSON.parse(value))
   } catch {
-    return false
+    return {}
   }
 }
 

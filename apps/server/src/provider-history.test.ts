@@ -30,6 +30,8 @@ import {
   DESIGN_PHASE_NOTICE,
   designPhaseLanguageReminder,
   designPhaseNotice,
+  GO_ON_PROMPT,
+  WENT_ON_LINE,
   lostTasksNotice,
   DESIGN_FOLLOW_UP_NOTICE,
   RESTORE_CONTEXT_NOTICE,
@@ -110,8 +112,9 @@ const withPrompt = (events: DomainEvent[], text: string): DomainEvent[] =>
       ? { ...event, item: { ...event.item, text } }
       : event,
   )
-function setup(sessions = [metadata()]) {
+function setup(sessions = [metadata()], declared: Partial<ProviderHistorySource> = {}) {
   const source: ProviderHistorySource = {
+    ...declared,
     list: vi.fn(async () => sessions),
     read: vi.fn(async (session) => transcript(session.id)),
     dispose: vi.fn(),
@@ -1971,8 +1974,7 @@ describe('provider history integration', () => {
       }),
     })
     function chat(first: ReturnType<typeof session>) {
-      const { history, source } = setup([first.metadata])
-      source.timesEstimated = true
+      const { history, source } = setup([first.metadata], { timesEstimated: true })
       const saves = async (next: ReturnType<typeof session>, id: string) => {
         vi.mocked(source.list).mockResolvedValue([next.metadata])
         vi.mocked(source.read).mockResolvedValue([transcript()[0]!, ...next.events])
@@ -3235,9 +3237,20 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     const items = importedEvents(turn('native', woken, 'Done'), 'external:claude-code:native', [])
       .map(({ event }) => event)
       .flatMap((event) => (event.type === 'item.completed' ? [event.item] : []))
+    // To the letter: an earlier version writes a line worded otherwise anew.
     expect(items[0]).toMatchObject({ type: 'notice', text: 'Sub-agents finished' })
     expect(items.some((item) => item.role === 'user')).toBe(false)
     expect(shown('local-thread', turn('native', woken, 'Done'), typed(words))).toEqual([])
+  })
+
+  it('takes the prompt a chat went on with after a crash for no message of the user', () => {
+    const wentOn = lostTasksNotice(['pnpm test']) + GO_ON_PROMPT
+    const items = importedEvents(turn('native', wentOn, 'Done'), 'external:claude-code:native', [])
+      .map(({ event }) => event)
+      .flatMap((event) => (event.type === 'item.completed' ? [event.item] : []))
+    expect(items[0]).toMatchObject({ type: 'notice', text: WENT_ON_LINE })
+    expect(items.some((item) => item.role === 'user')).toBe(false)
+    expect(shown('local-thread', turn('native', wentOn, 'Done'), typed(words))).toEqual([])
   })
 
   it('shows the user’s words without the creative skills note of a Creatify prompt', () => {

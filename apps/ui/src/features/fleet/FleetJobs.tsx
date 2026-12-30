@@ -11,6 +11,7 @@
  * The rows are the chat's steps (`.yl-tl`, chat.css) and nothing is read from here: the store
  * keeps the list current. Everything another device sends is drawn as text.
  */
+import { devicesOf } from './WorkflowPlan'
 import { threadOfChat } from './WorkflowThread'
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { FleetAction, FleetAnswer, FleetJob, FleetState } from '@harness/contracts'
@@ -26,7 +27,8 @@ import {
   WarningIcon,
 } from '../../icons'
 import { ChevronIcon, CloseIcon } from '../../pages/NavIcons'
-import { ago, Clock } from '../subagents/parts'
+import { ago } from '../../when'
+import { Clock } from '../subagents/parts'
 import { fleetAsks } from '../waiting/items'
 import { fleetAction, useFleet } from './store'
 import '../../styles/chat.css'
@@ -542,7 +544,7 @@ function StepBody({ job, state }: { job: FleetJob; state: FleetState }) {
               last.startedAt === undefined
                 ? ''
                 : took(Math.max(0, last.updatedAt - last.startedAt)),
-              ago(Date.now() - last.updatedAt),
+              ago(last.updatedAt, Date.now()),
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -789,7 +791,12 @@ const FIRST_RUNS = 10
 function AllRuns({ state }: { state: FleetState }) {
   const [all, setAll] = useState(false)
   const runs = runsOf(state.jobs)
-  if (runs.length === 0) return <p className="f-fleet__quiet">Nothing has run yet.</p>
+  // It is the last line of Workflows, which is not there without a device to send work to
+  // (FleetWorkflows.tsx).
+  if (runs.length === 0)
+    return devicesOf(state).length > 0 || state.workflows.length > 0 ? (
+      <p className="f-fleet__quiet">Nothing has run yet.</p>
+    ) : null
   return (
     <div className="f-fleet">
       {(all ? runs : runs.slice(0, FIRST_RUNS)).map((run) => (

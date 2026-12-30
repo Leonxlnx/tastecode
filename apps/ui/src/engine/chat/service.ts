@@ -87,6 +87,7 @@ import {
   type ReorderResult,
 } from './outbox'
 import { fenced } from './fenced'
+import { keepStorageNow } from '../lib/keep-storage'
 import { patience } from '../lib/patience'
 import { createLocal, LOCAL_KEYS } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
@@ -152,6 +153,18 @@ const PAGE_MAX = 100
 /** How long a chat being opened is read back for something to read before it's shown. */
 const READ_BACK_MS = 6000
 const TITLE_MAX = 64
+/** A chat's first name, until it gets its own: whole words of the message's start. */
+export function firstWords(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim()
+  if (line.length <= TITLE_MAX) return line
+  // One more, so a word that ends at the limit is whole.
+  const space = line.slice(0, TITLE_MAX + 1).lastIndexOf(' ')
+  // An address or a path as long as that has no words to cut at.
+  return line
+    .slice(0, space > TITLE_MAX / 2 ? space : TITLE_MAX)
+    .replace(/[\s,;:\uD800-\uDBFF]+$/, '')
+}
+
 /** What the server turned down about a chat, said in the sidebar's foot (`engine.notice`). */
 export const NOT_PINNED = 'Couldn’t pin that chat.'
 export const NOT_UNPINNED = 'Couldn’t unpin that chat.'
@@ -419,6 +432,8 @@ export function createChatService(deps: {
   handle(message: ChatClientMessage): void
   /** The server's id for a chat the window names, once the server has it. */
   threadOf(ui: string): string | undefined
+  /** The id the window knows a chat of the server's by: its own for one it made. */
+  uiOf(thread: string): string
   /** Told when a chat the window started gets the server's id. */
   onThread(listener: (ui: string, thread: string) => void): () => void
   /** What the server starts a chat with for a window's setup, as `thread.start` gets it
@@ -637,8 +652,8 @@ export function createChatService(deps: {
     if (sending(lives, threadId, on)) tellList()
   }
 
-  /** Chats whose agent takes long to start: the line said "Thinking", and then "Quiet for 1m 50s",
-      while nothing had started that could think. An agent that is up answers well within this. */
+  /** Chats whose agent takes long to start: the line said "Thinking" while nothing had started
+      that could think. An agent that is up answers well within this. */
   const slowStarts = new Map<string, ReturnType<typeof setTimeout>>()
   function startsBy(chat: Open) {
     clearTimeout(slowStarts.get(chat.ui))
@@ -1299,11 +1314,12 @@ export function createChatService(deps: {
     }
   }
 
-  function forgetRestored({ id }: OutboxEntry) {
+  function forgetRestored({ id }: OutboxEntry, handsBack = false) {
     coming.delete(id)
     restoring.delete(id)
     looks.delete(id)
-    outbox.forget(id)
+    if (handsBack) outbox.handBack(id)
+    else outbox.forget(id)
   }
 
   function restoreDraft(entry: OutboxEntry, thread?: string, kind?: ChatSummary['kind']) {
@@ -1315,7 +1331,7 @@ export function createChatService(deps: {
       open.mirror.removeItem(id)
       schedule(open)
     }
-    forgetRestored(entry)
+    forgetRestored(entry, true)
     emit({
       type: 'chat.draft',
       chat,
@@ -1853,8 +1869,11 @@ export function createChatService(deps: {
       // The connection went again before the queue was read: the next read says.
       if (!there && !waiting && connection.state !== 'open') continue
       chat.unsure.delete(id)
-      outbox.forget(id)
-      if (there) continue
+      if (there) {
+        outbox.forget(id)
+        continue
+      }
+      outbox.handBack(id)
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, MAYBE_NOT_SENT)
       chat.returned.add(id)
@@ -1996,12 +2015,8 @@ export function createChatService(deps: {
     parts.filter((part) => !('file' in part && part.file.path === CREATIFY_PATH)).map(shownPart)
 
   const titleOf = (parts: ChatPart[]) =>
-    parts
-      .map((part) => ('text' in part ? part.text : ''))
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, TITLE_MAX) || titleWithout(parts)
+    firstWords(parts.map((part) => ('text' in part ? part.text : '')).join(' ')) ||
+    titleWithout(parts)
 
   /** The most of a picture the server takes: 25 MB, as base64 (protocol, attachments.saveImage). */
   const IMAGE_MOST = 34_952_536
@@ -2747,7 +2762,7 @@ export function createChatService(deps: {
       if (refusal !== undefined) {
         owed = false
         chat.onTheWay--
-        outbox.forget(id)
+        outbox.handBack(id)
         finishPending()
         if (chat.onTheWay === 0) restsUnlessStarting(chat, threadId)
         if (number >= chat.stopTo && stopping(lives, threadId, false)) tellList()
@@ -2877,7 +2892,7 @@ export function createChatService(deps: {
         if (connection.state === 'open') void recover(chat)
         return
       }
-      outbox.forget(id)
+      outbox.handBack(id)
       // Not sent: what was written goes back to its box, and why is said.
       const said = isIndeterminate(error) && !chat.thread ? MAYBE_NOT_SENT : notSent(why(error))
       if (!chat.thread)
@@ -2947,7 +2962,7 @@ export function createChatService(deps: {
     // One that was not asked for yet is not made (`start`).
     if (chat.starting) endStart(chat, chat.starting)
     for (const { id, data } of items) {
-      outbox.forget(id)
+      outbox.handBack(id)
       const setup = foldSetupChanges(data.setup, chat.later, sourceOf)
       failedStart(chat, id, data.parts, notSent(STOPPED_AT_START), false, setup, 'idle', row)
     }
@@ -2978,6 +2993,8 @@ export function createChatService(deps: {
       row.summary = { ...row.summary, state, updated: Date.now() }
       failedStarts.keep({ ...row, setup, why: said })
       returnDraft(chat, id, parts, said, true, FAILED_START)
+      // It has just left the outbox, and stands nowhere else.
+      keepStorageNow()
       return tellList()
     }
     const kind = row?.summary.kind
@@ -3745,7 +3762,7 @@ export function createChatService(deps: {
     if (!chat) return false
     const cancelled = pending.cancel(ui, item)
     if (!cancelled.ok) return false
-    outbox.forget(item)
+    outbox.handBack(item)
     if (cancelled.moveSign) chat.mirror.endMove(cancelled.moveSign)
     chat.mirror.removeItem(item)
     chat.onTheWay = Math.max(0, chat.onTheWay - 1)
@@ -4009,21 +4026,22 @@ export function createChatService(deps: {
 
   /** Command lists asked for, keyed by folder, agent, account and chat. */
   const commandsOf = new Map<string, { ask: CommandsAsk; provider: ProviderId }>()
-  /** Startup asks parked until projects and roster are known. */
-  const pendingCommands = new Map<string, CommandsAsk>()
+  /** Startup asks parked until projects and roster are known; `empty`: answered with none so far, as
+      no chat of its agent was there to ask. */
+  const pendingCommands = new Map<string, { ask: CommandsAsk; empty?: boolean }>()
   const commandReads = new Map<string, number>()
 
   function replayPendingCommands() {
     if (!projects.known || !roster.known || pendingCommands.size === 0) return
-    const queued = [...pendingCommands.values()]
-    pendingCommands.clear()
-    for (const ask of queued) void commands(ask)
+    for (const [key, { ask, empty }] of [...pendingCommands]) {
+      if (empty && commandTarget(ask).status !== 'ready') continue
+      pendingCommands.delete(key)
+      void commands(ask)
+    }
   }
 
-  async function commands(ask: CommandsAsk) {
-    const key = commandAskKey(ask)
-    const echo = commandEcho(ask)
-    const target = resolveCommandTarget(ask, {
+  const commandTarget = (ask: CommandsAsk) =>
+    resolveCommandTarget(ask, {
       projectsKnown: projects.known,
       rosterKnown: roster.known,
       projects: projects.projects(),
@@ -4033,11 +4051,17 @@ export function createChatService(deps: {
       },
       defaultSource: roster.defaults()?.source,
     })
+
+  async function commands(ask: CommandsAsk) {
+    const key = commandAskKey(ask)
+    const echo = commandEcho(ask)
+    const target = commandTarget(ask)
     if (target.status === 'pending') {
-      pendingCommands.set(key, ask)
+      pendingCommands.set(key, { ask })
       return
     }
-    pendingCommands.delete(key)
+    if (target.status === 'none' && target.provider) pendingCommands.set(key, { ask, empty: true })
+    else pendingCommands.delete(key)
     let list: ChatCommand[] = []
     const seq = (commandReads.get(key) ?? 0) + 1
     commandReads.set(key, seq)
@@ -4244,6 +4268,7 @@ export function createChatService(deps: {
   return {
     handle,
     threadOf,
+    uiOf: local.uiId,
     runSetup,
     onThread(listener) {
       started.add(listener)

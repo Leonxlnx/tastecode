@@ -186,16 +186,28 @@ export function revealablePagePath(value: unknown, pathApi: PathApi = path): str
   return pathApi.normalize(value)
 }
 
-export type LuneriNote = { title: string; body: string; tag: string }
+export type LuneriNote = { title: string; body: string; tag: string; silent?: boolean }
 
 export function parseLuneriNote(value: unknown): LuneriNote | undefined {
   if (!value || typeof value !== 'object') return undefined
-  const { title, body, tag } = value as Record<string, unknown>
+  const { title, body, tag, silent } = value as Record<string, unknown>
   if (typeof title !== 'string' || typeof body !== 'string' || typeof tag !== 'string')
     return undefined
   if (tag.length > 256) return undefined
-  return { title: title.slice(0, 120), body: body.slice(0, 240), tag }
+  return {
+    title: title.slice(0, 120),
+    body: body.slice(0, 240),
+    tag,
+    ...(silent === true ? { silent } : {}),
+  }
 }
+
+/**
+ * Whether the page plays the sound of a notification. Windows and macOS play the system's own
+ * with every one that isn't silent; Electron hands a Linux desktop none, so there it is the page's.
+ */
+export const pagePlaysSound = (note: LuneriNote, platform: NodeJS.Platform): boolean =>
+  platform === 'linux' && note.silent !== true
 
 export type LuneriTheme = 'system' | 'light' | 'dark'
 

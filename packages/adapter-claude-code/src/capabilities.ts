@@ -83,6 +83,7 @@ export const CLAUDE_CAPABILITIES: Capabilities = {
   // task_progress messages count each agent's tool calls and tokens while it runs.
   subagents: 'progress',
   subagentTranscript: true,
+  subagentStop: true,
   // Every process can run in another CLAUDE_CONFIG_DIR, which holds that
   // account's sign-in, settings and transcripts (account-home.ts).
   multipleAccounts: true,

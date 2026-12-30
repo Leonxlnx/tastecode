@@ -115,4 +115,12 @@ describe('continuing a chat in another project', () => {
     expect(item('Rename')).toBeTruthy()
     expect(item('Continue in project')).toBeUndefined()
   })
+
+  it('has no dots after a row that asks in place', async () => {
+    there.paths = ['D:\\work', 'D:\\shop']
+    await openMenu()
+    expect(item('Delete chat')!.textContent).toBe('Delete chat')
+    // Another list comes up for this one.
+    expect(item('Continue in project')!.textContent).toBe('Continue in project…')
+  })
 })

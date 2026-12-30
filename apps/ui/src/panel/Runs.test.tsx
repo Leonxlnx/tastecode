@@ -158,6 +158,21 @@ describe('the Runs pane', () => {
     expect(listed.stopped).toEqual(['g1'])
   })
 
+  it('has the runs at work on top, then the newest, each with its time', async () => {
+    const today = new Date()
+    const at = (hour: number) => today.setHours(hour, 5, 0, 0)
+    listed.groups = [
+      group([run(1)], { id: 'g3', prompt: 'Newest', created: at(3) }),
+      group([run(2)], { id: 'g2', prompt: 'Older', created: at(1) }),
+      group([run(3, { state: 'working' })], { id: 'g1', prompt: 'At work', created: at(0) }),
+    ]
+    await act(async () => root.render(<RunsPane active />))
+    const all = (name: string) =>
+      [...host.querySelectorAll(`.yl-runs__${name}`)].map((one) => one.textContent)
+    expect(all('prompt')).toEqual(['At work', 'Newest', 'Older'])
+    expect(all('when')[1]).toMatch(/^0?3:05/)
+  })
+
   it('lets the head close its room as the last run ends, instead of the list jumping up', async () => {
     listed.groups = [group([run(1, { state: 'working' })])]
     await act(async () => root.render(<RunsPane active />))

@@ -246,7 +246,7 @@ export async function beginGitHubSetup(
  * mid-line, making the trailing whitespace or quote a reliable terminator.
  */
 export function firstAuthUrl(log: string): string | undefined {
-  const printable = log.replace(ANSI, '')
+  const printable = printed(log)
   for (const match of printable.matchAll(/(https?:\/\/[^\s'"<>)\]]+)[\s'"<>)\]]/g)) {
     let url: URL
     try {
@@ -266,9 +266,7 @@ export function firstAuthUrl(log: string): string | undefined {
 }
 
 export function signedInEmail(log: string): string | undefined {
-  return /\bsigned in as\s+([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})\b/i.exec(
-    log.replace(ANSI, ''),
-  )?.[1]
+  return /\bsigned in as\s+([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})\b/i.exec(printed(log))?.[1]
 }
 
 /**
@@ -281,7 +279,7 @@ export function signedInEmail(log: string): string | undefined {
  * never matches. Absence just means no chip — the URL flow still works.
  */
 export function deviceCode(log: string): string | undefined {
-  const printable = log.replace(ANSI, '').replace(/https?:\/\/[^\s'"<>)]+/g, ' ')
+  const printable = printed(log).replace(/https?:\/\/[^\s'"<>)]+/g, ' ')
   const labeled =
     /code[^\S\r\n]*[:=]?[^\S\r\n]+([A-Z0-9]{3,5}-[A-Z0-9]{3,5}|\d{6,9})(?![\w-])/i.exec(printable)
   if (labeled) return labeled[1]
@@ -544,8 +542,14 @@ const ANSI =
   // oxlint-disable-next-line no-control-regex, no-useless-escape -- ANSI parsing requires control bytes.
   /\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f]/g
 
+// A console on Windows skips empty lines by putting the cursor on the next one, with no line break.
+// oxlint-disable-next-line no-control-regex -- a terminal's codes are control characters.
+const TO_LINE = /\u001b\[\d*(?:;\d*)?H/g
+
+const printed = (log: string) => log.replace(TO_LINE, '\n').replace(ANSI, '')
+
 export function lastPrintableLine(log: string): string {
-  const lines = log.replace(ANSI, '').split(/\r\n|\n|\r/)
+  const lines = printed(log).split(/\r\n|\n|\r/)
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const line = lines[index]?.trim()
     if (line) return line
