@@ -5,6 +5,7 @@ import type { DomainEvent, ProviderId } from '@harness/contracts'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import type { AgentSession, ProviderRuntime, StartOptions } from './adapters.js'
 import { handoverBudget, handoverPrompt } from './handover.js'
+import { WHOLE_LOG } from './history-order.js'
 import { compactHistoryReplay } from './history-replay.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
@@ -176,14 +177,14 @@ describe('a chat too long to read whole', () => {
     chat('long')
     for (let at = 0; at < 5; at += 1)
       append(store, 'long', [said(`u${at}`, `t${at}`, 'user', `${at}`.repeat(1000))])
-    const read = store.userMessagesThrough('long', store.lastSeq('long'), 3_500)
+    const read = store.userMessagesIn('long', WHOLE_LOG, 3_500)
     const texts = read.entries.map(({ event }) =>
       event.type === 'item.completed' ? event.item.text?.[0] : undefined,
     )
     expect(texts).toEqual(['0', '3', '4'])
     expect(read.left).toBe(2)
-    expect(store.userMessagesThrough('long', store.lastSeq('long'), 1).entries).toHaveLength(1)
-    expect(store.userMessagesThrough('long', 0, 3_500)).toEqual({ entries: [], left: 0 })
+    expect(store.userMessagesIn('long', WHOLE_LOG, 1).entries).toHaveLength(1)
+    expect(store.userMessagesIn('long', [], 3_500)).toEqual({ entries: [], left: 0 })
   })
 
   it('leaves out what an earlier chat did after the next one took over', async () => {
@@ -257,6 +258,76 @@ describe('a chat too long to read whole', () => {
     expect(whole[0]?.event.type).toBe('turn.started')
   })
 
+  describe('whose saved session was read after newer turns', () => {
+    /** Six turns of yesterday, read in behind the chat's own turn of today. */
+    async function late(limit?: number) {
+      const chat = setup(limit)
+      const { store } = chat
+      chat.chat('long')
+      const now = Date.now()
+      const at = (events: DomainEvent[], createdAt: number) =>
+        events.map((event): DomainEvent => {
+          if (event.type === 'turn.started') return { ...event, turn: { ...event.turn, createdAt } }
+          if (event.type === 'item.completed')
+            return { ...event, item: { ...event.item, createdAt } }
+          return event
+        })
+      append(store, 'long', at(turn('own', 'long', 'Request of today', 1), now))
+      const entries = Array.from({ length: 6 }, (_, count) =>
+        at(
+          turn(`import:t${count}`, 'long', `Request ${count} of yesterday`, 8),
+          now - 86_400_000 + count * 1000,
+        ).map((event, index) => ({ key: `${count}:${index}`, event })),
+      ).flat()
+      const session = { id: 'long', workspacePath: root, createdAt: 1, updatedAt: 1, revision: '1' }
+      store.linkProviderHistory('codex', 'long', { ...session, title: 'long' })
+      await store.mergeProviderHistoryInSlices('long', '1', entries, { proceed: () => true })
+      return chat
+    }
+
+    it('hands on its latest answers, not what was read last', async () => {
+      const { orchestrator, store, sent } = await late(20_000)
+      moved(store, 'long')
+
+      await send(orchestrator, 'long', 'Go on')
+
+      const places = [
+        'Request 0 of yesterday',
+        'Request 5 of yesterday',
+        'Answer of import:t5',
+        'Request of today',
+        'Answer of own',
+      ].map((text) => sent[0]!.indexOf(text))
+      expect(places.every((place) => place > 0)).toBe(true)
+      expect(places).toEqual(places.toSorted((a, b) => a - b))
+      expect(sent[0]).not.toContain('Answer of import:t0')
+      // 6 turns of 8 steps and an answer, and one of a step and an answer.
+      expect(sent[0]).toMatch(/too long to read whole: about 3\d older answers and steps/)
+    })
+
+    it('answers with its latest turns, and says that it goes to the end', async () => {
+      const { orchestrator, store } = await late(20_000)
+      const events = await orchestrator.history('long')
+      expect(started(events)).toEqual(['import:t5', 'own'])
+      expect(events.at(-1)?.seq).toBe(store.lastSeq('long'))
+      const inside = await (await late(5_000)).orchestrator.history('long')
+      expect(started(inside)).toEqual(['own'])
+    })
+
+    it('begins inside a turn as in any other chat', async () => {
+      const { store } = await late()
+      const part = await store.newestPart('long', 5_000, store.lastSeq('long') + 1, {
+        anywhere: true,
+      })
+      const rows = await store.historyInSlices('long', [...part.older, ...part.newest])
+      const shown = compactHistoryReplay(store.history('long')).map(({ event }) => event)
+      expect(rows.map(({ event }) => event)).toEqual(shown)
+      const opening = await store.historyOpening('long', part)
+      expect(opening.map(({ event }) => event.type)).toEqual(['turn.started', 'item.completed'])
+      expect(started(opening)).toEqual(['import:t5'])
+    })
+  })
+
   it('counts a saved replay, and reads none that is too long', async () => {
     const { orchestrator, store, chat } = setup(20_000)
     chat('long')
@@ -285,7 +356,7 @@ describe('a chat too long to read whole', () => {
     chat('long')
     for (let at = 0; at < 300; at += 1)
       append(store, 'long', turn(`t${at}`, 'long', `Request ${at}`, 8))
-    const reading = store.historyInSlices('long', 0, store.lastSeq('long') + 1)
+    const reading = store.historyInSlices('long', WHOLE_LOG)
     await new Promise((resolve) => setImmediate(resolve))
     // Going back takes rows out under the read, which then has to begin again.
     const kept = store.lastSeq('long') - 11

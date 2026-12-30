@@ -167,8 +167,38 @@ describe('going back in a long chat', () => {
     expect(removed).toBeGreaterThan(400)
   })
 
-  it('takes a short turn back without reading the chat before it', () => {
-    withStore(path.join(root, 'short.db'), (store) => {
+  it('leaves a turn that runs elsewhere to whoever runs it', () => {
+    const file = path.join(root, 'elsewhere.db')
+    const turns = () => derived(file).lifecycles.map((row) => row.lifecycle_key)
+    let undo = ''
+    withStore(file, (store) => {
+      store.addProject(root)
+      store.addThread({ id: 'long', projectPath: root, provider: 'codex', title: 'Long' })
+      const turn = (id: string): DomainEvent => ({
+        type: 'turn.started',
+        turn: { id, threadId: 'long', status: 'running', createdAt: 1 },
+      })
+      store.mergeProviderHistory('long', 'r1', importedEvents([turn('open')], 'long', []))
+      store.append('long', turn('kept'))
+      const seq = store.lastSeq('long')
+      store.append('long', turn('gone'))
+      store.mergeProviderHistory(
+        'long',
+        'r2',
+        importedEvents([turn('open'), turn('late')], 'long', []),
+      )
+      undo = store.saveRestoreUndo('long', seq, 'a'.repeat(40))
+    })
+    expect(turns()).toEqual(['turn:kept'])
+    withStore(file, (store) => store.applyRestoreUndo('long', undo))
+    expect(turns()).toEqual(['turn:gone', 'turn:kept'])
+  })
+
+  it.each([
+    ['', false],
+    [' that has turns of a saved session', true],
+  ])('takes a short turn back without reading the chat before it%s', (_what, saved) => {
+    withStore(path.join(root, `short-${saved}.db`), (store) => {
       store.addProject(root)
       store.addThread({ id: 'long', projectPath: root, provider: 'codex', title: 'Long' })
       const turn = (id: string, steps: number): DomainEvent[] => [
@@ -179,6 +209,8 @@ describe('going back in a long chat', () => {
         ]).flat(),
         { type: 'turn.completed', turnId: id, status: 'completed' },
       ]
+      if (saved)
+        store.mergeProviderHistory('long', 'r1', importedEvents(turn('saved', 100), 'long', []))
       for (const event of turn('old', 500)) store.append('long', event)
       const seq = store.lastSeq('long')
       for (const event of turn('new', 3)) store.append('long', event)
@@ -188,6 +220,119 @@ describe('going back in a long chat', () => {
       expect(parse.mock.calls.length).toBeLessThan(250)
       expect(store.lastSeq('long')).toBe(seq)
     })
+  })
+
+  it('keeps what it took out without one text for all of it', () => {
+    const file = path.join(root, 'undo.db')
+    const removed = () => {
+      const db = new DatabaseSync(file)
+      const { rows } = db.prepare('SELECT COUNT(*) AS rows FROM restore_undo_events').get() as {
+        rows: number
+      }
+      db.close()
+      return rows
+    }
+    withStore(file, (store) => {
+      store.addProject(root)
+      store.addThread({ id: 'long', projectPath: root, provider: 'codex', title: 'Long' })
+      const saved = importedEvents(
+        [
+          {
+            type: 'turn.started',
+            turn: { id: 's', threadId: 'long', status: 'running', createdAt: 1 },
+          },
+          item('item.completed', 'saved', 's', { command: 'saved' }),
+          { type: 'turn.completed', turnId: 's', status: 'completed' },
+        ],
+        'long',
+        [],
+      )
+      store.append('long', item('item.completed', 'kept', 'turn', { command: 'x' }))
+      const seq = store.lastSeq('long')
+      store.mergeProviderHistory('long', 'r1', saved)
+      for (let at = 0; at < 50; at += 1)
+        store.append('long', item('item.completed', `i${at}`, 'turn', { text: 'y'.repeat(10_000) }))
+      const before = store.history('long')
+      const write = vi.spyOn(JSON, 'stringify')
+      const undo = store.saveRestoreUndo('long', seq, 'a'.repeat(40))
+      const longest = write.mock.results.map(({ value }) => String(value).length)
+      expect(Math.max(0, ...longest)).toBeLessThan(1000)
+      write.mockRestore()
+      expect(store.lastSeq('long')).toBe(seq)
+      expect(removed()).toBe(before.length - 1)
+
+      store.applyRestoreUndo('long', undo)
+      expect(store.history('long')).toEqual(before)
+      // Nothing of it is left behind, either after the Undo or once the chat goes on.
+      expect(removed()).toBe(0)
+      store.saveRestoreUndo('long', seq, 'a'.repeat(40))
+      store.append('long', {
+        type: 'turn.started',
+        turn: { id: 'next', threadId: 'long', status: 'running', createdAt: 2 },
+      })
+      expect(removed()).toBe(0)
+    })
+  })
+
+  it('leaves alone what turns from before the message did elsewhere', async () => {
+    const store = new Store(':memory:')
+    try {
+      store.addProject(root)
+      store.addThread({ id: 'long', projectPath: root, provider: 'codex', title: 'Long' })
+      const session = { id: 'long', workspacePath: root, title: 'Long', updatedAt: 1 }
+      store.linkProviderHistory('codex', 'long', { ...session, createdAt: 1, revision: '1' })
+      const turn = (id: string, createdAt: number): DomainEvent[] => [
+        { type: 'turn.started', turn: { id, threadId: 'long', status: 'running', createdAt } },
+        item('item.completed', `${id}-ran`, id, { command: `run ${id}`, createdAt }),
+        item('item.completed', `${id}-agent`, id, {
+          type: 'tool_call',
+          subagent: { id: 'helper', state: 'completed' },
+          createdAt,
+        }),
+        { type: 'turn.completed', turnId: id, status: 'completed' },
+      ]
+      const seq = store.lastSeq('long')
+      for (const event of turn('own', 50_000)) store.append('long', event)
+      // Read in long after the chat's own turn, one from before it and one from after.
+      const saved = [...turn('old', 10_000), ...turn('new', 90_000)]
+      store.mergeProviderHistory('long', 'r1', importedEvents(saved, 'long', []))
+      await store.indexHistory('long')
+
+      const ran: string[] = []
+      await store.readWrites('long', seq, (event) => {
+        if (event.type !== 'diff.updated') ran.push(event.item.id)
+      })
+      expect(ran).toEqual(['own-ran', 'import:new-ran'])
+      const { itemIds, turnIds } = store.subagentRunsAfter('long', seq)
+      expect([...itemIds]).toEqual(['own-agent', 'import:new-agent'])
+      expect([...turnIds]).toEqual(['own', 'import:new'])
+      store.saveRestoreUndo('long', seq, 'a'.repeat(40))
+      const left = store.history('long').map(({ event }) => event)
+      expect(left).toEqual(
+        importedEvents(turn('old', 10_000), 'long', []).map(({ event }) => event),
+      )
+    } finally {
+      store.close()
+    }
+  })
+
+  it('takes back more sub-agents than a call takes arguments', async () => {
+    const store = new Store(':memory:')
+    try {
+      store.addProject(root)
+      store.addThread({ id: 'long', projectPath: root, provider: 'codex', title: 'Long' })
+      store.append('long', item('item.completed', 'step', 'turn', { command: 'x' }))
+      await store.indexHistory('long')
+      const seq = store.lastSeq('long')
+      const subagent = { id: 'helper', state: 'completed' as const }
+      store.append('long', item('item.completed', 'agent', 'turn', { type: 'tool_call', subagent }))
+      // Writing that many rows would take the test half a minute.
+      const began = Array.from({ length: 200_000 }, (_, at) => [`i:${at}`, seq + 1 + at] as const)
+      vi.spyOn(store, 'historyKeyFirstSeqs').mockReturnValue(new Map(began))
+      expect(store.subagentRunsAfter('long', seq).itemIds).toEqual(new Set(['agent']))
+    } finally {
+      store.close()
+    }
   })
 
   it('reads what the agent ran and wrote a few rows at a time', async () => {

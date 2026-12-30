@@ -112,8 +112,9 @@ const withPrompt = (events: DomainEvent[], text: string): DomainEvent[] =>
       ? { ...event, item: { ...event.item, text } }
       : event,
   )
-function setup(sessions = [metadata()]) {
+function setup(sessions = [metadata()], declared: Partial<ProviderHistorySource> = {}) {
   const source: ProviderHistorySource = {
+    ...declared,
     list: vi.fn(async () => sessions),
     read: vi.fn(async (session) => transcript(session.id)),
     dispose: vi.fn(),
@@ -1973,8 +1974,7 @@ describe('provider history integration', () => {
       }),
     })
     function chat(first: ReturnType<typeof session>) {
-      const { history, source } = setup([first.metadata])
-      source.timesEstimated = true
+      const { history, source } = setup([first.metadata], { timesEstimated: true })
       const saves = async (next: ReturnType<typeof session>, id: string) => {
         vi.mocked(source.list).mockResolvedValue([next.metadata])
         vi.mocked(source.read).mockResolvedValue([transcript()[0]!, ...next.events])

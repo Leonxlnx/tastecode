@@ -92,6 +92,8 @@ export class ProviderHistory {
   /** Chats whose long reading a turn ended, for the poll to go on with, and those it has since. */
   #unfinished = new Set<string>()
   #wentOn = new Set<string>()
+  /** How many undone restores of a chat its reads know of. */
+  #undone = new Map<string, number>()
   /** Internal sessions are never imported, so one absent copy stays absent. */
   #internalWithoutCopy = new Set<string>()
   /** Settles once each provider's first scan is done, whether it found anything or failed. */
@@ -155,7 +157,8 @@ export class ProviderHistory {
     },
   ) {
     for (const entry of store.providerHistories()) this.#remember(entry)
-    for (const { provider } of sources) {
+    for (const { provider, history } of sources) {
+      if (history.timesEstimated) store.noteEstimatedTimes(provider)
       let settle!: () => void
       const done = new Promise<void>((resolve) => (settle = resolve))
       this.#scanned.set(provider, { done, settle })
@@ -891,6 +894,13 @@ export class ProviderHistory {
     const pending = this.#reading.get(threadId)
     if (pending) return pending
     let entry = this.#byThread.get(threadId)
+    // Reads since a restore left out what it withdrew. Undone, all of the session is read again.
+    const undone = this.store.undoneRestores(threadId)
+    if (entry && undone !== (this.#undone.get(threadId) ?? 0)) {
+      this.#undone.set(threadId, undone)
+      this.#begun.delete(threadId)
+      if (entry.loadedRevision !== null) entry.loadedRevision = ''
+    }
     const thread = this.store.thread(threadId)
     // A session the chat has left since: its turns are already the chat's own.
     if (entry && thread && entry.provider !== thread.provider) {
@@ -1085,6 +1095,7 @@ export class ProviderHistory {
           !this.#closed &&
           !callOff.signal.aborted &&
           !this.hooks.isBusy(threadId) &&
+          this.store.undoneRestores(threadId) === undone &&
           this.store.thread(threadId) !== undefined &&
           this.#byThread.get(threadId)?.session.id === current.session.id
         if (!proceed()) return changed
