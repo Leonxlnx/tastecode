@@ -8,7 +8,7 @@
  * which this stands in for.
  */
 import type { ChatHunk, ChatItem, ChatToolKind } from '@yolren/contracts'
-import { shownCommand, withoutProject } from '../../chat/command-words'
+import { scriptOf, shownCommand, withoutProject } from '../../chat/command-words'
 import { PRODUCT_NAME } from '../../product'
 import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
 import { parseJsonSequence } from '../lib/tool-call-text.js'
@@ -388,15 +388,37 @@ function commandIn(fields: Record<string, unknown>): string {
 const isScript = (call: { name: string; args: unknown }) =>
   call.args === undefined && /^(?:functions\.)?(?:exec|execute)$/i.test(call.name)
 
-/** The kinds of steps an agent's script starts, each of which has a row of its own once it is told
-    of (mirror.ts); undefined for any other step. */
-export function startedBy(item: Item): ReadonlySet<Item['type']> | undefined {
+/** A command by its letters alone: a script and a shell write the same one with other quotes. */
+const lettersOf = (command: string) => command.replace(/[^\p{L}\p{N}]+/gu, '')
+
+/** Tells the steps an agent's script starts, each of which has a row of its own once it is told of
+    (mirror.ts), from any other; undefined for a step that is no such script. */
+export function startedBy(item: Item): ((step: Item) => boolean) | undefined {
   if (item.type !== 'tool_call' || item.subagent || !item.text) return undefined
   if (!isScript(parseToolCall(item.text))) return undefined
-  const kinds = (scriptCalls(item.text)?.tools ?? []).map((name): Item['type'] =>
+  const calls = scriptCalls(item.text)
+  if (!calls) return undefined
+  const kinds = calls.tools.map((name): Item['type'] =>
     SHELL.test(name) ? 'command' : /^apply_?patch$/i.test(name) ? 'file_change' : 'tool_call',
   )
-  return new Set(kinds)
+  // Its commands, each as far as the script itself says it (`npm run ${name}`).
+  const commands = calls.commands.map((one) => lettersOf(one.split('${')[0]!).slice(0, 200))
+  const saysAll = commands.length >= kinds.filter((kind) => kind === 'command').length
+  return (step) => {
+    if (!kinds.includes(step.type)) return false
+    if (step.type !== 'command' || !step.command || !saysAll) return true
+    const run = lettersOf(scriptOf(step.command))
+    // Either can say more: a folder to go to first, or a shell around it.
+    return commands.some((one) => run.includes(one) || one.includes(run))
+  }
+}
+
+/** What went wrong in a script, as a step of its own; undefined where it doesn't say. */
+export function brokenScript(item: Item): Item | undefined {
+  const { text = '' } = item
+  const at = item.status === 'failed' ? text.lastIndexOf('\nScript failed\n') : -1
+  if (at < 0 || !startedBy(item)) return undefined
+  return { ...item, id: `${item.id}:end`, text: `exec\n${text.slice(at, at + 4000)}` }
 }
 
 /** What a call is: its kind, a short name for what it does, and what it does it to. The row

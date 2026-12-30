@@ -270,8 +270,17 @@ describe('a script that runs the tools', () => {
     expect(rows([RUNS, { type: 'command', command: 'git status' }])).toEqual(['Run git status'])
     // The way to it is looked at in between: it stands where it began.
     expect(
-      rows([RUNS, call('wait', { cell_id: '1' }), { type: 'command', command: 'npm test' }]),
-    ).toEqual(['Run npm test', 'Wait for a running command'])
+      rows([RUNS, call('wait', { cell_id: '1' }), { type: 'command', command: 'git status' }]),
+    ).toEqual(['Run git status', 'Wait for a running command'])
+    // However each of the two writes it, and as far as the script says it.
+    const quoted = script('await tools.exec_command({cmd: "rg \\"a b\\" src"})')
+    expect(rows([quoted, { type: 'command', command: `bash -lc 'rg "a b" src'` }])).toHaveLength(1)
+    const there = script("await tools.exec_command({cmd: 'cd apps/ui && ls -la'})")
+    expect(rows([there, { type: 'command', command: 'ls -la' }])).toEqual(['Run ls -la'])
+    const named = script('await tools.exec_command({cmd: `npm run ${name}`})')
+    expect(rows([named, { type: 'command', command: 'npm run lint' }])).toEqual([
+      'Run npm run lint',
+    ])
   })
 
   it('stays where what follows is not its own', () => {
@@ -282,6 +291,46 @@ describe('a script that runs the tools', () => {
       'Run a script',
       'Run ls',
     ])
+    // A command of someone else beside it, and then its own.
+    expect(
+      rows([
+        RUNS,
+        { type: 'command', command: 'ls' },
+        { type: 'command', command: 'pwsh -Command "git status"' },
+      ]),
+    ).toEqual(['Run git status', 'Run ls'])
+  })
+
+  it('says so when it breaks after the command that has its row', () => {
+    const base = { turnId: 't', createdAt: 0 }
+    const text = script(
+      'await tools.exec_command({cmd: "ls"}); await tools.apply_patch(patch)',
+      'Script failed\nWall time 0.1 seconds\nOutput:\n\nError: src/a.ts has other lines',
+    ).text
+    const broken = { ...base, id: 's', type: 'tool_call', status: 'failed', text } as const
+    const command = { ...base, id: 'c', type: 'command', command: 'ls' } as const
+    const play = (status: 'completed' | 'failed') => {
+      const mirror = new ChatMirror({
+        cwd: CWD,
+        setup: { agent: 'codex', model: '', effort: '', mode: 'ask' },
+      })
+      mirror.replay(
+        [
+          events([])[0]!,
+          { type: 'item.started' as const, item: { ...broken, status: 'started' as const } },
+          { type: 'item.completed' as const, item: { ...command, status } },
+          { type: 'item.completed' as const, item: broken },
+          { type: 'item.completed' as const, item: broken },
+        ].map((event, at) => ({ seq: at + 1, event })),
+      )
+      return mirror.history().items.filter((row) => row.kind === 'tool')
+    }
+    expect(play('completed')).toMatchObject([
+      { title: 'Run', detail: 'ls', state: 'done' },
+      { title: 'Run a script', state: 'failed', why: 'Error: src/a.ts has other lines' },
+    ])
+    // A command that failed says it already.
+    expect(play('failed')).toMatchObject([{ detail: 'ls', state: 'failed' }])
   })
 
   it('makes one row of looks at a running command one after the other that saw nothing', () => {

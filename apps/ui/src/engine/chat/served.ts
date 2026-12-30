@@ -80,6 +80,13 @@ function programOf(command: string): string {
     .toLowerCase()
 }
 
+/** The command asked about last: one that prints a lot is asked about for every piece of it. */
+let asked: { command: string; serves: boolean } | undefined
+function couldServe(command: string): boolean {
+  if (asked?.command !== command) asked = { command, serves: mayServe(scriptOf(command)) }
+  return asked.serves
+}
+
 /** Whether a command starts anything that could serve a page. */
 function mayServe(command: string): boolean {
   for (const one of commandsOf(command)) {
@@ -97,7 +104,7 @@ function mayServe(command: string): boolean {
     first (Vite's "/__inspect/" comes after the page itself). */
 export function servedPage(command: string | undefined, output: string): string | undefined {
   // Asked again each time a command prints something: most print no address at all.
-  if (!output.includes('://') || (command && !mayServe(scriptOf(command)))) return undefined
+  if (!output.includes('://') || (command && !couldServe(command))) return undefined
   const read =
     output.length > HEAD + TAIL ? `${output.slice(0, HEAD)}\n${output.slice(-TAIL)}` : output
   const pages = new Map<string, string>()

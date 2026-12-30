@@ -51,6 +51,7 @@ import { sourceId } from '../core/sources'
 import {
   askedTool,
   askedWith,
+  brokenScript,
   clip,
   keptOutput,
   commandWords,
@@ -927,7 +928,7 @@ export class ChatMirror {
 
   /** The last script the agent ran its tools from, while none of what it started has come. */
   private script?:
-    { item: string; row: string; turn: string; starts: ReadonlySet<Item['type']> } | undefined
+    { item: string; row: string; turn: string; started: (step: Item) => boolean } | undefined
 
   /** The row of a step that a new one says all of: the script that started it, or the last look
       at work under way when this is the next one and that saw nothing. The new step stands in
@@ -942,10 +943,10 @@ export class ChatMirror {
       return this.leaves(this.steps.get(last.id) ?? last.id, last.id)
     }
     const { script } = this
-    this.script = undefined
-    return script && script.turn === item.turnId && script.starts.has(item.type)
-      ? this.leaves(script.item, script.row)
-      : undefined
+    const own = script?.turn === item.turnId && script.started(item)
+    // Another command beside it leaves it waiting for its own.
+    if (own || item.type !== 'command') this.script = undefined
+    return script && own ? this.leaves(script.item, script.row) : undefined
   }
 
   /** A step without a row from now on: what is still told of it changes none. */
@@ -969,7 +970,16 @@ export class ChatMirror {
 
   /** A command, a change, a tool call. */
   private did(item: Item, was: Dev | undefined): void {
-    if (was?.inside) return
+    if (was?.inside) {
+      // A script that broke after the step that has its row now: no other row says so.
+      const now = this.rowAt(was.row)
+      const broken =
+        now?.kind === 'tool' && now.state !== 'failed' && now.state !== 'denied'
+          ? brokenScript(item)
+          : undefined
+      if (broken) this.did(broken, this.devs.get(broken.id))
+      return
+    }
     const row = was?.row ?? this.rowOfNew(item)
     // A tool's event without text keeps what streamed (its output so far).
     const { shortened } = was?.item ?? {}
@@ -1017,9 +1027,9 @@ export class ChatMirror {
       if (files.length > 0 && this.turn) this.turn.files = mergeFiles(this.turn.files, files)
     }
     const primary = this.asking(madeRows[0]!)
-    const starts = startedBy(kept)
-    if (starts && (!was || !startedBy(was.item)))
-      this.script = { item: item.id, row, turn: item.turnId, starts }
+    const started = startedBy(kept)
+    if (started && (!was || !startedBy(was.item)))
+      this.script = { item: item.id, row, turn: item.turnId, started }
     this.put(primary)
     for (const extra of madeRows.slice(1))
       this.put(primary.state === 'denied' ? { ...extra, state: 'denied' } : extra)
