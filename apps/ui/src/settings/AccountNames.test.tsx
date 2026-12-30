@@ -16,11 +16,12 @@ vi.mock('./AddAgents', () => ({ AddAgentsTool: () => null }))
 vi.mock('./InstallCard', () => ({ AgentRunRows: () => null }))
 
 const renamed = vi.hoisted(() => [] as [string, string, string][])
+const refusal = vi.hoisted(() => ({ error: undefined as string | undefined }))
 vi.mock('../features/agentset/store', async (original) => ({
   ...(await original<object>()),
   renameAccount: async (agent: string, account: string, name: string) => {
     renamed.push([agent, account, name])
-    return undefined
+    return refusal.error
   },
 }))
 
@@ -64,6 +65,7 @@ let root: Root
 let page: HTMLElement
 beforeEach(() => {
   renamed.length = 0
+  refusal.error = undefined
   page = document.createElement('div')
   page.className = 'nd'
   document.body.append(page)
@@ -120,5 +122,15 @@ describe('Settings › Agents: account names', () => {
     await more(rows()[1]!, 'Rename')
     await act(async () => type(field()!, 'Work', 'Enter'))
     expect(renamed).toHaveLength(2)
+  })
+
+  it('opens the row to say why it was refused', async () => {
+    const row = () => rows()[1]!.closest('.yl-set__account')!
+    expect(row().hasAttribute('data-open')).toBe(false)
+    refusal.error = 'Another account has this name.'
+    await more(rows()[1]!, 'Rename')
+    await act(async () => type(field()!, 'Ultra2', 'Enter'))
+    expect(row().hasAttribute('data-open')).toBe(true)
+    expect(row().textContent).toContain('Another account has this name.')
   })
 })
