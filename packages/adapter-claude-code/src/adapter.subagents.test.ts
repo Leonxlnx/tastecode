@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { reduce, emptyThread } from '../../../apps/ui/src/engine/lib/thread-store.js'
 import { ClaudeCodeAdapter, CLAUDE_CAPABILITIES } from './adapter.js'
 import type { ClaudeQueryFactory, ClaudeQueryRuntime } from './sdk-runtime.js'
+import { ClaudeSubagents } from './subagents.js'
 
 /**
  * Captured from claude 2.1.296 through the Agent SDK: one turn that starts a foreground
@@ -207,6 +208,27 @@ describe('Claude subagents', () => {
     ] as unknown as SDKMessage[]
     const task = (subtype: string, more: object) =>
       ({ type: 'system', subtype, task_id: 'w1', ...more }) as unknown as SDKMessage
+
+    it('counts as work only once Claude says that it runs, and is none of its children', () => {
+      const sent: DomainEvent[] = []
+      const runs = new ClaudeSubagents((event) => sent.push(event))
+      runs.spawn(WORKFLOW, 'Workflow', { name: 'check-pages' })
+      // Nothing would ever end one that never ran: it must not hold back a change of effort.
+      expect(runs.hasRunning()).toBe(false)
+      runs.onTaskMessage(task('task_started', { tool_use_id: WORKFLOW }))
+      expect(runs.hasRunning()).toBe(true)
+      runs.onChildMessage({
+        type: 'assistant',
+        parent_tool_use_id: WORKFLOW,
+        agent_id: 'child-7',
+        message: { model: 'claude-haiku-4-5' },
+      })
+      const item = { id: `${WORKFLOW}:call`, type: 'tool_call', status: 'completed' } as Item
+      const shown = runs.withSnapshot(item).subagent
+      expect(shown).toMatchObject({ name: 'Workflow', state: 'running' })
+      expect(shown?.transcriptId).not.toBe('child-7')
+      expect(shown).not.toHaveProperty('model')
+    })
 
     it('stays a plain call until Claude says that it runs, then tells its progress and end', async () => {
       const { events, replay } = await session()

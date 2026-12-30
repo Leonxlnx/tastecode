@@ -180,6 +180,8 @@ export class ClaudeSubagents {
     const parsed = ChildMessageSchema.safeParse(message)
     if (!parsed.success) return
     const run = this.#runs.get(parsed.data.parent_tool_use_id)
+    // A workflow has many children: the model and the conversation of one are not its own.
+    if (run?.workflow) return
     // The launcher may only name a family. The child's own assistant message has the model id.
     const named = parsed.data.message?.model
     const model = named === SYNTHETIC_MODEL ? undefined : named
@@ -214,7 +216,11 @@ export class ClaudeSubagents {
   }
 
   hasRunning(): boolean {
-    for (const run of this.#runs.values()) if (run.subagent.state === 'running') return true
+    for (const run of this.#runs.values()) {
+      // A workflow Claude never said runs has nothing that would ever end it here.
+      if (run.workflow && run.taskId === undefined) continue
+      if (run.subagent.state === 'running') return true
+    }
     return false
   }
 
