@@ -309,8 +309,9 @@ describe('a script that runs the tools', () => {
       expect(said()).toEqual({ reset: false, rows: ['p1'] })
     }
     expect(mirror.history().items).toMatchObject([
-      { id: 's', detail: 'git status', output: 'clean', state: 'done' },
-      { id: 'p1', title: 'Wait for a running command', state: 'done' },
+      // Found by its own id too, as the Tasks tab knows it.
+      { id: 's', step: 'c', detail: 'git status', output: 'clean', state: 'done' },
+      { id: 'p1', step: 'p2', title: 'Wait for a running command', state: 'done' },
     ])
   })
 

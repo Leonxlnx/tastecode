@@ -450,6 +450,7 @@ export class ChatMirror {
     if (first) {
       dev.page ??= first.page
       if (dev.page && first.state !== 'failed') rows[0] = { ...first, page: dev.page }
+      if (dev.row !== dev.item.id) rows[0] = { ...rows[0]!, step: dev.item.id }
     }
     return rows
   }
