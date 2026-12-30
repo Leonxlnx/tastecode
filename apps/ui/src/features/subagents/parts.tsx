@@ -120,7 +120,12 @@ export function HelperMeta({ helper }: { helper: ChatHelper }) {
   ) : helper.ms !== undefined && helper.ms >= 1000 ? (
     took(helper.ms)
   ) : null
-  const parts: ReactNode[] = [helper.name, ...workOf(helper), time].filter(
+  const name = helper.name && (
+    <span key="name" className="f-subagents-who">
+      {helper.name}
+    </span>
+  )
+  const parts: ReactNode[] = [name, ...workOf(helper), time].filter(
     (part) => part !== undefined && part !== null && part !== '',
   )
   return (

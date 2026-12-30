@@ -27,6 +27,15 @@
   white-space: nowrap;
 }
 
+/* An agent can be called anything: a long name gives way, not the row's title or its time. */
+.f-subagents-who {
+  display: inline-block;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
 .f-subagents-needs,
 .f-subagents-doing[data-high] {
   color: var(--yl-warn);
