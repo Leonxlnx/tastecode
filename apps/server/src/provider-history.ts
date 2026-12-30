@@ -8,6 +8,7 @@ import type {
   DomainEvent,
   Item,
   ProviderHistoryListOptions,
+  ProviderHistoryRead,
   ProviderHistorySession,
   ProviderHistorySource,
   ProviderId,
@@ -31,6 +32,8 @@ import {
   DESIGN_FOLLOW_UP_STARTS,
   DESIGN_PHASE_MARKER,
   RESTORE_CONTEXT_NOTICES,
+  WENT_ON_LINE,
+  isGoOnPrompt,
   withoutLostTasksNotice,
 } from './provider-session.js'
 import { isSubagentWakePrompt, withoutUnreadSubagentResults } from './subagent-broker.js'
@@ -843,17 +846,26 @@ export class ProviderHistory {
         }
         const seq = this.store.lastSeq(threadId)
         let local = (await this.store.localHistory(threadId)).map(({ event }) => event)
-        const events = await source.history
-          .read(current.session, { localTurnIds: startedTurnIds(local) })
-          .catch((error: unknown) => {
-            if (
-              error instanceof Error &&
-              'code' in error &&
-              error.code === 'INCOMPLETE_PROVIDER_HISTORY'
-            )
-              return undefined
-            throw error
-          })
+        const ours = { localTurnIds: startedTurnIds(local) }
+        // A mark counts for the read it came from. After a chat's rows were taken over or its
+        // session changed, there is none, and the session is read from its beginning again.
+        const since = current.loadedRevision ? this.store.providerHistoryMark(threadId) : undefined
+        const read = await (
+          source.history.readOn
+            ? source.history.readOn(current.session, { ...ours, ...(since ? { since } : {}) })
+            : source.history
+                .read(current.session, ours)
+                .then((events): ProviderHistoryRead => ({ events }))
+        ).catch((error: unknown) => {
+          if (
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'INCOMPLETE_PROVIDER_HISTORY'
+          )
+            return undefined
+          throw error
+        })
+        const events = read?.events
         if (
           this.#closed ||
           this.hooks.isBusy(threadId) ||
@@ -947,6 +959,9 @@ export class ProviderHistory {
           if (open !== openTurn) reopened = open
         }
         if (duplicateId !== threadId) await this.store.returnHiddenImportsOf(duplicateId)
+        const part = read?.later
+          ? { cut: new Set((read.cut ?? []).map((id) => `import:${id}`)) }
+          : undefined
         const duplicate =
           duplicateId !== threadId &&
           this.store.thread(duplicateId) !== undefined &&
@@ -972,13 +987,15 @@ export class ProviderHistory {
                 omitsAttachments,
               ),
             ),
-            { proceed: () => proceed() && !this.hooks.isBusy(duplicateId) },
+            { part, proceed: () => proceed() && !this.hooks.isBusy(duplicateId) },
           )
           if (!repaired.finished) return changed
         }
         if (!proceed()) return changed
+        // Which session the chat's rows are from shows in its first prompts.
         if (
           current.loadedRevision === null &&
+          !part &&
           (await this.store.keepEarlierImports(threadId, entries, { words: shownWords, proceed }))
         )
           current.loadedRevision = ''
@@ -987,7 +1004,7 @@ export class ProviderHistory {
           threadId,
           current.session.revision,
           entries,
-          { openTurn, reopened, proceed },
+          { openTurn, reopened, part, mark: read?.mark, proceed },
         )
         changed = merged.changed || changed
         if (!merged.finished) return changed
@@ -1363,14 +1380,14 @@ function* importSteps(
       isDesignPhasePrompt(withoutRestoreNotice(event.item.text))
     )
       echoed.add(id)
-    // Nor did the user write the prompt that finished sub-agents sent; the local log shows
-    // that turn already.
+    // Nor did the user write the prompt that finished sub-agents sent, or a chat that went on
+    // after a crash; the local log shows that turn already.
     if (
       !importedChat &&
       (event.type === 'item.completed' || event.type === 'item.started') &&
       event.item.role === 'user' &&
       event.item.text !== undefined &&
-      isSubagentWakePrompt(event.item.text)
+      (isSubagentWakePrompt(event.item.text) || isGoOnPrompt(event.item.text))
     )
       echoed.add(id)
   }
@@ -1475,11 +1492,13 @@ function* importSteps(
         item: {
           ...event.item,
           // A chat that ran in TasteCode before saved our wrappers around the user's words, and
-          // as a prompt what finished sub-agents sent by themselves: that is a line, no message.
+          // as a prompt what finished sub-agents, or a crash, sent by itself: a line, no message.
           ...(importedChat && event.item.role === 'user' && event.item.text !== undefined
             ? isSubagentWakePrompt(event.item.text)
               ? { type: 'notice' as const, role: undefined, text: 'Sub-agents finished' }
-              : { text: shownWords(event.item.text) }
+              : isGoOnPrompt(event.item.text)
+                ? { type: 'notice' as const, role: undefined, text: WENT_ON_LINE }
+                : { text: shownWords(event.item.text) }
             : {}),
           id: `import:${event.item.id}`,
           turnId: `import:${event.item.turnId}`,

@@ -1,10 +1,15 @@
 import { createHash } from 'node:crypto'
-import { readdir, stat } from 'node:fs/promises'
+import { open, readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import type { DomainEvent, ProviderHistorySession, ProviderHistorySource } from '@harness/contracts'
-import { parseCodexTurns } from './history-transcript.js'
+import type {
+  DomainEvent,
+  ProviderHistoryRead,
+  ProviderHistorySession,
+  ProviderHistorySource,
+} from '@harness/contracts'
+import { codexHistoryParser, type TurnPlace } from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
 import {
   allowedFile,
@@ -13,7 +18,7 @@ import {
   stateFiles,
   type RolloutEnd,
 } from './rollout-files.js'
-import { transcriptRecords } from './rollout-records.js'
+import { readTranscriptRecords } from './rollout-records.js'
 import { liveCodexSessions, type CodexLiveCache } from './live-sessions.js'
 import { readCodexSubagentTranscript } from './subagent-transcript.js'
 import {
@@ -48,14 +53,32 @@ const MAX_LINEAGE = 32
  * and composes turn diffs across renames, empty files, and missing final newlines.
  */
 const READER = 3
+/**
+ * How many characters of a session one read holds. Codex was seen to work in one session for
+ * weeks: its rollout had 12 GB, of which 730 MB were steps the chat shows, and held at once
+ * they took more memory than the server's process has.
+ */
+const HELD_CHARACTERS = 64_000_000
+/** Sessions of up to this size are read whole each time, which also finds every late change. */
+const LONG_SESSION_BYTES = 64 * 1024 * 1024
+/** Records of this size are measured without the pictures and files that were taken out. */
+const LARGE_RECORD_BYTES = 64 * 1024
+/** As much of a turn's first record as tells it from every other one: its time is in there. */
+const SEAM_BYTES = 200
 
-export type CodexHistoryOptions = { codexHome?: string }
+export type CodexHistoryOptions = {
+  codexHome?: string
+  /** For tests: how much one read holds, and from which size on a session is read on. */
+  heldCharacters?: number
+  longSessionBytes?: number
+}
 
 /** Reads Codex's local store without starting app-server or changing its files. */
 export function createCodexHistorySource(options: CodexHistoryOptions = {}): ProviderHistorySource {
   const home = path.resolve(
     options.codexHome ?? process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'),
   )
+  const { heldCharacters = HELD_CHARACTERS, longSessionBytes = LONG_SESSION_BYTES } = options
   const known = new Map<string, ProviderHistorySession>()
   /** Every rollout of a session that Codex continued in a new file, oldest first. */
   const parts = new Map<string, SessionPart[]>()
@@ -213,7 +236,115 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     return result
   }
 
-  return {
+  /** Reads a session's newest turns, as many as `limit` characters hold, on from `since` if it can. */
+  async function readTurns(
+    session: ProviderHistorySession,
+    localTurnIds: ReadonlySet<string> | undefined,
+    limit: number,
+    since?: string,
+  ): Promise<ProviderHistoryRead> {
+    if (!known.has(session.id)) await source.list()
+    // Locators from callers never grant access to arbitrary local files.
+    const saved = known.get(session.id)
+    if (saved?.internal || !saved?.locator) return { events: [] }
+    const own = parts.get(session.id)?.map((part) => part.saved.file) ?? [saved.locator]
+    const files = await conversation(own)
+    const newest = files.at(-1)
+    if (!newest) return { events: [] }
+    const readFile = async (part: RolloutPart, held: number, from?: TurnPlace) => {
+      const { file, end } = part
+      // Turns without an id are numbered per file; other files number their own.
+      const prefix = file === own[0] ? saved.id : `${saved.id}:${path.basename(file, '.jsonl')}`
+      const parser = codexHistoryParser(saved, prefix, { limit: held, from })
+      await readTranscriptRecords(
+        file,
+        localTurnIds,
+        (index, record, length, bytes) =>
+          parser.add(index, record, {
+            bytes,
+            weight: length < LARGE_RECORD_BYTES ? length : charactersOf(record),
+          }),
+        { end, ...(from ? { from } : {}) },
+      )
+      const events: DomainEvent[] = []
+      // A long session takes seconds, and the server answers everyone else meanwhile.
+      let until = performance.now() + SLICE_MS
+      for (const turn of parser.events()) {
+        for (const event of turn) events.push(event)
+        if (performance.now() < until) continue
+        await nextTurn()
+        until = performance.now() + SLICE_MS
+      }
+      return { events, place: parser.place(), ...parser.held() }
+    }
+
+    const sizes = await Promise.all(
+      files.map(({ file }) =>
+        stat(file).then(
+          (info) => info.size,
+          () => 0,
+        ),
+      ),
+    )
+    const long =
+      Number.isFinite(limit) && sizes.reduce((total, size) => total + size, 0) >= longSessionBytes
+    const before = files
+      .slice(0, -1)
+      .map(({ file, end }, at): [string, number] => [
+        path.basename(file),
+        end?.bytes ?? end?.ordinal ?? sizes[at]!,
+      ])
+    const markAt = async (place: TurnPlace | undefined): Promise<{ mark?: string }> => {
+      const seam = long && place && (await seamAt(newest.file, place.bytes))
+      if (!seam) return {}
+      const mark: Mark = { reader: READER, file: path.basename(newest.file), before, seam, place }
+      return { mark: JSON.stringify(mark) }
+    }
+
+    const mark = long ? readMark(since) : undefined
+    if (
+      mark &&
+      mark.file === path.basename(newest.file) &&
+      JSON.stringify(mark.before) === JSON.stringify(before) &&
+      mark.seam === (await seamAt(newest.file, mark.place.bytes))
+    ) {
+      const read = await readFile(newest, limit, mark.place)
+      if (!read.reachesBack)
+        return {
+          events: read.events,
+          later: true,
+          ...(read.cut.length ? { cut: read.cut } : {}),
+          ...(await markAt(read.place)),
+        }
+    }
+
+    // The newest file first: what one read holds goes to the newest turns.
+    const histories: DomainEvent[][] = []
+    const cut: string[] = []
+    let later = false
+    let left = limit
+    let place: TurnPlace | undefined
+    for (const part of files.toReversed()) {
+      if (later || left <= 0) {
+        later = true
+        break
+      }
+      const read = await readFile(part, left)
+      histories.unshift(read.events)
+      cut.push(...read.cut)
+      if (part === newest) place = read.place
+      left -= read.weight
+      later = read.later
+    }
+    return {
+      events: joinHistories(histories),
+      ...(later ? { later } : {}),
+      ...(cut.length ? { cut } : {}),
+      ...(await markAt(place)),
+    }
+  }
+
+  const source: ProviderHistorySource = {
     list() {
       listing ??= list().finally(() => {
         listing = undefined
@@ -221,28 +352,10 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       return listing
     },
     async read(session, options) {
-      if (!known.has(session.id)) await this.list()
-      // Locators from callers never grant access to arbitrary local files.
-      const saved = known.get(session.id)
-      if (saved?.internal || !saved?.locator) return []
-      const own = parts.get(session.id)?.map((part) => part.saved.file) ?? [saved.locator]
-      const histories: DomainEvent[][] = []
-      for (const { file, end } of await conversation(own)) {
-        const records = await transcriptRecords(file, options?.localTurnIds, end)
-        // Turns without an id are numbered per file; other files number their own.
-        const prefix = file === own[0] ? saved.id : `${saved.id}:${path.basename(file, '.jsonl')}`
-        const events: DomainEvent[] = []
-        // A long session takes seconds, and the server answers everyone else meanwhile.
-        let until = performance.now() + SLICE_MS
-        for (const part of parseCodexTurns(records, saved, prefix)) {
-          for (const event of part) events.push(event)
-          if (performance.now() < until) continue
-          await nextTurn()
-          until = performance.now() + SLICE_MS
-        }
-        histories.push(events)
-      }
-      return joinHistories(histories)
+      return (await readTurns(session, options?.localTurnIds, Infinity)).events
+    },
+    readOn(session, options) {
+      return readTurns(session, options?.localTurnIds, heldCharacters, options?.since)
     },
     // Each sub-agent runs in a Codex thread of its own, whose id its snapshot carries;
     // the parent's session is not needed to find its rollout.
@@ -265,6 +378,56 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       rollouts = []
     },
   }
+  return source
+}
+
+/** Where a read of a long session ended, for the next one to go on from. */
+type Mark = {
+  reader: number
+  /** The rollout it is in, and those the session went through before, as far as they count. */
+  file: string
+  before: Array<[string, number]>
+  seam: string
+  place: TurnPlace
+}
+
+function readMark(since: string | undefined): Mark | undefined {
+  if (since === undefined) return undefined
+  try {
+    const mark = JSON.parse(since) as Mark
+    // Another reader took other things from the same records.
+    return mark.reader === READER && Number.isInteger(mark.place.bytes) ? mark : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Tells whether a rollout still has the same record at a place. Absent when no whole one is. */
+async function seamAt(file: string, bytes: number): Promise<string | undefined> {
+  const handle = await open(file, 'r').catch(() => undefined)
+  if (!handle) return undefined
+  try {
+    const buffer = Buffer.alloc(SEAM_BYTES)
+    const { bytesRead } = await handle.read(buffer, 0, SEAM_BYTES, bytes)
+    const newline = buffer.subarray(0, bytesRead).indexOf(0x0a)
+    // Still being written: the next read would find it longer.
+    if (newline === -1 && bytesRead < SEAM_BYTES) return undefined
+    const start = buffer.subarray(0, newline === -1 ? bytesRead : newline)
+    return createHash('sha256').update(start).digest('hex')
+  } catch {
+    return undefined
+  } finally {
+    await handle.close()
+  }
+}
+
+/** About how much a decoded record holds. */
+function charactersOf(value: unknown): number {
+  if (typeof value === 'string') return value.length
+  if (value === null || typeof value !== 'object') return 8
+  let total = 16
+  for (const nested of Object.values(value)) total += charactersOf(nested)
+  return total
 }
 
 type SessionPart = { saved: SavedFile; session: ProviderHistorySession }

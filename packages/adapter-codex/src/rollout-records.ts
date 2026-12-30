@@ -32,46 +32,48 @@ const TRANSCRIPT_EVENTS = new Set([
 const TURN_ENDS = new Set(['task_complete', 'turn_aborted', 'task_failed'])
 
 /**
- * The rollout records the transcript parser reads, in order, each with its
- * position among all records. A long task's rollout holds hundreds of
+ * Hands over the rollout records the transcript parser reads, in order, each with its
+ * position among all records and in the file. A long task's rollout holds hundreds of
  * megabytes of compaction snapshots and tool images, and each open or send
  * after a turn parsed all of it again. Records the parser ignores, and
  * response items of turns already in the local log, are skipped by their
- * prefix without being decoded. Nothing from `end` on is read.
+ * prefix without being decoded. Nothing from `end` on is read, and nothing before `from`.
  */
-export async function transcriptRecords(
+export async function readTranscriptRecords(
   file: string,
-  localTurnIds?: ReadonlySet<string>,
-  end?: RolloutEnd,
-): Promise<Array<{ index: number; record: JsonObject }>> {
-  const records: Array<{ index: number; record: JsonObject }> = []
-  if (end?.bytes === 0) return records
+  localTurnIds: ReadonlySet<string> | undefined,
+  visit: (index: number, record: JsonObject, length: number, bytes: number) => void,
+  { end, from }: { end?: RolloutEnd | undefined; from?: { index: number; bytes: number } } = {},
+): Promise<void> {
+  if (end?.bytes === 0) return
   try {
     await scanTranscriptRecords(
       file,
       localTurnIds,
-      0,
-      (index, record) => {
+      from?.index ?? 0,
+      (index, record, length, bytes) => {
         const { ordinal } = record
         if (end?.ordinal === undefined || typeof ordinal !== 'number' || ordinal < end.ordinal)
-          records.push({ index, record })
+          visit(index, record, length, bytes)
       },
-      end?.bytes === undefined ? undefined : { start: 0, end: end.bytes - 1 },
+      {
+        start: from?.bytes ?? 0,
+        ...(end?.bytes === undefined ? {} : { end: end.bytes - 1 }),
+      },
     )
   } catch {
     /* Missing and concurrently removed history files are normal. */
   }
-  return records
 }
 
-type ScanRange = { start: number; end: number; observe?: (chunk: Buffer) => void }
+type ScanRange = { start: number; end?: number; observe?: (chunk: Buffer) => void }
 
 /** Read a snapshot ending at an inclusive byte offset, starting at a complete record boundary. */
 export async function scanTranscriptRecords(
   file: string,
   localTurnIds: ReadonlySet<string> | undefined,
   index: number,
-  visit: (index: number, record: JsonObject, length: number) => void,
+  visit: (index: number, record: JsonObject, length: number, bytes: number) => void,
   range?: ScanRange,
 ): Promise<number> {
   const turns = currentTurn(localTurnIds)
@@ -89,11 +91,11 @@ export async function scanTranscriptRecords(
     index += 1
     return false
   }
-  for await (const line of rolloutLines(file, keep, range)) {
+  for await (const { line, bytes } of rolloutLines(file, keep, range)) {
     const record = parseRecord(line)
     if (!record) continue
     trim(record, line.length)
-    visit(index++, record, line.length)
+    visit(index++, record, line.length, bytes)
     turns.observe(record)
   }
   return index
@@ -145,7 +147,7 @@ function currentTurn(localTurnIds: ReadonlySet<string> | undefined) {
 }
 
 /**
- * Lines of a JSONL file whose first bytes `keep` accepts. A rejected line, or
+ * Lines of a JSONL file whose first bytes `keep` accepts, and where they begin. A rejected line, or
  * one too long to ever decode, is never assembled; single rollout lines reach
  * hundreds of megabytes.
  */
@@ -153,7 +155,10 @@ async function* rolloutLines(
   file: string,
   keep: (prefix: string) => boolean,
   range?: ScanRange,
-): AsyncGenerator<Buffer> {
+): AsyncGenerator<{ line: Buffer; bytes: number }> {
+  /** Where the chunk begins in the file, and the line that is being put together. */
+  let position = range?.start ?? 0
+  let bytes = position
   let parts: Buffer[] = []
   let length = 0
   let kept: boolean | undefined
@@ -184,15 +189,18 @@ async function* rolloutLines(
           }
         }
         if (newline === -1) break
-        if (kept) yield parts.length === 1 ? parts[0]! : Buffer.concat(parts, length)
+        if (kept)
+          yield { line: parts.length === 1 ? parts[0]! : Buffer.concat(parts, length), bytes }
         parts = []
         length = 0
         kept = undefined
         start = newline + 1
+        bytes = position + start
       }
+      position += chunk.length
     }
     if (length > 0 && kept === undefined) decide()
-    if (length > 0 && kept) yield Buffer.concat(parts, length)
+    if (length > 0 && kept) yield { line: Buffer.concat(parts, length), bytes }
   } finally {
     input.destroy()
   }

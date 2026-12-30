@@ -30,6 +30,8 @@ import {
   DESIGN_PHASE_NOTICE,
   designPhaseLanguageReminder,
   designPhaseNotice,
+  GO_ON_PROMPT,
+  WENT_ON_LINE,
   lostTasksNotice,
   DESIGN_FOLLOW_UP_NOTICE,
   RESTORE_CONTEXT_NOTICE,
@@ -3238,6 +3240,16 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     expect(items[0]).toMatchObject({ type: 'notice', text: 'Sub-agents finished' })
     expect(items.some((item) => item.role === 'user')).toBe(false)
     expect(shown('local-thread', turn('native', woken, 'Done'), typed(words))).toEqual([])
+  })
+
+  it('takes the prompt a chat went on with after a crash for no message of the user', () => {
+    const wentOn = lostTasksNotice(['pnpm test']) + GO_ON_PROMPT
+    const items = importedEvents(turn('native', wentOn, 'Done'), 'external:claude-code:native', [])
+      .map(({ event }) => event)
+      .flatMap((event) => (event.type === 'item.completed' ? [event.item] : []))
+    expect(items[0]).toMatchObject({ type: 'notice', text: WENT_ON_LINE })
+    expect(items.some((item) => item.role === 'user')).toBe(false)
+    expect(shown('local-thread', turn('native', wentOn, 'Done'), typed(words))).toEqual([])
   })
 
   it('shows the user’s words without the creative skills note of a Creatify prompt', () => {

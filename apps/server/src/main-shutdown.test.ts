@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   doing: () => ({ work: ['reading usage'], asked: 'usage.report', chats: 2 }),
   nodeModeAtStart: undefined as unknown,
   token: undefined as unknown,
+  afterCrash: undefined as unknown,
   tokenAtStart: undefined as unknown,
   answerFirst: vi.fn(),
 }))
@@ -15,7 +16,8 @@ vi.mock('@harness/proc/priority', () => ({
 }))
 vi.mock('./server.js', () => ({
   DEFAULT_PORT: 4311,
-  startServer: (options: { accessToken?: string }) => {
+  startServer: (options: { accessToken?: string; afterCrash?: boolean }) => {
+    mocks.afterCrash = options.afterCrash
     mocks.nodeModeAtStart = process.env['ELECTRON_RUN_AS_NODE']
     mocks.token = options.accessToken
     mocks.tokenAtStart = process.env['HARNESS_ACCESS_TOKEN']
@@ -196,5 +198,15 @@ describe('server main startup', () => {
     await import('./main.js')
     expect(mocks.token).toBe('socket-token')
     expect(mocks.tokenAtStart).toBeUndefined()
+  })
+
+  it('goes on after a crash only when the desktop says there was one, and passes that to nobody', async () => {
+    await import('./main.js')
+    expect(mocks.afterCrash).toBe(false)
+    vi.resetModules()
+    vi.stubEnv('HARNESS_AFTER_CRASH', '1')
+    await import('./main.js')
+    expect(mocks.afterCrash).toBe(true)
+    expect(process.env['HARNESS_AFTER_CRASH']).toBeUndefined()
   })
 })

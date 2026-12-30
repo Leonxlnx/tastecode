@@ -53,6 +53,20 @@ export type ProviderLiveSession = {
   fingerprint: string
 }
 
+/** What one read of a saved session took from it. */
+export type ProviderHistoryRead = {
+  events: DomainEvent[]
+  /**
+   * The session has more before the first of these turns: read before (`since`), or more than
+   * one read takes into memory. Absent when `events` are all of it.
+   */
+  later?: true
+  /** Turns among them that miss some of their earlier items, for the same reason. */
+  cut?: string[]
+  /** Passed as `since`, the next read goes on from here. Opaque to the server. */
+  mark?: string
+}
+
 export type ProviderHistorySource = {
   /**
    * The provider saves no times for its messages: those of `read()` only give their order.
@@ -73,6 +87,15 @@ export type ProviderHistorySource = {
     session: ProviderHistorySession,
     options?: { localTurnIds?: ReadonlySet<string> },
   ): Promise<DomainEvent[]>
+  /**
+   * The same for a session of any length: saved sessions reach many gigabytes, and one held
+   * whole ends the server. It reads on from `since`, the mark of a read whose events were all
+   * kept, and where there is none, takes the newest turns that one read may hold.
+   */
+  readOn?(
+    session: ProviderHistorySession,
+    options?: { localTurnIds?: ReadonlySet<string>; since?: string },
+  ): Promise<ProviderHistoryRead>
   /**
    * Read a native sub-agent's conversation without launching a provider. The server
    * supplies its stored parent item, never a client-provided path or transcript id.
