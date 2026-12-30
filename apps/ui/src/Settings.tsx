@@ -29,6 +29,7 @@ import {
   useGitHubPrefs,
 } from './connect'
 import { MicIcon } from './features/composer/icons'
+import { setNotifySound, useNotifySound } from './features/notify/sound'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { WAITING_WORDS } from './features/waiting/items'
 import { WAITING_PAGE_KEYS } from './features/waiting/keys'
@@ -45,12 +46,12 @@ import {
   BellIcon,
   BringIcon,
   BulletsIcon,
+  SoundIcon,
   TabSideIcon,
   TryIcon,
 } from './settings/RowIcons'
 import { settingsProjectOf, useWorkspace } from './workspace'
 import { CloseIcon, ProjectIcon, PullRequestIcon } from './pages/NavIcons'
-import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Devices } from './settings/Devices'
 import {
@@ -66,6 +67,7 @@ import {
 } from './settings/parts'
 import { usePhone } from './features/phone/phone'
 import { Phone } from './settings/Phone'
+import { NewChats } from './settings/NewChats'
 import { SavedPrompts } from './settings/SavedPrompts'
 import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
@@ -234,6 +236,7 @@ const CLOSE_SIDES: { id: CloseSide; label: string }[] = [
 
 function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
   const level = useNotifyLevel()
+  const sound = useNotifySound()
   const closeSide = useCloseSide()
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
   const bullets = useBullets()
@@ -262,6 +265,17 @@ function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
         </SettingRow>
         <Fold>
           {level !== 'off' && (
+            <Toggle
+              icon={<SoundIcon />}
+              label="Play a sound"
+              info="With each notification"
+              on={sound}
+              onChange={setNotifySound}
+            />
+          )}
+        </Fold>
+        <Fold>
+          {level !== 'off' && (
             <SettingRow
               icon={<TryIcon />}
               label="Try a notification"
@@ -271,12 +285,11 @@ function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
                   <span className="yl-arrive" key={tested} role="status">
                     {tested === 'blocked'
                       ? 'Your browser blocks them.'
-                      : // Windows shows notifications at the bottom right.
-                        `Sent, at the ${WINDOWS ? 'bottom' : 'top'} right of your screen.${
-                          MAC && host.available
-                            ? ` Nothing there? Allow ${PRODUCT_NAME} in System Settings, Notifications.`
-                            : ''
-                        }`}
+                      : // macOS shows none of an app until it is allowed to, and doesn't say so here.
+                        MAC && host.available
+                        ? 'Sent. Not there? Allow it in System Settings.'
+                        : // Windows shows notifications at the bottom right.
+                          `Sent, at the ${WINDOWS ? 'bottom' : 'top'} right of your screen.`}
                   </span>
                 )
               }
@@ -293,6 +306,8 @@ function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
           )}
         </Fold>
       </div>
+
+      <NewChats />
 
       <Heading title="Chats" />
       <div className="yl-set__sheet">

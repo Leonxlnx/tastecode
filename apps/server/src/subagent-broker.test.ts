@@ -42,6 +42,8 @@ type FixtureState = {
   planners?: string[]
   /** The lists the host holds, when not the two below. */
   choices?: AgentModelChoice[]
+  /** Providers that could not run one now. */
+  unfit?: Partial<Record<string, 'signed_out' | 'missing'>>
 }
 
 /** `accounts`: the host places sub-agents on accounts, as the orchestrator does. */
@@ -80,6 +82,7 @@ function fixture({ accounts = false, slots }: { accounts?: boolean; slots?: numb
         },
       ],
     otherProvidersAllowed: () => state.otherProviders,
+    unfit: async (choice) => state.unfit?.[choice.provider],
     canPlan: async (provider) => state.planners?.includes(provider) ?? true,
     createChild: async (spec) => {
       created.push(spec)
@@ -903,6 +906,31 @@ describe('sub-agents on other providers', () => {
   it('starts another provider without asking when the user allows it', async () => {
     const f = fixture()
     await expect(start(f.broker)).resolves.toMatchObject({ status: 'running', provider: 'codex' })
+  })
+
+  it.each([
+    ['signed_out', 'Codex is not signed in. Start it on claude-code'],
+    ['missing', 'Codex is not installed on this computer. Start it on claude-code'],
+  ] as const)('neither lists nor starts one that is %s', async (unfit, said) => {
+    const f = fixture()
+    f.state.unfit = { codex: unfit }
+    const listed = (await f.broker.listModels(caller)) as { providers: { provider: string }[] }
+    expect(listed.providers.map((one) => one.provider)).toEqual(['claude-code'])
+    await expect(start(f.broker)).rejects.toThrow(said)
+    // Nor when the user's own words name it.
+    f.state.parent = { ...f.state.parent, prompt: 'Ask Codex to review.' }
+    await expect(start(f.broker)).rejects.toThrow(said)
+    expect(f.created).toEqual([])
+    expect(f.rows()).toEqual([])
+  })
+
+  it("holds nothing against the chat's own provider, which runs this turn", async () => {
+    const f = fixture()
+    f.state.unfit = { 'claude-code': 'signed_out' }
+    await expect(f.broker.start(caller, { task: 'Check the tests.' })).resolves.toMatchObject({
+      status: 'running',
+      provider: 'claude-code',
+    })
   })
 
   it('still asks first in an ask chat when the prompt names the provider', async () => {

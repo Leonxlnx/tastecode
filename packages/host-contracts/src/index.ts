@@ -967,8 +967,12 @@ export type DesktopBridge = {
   pathForFile(file: File): string
   popOut(): void
   setPinned(pinned: boolean): void
-  notify(note: { title: string; body: string; tag: string }): void
+  /** `silent`: without the sound the system plays with a notification. */
+  notify(note: { title: string; body: string; tag: string; silent?: boolean }): void
   onNotificationClick(listener: (tag: string) => void): void
+  /** A notification that isn't silent came up on a desktop that plays no sound of its own with
+      one (Linux): the page plays it. */
+  onNotificationSound?(listener: () => void): void
   /** Shows the menu of a right click in a terminal: Copy (of what is selected) and Paste. */
   terminalMenu(selected: boolean): void
   theme(source: 'system' | 'light' | 'dark'): Promise<boolean>

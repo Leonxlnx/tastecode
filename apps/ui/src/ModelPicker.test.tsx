@@ -112,6 +112,49 @@ const visible = () =>
     .filter((row) => !row.closest('[inert]'))
     .map((row) => row.textContent?.replace(/[^A-Z0-9-]/g, ''))
 
+describe('no model of its own, where that is a choice too', () => {
+  const show = (on: boolean, onPick = () => {}) => {
+    const anchor = createRef<HTMLButtonElement>()
+    const page = (
+      <>
+        <button ref={anchor}>model</button>
+        <ModelPicker
+          open
+          fromKeys={false}
+          anchor={anchor}
+          value=""
+          last={{ on, onPick }}
+          onSelect={() => {}}
+          onClose={onClose}
+        />
+      </>
+    )
+    act(() => root.render(page))
+    act(() => root.render(<>{page}</>))
+    return host.querySelector<HTMLElement>('[data-row="last"]')
+  }
+
+  it('is the first row, checked while it holds', () => {
+    const row = show(true)!
+    expect(row.textContent).toBe('Last used')
+    expect(row.getAttribute('aria-selected')).toBe('true')
+    expect(host.querySelector('[data-row]')).toBe(row)
+  })
+
+  it('is picked and closes the menu', () => {
+    const picked = vi.fn<() => void>()
+    const row = show(false, picked)!
+    act(() => row.click())
+    expect(picked).toHaveBeenCalledOnce()
+    expect(onClose).toHaveBeenCalledWith(false, true)
+  })
+
+  it('is no row in the chat box', () => {
+    open('claude-code:opus-5-5')
+    expect(host.querySelector('[data-row="last"]')).toBeNull()
+  })
+})
+
 describe('the model’s detail card', () => {
   const rect = (left: number, right: number) =>
     ({

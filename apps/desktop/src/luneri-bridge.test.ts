@@ -138,6 +138,24 @@ describe('createLuneriBridge', () => {
     )
   })
 
+  it('tells the page when a notification that has no sound of its own is shown', async () => {
+    const { createLuneriBridge } = await import('./luneri-bridge.js')
+    const play = vi.fn()
+    const bridge = createLuneriBridge()
+    bridge.onNotificationSound?.(play)
+    expect(play).not.toHaveBeenCalled()
+    emit(LUNERI_CHANNELS.notificationSound, {})
+    expect(play).toHaveBeenCalledOnce()
+    expect(play).toHaveBeenCalledWith()
+    bridge.notify({ title: 'a', body: 'b', tag: 'c', silent: true })
+    expect(electron.send).toHaveBeenLastCalledWith(LUNERI_CHANNELS.notify, {
+      title: 'a',
+      body: 'b',
+      tag: 'c',
+      silent: true,
+    })
+  })
+
   it('reports no native material', async () => {
     expect((await bridge()).material).toBe('none')
   })

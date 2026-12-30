@@ -139,9 +139,11 @@ export type SubagentAccounts = z.infer<typeof SubagentAccountsSchema>
 
 /**
  * Where a chat's agent may start sub-agents. `otherProviders`: on providers
- * other than the chat's own. It is absent until the user answers, and absent
- * counts as not allowed: then only a sub-agent on another provider that the
- * user's own prompt asks for may start. `accounts`: see
+ * other than the chat's own, on until the user switches it off; once off, only a
+ * sub-agent on another provider that the user's own prompt asks for may start.
+ * The server always says it, also while the user has not chosen (then `true`).
+ * Absent means the answer of an older server without a choice, where it was
+ * off. `accounts`: see
  * `SubagentAccountsSchema`; absent counts as `same`. `continueAfterRestart`:
  * sub-agents that worked when the app closed go on at its next start; absent
  * counts as on.

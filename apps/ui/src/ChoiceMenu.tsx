@@ -16,7 +16,15 @@ import { useShortcutCloses } from './menuKeys'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { glideHeight, heightOf } from './glide'
-import { EDGE, EDGE_RIGHT, keepInside, placeSheet, unfoldedHeight, type Place } from './menuPlace'
+import {
+  CHECK_END,
+  EDGE,
+  EDGE_RIGHT,
+  keepInside,
+  placeSheet,
+  unfoldedHeight,
+  type Place,
+} from './menuPlace'
 
 export type Choice = {
   id: string
@@ -74,8 +82,6 @@ export type Action =
     }
 type Select = Extract<Action, { options: unknown }>
 
-/** From a check's end to the sheet's edge. */
-const CHECK_END = 13
 const EXIT_MS = 100
 /** The least from a menu's side to what it opens out of. */
 const NEAR_IN = 24

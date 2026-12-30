@@ -4218,9 +4218,10 @@ export class Store {
   }
 
   /**
-   * Whether sub-agents may use other providers, absent until the user answered,
-   * which accounts they run as, and whether they go on after a restart, both
-   * absent until the user chose.
+   * Whether sub-agents may use other providers, on until the user switches it off
+   * and always said, since an older client reads an absent answer as off; which
+   * accounts they run as, and whether they go on after a restart, both absent
+   * until the user chose.
    */
   subagentSettings(): SubagentSettings {
     const other = sqliteRow<StringValueRow>(
@@ -4232,7 +4233,7 @@ export class Store {
     )
     const goOn = sqliteRow<StringValueRow>(this.#readAppSetting, SUBAGENT_RESTART_SETTING)?.value
     return {
-      ...(other === 'true' || other === 'false' ? { otherProviders: other === 'true' } : {}),
+      otherProviders: other !== 'false',
       ...(accounts.success ? { accounts: accounts.data } : {}),
       ...(goOn === 'true' || goOn === 'false' ? { continueAfterRestart: goOn === 'true' } : {}),
     }

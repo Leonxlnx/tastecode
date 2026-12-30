@@ -7,6 +7,8 @@ export const GAP = 6
 export const EDGE = 8
 /** On the right the panel's own edge is at EDGE: a menu stays clear of it. */
 export const EDGE_RIGHT = 16
+/** From a check's end to the sheet's edge. */
+export const CHECK_END = 13
 export const LIST_MIN = 140
 
 export type Place = {

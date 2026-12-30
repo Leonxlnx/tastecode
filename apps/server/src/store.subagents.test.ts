@@ -354,18 +354,25 @@ describe('sub-agent chats in the store', () => {
 })
 
 describe('sub-agent settings', () => {
-  it('stays unanswered until the user chooses, then keeps the answer', () => {
+  it('allows other providers until the user switches it off, and keeps that', () => {
     const store = new Store(':memory:')
-    expect(store.subagentSettings()).toEqual({})
-    expect(store.setSubagentOtherProviders(true)).toEqual({ otherProviders: true })
+    // Said outright: a client that reads an absent answer as off would show another switch.
     expect(store.subagentSettings()).toEqual({ otherProviders: true })
-    store.setSubagentOtherProviders(false)
+    expect(store.setSubagentOtherProviders(false)).toEqual({ otherProviders: false })
     expect(store.subagentSettings()).toEqual({ otherProviders: false })
+    store.setSubagentsContinueAfterRestart(false)
+    expect(store.subagentSettings()).toEqual({
+      otherProviders: false,
+      continueAfterRestart: false,
+    })
+    expect(store.setSubagentOtherProviders(true)).toMatchObject({ otherProviders: true })
   })
 
   it('keeps the account choice apart from the provider answer', () => {
     const store = new Store(':memory:')
-    expect(store.setSubagentAccounts('same')).toEqual({ accounts: 'same' })
+    // Other accounts stay off until the user chooses them.
+    expect(store.subagentSettings()).not.toHaveProperty('accounts')
+    expect(store.setSubagentAccounts('same')).toEqual({ otherProviders: true, accounts: 'same' })
     expect(store.setSubagentOtherProviders(true)).toEqual({
       otherProviders: true,
       accounts: 'same',

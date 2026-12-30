@@ -166,6 +166,7 @@ import { shareOf, waitName, type Wait } from './features/questions/wait'
 import { WaitRing } from './features/questions/WaitRing'
 import { WaitRuler } from './features/questions/WaitRuler'
 import { onChoicesSeeded, shareChoices } from './features/defaults/choices'
+import { startChoices, startOn, useFixed } from './features/defaults/fixed'
 import { notInBuild, ownModel, ownModelKey, ownRuns } from './chat/ownModel'
 import {
   canRun,
@@ -175,7 +176,6 @@ import {
   modelById,
   modelsNamed,
   rememberChatModel,
-  startModel,
   usable,
   versionOf,
   type Entry,
@@ -305,8 +305,10 @@ export function Composer({
   // Several runs of one prompt: /parallel, only while the server has them on.
   const parallel = useParallelEnabled()
   const [parallelNote, setParallelNote] = useState<string | null>(null)
+  // What is chosen for every new chat (Settings › General); all else is as you last left it.
+  const fixed = useFixed()
   // How hard the model thinks before it answers: one of the model's own levels.
-  const [effort, setEffort] = useState(() => loadChoices().effort)
+  const [effort, setEffort] = useState(() => startChoices().effort)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
   const where = useWorkspace()
   const { project, branch } = where
@@ -331,7 +333,9 @@ export function Composer({
     const timer = window.setTimeout(() => setHeld(null), SWAP_WIDTH_MS)
     return () => clearTimeout(timer)
   }, [held])
-  const [workspace, setWorkspace] = useState<WorkspaceId>('local')
+  const [asked, setWorkspace] = useState<WorkspaceId>(
+    () => (chat ? 'local' : fixed.place) ?? 'local',
+  )
   const [workspaceMoved, setWorkspaceMoved] = useState(false)
   const [tray, setTray] = useState<{ which: TrayMenu; fromKeys: boolean } | null>(null)
   const projectChip = useRef<HTMLButtonElement>(null)
@@ -353,6 +357,11 @@ export function Composer({
     setWasVisible(visible)
     if (visible) setReadAt(readAt + 1)
   }
+  // A worktree chosen for every new chat gives way in a folder without Git; one picked here asks
+  // for another choice instead (S034).
+  const gitless = repo ? !repo.repo && !repo.failed : repoSeen.get(here.id) === false
+  const workspace: WorkspaceId =
+    !workspaceMoved && real() && here.opened && gitless ? 'local' : asked
   const fresh = !chat && visible
   useEffect(() => {
     if (!fresh) return
@@ -401,7 +410,7 @@ export function Composer({
   const changed = repo ? changedNote(repo.changed) : undefined
   const makesBranch = !real() || (runsIn !== 'worktree' && !!repo?.repo)
   // What the agent may do without asking: as you last left it (Ask first to begin with).
-  const [permission, setPermission] = useState<PermissionId>(() => loadChoices().mode)
+  const [permission, setPermission] = useState<PermissionId>(() => startChoices().mode)
   const [permissionMoved, setPermissionMoved] = useState(false)
   const permissionButton = useRef<HTMLButtonElement>(null)
   // Whether the agent may ask, and how long a question waits before it goes on by itself
@@ -409,7 +418,7 @@ export function Composer({
   const [questions, setQuestions] = useState(() => loadChoices().questions)
   const [wait, setWait] = useState<Wait>(() => loadChoices().wait)
   // The model: one picked in its picker (ModelPicker) or the chat's own; until then the one
-  // a new box starts on (models.ts, startModel: none before the first full roster), read
+  // a new box starts on (features/defaults/fixed.ts: none before the first full roster), read
   // again as the agents are heard from.
   const [chosenModel, setModel] = useState<string | null>(null)
   const [picker, setPicker] = useState<{ fromKeys: boolean } | null>(null)
@@ -419,7 +428,7 @@ export function Composer({
   const limitDisplay = useLimitDisplay()
   const { agents } = roster
   const chatRead = !chat || info !== null
-  const starting = useMemo(() => startModel(roster), [roster])
+  const starting = useMemo(() => startOn(roster, fixed), [roster, fixed])
   // An existing chat never falls back to New chat's model before its own setup is read (S011).
   const model = chosenModel ?? (chatRead ? starting : '')
   const inUse = chat
@@ -499,6 +508,22 @@ export function Composer({
   // A new chat's box takes up the server's composer defaults when the window had chosen
   // nothing yet (features/defaults/choices.ts: an upgrade from 0.5.1).
   const newBox = !chat
+  // Changed in Settings while this new chat's box is open: it starts on that from now on.
+  const [follows, setFollows] = useState(fixed)
+  if (follows !== fixed) {
+    setFollows(fixed)
+    if (newBox) {
+      const next = startChoices(fixed)
+      const remodelled = follows.model?.key !== fixed.model?.key
+      if (remodelled) setModel(null)
+      if (remodelled || follows.effort !== fixed.effort) setEffort(next.effort)
+      if (follows.mode !== fixed.mode) setPermission(next.mode)
+      if (follows.place !== fixed.place) {
+        setWorkspace(fixed.place ?? 'local')
+        setWorkspaceMoved(false)
+      }
+    }
+  }
   // What you picked in this box stays, whatever a phone picks meanwhile.
   const pickedHere = useRef(false)
   useEffect(() => {
@@ -508,7 +533,7 @@ export function Composer({
       if (pickedHere.current) return
       if (seeded.effort) setEffort(seeded.effort)
       setPermission(seeded.mode)
-      if (runs(seeded.model)) setModel(seeded.model)
+      if (seeded.model && runs(seeded.model)) setModel(seeded.model)
     })
   }, [newBox])
   // No folder: a chat with no project (the host gives it a folder of its own), so there's
