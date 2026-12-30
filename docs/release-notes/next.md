@@ -45,11 +45,12 @@ pasted into the release body of v0.6.0.
   chat, also after a restart. A chat can be copied as Markdown from its menu in the sidebar.
   Web links in replies open in the app's Browser, and file names open in Files at their line.
   Agents can draw charts, steps and comparisons in the chat. Answers stream in at an even
-  pace. A turn cut off by closing Syntax can be continued with one click. If the part of Syntax
-  that runs the agents ever crashes, the chats it cut off go on by themselves a moment later;
-  Settings › Agents › Continue after a restart turns that off. Point at a message to see when it
-  was sent, or at an answer to see when it ended. New chat says when no agent is set up yet, and a
-  chat of an agent this version doesn't offer stays readable and says so.
+  pace. A turn cut off by closing Syntax can be continued with one click. Chats that a crash or an
+  update cut off go on by themselves when Syntax is open again within 12 hours, but not after you
+  quit, and not a chat you stopped; Settings › Agents › Continue after a restart turns that off.
+  Point at a message to see when it was sent, or at an answer to see when it ended. New chat says
+  when no agent is set up yet, and a chat of an agent this version doesn't offer stays readable
+  and says so.
 - **Chat box.** Type `$` for skills and `@` for MCP servers. Voice dictation is in the chat
   box. `/status` shows the chat's account, limits and context, and `/goal` keeps
   a goal in sight. Pick the account a chat runs on right in the chat box, also while its agent
@@ -165,8 +166,13 @@ pasted into the release body of v0.6.0.
 - A side chat with no model picked starts on the agents' default.
 - One broken connection to a program, or another error nobody expected, no longer ends every
   running chat at once.
-- A Codex chat that ran for weeks no longer fills the memory until everything stops. Syntax reads
-  very long ones in parts, the newest messages first.
+- A Codex session that ran for weeks, with a file of several gigabytes, no longer fills the memory
+  until everything stops. Syntax reads it in parts until all of it is in the chat.
+- Going back to before a message in a very long chat no longer holds up every other chat while it
+  runs. Moving such a chat to another agent, or opening a side chat from it, no longer takes all
+  of it into memory: the agent gets the newest part, and what you asked first.
+- Agents, terminals and scripts no longer get Syntax's own variables, such as its data folder and
+  its port.
 - Searching a very large history for a common word no longer holds up everything else.
 - Claude's plans go by their new names: Ultra, which was Max 20x, and Max, which was Max 5x.
 - Usage knows what GPT-6.3 Astra and the Gemini 4 models cost, and that GPT-5.6 Sol is back at its
@@ -200,8 +206,10 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
 - A waiting message with a picture may offer no Edit when the chat's agent takes no pictures.
   Remove it and send it again.
 - Rarely, a program an agent started keeps running after Syntax quits.
-- Of a Codex chat with more than about 64 MB of steps, the first import brings the newest messages
-  only.
+- The first time Syntax reads a very long Codex session can take a minute or more. Until then its
+  chat shows what it had, and closing Syntax meanwhile can make the reading start over.
+- Going back to before a message in a very long chat that came from another app can still hold up
+  the other chats while it runs.
 - Turning computer use on reaches chats started after that, not a chat whose agent is already
   running.
 - Grok can't ask first. With Ask first chosen, the chat box says so: Grok runs without asking.
@@ -355,16 +363,29 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   on the tabs' +, rename by a double click or F2 on a project, the context reading with Compact
   now.
 
-- Added on 2026-12-30 from the work on a tester's feedback, which has no pull request numbers
-  yet. Seen: its tests on GitHub's machines and pictures of demo builds. Not seen: any of it in a
-  packaged app. The sound of a notification was not heard on a real Mac or a real Linux desktop,
-  and no notification was shown there; what is known of both comes from Electron's source. The
-  errors the server goes on after were made in tests, and the 5 GB history of the search line was
-  a stand-in. The prices were read from the makers' pages on 2026-12-30; that GPT-5.6 Sol's went
-  up with December is from a reported mail to customers, the page says no date. Chats that go on
-  by themselves after a crash were seen in tests with stand-in agents only. It covers a crash of
-  the server while the app stays open: after a crash of the whole app, or of the computer, a chat
-  waits with Continue as after a quit.
+- Added on 2026-12-30 from the work on a tester's feedback, which has no pull request numbers yet.
+  Seen: its tests and pictures of demo builds. Not seen: any of it in a packaged app. The sound of
+  a notification was not heard on a real Mac or a real Linux desktop, and no notification was
+  shown there; what is known of both comes from Electron's source. The errors the server goes on
+  after were made in tests, and the 5 GB history of the search line was a stand-in. The prices
+  were read from the makers' pages on 2026-12-30; that GPT-5.6 Sol's went up with December is from
+  a reported mail to customers, the page says no date.
+- Chats that go on by themselves (2026-12-30) were seen on Windows only, with a stand-in agent,
+  the built server and a script in the place of the app's shell: the server ended by force, the
+  shell and the server ended at once, a quit. A real crash of the app, a real shutdown or power
+  cut, and a real update were not tried, and nothing of it on a Mac or Linux; the part for an
+  update has tests only. After Update, a chat that was working goes on only where it was not
+  stopped first: Stop chats and update stops them as Stop does, and those stay stopped. The update
+  from 0.5.1 cuts chats off without the mark this needs, so after that one they wait with
+  Continue.
+- Very long chats (2026-12-30) were measured with made-up data only: Codex sessions of 939 MB and
+  4.1 GB, chats of 200 and 700 MB. No real session of that size was read. Going back in a chat
+  with turns read from an agent's own saved session still holds up the server for as long as it
+  takes, which was not measured, and going back so far that more than about 512 million characters
+  go fails.
+- That programs no longer get Syntax's own variables (2026-12-30) was seen with stand-in programs,
+  not in a running app. A copy of Syntax started without any variables still takes the usual data
+  folder and port.
 - Left out of the notes on purpose, as they are in the developer edition only: the 19 agents
   through ACP and "Add your own" in Settings › Agents. Installing one of them and signing in to
   it through the app's own terminal was not seen in a packaged app, and eight of them (Cline,
@@ -493,9 +514,11 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | What every new chat starts on; sound of a notification                  | tester feedback, 2026-12-30; `apps/ui/src/settings/NewChats.tsx`                           |
 | Tokens without a price; prices; Ultra and Max                           | tester feedback, 2026-12-30; `apps/server/src/model-prices.ts`                             |
 | Suggested words; the model that draws                                   | tester feedback, 2026-12-30; `apps/ui/src/features/home`                                   |
-| Errors that no longer end the chats; very long Codex chats; search      | tester feedback, 2026-12-30; `apps/server/src/keep-serving.ts`                             |
-| Chats that go on by themselves after a crash                            | tester feedback, 2026-12-30; `apps/server/src/go-on-after-crash.ts`                        |
-| Known problem of 2026-12-30                                             | tester feedback, 2026-12-30; `packages/adapter-codex/src/history.ts`                       |
+| Errors that no longer end the chats; search                             | tester feedback, 2026-12-30; `apps/server/src/keep-serving.ts`, `store.ts`                 |
+| Very long Codex sessions; the known problem about them                  | tester feedback, 2026-12-30; `packages/adapter-codex/src/history.ts`                       |
+| Going back, moving and side chats in very long chats                    | tester feedback, 2026-12-30; `apps/server/src/orchestrator.ts`                             |
+| Syntax's own variables                                                  | tester feedback, 2026-12-30; `packages/proc/src/own-environment.ts`                        |
+| Chats that go on by themselves after a crash or an update               | tester feedback, 2026-12-30; `apps/server/src/go-on-after-crash.ts`                        |
 
 ## Wording choices left to you
 
