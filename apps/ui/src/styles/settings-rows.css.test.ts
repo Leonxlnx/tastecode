@@ -68,3 +68,8 @@ describe('an unfolded form in Settings', () => {
     )
   })
 })
+
+it('lets a command in the words of a row be copied, as the one that installs GitHub’s tool', () => {
+  const all = readFileSync(path.join(here, 'desktop.css'), 'utf8')
+  expect(all).toMatch(/\.yl-set__about > code:not\(\[class\]\) \{[^}]*user-select: text;/)
+})

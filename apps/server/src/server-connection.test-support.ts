@@ -267,6 +267,7 @@ vi.mock('./store.js', () => ({
     reclaimUnusedSpace() {
       return false
     }
+    async stopSearches() {}
     close() {
       this.#runFlags.clear()
     }
