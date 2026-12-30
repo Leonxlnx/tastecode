@@ -83,6 +83,7 @@ import type { WriteEvent } from './restore-scope.js'
 import { historyIndexKeys, HISTORY_STATE_EVENT_TYPES, type HistoryRows } from './history-tail.js'
 import { BackgroundCheckpoints } from './background-checkpoints.js'
 import { orderedTurnId } from './provider-history-order.js'
+import { SUBAGENTS_FINISHED_LINE, SUBAGENTS_FINISHED_LINE_BEFORE } from './provider-session.js'
 import { saidLine } from './said-line.js'
 import { oneTurn, type Pause } from './clean-up-steps.js'
 import { CleanUpThread } from './clean-up-thread.js'
@@ -3333,13 +3334,24 @@ export class Store {
       `SELECT 1 FROM events WHERE seq = ? AND json_valid(payload)
          AND json_remove(payload, '$.item.timeoutMs') = json_remove(?, '$.item.timeoutMs')`,
     )
+    const sameButWording = this.#db.prepare(
+      `SELECT 1 FROM events WHERE seq = ? AND json_valid(payload)
+         AND json_extract(payload, '$.item.text') = '${SUBAGENTS_FINISHED_LINE_BEFORE}'
+         AND json_remove(payload, '$.item.text') = json_remove(?, '$.item.text')`,
+    )
     /** The time limit of a command that ended says nothing any more: a reader that came to know
-        another one does not write every command of every chat anew. */
+        another one does not write every command of every chat anew. Nor does a line of our own
+        that is worded anew: with nothing new after it, the end of the last imported turn would
+        follow the chat's own turns. */
     const unchanged = (seq: number, event: DomainEvent, payload: string) =>
       samePayload.get(seq, payload) !== undefined ||
       (event.type === 'item.completed' &&
         event.item.type === 'command' &&
-        sameButLimit.get(seq, payload) !== undefined)
+        sameButLimit.get(seq, payload) !== undefined) ||
+      (event.type === 'item.completed' &&
+        event.item.type === 'notice' &&
+        event.item.text === SUBAGENTS_FINISHED_LINE &&
+        sameButWording.get(seq, payload) !== undefined)
     const storedNames = this.#db.prepare(
       `SELECT json_extract(payload, '$.item.id') AS item,
          COALESCE(json_extract(payload, '$.item.turnId'), json_extract(payload, '$.turn.id'),

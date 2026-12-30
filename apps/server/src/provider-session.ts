@@ -45,6 +45,12 @@ export const GO_ON_PROMPT =
 /** The line the chat shows for that turn: nobody typed it. */
 export const WENT_ON_LINE = 'Went on after the app restarted'
 
+/** The line of an imported chat in place of the prompt that subagents started as they finished. */
+export const SUBAGENTS_FINISHED_LINE = 'Subagents finished'
+
+/** What that line said before. Chats imported then keep it (`Store.mergeProviderHistory`). */
+export const SUBAGENTS_FINISHED_LINE_BEFORE = 'Sub-agents finished'
+
 /** Whether a stored prompt is GO_ON_PROMPT, whatever notes went in front of it. */
 export const isGoOnPrompt = (text: string): boolean => text.trimEnd().endsWith(GO_ON_PROMPT)
 
