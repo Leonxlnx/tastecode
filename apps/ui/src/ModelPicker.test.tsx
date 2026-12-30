@@ -215,6 +215,23 @@ describe('the model’s detail card', () => {
     expect(shown.hasAttribute('data-no-room')).toBe(false)
     expect(shown.dataset['side']).toBe('right')
   })
+
+  it('has a long name whole and on lines of its own, not running out over the list', () => {
+    vi.useFakeTimers()
+    place([0, 1000])
+    const long = 'Mistral Large 3 Instruct 2611 (free, 262k context, through the gateway)'
+    const [first, ...others] = claude.models!
+    roster.agents = [{ ...claude, models: [{ ...first!, name: long }, ...others] }]
+    try {
+      open(modelKey('claude-code', 'opus-5-5'))
+      const name = card().querySelector('.yl-mpi__name')!
+      expect(name.textContent).toBe(long)
+      // What swaps letter by letter is one line, however long.
+      expect(name.querySelector('.nd-swap')).toBeNull()
+    } finally {
+      roster.agents = [claude]
+    }
+  })
 })
 
 describe('Connect a provider', () => {
