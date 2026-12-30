@@ -30,6 +30,14 @@
   padding-top: 4px;
 }
 
+.yl-tasks__name {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+}
+
 .yl-tasks__note {
   color: var(--nd-text-3);
   font-weight: 400;

@@ -151,15 +151,17 @@ export function TasksPane({ active, chat }: PaneProps) {
           />
         )}
         {groups.flatMap((group, at) => [
-          <h3 key={group.key} className="yl-tasks__head" data-flip={`head ${group.key}`}>
-            {group.whose ?? group.day}{' '}
-            {group.whose && <span className="yl-tasks__note">{group.day}</span>}
+          <div key={group.key} className="yl-tasks__head" data-flip={`head ${group.key}`}>
+            <h3 className="yl-tasks__name">
+              {group.whose ?? group.day}{' '}
+              {group.whose && <span className="yl-tasks__note">{group.day}</span>}
+            </h3>
             {at === 0 && (
               <button className="yl-textbtn yl-tasks__clear" onClick={clearFinished}>
                 Clear finished
               </button>
             )}
-          </h3>,
+          </div>,
           ...group.tasks.map(row),
           group.more > 0 && (
             <button

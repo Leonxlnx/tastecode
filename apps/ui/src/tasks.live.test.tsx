@@ -195,6 +195,12 @@ describe('the Background tasks tool in the app', () => {
       'Other chats Today',
       'old there',
     ])
+    // A group is named by its line alone, not also by the button that stands in it.
+    expect([...box.querySelectorAll('h3')].map((one) => one.textContent)).toEqual([
+      'Running now 2',
+      'This chat Today',
+      'Other chats Today',
+    ])
     // A row of another chat says which.
     const there = [...box.querySelectorAll('.yl-task')].at(-1)!
     expect(there.querySelector('.yl-task__meta')!.textContent).toContain('Other')
