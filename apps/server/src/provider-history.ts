@@ -930,8 +930,10 @@ export class ProviderHistory {
           break
         }
         // A turn that finished during the read is local too; its echo must still be dropped.
-        if (this.store.lastSeq(threadId) !== seq)
+        if (this.store.lastSeq(threadId) !== seq) {
+          local = []
           local = (await this.store.localHistory(threadId)).map(({ event }) => event)
+        }
         // A chat that continues another starts as a copy of that chat's saved
         // session. The turns from before it existed are the earlier chat's.
         const estimated = async (id: string): Promise<EstimatedTimes | undefined> =>
@@ -1017,7 +1019,9 @@ export class ProviderHistory {
           ? (await this.store.localHistory(duplicateId)).map(({ event }) => event)
           : []
         const mirror =
-          duplicate && duplicateLocal.length === 0 && !this.store.thread(duplicateId)?.worktreePath
+          duplicate &&
+          !this.store.hasLocalHistory(duplicateId) &&
+          !this.store.thread(duplicateId)?.worktreePath
         const incomplete =
           read !== undefined && (read.later || read.cut !== undefined || until !== undefined)
         // A chat that has nothing of the session yet can go on where a reading was cut short.

@@ -2931,34 +2931,36 @@ export class Store {
   }
 
   /**
-   * Only locally recorded events, used to identify provider echoes of our own turns. Reads
-   * in slices: an imported chat has none, which took a look at each of its 90,000 rows.
+   * The starts and ends of the chat's own turns and the user's messages in them, by which
+   * provider echoes of those are told. Their steps stay on disk: a chat can have 730 MB of
+   * them. Looks at a few hundred rows at a time, with other work in between.
    */
   async localHistory(threadId: string): Promise<Array<{ seq: number; event: DomainEvent }>> {
     const local: Array<{ seq: number; event: DomainEvent }> = []
-    let after = 0
-    const rows = this.#db.prepare(
-      `SELECT e.seq, CASE WHEN p.event_seq IS NULL THEN e.payload END AS payload FROM events e
-       LEFT JOIN provider_history_events p ON p.event_seq = e.seq
-       WHERE e.thread_id = ? AND e.seq > ? ORDER BY e.seq`,
+    const next = this.#db.prepare(
+      `SELECT MAX(seq) AS seq FROM
+         (SELECT seq FROM events WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT 500)`,
     )
-    for (let done = false; !done && !this.#closed && !this.#deleting(threadId);) {
-      const until = performance.now() + SLICE_MS
-      done = true
-      for (const row of rows.iterate(threadId, after) as Iterable<{
-        seq: SqliteInteger
-        payload: string | null
-      }>) {
-        after = Number(row.seq)
-        if (row.payload !== null) {
-          const event = parseDomainEvent(row.payload, `local history for thread ${threadId}`)
-          if (event !== undefined) local.push({ seq: after, event })
-        }
-        if (performance.now() < until) continue
-        done = false
-        break
+    const rows = this.#db.prepare(
+      `SELECT e.seq, e.payload FROM events e
+       WHERE e.thread_id = ? AND e.seq > ? AND e.seq <= ? AND json_valid(e.payload)
+         AND (json_extract(e.payload, '$.type') IN ('turn.started', 'turn.completed')
+           OR json_extract(e.payload, '$.item.role') = 'user')
+         AND NOT EXISTS (SELECT 1 FROM provider_history_events p WHERE p.event_seq = e.seq)
+       ORDER BY e.seq`,
+    )
+    let until = performance.now() + SLICE_MS
+    for (let after = 0; !this.#closed && !this.#deleting(threadId);) {
+      const last = sqliteRow<{ seq: SqliteInteger | null }>(next, threadId, after)?.seq
+      if (last == null) break
+      for (const row of sqliteRows<HistoryRow>(rows, threadId, after, last)) {
+        const event = parseDomainEvent(row.payload, `local history for thread ${threadId}`)
+        if (event !== undefined) local.push({ seq: Number(row.seq), event })
       }
-      if (!done) await nextTurn()
+      after = Number(last)
+      if (performance.now() < until) continue
+      await nextTurn()
+      until = performance.now() + SLICE_MS
     }
     return local
   }

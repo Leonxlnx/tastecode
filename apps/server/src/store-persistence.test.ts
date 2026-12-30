@@ -258,7 +258,9 @@ describe('durable history ownership', () => {
       updatedAt: 2,
       revision: 'latest',
     })
+    const own: DomainEvent = { type: 'turn.completed', turnId: 'turn', status: 'completed' }
     store.append('thread', message('local'))
+    store.append('thread', own)
     const seq = store.lastSeq('thread')
     store.mergeProviderHistory('thread', 'old', [{ key: 'old', event: message('retired') }])
     store.mergeProviderHistory('thread', 'latest', [{ key: 'new', event: message('visible') }])
@@ -266,9 +268,7 @@ describe('durable history ownership', () => {
     const token = store.saveRestoreUndo('thread', seq, 'a'.repeat(40))
     store.applyRestoreUndo('thread', token)
     expect(store.history('thread')).toEqual(before)
-    expect((await store.localHistory('thread')).map(({ event }) => event)).toEqual([
-      message('local'),
-    ])
+    expect((await store.localHistory('thread')).map(({ event }) => event)).toEqual([own])
     expect(store.searchSessions({ query: 'retired' }).results).toEqual([])
     expect(store.searchSessions({ query: 'visible' }).results).toHaveLength(1)
     const raw = new DatabaseSync(location)
