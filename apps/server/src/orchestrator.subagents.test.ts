@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import os from 'node:os'
@@ -15,12 +16,14 @@ import {
   type Capabilities,
   type DomainEvent,
   type Item,
+  type Model,
   type ProviderId,
 } from '@harness/contracts'
 import type { AgentSession, ProviderRuntime, StartOptions, TurnOptions } from './adapters.js'
 import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
+import type { CodexControlAdapter } from './provider-controls.js'
 import { Store } from './store.js'
 import type { UntilCheck } from './until.js'
 import { SUBAGENT_INSTRUCTIONS, withoutUnreadSubagentResults } from './subagent-broker.js'
@@ -74,6 +77,27 @@ class FakeSession implements AgentSession {
   }
   on(_event: 'event' | 'log', listener: (value: never) => void): void {
     this.#listeners.push(listener as (event: DomainEvent) => void)
+  }
+}
+
+/** What every provider of these tests lists. */
+const MODELS: Model[] = [
+  {
+    id: 'gpt-5.5',
+    displayName: 'GPT-5.5',
+    isDefault: true,
+    reasoningEfforts: ['low', 'high'],
+    serviceTiers: [],
+  },
+]
+
+/** Codex lists its models through a control process, which would start the installed CLI. */
+class CodexControl extends EventEmitter {
+  async start(): Promise<void> {}
+  async dispose(): Promise<void> {}
+  onUsageChanged(): void {}
+  async listModels(): Promise<Model[]> {
+    return MODELS
   }
 }
 
@@ -143,15 +167,7 @@ function harness({
       }
     },
     async listModels() {
-      return [
-        {
-          id: 'gpt-5.5',
-          displayName: 'GPT-5.5',
-          isDefault: true,
-          reasoningEfforts: ['low', 'high'],
-          serviceTiers: [],
-        },
-      ]
+      return MODELS
     },
   })
   const orchestrator = new Orchestrator(store, {
@@ -171,6 +187,7 @@ function harness({
     onLogin: () => {},
     mcpConfig: new McpConfigStore(path.join(directory, 'mcp.json')),
     readCredential: (reference) => `secret:${reference}`,
+    createCodex: () => new CodexControl() as unknown as CodexControlAdapter,
     runtimeFor,
     providerServices: {
       'claude-code': {
