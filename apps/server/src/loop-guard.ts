@@ -38,6 +38,11 @@ export class LoopGuard {
     }
   }
 
+  /** The names of the work under way. */
+  running(): string[] {
+    return [...this.#running.keys()]
+  }
+
   #beat(): void {
     const now = performance.now()
     const held = now - this.#beatAt - BEAT_MS

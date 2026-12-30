@@ -175,7 +175,9 @@ import { addProjectFolder, ProviderHistory, withOpenTurn } from './provider-hist
 import { createThemeTools } from './theme-tools.js'
 import { ThemeLibrary } from './themes.js'
 import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
+import { portError } from './keep-serving.js'
 import { LoopGuard } from './loop-guard.js'
+import type { Doing } from './pulse.js'
 import { retryableLazy } from './retryable-lazy.js'
 import { StartWork } from './start-work.js'
 import { STREAM_QUIET_BACKGROUND_WAIT_MS, StreamQuiet } from './stream-quiet.js'
@@ -510,15 +512,8 @@ export function startServer(
   // not shut down cleanly. An unhandled 'error' event crashes the process with
   // a stack trace that tells the user nothing.
   wss.on('error', (error: NodeJS.ErrnoException) => {
-    if (error.code === 'EADDRINUSE') {
-      console.error(
-        `[server] port ${port} is already in use — another ${PRODUCT_NAME} server is ` +
-          `probably still running. Stop it, or set HARNESS_PORT to a free port.`,
-      )
-      process.exit(1)
-    }
-    console.error(`[server] ${error.message}`)
-    process.exit(1)
+    console.error(portError(error, port, httpServer.listening))
+    if (!httpServer.listening) process.exit(1)
   })
 
   reportStartupMilestone('server-store-ready')
@@ -1371,6 +1366,7 @@ export function startServer(
   /** When the first client got its project list. */
   let projectsSentAt: number | undefined
   let lastRequestAt = 0
+  let lastAsked = ''
   /** The chats clients are reading right now. */
   const openingChats = new Set<Promise<unknown>>()
   /** The first client has its list: background work waits until it has the rest as well. */
@@ -1970,6 +1966,7 @@ export function startServer(
     once: string | undefined,
   ) {
     lastRequestAt = Date.now()
+    lastAsked = method
     // Store reads that arrived in the same batch answer first; see PROVIDER_READS.
     if (PROVIDER_READS.has(method)) {
       await new Promise<void>((resolve) => setImmediate(resolve))
@@ -4345,6 +4342,17 @@ export function startServer(
   return {
     port,
     devicesReady,
+    /** Calls back once it takes connections: at once, or never when it cannot. */
+    whenListening: (callback: () => void) => {
+      if (httpServer.listening) callback()
+      else wss.once('listening', callback)
+    },
+    /** What it is at right now, for the desktop's crash log. */
+    doing: (): Doing => ({
+      work: guard.running(),
+      asked: lastAsked,
+      chats: orchestrator.runningTurns(),
+    }),
     /**
      * The desktop's stop key, or its main window closing: every chat's computer use stops.
      * The desktop process asks for it directly, so it works when the window's page does not.
