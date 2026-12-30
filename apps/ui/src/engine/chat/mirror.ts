@@ -993,7 +993,7 @@ export class ChatMirror {
       this.doing.runs(shown.id, {
         words: doingOf(shown),
         helper: shown.helper !== undefined,
-        ...(shown.tool === 'run' && shown.at !== undefined
+        ...(shown.tool === 'run' && shown.at !== undefined && limit !== undefined
           ? { overdue: overdueFrom(shown.at, limit) }
           : {}),
       })

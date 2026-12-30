@@ -16,7 +16,8 @@
  * beside it says more.
  *
  * It also knows when what runs is past its own time limit: a command that hangs read as work for
- * as long as it hung.
+ * as long as it hung. Only a limit the agent named itself counts: a build may take an hour, and a
+ * guessed limit called one that worked stuck.
  */
 import { runningHelpers } from './words'
 
@@ -30,13 +31,11 @@ type Running = {
   overdue?: number
 }
 
-/** What a command gets whose agent names no limit: builds and test runs take their time. */
-const LIMIT_MS = 10 * 60_000
 /** How long past its limit a command may take to be stopped by its agent. */
 const GRACE_MS = 30_000
 
 /** When a command that began at `at` should have ended, by its agent's own `limit`. */
-export const overdueFrom = (at: number, limit = LIMIT_MS) => at + limit + GRACE_MS
+export const overdueFrom = (at: number, limit: number) => at + limit + GRACE_MS
 
 export class Doing {
   /** By row, in the order they started. */

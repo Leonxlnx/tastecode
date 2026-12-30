@@ -157,10 +157,11 @@ describe('the line over the chat box while a step runs', () => {
     const run = { id: 'r', type: 'command' as const, command: 'npm test', timeoutMs: 120_000 }
     // Its limit, and half a minute for its agent to stop it.
     expect(overdueAfter([started, step(run)])).toBe(151_000)
-    // An agent that names no limit: ten minutes.
+    // A command whose agent names no limit has none: a build may take an hour.
     const free = { ...run, id: 'f', timeoutMs: undefined }
-    expect(overdueAfter([started, step(run), step(free)])).toBe(631_000)
+    expect(overdueAfter([started, step(free)])).toBe(0)
     // Beside something without a limit nobody knows what the agent waits for.
+    expect(overdueAfter([started, step(run), step(free)])).toBe(0)
     const read = { id: 'a', type: 'tool_call' as const, text: 'Read\n{"file_path":"a.ts"}' }
     expect(overdueAfter([started, step(run), step(read)])).toBe(0)
     expect(overdueAfter([started, step(run), step(read), step(read, false)])).toBe(151_000)
@@ -182,7 +183,9 @@ describe('the line over the chat box while a step runs', () => {
     now = 90_000
     chat.apply({ type: 'approval.resolved', id: 'q' })
     const { info, items } = chat.history()
-    expect(info).toMatchObject({ doing: 'Running npm test', overdue: 90_000 + 630_000 })
+    // The ask names no limit, so none is made up for it.
+    expect(info.doing).toBe('Running npm test')
+    expect(info.overdue ?? 0).toBe(0)
     expect(items).toMatchObject([{ state: 'running', at: 90_000 }])
   })
 

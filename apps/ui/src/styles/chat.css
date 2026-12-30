@@ -438,6 +438,16 @@ html[data-render='soft'] .yl-thread__scroll {
   }
 }
 
+/* What is wrong with what runs, in the line's own quiet ink, and the way out right after it. */
+.yl-now__late {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-left: 8px;
+  white-space: nowrap;
+  animation: yl-fade 200ms ease-out backwards;
+}
+
 /* What goes on after the turn (GoesOn.tsx): the same line, pressed to see it in the panel. */
 .yl-now--rest {
   max-width: 100%;
@@ -2413,22 +2423,6 @@ html[data-render='soft'] .yl-thread__scroll {
   background-color: var(--nd-text);
   color: var(--yl-on-ink);
 }
-.yl-now__stuck {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-left: 8px;
-  padding: 0 8px;
-  height: 22px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: rgb(var(--yl-warn-rgb) / 10%);
-  color: var(--yl-warn-3);
-  font: 500 12px / 22px var(--font-ui);
-  white-space: nowrap;
-  animation: yl-q-line-in 300ms ease backwards;
-}
-
 .yl-chat__over {
   position: absolute;
   right: 0;
