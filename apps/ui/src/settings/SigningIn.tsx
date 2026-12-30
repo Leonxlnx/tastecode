@@ -7,6 +7,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import type { Agent, AgentAccount } from '@yolren/contracts'
 import { cancelSignIn } from '../agents'
 import { CopyCode } from '../CopyCode'
+import { plainOutput } from '../engine/chat/ansi'
 import { Fold } from '../Fold'
 import { RunningIcon } from '../icons'
 
@@ -14,6 +15,16 @@ import { RunningIcon } from '../icons'
 const SignInScreen = lazy(() => import('./SignInScreen'))
 /** The terminal's place while it loads, as high as it will be (its 12 lines). */
 const ROOM = <div className="f-agentset-signin" style={{ minHeight: 242 }} />
+
+// A console on Windows goes to the next line by its place instead of a line break.
+// oxlint-disable-next-line no-control-regex -- a terminal's codes are control characters.
+const TO_LINE = /\u001b\[\d+(?:;\d+)?H/g
+
+/** Whether the tool printed a question last ("Paste the code:") and waits at the end of its line. */
+export function isAsking(output: string): boolean {
+  const line = plainOutput(output.slice(-2000).replace(TO_LINE, '\n')).split('\n').at(-1)!
+  return /\p{L}.*[:?>❯›]\s*$/u.test(line) && !line.includes('://')
+}
 
 /** A tool that has shown neither a page nor a code by then is asking something. */
 const ASKS_MS = 4000
@@ -25,12 +36,13 @@ export function SigningIn({ agent, account }: { agent: Agent; account: AgentAcco
   const { url, code } = terminal ?? {}
   const [details, setDetails] = useState<boolean | null>(null)
   const [asks, setAsks] = useState(false)
-  const alone = !!terminal && !url && !code
+  // A page can end in a code to paste back here, too.
+  const waits = !!terminal && ((!url && !code) || isAsking(terminal.output))
   useEffect(() => {
-    if (!alone) return setAsks(false)
+    if (!waits) return setAsks(false)
     const timer = setTimeout(() => setAsks(true), ASKS_MS)
     return () => clearTimeout(timer)
-  }, [alone])
+  }, [waits])
   const open = details ?? asks
   return (
     <>
@@ -41,7 +53,11 @@ export function SigningIn({ agent, account }: { agent: Agent; account: AgentAcco
             {asks ? `${agent.name} asks something` : 'Finish signing in in your browser'}
           </span>
           <span className="yl-set__about">
-            {asks ? 'Answer it below.' : 'This page goes on by itself once you are done.'}
+            {!asks
+              ? 'This page goes on by itself once you are done.'
+              : url
+                ? 'Sign in on its page, then answer below.'
+                : 'Answer it below.'}
           </span>
         </span>
         <button className="yl-set__btn" onClick={() => cancelSignIn(agent.id, account.id)}>

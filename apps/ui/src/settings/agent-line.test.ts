@@ -58,6 +58,11 @@ describe('what an agent’s row in the list says', () => {
     })
   })
 
+  it('does not say that nobody is signed in where the check itself failed', () => {
+    const broken = account({ signedIn: null, problem: 'goose exited (code 1): config is broken' })
+    expect(line(agent([broken]))).toEqual({ about: 'Couldn’t check sign-in', signsIn: true })
+  })
+
   it('has who it is under the name and how that stands at the end', () => {
     expect(
       line(agent([account({ email: 'me@example.com', plan: 'pro', limits: [week] })])),

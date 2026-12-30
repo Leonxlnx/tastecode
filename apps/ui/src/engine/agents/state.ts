@@ -251,6 +251,8 @@ export function agentsOf(input: AgentsInput): Agent[] {
           }
         : {}),
       ...(setup ? { login: setup.login === 'app' ? ('browser' as const) : ('cli' as const) } : {}),
+      // Whichever way it opens (by itself, or its link through the app).
+      ...(setup?.loginOpensBrowser !== undefined ? { loginOpensPage: true } : {}),
       ...(detail.problem ? { problem: detail.problem } : {}),
       ...(multiple && input.addProblems?.has(provider)
         ? { addProblem: input.addProblems.get(provider)! }

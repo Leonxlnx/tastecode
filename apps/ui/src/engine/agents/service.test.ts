@@ -632,16 +632,19 @@ describe('agents service', () => {
   })
 
   it('leaves the page to a CLI that opens it itself, and keeps its address', async () => {
-    for (const itself of [false, true]) {
+    for (const itself of [undefined, false, true]) {
       resetInstalls()
       const opened: string[] = []
       vi.stubGlobal('window', { open: (url: string) => opened.push(url) })
       const { service, transport, agent } = start((state) => {
         const setup = state.providers.find((one) => one.id === 'pi')!.setup!
-        setup.loginOpensBrowser = itself
+        if (itself === undefined) delete setup.loginOpensBrowser
+        else setup.loginOpensBrowser = itself
       })
       service.handle({ type: 'agents.watch' })
       await settle()
+      // Only where a page is sure to open may the window promise one.
+      expect(agent('pi')?.loginOpensPage).toBe(itself === undefined ? undefined : true)
       service.handle({ type: 'agents.signIn', agent: 'pi', account: 'default' })
       await settle()
       const page = 'https://example.test/oauth/authorize?state=1'
