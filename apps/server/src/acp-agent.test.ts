@@ -21,8 +21,8 @@ import { Store } from './store.js'
 
 /**
  * An agent of the library, from the tool on PATH to the chat: a stand-in answers for Kiro's
- * `kiro-cli acp` over its own process, in the edition the testers get. Each first word of a prompt
- * is something an agent does, or fails to do.
+ * `kiro-cli acp` over its own process, in the edition the testers get. Each prompt is
+ * something an agent does, or fails to do.
  */
 const AGENT = `
 import readline from 'node:readline'
@@ -71,16 +71,18 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (method === 'session/set_config_option') return send({ id, result: { configOptions: models } })
   if (method === 'session/cancel') return void (waiting && over(waiting, 'cancelled'))
   if (method !== 'session/prompt') return id === undefined ? undefined : send({ id, error: { code: -32601, message: 'no such method' } })
-  const text = params.prompt.filter((part) => part.type === 'text').map((part) => part.text).join(' ')
-  if (/^edit/.test(text)) {
+  const text = params.prompt.filter((part) => part.type === 'text').map((part) => part.text).join('\\n')
+  // The first prompt carries the app's own instructions above what the person wrote.
+  const says = (words) => text.split('\\n').at(-1) === words
+  if (says('edit')) {
     const file = path.join(process.cwd(), 'notes.md')
     return void tool(id, { title: 'Write', kind: 'edit', locations: [{ path: file }], content: [{ type: 'diff', path: file, oldText: null, newText: 'hello' }] })
   }
-  if (/^run/.test(text)) return void tool(id, { title: 'npm test', kind: 'execute', rawInput: { command: 'npm test' } })
-  if (/^wait/.test(text)) return void (say('Working'), (waiting = id))
-  if (/^crash/.test(text)) return void (say('One'), setTimeout(() => process.exit(3), 50))
-  if (/^sign out/.test(text)) return refuse(id)
-  if (/^look/.test(text)) return void (say(params.prompt.filter((part) => part.type === 'image').length + ' picture'), over(id))
+  if (says('run')) return void tool(id, { title: 'npm test', kind: 'execute', rawInput: { command: 'npm test' } })
+  if (says('wait')) return void (say('Working'), (waiting = id))
+  if (says('crash')) return void (say('One'), setTimeout(() => process.exit(3), 50))
+  if (says('sign out')) return refuse(id)
+  if (says('look')) return void (say(params.prompt.filter((part) => part.type === 'image').length + ' picture'), over(id))
   say('Hel')
   say('lo')
   over(id)
@@ -225,6 +227,26 @@ describe('an agent of the library in the developer edition', { timeout: 60_000 }
     orchestrator.respondToApproval(thread.id, id, 'deny')
     await turnOver('completed')
     expect(answered()).toBe('Left alone.')
+  })
+
+  it('gets the MCP servers of the project, at the start and after a restart', async () => {
+    const docs = {
+      id: 'docs',
+      enabled: true,
+      transport: { type: 'stdio' as const, command: 'docs-server', args: ['--quiet'] },
+    }
+    new McpConfigStore(path.join(root, 'mcp.json')).add('acp', project, docs)
+    const thread = await open()
+    await orchestrator.sendTurn(thread.id, 'hello')
+    await turnOver('completed')
+    await orchestrator.disposeAll()
+    events = []
+    orchestrator = start()
+    await orchestrator.submitTurn(thread.id, 'hello again')
+    await turnOver('completed')
+    const given = { name: 'docs', command: 'docs-server', args: ['--quiet'], env: [] }
+    expect(heard('session/new')[0]?.params).toMatchObject({ mcpServers: [given] })
+    expect(heard('session/load')[0]?.params).toMatchObject({ mcpServers: [given] })
   })
 
   it('stops when it is told to', async () => {

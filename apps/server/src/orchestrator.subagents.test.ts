@@ -477,7 +477,7 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
       providers: Array<Record<string, unknown>>
     }
     expect(listed.providers).toContainEqual(
-      expect.objectContaining({ provider: 'acp', agent: 'kimi', name: 'Kimi CLI' }),
+      expect.objectContaining({ provider: 'acp', agent: 'kimi', name: 'Kimi Code' }),
     )
     await expect(
       callTool(parentOptions, 'start_agent', { provider: 'acp', agent: 'kimi', task: 'Review' }),
