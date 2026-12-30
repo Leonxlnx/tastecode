@@ -999,11 +999,6 @@ export class ProviderHistory {
               if (repairing) repair.add(threadId)
             }
           })
-          if (unused.length) {
-            this.store.unlistThreads(unused)
-            for (const threadId of unused) this.forget(threadId)
-            changed.push(...unused)
-          }
           for (const entry of imported) {
             // The session a chat went on from no longer leads to it, also in live polls.
             const before = this.#byThread.get(entry.threadId)
@@ -1012,6 +1007,16 @@ export class ProviderHistory {
               if (this.#entries.get(key) === before) this.#entries.delete(key)
             }
             this.#remember(entry)
+          }
+          if (unused.length) {
+            // What the listing brought in is saved and stays, whatever happens here.
+            try {
+              this.store.unlistThreads(unused)
+              for (const threadId of unused) this.forget(threadId)
+              changed.push(...unused)
+            } catch {
+              this.hooks.log(`${provider} history: unused chats could not be removed; will retry`)
+            }
           }
           if (changed.length) {
             anyChanged = true

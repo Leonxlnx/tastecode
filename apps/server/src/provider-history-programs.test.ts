@@ -404,6 +404,43 @@ describe('one that an older build made a chat', () => {
     await staysAs(['run'], history)
   })
 
+  it('stays until it can be removed, and holds up no other chat', async () => {
+    save('run')
+    save('second-run')
+    await older().refresh()
+    save('person', { source: 'cli' })
+    await restart((data) =>
+      data.exec(
+        `CREATE TRIGGER held BEFORE DELETE ON threads WHEN OLD.id = '${chat('second-run')}'
+         BEGIN SELECT RAISE(ABORT, 'disk'); END`,
+      ),
+    )
+    told = []
+    const history = app()
+    await history.refresh()
+    // None of them is half removed, and what was new is there and announced.
+    expect(chats()).toEqual(['person', 'run', 'second-run'])
+    expect(store.sidebarThreads()).toHaveLength(3)
+    expect(told).toEqual([[chat('person')]])
+    expect(offered(history)).toEqual([])
+    save('later', { source: 'cli', hour: 1 })
+    await history.refresh()
+    expect(chats()).toEqual(['later', 'person', 'run', 'second-run'])
+
+    const data = new DatabaseSync(path.join(root, 'chats.db'))
+    data.exec('DROP TRIGGER held')
+    data.close()
+    await history.refresh()
+    expect(chats()).toEqual(['later', 'person'])
+    expect(offered(history)).toEqual(['run', 'second-run'])
+    expect(told.map((ids) => ids.toSorted())).toEqual([
+      [chat('person')],
+      [chat('later')],
+      [chat('run'), chat('second-run')],
+    ])
+    await staysAs(['later', 'person'], history)
+  })
+
   it(
     'goes for hundreds at once with one announcement and one write',
     { timeout: 60_000 },
