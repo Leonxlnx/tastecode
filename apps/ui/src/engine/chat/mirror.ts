@@ -1629,8 +1629,11 @@ export class ChatMirror {
           }),
       state: 'asking',
       always: ALWAYS,
-      // Why the agent says it needs it, in its words.
-      ...(request.kind !== 'permissions' ? clip(request.reason) : {}),
+      // Why the agent says it needs it, in its words. Claude Code gives the command itself for one
+      // that nobody described: once is enough.
+      ...(request.kind !== 'permissions' && request.reason?.trim() !== request.command?.trim()
+        ? clip(request.reason)
+        : {}),
     }
   }
 

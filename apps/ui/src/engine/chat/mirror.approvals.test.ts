@@ -254,6 +254,16 @@ describe('S053: a second Codex approval reusing the same id shows again', () => 
     expect(chat.approvalOf('ask:cmd-1')).toBe('cmd-1')
   })
 
+  it('says a command once where the agent gives it as its own reason', () => {
+    const asked = (reason: string) =>
+      applyAll([
+        turnStarted(),
+        approvalRequested({ id: 'a', kind: 'command', command: 'ls', reason, createdAt: 1 }),
+      ]).history().items[0]
+    expect(asked('ls')).not.toHaveProperty('output')
+    expect(asked('Look at the folder')).toMatchObject({ output: 'Look at the folder' })
+  })
+
   it('replays a retried approval with resolvedAt cleanly onto the live command row', () => {
     const chat = replayAll([
       turnStarted(),
