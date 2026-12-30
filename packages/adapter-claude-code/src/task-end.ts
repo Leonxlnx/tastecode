@@ -68,6 +68,8 @@ export function taskEnd(
 }
 
 const READ_MAX = 16_000
+/** The line Claude Code writes itself below what a command printed; `exitCode` tells that already. */
+const OWN_LAST_LINE = /(?:^|\r?\n)\[exited with code -?\d{1,10}\]\s*$/
 
 /** The last whole lines Claude Code wrote of what a task printed; nothing where it has none. */
 export async function taskOutput(id: string, file: string): Promise<string | undefined> {
@@ -86,7 +88,7 @@ export async function taskOutput(id: string, file: string): Promise<string | und
         size - from,
         from,
       )
-      const text = buffer.toString('utf8', 0, bytesRead)
+      const text = buffer.toString('utf8', 0, bytesRead).replace(OWN_LAST_LINE, '')
       return from === 0 ? text : text.slice(text.indexOf('\n') + 1)
     } finally {
       await handle.close()

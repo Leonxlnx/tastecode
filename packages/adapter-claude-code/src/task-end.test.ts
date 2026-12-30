@@ -72,6 +72,15 @@ describe('what a background task printed', () => {
     expect(end.endsWith('line 4999')).toBe(true)
   })
 
+  it('leaves out the line Claude Code writes below it, and only there', async () => {
+    const read = (text: string) => taskOutput('b1', file('b1.output', text))
+    expect(await read('one\ntwo\n[exited with code 0]\n')).toBe('one\ntwo')
+    expect(await read('one\r\n[exited with code -1]')).toBe('one')
+    expect(await read('[exited with code 3]\n')).toBe('')
+    expect(await read('[exited with code 1]\nretried\n')).toBe('[exited with code 1]\nretried\n')
+    expect(await read('job [exited with code 1]')).toBe('job [exited with code 1]')
+  })
+
   it('reads nothing but the file of that task', async () => {
     const other = file('notes.txt', 'private')
     expect(await taskOutput('b1', other)).toBeUndefined()
