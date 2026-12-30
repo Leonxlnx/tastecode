@@ -191,6 +191,15 @@ describe('Settings › Schedules', () => {
     expect(names()).toEqual(['Late', 'Soon'])
   })
 
+  it('has a full dot only for those that run again', async () => {
+    const once = { kind: 'once', date: '2026-12-22', time: '09:00' } as const
+    const { next: _none, ...done } = schedule({ id: 'done', name: 'Done one', when: once })
+    fake.schedules = state([schedule(), done, schedule({ id: 'p', name: 'Paused', paused: true })])
+    await draw()
+    const dots = [...el.querySelectorAll('.yl-set__status')]
+    expect(dots.map((one) => one.getAttribute('data-status'))).toEqual(['connected', null, null])
+  })
+
   it('names a listed model by its name and its agent', async () => {
     await draw()
     expect(text()).toContain('GPT-5.5 · Codex')

@@ -374,7 +374,7 @@ function ScheduleRow({
         >
           <span
             className="yl-set__icon yl-set__status"
-            data-status={schedule.paused ? undefined : 'connected'}
+            data-status={schedule.paused || state === 'Done' ? undefined : 'connected'}
           >
             <span className="yl-set__dot" />
           </span>
