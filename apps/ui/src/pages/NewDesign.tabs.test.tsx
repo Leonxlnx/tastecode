@@ -56,7 +56,13 @@ vi.mock('../Palette', () => ({
 // The line at the sidebar's foot stands in as the notice it would show.
 vi.mock('../features/sidebar/ConnectionLine', async () => {
   const { useNotice } = await import('../features/sidebar/store')
-  return { ConnectionLine: () => <p className="stub-line">{useNotice()?.text}</p> }
+  return {
+    ConnectionLine: ({ float }: { float?: boolean }) => (
+      <p className="stub-line" data-float={String(float)}>
+        {useNotice()?.text}
+      </p>
+    ),
+  }
 })
 vi.mock('../ZoomPill', () => ({ ZoomPill: nothing }))
 vi.mock('../ImagePeek', () => ({ ImagePeek: nothing }))
@@ -409,6 +415,21 @@ describe('closing the tab in front with its key', () => {
     await vi.waitFor(() =>
       expect(document.activeElement).toBe(stubs()[0]!.querySelector('.yl-address__field')),
     )
+  })
+})
+
+describe('the line at the sidebar’s foot', () => {
+  it('is told to float over the page once the sidebar is closed', async () => {
+    const line = () => host.querySelector<HTMLElement>('.stub-line')!.dataset.float
+    const width = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    await start()
+    expect(line()).toBe('false')
+    await press('b')
+    expect(line()).toBe('true')
+    await press('b')
+    expect(line()).toBe('false')
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
   })
 })
 

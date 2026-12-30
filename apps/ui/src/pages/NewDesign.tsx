@@ -1677,8 +1677,9 @@ export function NewDesign() {
             onGone={(id) => setPages((was) => withoutChats(was, (one) => one === id))}
             onReveal={() => !railUp && setRail(true)}
           />
-          {/* How the line to the server is doing (features/sidebar). */}
-          <ConnectionLine />
+          {/* How the line to the server is doing, over the page while the sidebar is closed
+              (features/sidebar). */}
+          <ConnectionLine float={!railOpen && !peek} />
           {/* Once, after the classic interface: what changed (features/upgrade/NewLook.tsx). */}
           <NewLook />
           {/* Once, on a first start: the chats other agents saved here (features/imports). */}

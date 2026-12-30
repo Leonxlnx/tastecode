@@ -10,8 +10,12 @@
  * the pointer or the focus is on it. It folds in and out like the agents card. When this window's
  * own server couldn't start (another program holds its port, or it stopped for a reason it wrote)
  * it says why, with Try again.
+ *
+ * With the sidebar closed nobody would see any of it (the server gone, no editor found, an Undo), so
+ * it floats over the page then (`float`), at the top in its middle: the foot is the chat box's.
  */
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Gliding } from '../../Gliding'
 import { host } from '../../host'
 import { RunningIcon } from '../../icons'
@@ -57,7 +61,7 @@ type Line = {
   retry?: boolean
 }
 
-export function ConnectionLine() {
+export function ConnectionLine({ float = false }: { float?: boolean }) {
   const state = useEngineState()
   const notice = useNotice()
   // Why this window's own server didn't start, said in place of "Connecting…".
@@ -131,10 +135,14 @@ export function ConnectionLine() {
   if (line && (line.key !== last?.key || line.text !== last.text)) setLast(line)
   const shown = line ?? last
 
-  return (
+  const drawn = (
     <>
-      <div className="yl-acc f-sidebar-foot" data-open={line ? '' : undefined} inert={!line}>
-        <div className="yl-acc__inner">
+      <div
+        className={float ? 'f-sidebar-float' : 'yl-acc f-sidebar-foot'}
+        data-open={line ? '' : undefined}
+        inert={!line}
+      >
+        <div className={float ? 'f-sidebar-float__inner' : 'yl-acc__inner'}>
           {shown && (
             <Gliding className="f-sidebar-foot__line" of={shown.key}>
               <p
@@ -186,4 +194,6 @@ export function ConnectionLine() {
       </span>
     </>
   )
+  // Drawn elsewhere, but the same line still: its time runs on while the sidebar opens or closes.
+  return float ? createPortal(drawn, document.querySelector('.nd') ?? document.body) : drawn
 }

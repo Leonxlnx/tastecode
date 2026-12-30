@@ -179,6 +179,52 @@ describe('a notice of what you just did', () => {
   })
 })
 
+describe('with the sidebar closed', () => {
+  // The window, and in it the closed sidebar the line has its place in.
+  let nd: HTMLDivElement
+  const closed = (float: boolean) => act(async () => root.render(<ConnectionLine float={float} />))
+  const said = () => nd.querySelector('[data-open] .f-sidebar-line__text')?.textContent ?? ''
+
+  beforeEach(() => {
+    nd = document.createElement('div')
+    nd.className = 'nd'
+    document.body.append(nd)
+    place.inert = true
+    nd.append(place)
+  })
+  afterEach(() => {
+    nd.after(place)
+    nd.remove()
+  })
+
+  it('is said over the page, not in the sidebar nobody sees', async () => {
+    engine.state = 'gone'
+    await closed(true)
+    expect(said()).toContain(`${PRODUCT_NAME} has stopped`)
+    expect(text()).toBe('')
+    expect(nd.querySelector('.f-sidebar-line')!.closest('[inert]')).toBeNull()
+    await closed(false)
+    expect(text()).toContain(`${PRODUCT_NAME} has stopped`)
+    expect(nd.querySelector('.f-sidebar-float')).toBeNull()
+  })
+
+  it('goes on with the same line as the sidebar closes: it neither waits nor starts over', async () => {
+    await closed(false)
+    await act(async () => vi.advanceTimersByTime(1500))
+    expect(text()).toBe(CONNECTING)
+    await closed(true)
+    expect(said()).toBe(CONNECTING)
+    engine.state = 'open'
+    notices.now = { text: 'Chat archived', n: 11, undo: () => {} }
+    await closed(true)
+    await act(async () => vi.advanceTimersByTime(4000))
+    await closed(false)
+    expect(text()).toBe('Chat archived')
+    await act(async () => vi.advanceTimersByTime(2100))
+    expect(notices.now).toBeNull()
+  })
+})
+
 describe('the sidebar line when the window’s server could not start', () => {
   it('says the port is in use, in place of Connecting, with Try again', async () => {
     await draw()

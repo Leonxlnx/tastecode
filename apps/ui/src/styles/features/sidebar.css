@@ -11,6 +11,54 @@
   margin: 0 8px;
 }
 
+/* The same line while the sidebar is closed: over the page, under its head, on a menu's surface. */
+.f-sidebar-float {
+  position: absolute;
+  z-index: 59;
+  top: calc(var(--nd-head-h) + 52px);
+  right: 0;
+  left: 0;
+  display: grid;
+  justify-items: center;
+  padding: 0 16px;
+  opacity: 0;
+  translate: 0 -6px;
+  pointer-events: none;
+  transition:
+    opacity 160ms ease,
+    translate 280ms var(--yl-pop);
+}
+
+.f-sidebar-float[data-open] {
+  opacity: 1;
+  translate: 0 0;
+}
+
+/* Over the chat, not over the edge between it and the panel. */
+.nd[data-panel='open']:not([data-wide], [data-cramped]) > .f-sidebar-float {
+  right: var(--yl-panel-w);
+}
+
+.f-sidebar-float__inner {
+  max-width: min(360px, 100%);
+  padding: 0 4px;
+  border: 0.5px solid var(--yl-menu-edge);
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  background: var(--yl-menu-tray);
+  background-clip: padding-box;
+  box-shadow: var(--yl-menu-shadow);
+}
+
+.f-sidebar-float[data-open] > .f-sidebar-float__inner {
+  pointer-events: auto;
+}
+
+/* Nothing was ever said: no empty surface either. */
+.f-sidebar-float__inner:empty {
+  display: none;
+}
+
 /* The line's own margins count in the height it glides to (Gliding.tsx). */
 .f-sidebar-foot__line {
   display: flow-root;
@@ -99,6 +147,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .f-sidebar-float {
+    transition: none;
+  }
+
   .f-sidebar-line,
   .f-sidebar-rename {
     animation: none;
