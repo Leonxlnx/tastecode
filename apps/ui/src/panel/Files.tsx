@@ -196,6 +196,7 @@ type Left = {
   openDirs: string[]
   more: string[]
   selected: string | null
+  changes: FolderChanges | null
   top: number
 }
 type Editing =
@@ -409,6 +410,10 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
 
   const say = (text: string) => setNotice({ text, at: Date.now() })
 
+  // What git says changed, as letters on the rows (and a dot on a folder that holds changes),
+  // read when the folder opens and on Refresh; nothing where the folder isn't a repository.
+  const [changes, setChanges] = useState<FolderChanges | null>(null)
+
   /** The folders this pane showed, each as it was left. */
   const been = useRef(new Map<string, Left | null>())
   const shownRoot = useRef(root)
@@ -441,6 +446,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
         openDirs,
         more,
         selected,
+        changes,
         top: treeBox.current?.scrollTop ?? 0,
       })
     shownRoot.current = root
@@ -454,6 +460,8 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     setFile(null)
     setViewing(false)
     setSelected(left?.selected ?? null)
+    // Not the last folder's: where git gives no answer nothing would take them back.
+    setChanges(left?.changes ?? null)
     setEditing(null)
     setQuick(null)
     setFilter('')
@@ -472,9 +480,6 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     if (left) void show(left)
   }, [active, root])
 
-  // What git says changed, as letters on the rows (and a dot on a folder that holds changes),
-  // read when the folder opens and on Refresh; nothing where the folder isn't a repository.
-  const [changes, setChanges] = useState<FolderChanges | null>(null)
   const current = useCurrentChat()
   const chat = folder.chat ? current : null
   const state = useSummary(chat)?.state
