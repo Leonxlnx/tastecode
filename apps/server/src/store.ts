@@ -116,6 +116,8 @@ import {
   type InboxProjection,
 } from './inbox-projection.js'
 
+/** What the write-ahead log's file may keep; long work fills 20 to 40 MB between two copies. */
+const KEPT_LOG_BYTES = 64 * 1024 * 1024
 const BACKGROUND_MODEL_SETTING = 'background-model'
 const PROVIDER_CONTEXT_SETTING = 'provider-context'
 /** Further accounts' own context settings; the rest follow their provider's. */
@@ -1352,6 +1354,9 @@ export class Store {
     // the tail of the log but cannot corrupt the database, which is the right
     // trade for a local event log rebuilt from the agent on resume.
     this.#db.exec('PRAGMA synchronous = NORMAL')
+    // One large import leaves a log of its size, which SQLite then keeps for good. From here
+    // on the file is cut back to this once its content is in the database.
+    this.#db.exec(`PRAGMA journal_size_limit = ${KEPT_LOG_BYTES}`)
     this.#db.exec('PRAGMA foreign_keys = ON')
     this.#db.exec(SCHEMA)
     this.#historyOrder = new HistoryOrder(this.#db)
