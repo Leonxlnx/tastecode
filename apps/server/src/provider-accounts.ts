@@ -46,6 +46,7 @@ import {
   type PlanWeights,
 } from './account-directory.js'
 import { accountRead } from './account-identity.js'
+import { currentPlanName } from './plan-names.js'
 import type { Store, StoredProviderAccount } from './store.js'
 
 export type AccountHomes = Readonly<Partial<Record<ProviderId, AccountHomeSource>>>
@@ -376,7 +377,7 @@ export class ProviderAccounts implements AccountDirectory {
     const previous = row && {
       signedIn: true,
       ...(row.email === undefined ? {} : { email: row.email }),
-      ...(row.plan === undefined ? {} : { plan: row.plan }),
+      ...(row.plan === undefined ? {} : { plan: currentPlanName(provider, row.plan) }),
     }
     const { identity } = accountRead(previous, account)
     if (identity.email === row?.email && identity.plan === row?.plan) return
@@ -410,7 +411,7 @@ export class ProviderAccounts implements AccountDirectory {
       label: stored?.label ?? DEFAULT_LABEL,
       managed: false,
       ...(stored?.email === undefined ? {} : { email: stored.email }),
-      ...(stored?.plan === undefined ? {} : { plan: stored.plan }),
+      ...(stored?.plan === undefined ? {} : { plan: currentPlanName(provider, stored.plan) }),
     }
     const others = rows.flatMap((row) => {
       if (row.id === DEFAULT_ACCOUNT_ID) return []
@@ -423,7 +424,7 @@ export class ProviderAccounts implements AccountDirectory {
         managed: row.managed,
         createdAt: row.createdAt,
         ...(row.email === undefined ? {} : { email: row.email }),
-        ...(row.plan === undefined ? {} : { plan: row.plan }),
+        ...(row.plan === undefined ? {} : { plan: currentPlanName(provider, row.plan) }),
       })
       if (parsed.success) return [parsed.data]
       // A row a newer build shaped differently is left alone, not listed.
