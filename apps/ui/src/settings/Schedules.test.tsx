@@ -363,6 +363,12 @@ describe('Settings › Schedules', () => {
     await refuse()
     expect(text()).toContain('That time is over.')
     expect(el.querySelector('form [type="submit"]')!.hasAttribute('disabled')).toBe(false)
+    // Put right, the form does not go on saying what was wrong with the last one.
+    await typeInto(el.querySelector('form textarea')!, 'Run all the tests.')
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
+    expect(text()).not.toContain('That time is over.')
+    await submit()
+    await draw()
     await act(async () => void closeInnermost())
     await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
     await act(async () => button('New schedule').click())

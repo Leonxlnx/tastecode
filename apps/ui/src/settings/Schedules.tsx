@@ -612,6 +612,7 @@ function ScheduleForm({
   // it was refused. Through: the engine has spoken since it was sent, and is no longer saving.
   const [phase, setPhase] = useState<'idle' | 'sent' | 'refused'>('idle')
   const sentWith = useRef<SchedulesState | null>(null)
+  const [sent, setSent] = useState('')
   useEffect(() => {
     if (phase !== 'sent' || stamp === sentWith.current || saving) return
     if (failed) setPhase('refused')
@@ -645,6 +646,8 @@ function ScheduleForm({
     ? modelName(picked.agent, picked.model)
     : entry.name || 'Choose a model'
 
+  /** What stands in the form: an answer is of what was sent, and leaves once that is changed. */
+  const filled = JSON.stringify([name, prompt, cwd, when, model, mode, steps])
   const submit = () => {
     // newSetup puts the default agent in place of one that can't run now; a schedule must
     // never be moved to another agent behind the person's back, so such a model is sent as
@@ -676,6 +679,7 @@ function ScheduleForm({
       ...(mode === 'full' ? { confirmFull: true } : {}),
     })
     sentWith.current = stamp
+    setSent(filled)
     setPhase('sent')
   }
 
@@ -838,7 +842,7 @@ function ScheduleForm({
       <Fold>
         {/* Only what came of this form's own save: the engine keeps the reason of the last one, also
             of a form that has been closed. */}
-        {failed && phase === 'refused' && (
+        {failed && phase === 'refused' && sent === filled && (
           <p className="yl-set__note yl-set__note--error" role="alert">
             {failed}
           </p>
