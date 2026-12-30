@@ -114,7 +114,7 @@ export type Follower = {
 export function followEnd(
   box: HTMLElement,
   inner: HTMLElement,
-  onFar?: (far: number) => void,
+  tell?: (far: number) => void,
 ): Follower {
   let stuck = true
   let frame = 0
@@ -156,6 +156,9 @@ export function followEnd(
   // has the view until it is let go.
   let hand = 0
   const end = () => box.scrollHeight - box.clientHeight
+  // An answer faster than the glide is hundreds of pixels ahead of it: followed, the end is not far,
+  // and nobody needs the way back to it (Latest). Sent there, it is until it's there.
+  const onFar = tell && ((far: number) => tell(stuck && !sent ? 0 : far))
   const place = (top: number) => {
     at = top
     put = Math.round(top)

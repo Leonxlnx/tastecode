@@ -193,6 +193,26 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('does not call the end far while it follows an answer faster than its glide', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const far: number[] = []
+    const follower = followEnd(box, inner, (px) => far.push(px))
+    for (let i = 0; i < 40; i++) {
+      size.tall += 60
+      layout()
+      frame()
+      box.dispatchEvent(new Event('scroll'))
+    }
+    expect(size.tall - size.view - size.top).toBeGreaterThan(280)
+    expect(Math.max(...far)).toBe(0)
+    // Scrolled away from there, it is.
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }))
+    size.top -= 100
+    box.dispatchEvent(new Event('scroll'))
+    expect(far.at(-1)).toBeGreaterThan(380)
+    follower.stop()
+  })
+
   it('leaves the view to a hand on the scroll bar, however fast the answer comes', () => {
     const { box, inner, size } = scroller(1000, 500)
     const follower = followEnd(box, inner)
