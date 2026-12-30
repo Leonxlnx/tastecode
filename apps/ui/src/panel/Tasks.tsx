@@ -300,7 +300,8 @@ function Detail({ task, here, line }: { task: Task; here: string | null; line: s
   }, [last, task.output.length])
 
   const show = () => {
-    if (task.chat !== here) askTab({ page: `chat:${task.chat}` })
+    // Also the chat it stands beside: in a small window the panel lies over that.
+    askTab({ page: `chat:${task.chat}` })
     if (task.step) askJump(task.chat!, task.step)
   }
   return (
