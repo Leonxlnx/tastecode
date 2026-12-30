@@ -173,12 +173,23 @@ describe('why a tool failed', () => {
     ).toBe('Not found')
     expect(why('[{"error":"Sign in first\\nthen again"}]')).toBe('Sign in first')
     expect(why('The page [home] is gone')).toBe('The page [home] is gone')
+    // Data without a word for it says nothing, nor does no answer at all.
+    expect(why('{"error":{"code":1,"message":""}}')).toBeUndefined()
+    expect(why('undefined')).toBeUndefined()
+    expect(why('[object Object]')).toBeUndefined()
   })
 
   it('is not what the agent writes over every answer', () => {
     expect(why('Script failed\nWall time 0.1 seconds\nOutput:\n\nThe file is gone')).toBe(
       'The file is gone',
     )
+    expect(why('Exit code 2\nNo such branch')).toBe('No such branch')
+  })
+
+  it('is found in what a command printed, also where it came as a call', () => {
+    const output = 'Exit code 1\nrunning 2 tests\n✓ one\nError: Expected 1 to be 2\ndone'
+    const row = step({ status: 'failed', ...call('exec_command', { cmd: 'npm test' }, output) })
+    expect(row.why).toBe('Error: Expected 1 to be 2')
   })
 })
 

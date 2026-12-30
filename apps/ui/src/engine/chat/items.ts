@@ -626,7 +626,9 @@ function decorateToolRow(row: ToolRow, item: Item): ToolRow {
   if (item.durationMs !== undefined) row.ms = Math.round(item.durationMs)
   if (row.state !== 'failed') return row
   if (item.exitCode) row.exit = item.exitCode
-  const why = failureOf(item.type, item.type === 'file_change' ? item.text : row.output)
+  // A command that came as a tool's call says what went wrong as one, not by its first line.
+  const type = row.tool === 'run' ? 'command' : item.type
+  const why = failureOf(type, type === 'file_change' ? item.text : row.output)
   if (why) row.why = why
   return row
 }
