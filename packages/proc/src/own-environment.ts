@@ -4,6 +4,7 @@
  */
 export const OWN_VARIABLES: readonly string[] = [
   'HARNESS_ACCESS_TOKEN',
+  'HARNESS_AFTER_CRASH',
   'HARNESS_APP_VERSION',
   'HARNESS_CONFIG_DIR',
   'HARNESS_DATA_DIR',
