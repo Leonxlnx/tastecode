@@ -115,16 +115,9 @@ export const NewSessionResultSchema = z.object({
     .optional(),
 })
 
-export const StopReasonSchema = z.enum([
-  'end_turn',
-  'max_tokens',
-  'max_turn_requests',
-  'refusal',
-  'cancelled',
-])
-
 export const PromptResultSchema = z.object({
-  stopReason: StopReasonSchema.optional(),
+  /** `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`, or a later one. */
+  stopReason: nullish(z.string()),
   usage: AcpTurnTokenUsageSchema.nullable().optional(),
 })
 
@@ -141,7 +134,21 @@ export const ToolKindSchema = z.enum([
   'other',
 ])
 
+/** A kind the protocol gained since is one more tool; refusing it would hide the step. */
+const AnyToolKindSchema = z
+  .string()
+  .transform(
+    (kind): z.infer<typeof ToolKindSchema> => ToolKindSchema.safeParse(kind).data ?? 'other',
+  )
+
 export const ToolCallStatusSchema = z.enum(['pending', 'in_progress', 'completed', 'failed'])
+
+const STOPPED_STATUS = /^(?:cancell?ed|rejected|aborted|error)$/
+/** An unknown state says nothing, except the ones whose name says that the call is over. */
+const AnyToolCallStatusSchema = z.string().transform((status) => {
+  const known = ToolCallStatusSchema.safeParse(status).data
+  return known ?? (STOPPED_STATUS.test(status) ? ('failed' as const) : undefined)
+})
 
 export const ToolCallContentSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('content'), content: ContentBlockSchema.optional() }),
@@ -154,12 +161,20 @@ export const ToolCallContentSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('terminal'), terminalId: z.string().optional() }),
 ])
 
+/** Every entry of a kind known here; one of another kind does not take the others with it. */
+const ToolCallContentsSchema = z.array(z.unknown()).transform((entries) =>
+  entries.flatMap((entry) => {
+    const known = ToolCallContentSchema.safeParse(entry)
+    return known.success ? [known.data] : []
+  }),
+)
+
 const ToolCallFields = {
   toolCallId: z.string().optional(),
   title: nullish(z.string()),
-  kind: nullish(ToolKindSchema),
-  status: nullish(ToolCallStatusSchema),
-  content: nullish(z.array(ToolCallContentSchema)),
+  kind: nullish(AnyToolKindSchema),
+  status: nullish(AnyToolCallStatusSchema),
+  content: nullish(ToolCallContentsSchema),
   locations: nullish(z.array(z.object({ path: z.string().optional(), line: nullish(z.number()) }))),
   rawInput: z.json().optional(),
   rawOutput: z.json().optional(),
@@ -171,7 +186,7 @@ export const ToolCallFieldsSchema = z.object(ToolCallFields)
 export const SessionUpdateSchema = z.object({
   ...ToolCallFields,
   sessionUpdate: z.string().optional(),
-  content: nullish(z.union([ContentBlockSchema, z.array(ToolCallContentSchema)])),
+  content: nullish(z.union([ContentBlockSchema, ToolCallContentsSchema])),
   entries: z
     .array(
       z.object({
@@ -267,7 +282,8 @@ export const RequestPermissionParamsSchema = z.object({
       z.object({
         optionId: z.string().optional(),
         name: z.string().optional(),
-        kind: PermissionOptionKindSchema.optional(),
+        // An answer of a kind unknown here is never chosen: the others still can be.
+        kind: PermissionOptionKindSchema.optional().catch(undefined),
       }),
     )
     .optional(),
@@ -277,7 +293,6 @@ export type ContentBlock = z.infer<typeof ContentBlockSchema>
 export type InitializeResult = z.infer<typeof InitializeResultSchema>
 export type NewSessionResult = z.infer<typeof NewSessionResultSchema>
 export type SessionConfigOption = z.infer<typeof SessionConfigOptionSchema>
-export type StopReason = z.infer<typeof StopReasonSchema>
 export type PromptResult = z.infer<typeof PromptResultSchema>
 export type ToolKind = z.infer<typeof ToolKindSchema>
 export type ToolCallStatus = z.infer<typeof ToolCallStatusSchema>

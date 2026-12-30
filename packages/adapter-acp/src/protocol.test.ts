@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ContentBlockSchema,
   decodeSessionNotification,
+  PromptResultSchema,
+  RequestPermissionParamsSchema,
   SessionNotificationSchema,
   SessionUpdateSchema,
 } from './protocol.js'
@@ -34,6 +36,50 @@ const chunk = (
 
 /** Every kind of value a field can hold, right or wrong for it; `undefined` leaves it out. */
 const PROBES = [undefined, null, 5, 'text', true, [], ['text'], {}, { type: 'text', text: 'x' }]
+
+describe('what a newer agent sends', () => {
+  const update = (fields: Record<string, unknown>) =>
+    decodeSessionNotification({
+      update: { sessionUpdate: 'tool_call', toolCallId: 'c', ...fields },
+    })?.update
+
+  it('keeps a step of a kind that is unknown here', () => {
+    expect(update({ kind: 'deploy', title: 'Ship it', status: 'in_progress' })).toMatchObject({
+      kind: 'other',
+      title: 'Ship it',
+      status: 'in_progress',
+    })
+  })
+
+  it('ends a step whose unknown state says that it is over, and only that', () => {
+    expect(update({ status: 'cancelled' })?.status).toBe('failed')
+    expect(update({ status: 'queued' })?.status).toBeUndefined()
+  })
+
+  it('drops an unknown piece of content alone', () => {
+    const text = { type: 'content', content: { type: 'text', text: 'done' } }
+    expect(update({ content: [{ type: 'chart', points: [1] }, text] })?.content).toEqual([text])
+  })
+
+  it('still asks when a question or one of its answers is of an unknown kind', () => {
+    const asked = RequestPermissionParamsSchema.parse({
+      toolCall: { toolCallId: 'c', kind: 'deploy' },
+      options: [
+        { optionId: 'yes', kind: 'allow_once' },
+        { optionId: 'day', kind: 'allow_for_a_day' },
+      ],
+    })
+    expect(asked.toolCall?.kind).toBe('other')
+    expect(asked.options).toEqual([
+      { optionId: 'yes', kind: 'allow_once' },
+      { optionId: 'day', kind: undefined },
+    ])
+  })
+
+  it('ends a turn for a reason that is unknown here', () => {
+    expect(PromptResultSchema.parse({ stopReason: 'budget' }).stopReason).toBe('budget')
+  })
+})
 
 describe('decodeSessionNotification', () => {
   it('takes a text chunk without the schema and returns what the schema returns', () => {
