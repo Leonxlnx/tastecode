@@ -133,6 +133,35 @@ describe('a very long Codex session', () => {
     expect(next.events).toContainEqual(ended)
   })
 
+  it('names the first copy of a message that was read before Codex had saved the second', async () => {
+    const { source, list, add } = await saved([
+      ...turn('one', 1),
+      ...turn('two', 1),
+      // Codex goes on in the turn before.
+      record('turn_context', { turn_id: 'one' }),
+      event({ type: 'agent_message', message: 'Done' }),
+    ])
+    const { mark } = await source.readOn!(await list())
+    const copyOf = async () => {
+      const read = await source.readOn!(await list(), { since: mark! })
+      return { read, items: steps(only(read.events, 'one')) }
+    }
+    const first = await copyOf()
+    expect(first.items).toHaveLength(1)
+    await add([
+      record('response_item', {
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'Done' }],
+      }),
+    ])
+    const second = await copyOf()
+    expect(second.items).toHaveLength(1)
+    expect(second.items).not.toEqual(first.items)
+    expect(steps(await source.read(await list()))).toEqual(expect.arrayContaining(second.items))
+    expect(second.read.goneItems).toEqual(expect.arrayContaining(first.items))
+  })
+
   it('keeps the steps of the newest turn after a late one of a turn run here', async () => {
     const { source, list, add } = await saved([
       ...turn('mine', 1),

@@ -75,6 +75,8 @@ type SavedTurn = {
   /** Changed files were let go too, so what the turn changed cannot be told. */
   changesCut?: true
   shown?: true
+  /** The items its entries are, once its events were taken. */
+  items?: Set<string>
 }
 /** Records of this size are measured without the pictures and files that were taken out. */
 const LARGE_RECORD_BYTES = 64 * 1024
@@ -462,9 +464,16 @@ export function codexHistoryParser(
           ...[...gone].filter((id) => !turns.some((saved) => saved.id === id)),
           ...turns.flatMap(({ id, before, shown }) => (before || shown ? [] : [id])),
         ],
-        goneItems: earlier.flatMap(({ entries, before }) => {
+        goneItems: earlier.flatMap(({ id, entries, before, items }) => {
           const finished = new Set(entries.map(({ payload }) => payload.id))
-          return (before!.calls ?? []).flatMap(([call, item]) => (finished.has(call) ? [item] : []))
+          return [
+            ...(before!.calls ?? []).flatMap(([call, item]) => (finished.has(call) ? [item] : [])),
+            // A message is saved up to three times. The last read can have come between them.
+            ...entries.flatMap((entry) => {
+              const item = itemName(id, entry)
+              return entry.kind === 'rich' || items?.has(item) ? [] : [item]
+            }),
+          ]
         }),
         /** A record is about a turn from before all that is known: these alone do not tell which. */
         reachesBack,
@@ -511,6 +520,7 @@ function* historyEvents(
   ]
   for (const saved of turns) {
     const items = turnItems(saved, session.workspacePath)
+    if (saved.before) saved.items = new Set(items.map(({ item }) => item.id))
     if (items.length === 0 && !(saved.before && saved.shown)) continue
     saved.shown = true
     const status = saved.status ?? unended
