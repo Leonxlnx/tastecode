@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import type { Agent } from '@yolren/contracts'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -85,6 +87,21 @@ function Making({ first = NOTHING }: { first?: Asked }) {
 const make = (first?: Asked) =>
   act(async () => root.render(<Making {...(first ? { first } : {})} />))
 const send = () => act(async () => $<HTMLFormElement>(`#${MAKE_FORM}`).requestSubmit())
+
+// "I want" stood still while the field scrolled, on top of the third line's first words.
+it('has "I want" in what scrolls, with the words that go on from it', async () => {
+  await make({ ...NOTHING, text: 'a cat '.repeat(60) })
+  expect($('textarea').parentElement).toBe($('.f-wish__field'))
+  expect($('.f-wish__lead').parentElement).toBe($('.f-wish__field'))
+  const css = readFileSync(
+    path.join(import.meta.dirname, '../../styles/features/home-edit.css'),
+    'utf8',
+  )
+  expect(css).toMatch(
+    /\.f-wish__field \{\s*position: relative;\s*max-height: 2lh;\s*overflow-y: auto;/,
+  )
+  expect(css.match(/\.f-wish textarea \{([^}]*)\}/)![1]).not.toMatch(/max-height|overflow-y/)
+})
 
 describe('who draws', () => {
   it('stands in the box, is chosen there in the app’s own menu, and draws', async () => {
