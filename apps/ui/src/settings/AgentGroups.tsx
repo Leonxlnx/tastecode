@@ -156,7 +156,7 @@ function HowTheyWork({
               <Toggle
                 icon={<AgainIcon />}
                 label="Continue after a restart"
-                info="Chats go on after a crash or an update, sub-agents after any restart"
+                info="Chats go on after a crash or an update, subagents after any restart"
                 on={goOn}
                 onChange={letHelpersGoOn}
               />

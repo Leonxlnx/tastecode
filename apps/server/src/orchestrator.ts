@@ -5284,7 +5284,7 @@ export class Orchestrator {
       await this.trackSubmission(threadId, () =>
         this.#submitTurn(
           threadId,
-          count === 1 ? 'A sub-agent finished' : `${count} sub-agents finished`,
+          count === 1 ? 'A subagent finished' : `${count} subagents finished`,
           [],
           {
             ...(settings.model ? { model: settings.model } : {}),
@@ -5531,7 +5531,7 @@ export class Orchestrator {
         provider: spec.provider,
         ...(spec.agent !== undefined ? { agent: spec.agent } : {}),
         ...(thread.accountId ? { accountId: thread.accountId } : {}),
-        title: spec.name ?? 'Sub-agent',
+        title: spec.name ?? 'Subagent',
         createdAt: thread.createdAt,
         ephemeral: true,
         ownerThreadId: spec.parentThreadId,

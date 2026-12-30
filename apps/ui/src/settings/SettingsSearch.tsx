@@ -105,15 +105,15 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       label: 'Say what they’ll do first',
       words: 'replies reply before working short answer tools',
     },
-    { label: 'Hand work to your other agents', words: 'sub-agents helpers delegate' },
+    { label: 'Hand work to your other agents', words: 'subagents sub-agents helpers delegate' },
     {
       label: 'Hand work to your other accounts',
-      words: 'sub-agents helpers delegate',
+      words: 'subagents sub-agents helpers delegate',
       behind: 'Hand work to your other agents',
     },
     {
       label: 'Continue after a restart',
-      words: 'chats sub-agents helpers hand work finish resume closed crash update go on',
+      words: 'chats subagents sub-agents helpers hand work finish resume closed crash update go on',
     },
     { label: 'API connections', words: 'api key address endpoint service' },
     { label: 'Let agents use this computer', words: 'computer use screen mouse keyboard control' },

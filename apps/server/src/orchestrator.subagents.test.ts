@@ -1690,7 +1690,7 @@ describe('results that start a chat again', { timeout: 30_000 }, () => {
       .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item] : []))
     expect(items.filter((item) => item.role === 'user')).toEqual([])
     expect(items.filter((item) => item.type === 'notice')).toMatchObject([
-      { text: 'A sub-agent finished' },
+      { text: 'A subagent finished' },
     ])
     // Read once: the end of that turn starts no other.
     session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
