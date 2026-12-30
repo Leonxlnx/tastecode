@@ -28,6 +28,17 @@ export const CONSOLE_SLOW_RATE = 20
  */
 export const CONSOLE_END_AFTER_MS = 2000
 
+/**
+ * A page that answered the slow-down is slowed: it yields, so it is a page on a timer, not a loop
+ * that never ends. Main counts its messages by its own clock as it gets to them, and while main is
+ * busy (the app starting, a tab opening) the messages the page sent before the slow-down took hold
+ * wait for main and then arrive in one burst, counted as one second of flooding. A timer flood in a
+ * top tab opened while the app started was ended so (w12-lockout, 2 of 3), where the same page in
+ * the panel is only slowed (w11-flood3). A slowed page is ended only if it still floods this long
+ * after the slow-down was answered.
+ */
+export const CONSOLE_END_SLOWED_AFTER_MS = 10_000
+
 /** The warning that stands in for the messages dropped in one second. */
 export function droppedConsoleNote(dropped: number): string {
   return `${dropped} console ${dropped === 1 ? 'message was' : 'messages were'} dropped: the page logged more than ${CONSOLE_PER_SECOND} a second.`
@@ -76,7 +87,12 @@ export function boundConsoleMessages(
     timers = realTimers,
     slowDown,
     endPage,
-  }: { timers?: Timers; slowDown?: () => void; endPage?: () => void } = {},
+  }: {
+    timers?: Timers
+    /** Slows the page down; may answer whether the slow-down took hold (see slowDownPage). */
+    slowDown?: () => unknown
+    endPage?: () => void
+  } = {},
 ): void {
   if (typeof page.emit !== 'function' || typeof page.once !== 'function') return
   const emit = page.emit.bind(page)
@@ -89,6 +105,10 @@ export function boundConsoleMessages(
   // When the slow-down was first asked for the document on screen, and how many messages were
   // dropped in the current second: the escalation reads both.
   let slowAskedAt: number | null = null
+  // When the page answered the slow-down (it yields: CONSOLE_END_SLOWED_AFTER_MS), and which
+  // document asked, so that a late answer for an earlier document changes nothing.
+  let slowTookAt: number | null = null
+  let documents = 0
   let droppedNow = 0
   // Once a page is ended (or gone), what its renderer had already sent is dropped at once.
   let ended = false
@@ -106,6 +126,8 @@ export function boundConsoleMessages(
       // A new document (also a reload of an ended page) starts with a clean slate.
       if (name === 'did-navigate') {
         slowAskedAt = null
+        slowTookAt = null
+        documents += 1
         ended = false
       }
       return emit(name, ...args)
@@ -126,13 +148,25 @@ export function boundConsoleMessages(
     if (!slowed && dropped >= CONSOLE_SLOW_AT) {
       slowed = true
       slowAskedAt ??= now
-      slowDown?.()
+      const answer = slowDown?.()
+      if (slowTookAt === null && answer instanceof Promise) {
+        const asked = documents
+        void answer.then(
+          (took) => {
+            if (took === true && asked === documents && slowTookAt === null)
+              slowTookAt = timers.now()
+          },
+          () => undefined,
+        )
+      }
     }
     if (
       endPage &&
       slowAskedAt !== null &&
       droppedNow >= CONSOLE_SLOW_AT &&
-      since - slowAskedAt >= CONSOLE_END_AFTER_MS
+      (slowTookAt === null
+        ? since - slowAskedAt >= CONSOLE_END_AFTER_MS
+        : since - slowTookAt >= CONSOLE_END_SLOWED_AFTER_MS)
     ) {
       ended = true
       endPage()
@@ -188,8 +222,8 @@ type Slowable = {
  */
 const slowedPages = new WeakSet<object>()
 
-export function slowDownPage(page: Slowable): void {
-  if (slowedPages.has(page)) return
+export function slowDownPage(page: Slowable): Promise<boolean> | undefined {
+  if (slowedPages.has(page)) return undefined
   const tool = page.debugger
   let attached = false
   try {
@@ -198,12 +232,14 @@ export function slowDownPage(page: Slowable): void {
       attached = true
     }
   } catch {
-    return
+    return undefined
   }
   slowedPages.add(page)
-  void tool
-    .sendCommand('Emulation.setCPUThrottlingRate', { rate: CONSOLE_SLOW_RATE })
-    .catch(() => undefined)
+  // Answered once the page itself took the command: a page that never yields never answers.
+  const took = tool.sendCommand('Emulation.setCPUThrottlingRate', { rate: CONSOLE_SLOW_RATE }).then(
+    () => true,
+    () => false,
+  )
   const release = () => {
     slowedPages.delete(page)
     void tool
@@ -214,4 +250,5 @@ export function slowDownPage(page: Slowable): void {
       })
   }
   page.once('did-navigate', release)
+  return took
 }
