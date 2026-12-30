@@ -285,6 +285,14 @@ function Phones({ phone }: { phone: PhoneState }) {
   )
 }
 
+/** A field that came where its button was. One function for good: a new one would be called again,
+    and take the keyboard from Save, each time the phones are read. */
+function takeKeyboard(input: HTMLInputElement | null) {
+  if (!input) return
+  input.focus({ preventScroll: true })
+  input.select()
+}
+
 function PhoneRow({
   device,
   now,
@@ -365,11 +373,7 @@ function PhoneRow({
                     maxLength={80}
                     defaultValue={label}
                     placeholder={device.name}
-                    ref={(input) => {
-                      if (!input || document.activeElement === input) return
-                      input.focus({ preventScroll: true })
-                      input.select()
-                    }}
+                    ref={takeKeyboard}
                   />
                   <button className="yl-set__btn" type="button" onClick={() => setEditing(false)}>
                     Cancel

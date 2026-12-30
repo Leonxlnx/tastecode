@@ -133,6 +133,11 @@ it('keeps the keyboard in the row: into the name, back out, and Escape closes on
     button('Rename').focus()
     act(() => button('Rename').click())
     expect(document.activeElement).toBe(page.querySelector('input[name=name]'))
+    // The phones are read again and again: that never takes the keyboard from where it went on to.
+    button('Save').focus()
+    fake.phone = { ...fake.phone, devices: [{ ...fake.phone.devices[0]!, connected: false }] }
+    act(() => root.render(<Phone />))
+    expect(document.activeElement?.textContent).toBe('Save')
     act(() => expect(closeInnermost()).toBe(true))
     expect(page.querySelector('input[name=name]')).toBeNull()
     expect(page.contains(document.activeElement)).toBe(true)
