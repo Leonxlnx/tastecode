@@ -1277,14 +1277,16 @@
                   without session/load goes on after a restart, a crash or a Stop that ended it in a
                   new session that gets the conversation, and the chat says so; its own commands are
                   in the / menu; a command it leaves running is a background task with Stop (looked
-                  for 3 s after a turn that ran one, then every 5 s), and the agent is not ended
+                  for 3 s after a turn that ran one, then every 5 s; the agent itself, a shell it
+                  keeps open and its tool servers are not taken for one), and the agent is not ended
                   while it runs; Always this session is kept by the app where the agent has no such
                   answer, for exactly that command or file, until the session ends or the access
                   level changes; a question that crosses a Stop is refused at once; steps and
                   questions of an unknown kind are shown and can be answered; an answer cut by a
                   length limit stands, with a line under it; an agent that ends says its last line;
-                  of a picture it sends the chat says that one came, or links it (2026-12-30, all
-                  with stand-ins and captured frames, no real agent)</span
+                  of a picture it sends the chat says that one came, or links it (2026-12-30, with
+                  stand-ins, also in a packaged test build on Windows, and captured frames; no real
+                  agent)</span
                 ></span
               ></label
             >
@@ -8134,9 +8136,12 @@
                   count and the sum of their numbers to tell whether something else changed them;
                   before, every part read the chat’s rows again. A made-up session of 8.6 GB took 27
                   to 52 s that way, 95 to 97 s before, and 10 GB were read from the disk instead of
-                  28. A turn too long for its part is read to its end once, not twice. A message
-                  read between its two saved copies no longer shows twice. A single turn of more
-                  than 256 million characters is still cut</span
+                  28. A copy of a very long real chat, read by the built server alone, took about a
+                  minute instead of four on the same afternoon where the chat was here already, and
+                  two instead of four from nothing, with the same rows; the peak of memory stayed at
+                  1.5 to 1.6 GB. A turn too long for its part is read to its end once, not twice. A
+                  message read between its two saved copies no longer shows twice. A single turn of
+                  more than 256 million characters is still cut</span
                 ></span
               ></label
             >
@@ -8164,9 +8169,9 @@
                   taken up in the agent’s own program meanwhile, and one whose account is signed out
                   or at its limit; one that only lost background work also when messages wait in it.
                   The app ended in the Task Manager counts as a crash. A message the agent refused
-                  still waits for you afterwards, and so does its chat. A Stop, Stop all or closing
-                  a chat also reaches the subagents the last server left, before they go on. On
-                  unless the setting is off; its line there says Chats go on after a crash or an
+                  still waits for you afterwards; its chat goes on around it. A Stop, Stop all or
+                  closing a chat also reaches the subagents the last server left, before they go on.
+                  On unless the setting is off; its line there says Chats go on after a crash or an
                   update, subagents after any restart</span
                 ></span
               ></label
@@ -8192,8 +8197,9 @@
                   turns read from an agent’s own saved session a restore takes out what came after
                   the message, not what was read in after it, and its Undo brings the rest of the
                   session back. Going back very far still holds up the server: 5 to 6 s for 100 MB
-                  of the chat’s own work, 9 to 13 s for the Undo. What a restore took out goes from
-                  the disk with its chat, also what an older build left there</span
+                  of the chat’s own work, 9 to 13 s for the Undo; in a very long Codex chat the
+                  turns an Undo brings back were seen up to 14 s after it. What a restore took out
+                  goes from the disk with its chat, also what an older build left there</span
                 ></span
               ></label
             >

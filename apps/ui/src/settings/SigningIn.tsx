@@ -9,7 +9,7 @@ import { cancelSignIn } from '../agents'
 import { CopyCode } from '../CopyCode'
 import { Fold } from '../Fold'
 import { RunningIcon } from '../icons'
-import { isAsking } from './asking'
+import { cursorLine, isQuestion } from './asking'
 
 /** Loaded only while one runs: it brings the terminal. */
 const SignInScreen = lazy(() => import('./SignInScreen'))
@@ -26,8 +26,13 @@ export function SigningIn({ agent, account }: { agent: Agent; account: AgentAcco
   const { url, code } = terminal ?? {}
   const [details, setDetails] = useState<boolean | null>(null)
   const [asks, setAsks] = useState(false)
+  const [question, setQuestion] = useState('')
+  const line = terminal ? cursorLine(terminal.output) : ''
+  // It still stands while its answer is typed.
+  const stands = !!question && line.startsWith(question)
+  if (!stands && isQuestion(line)) setQuestion(line.trimEnd())
   // A page can end in a code to paste back here, too.
-  const waits = !!terminal && ((!url && !code) || isAsking(terminal.output))
+  const waits = !!terminal && ((!url && !code) || stands)
   useEffect(() => {
     if (!waits) return setAsks(false)
     const timer = setTimeout(() => setAsks(true), ASKS_MS)

@@ -754,6 +754,16 @@ describe('the earlier work of a turn that goes on', () => {
         view([went, ...parts(9 - from, from)]).find((row) => row.kind === 'earlier')!
       expect(lineOf(4).id).toBe(lineOf(0).id)
     })
+
+    it('keeps the name of its line as pages come in before anything opens it', () => {
+      const all = [went, ...parts(20)]
+      const lineOf = (list: ChatItem[]) => view(list).find((row) => row.kind === 'earlier')!
+      const { id } = lineOf(all.slice(-20))
+      // A run of steps can begin on the page before.
+      expect(lineOf(all.slice(-29)).id).toBe(id)
+      expect(lineOf(all.slice(1)).id).toBe(id)
+      expect(lineOf(all).id).toBe(id)
+    })
   })
 
   it('is the same row while nothing in it changed', () => {

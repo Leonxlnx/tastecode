@@ -221,6 +221,8 @@ it('finds in a file too long to edit, with what says so in sight', async () => {
   const key = { key: 'f', keyCode: 70, ctrlKey: true, bubbles: true, cancelable: true }
   await act(async () => text.dispatchEvent(new KeyboardEvent('keydown', key)))
   expect(place.querySelector('.yl-edfind')).not.toBeNull()
+  // Nothing in it can be replaced, so that is not offered.
+  expect(place.querySelector('.yl-edfind')!.textContent).not.toContain('Replace')
   // The text scrolls in the room it has: its foot and that note do not lie under its last line.
   expect(place.querySelector('.yl-view__body')!.hasAttribute('data-editor')).toBe(true)
   expect(place.querySelector('.yl-view__note')!.textContent).toContain('Too long to edit here')

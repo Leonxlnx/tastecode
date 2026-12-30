@@ -170,6 +170,11 @@ export function About() {
       setChecking(false)
     }
   }
+  /** Install now where the chats go on after it. When they no longer do, it goes on waiting. */
+  const installNow = async () => {
+    await updates.updateNow()
+    if (updates.install().phase === 'waiting') setConfirmStop(true)
+  }
   /** What a build from the source is behind by: it is pulled, not installed from here. */
   const behind =
     !native && source?.upToDate === false && source.remote && source.localCommit
@@ -334,7 +339,7 @@ export function About() {
                     data-ink=""
                     onClick={() => {
                       if (goOn === undefined) setConfirmStop(true)
-                      else void updates.updateNow()
+                      else void installNow()
                     }}
                   >
                     Install now

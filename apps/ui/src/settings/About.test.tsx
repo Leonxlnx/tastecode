@@ -29,6 +29,9 @@ vi.mock('../signals', () => ({
     source: signals.source,
     requestInstall: signals.requestInstall,
     cancelInstall: signals.cancelInstall,
+    install: () => signals.install,
+    // "Continue after a restart" was switched off since: nothing is done, it waits as before.
+    updateNow: async () => void (signals.install = { phase: 'waiting', running: 1 }),
   },
   useUpdate: () => signals.update,
   useInstall: () => signals.install,
@@ -283,6 +286,17 @@ describe("Settings › About's updates", () => {
     expect(host.textContent).not.toContain('Keep waiting')
     expect(signals.cancelInstall).toHaveBeenCalledOnce()
     expect(closeInnermost()).toBe(false)
+  })
+
+  it('asks when Install now would stop a chat that was to go on', async () => {
+    signals.install = { phase: 'waiting', running: 1, goOn: 1 }
+    draw({ status: 'ready', currentVersion: '1.2.3', version: '1.3.0' })
+    const now = [...host.querySelectorAll('button')].find(
+      (one) => one.textContent === 'Install now',
+    )
+    await act(async () => now!.click())
+    expect(host.textContent).toContain('Stop 1 chat now?')
+    expect(host.textContent).toContain('Keep waiting')
   })
 
   it('says that a version did not install the last time', () => {

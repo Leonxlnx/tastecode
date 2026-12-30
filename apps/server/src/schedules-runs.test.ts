@@ -257,3 +257,35 @@ describe('S062: stepped schedules wait for background agents and their follow-up
     expect(h.started[1]?.schedule.prompt).not.toContain('Three agents are reviewing')
   })
 })
+
+describe('the run of a schedule without steps', () => {
+  const ALONE: ScheduleSetup = { ...DAILY_STEPPED, steps: undefined }
+
+  it('is over once nothing of it works any more, and stays so', async () => {
+    const h = makeHarness()
+    const { id } = h.book.save({ setup: ALONE })
+    const chat = await h.book.runNow(id)
+    const last = () => h.book.list()[0]!.lastRun
+    expect(last()).not.toHaveProperty('over')
+    expect(h.book.follows(chat)).toBe(true)
+    // A helper of its works on after the turn.
+    h.book.chatEnded(chat, { status: 'completed' })
+    expect(last()).not.toHaveProperty('over')
+    h.busyThreads.delete(chat)
+    await h.book.check()
+    expect(last()).toMatchObject({ outcome: 'started', threadId: chat, over: true })
+    // What the person asks there later is not the schedule's.
+    expect(h.book.follows(chat)).toBe(false)
+    const again = await h.book.runNow(id)
+    expect(last()).toMatchObject({ threadId: again })
+    expect(last()).not.toHaveProperty('over')
+  })
+
+  it('is over with the last step of one that has some', async () => {
+    const h = makeHarness()
+    const { id } = h.book.save({ setup: DAILY_STEPPED })
+    const chat = await h.book.runNow(id)
+    h.book.endRun(id)
+    expect(h.book.list()[0]!.lastRun).toMatchObject({ threadId: chat, over: true })
+  })
+})
