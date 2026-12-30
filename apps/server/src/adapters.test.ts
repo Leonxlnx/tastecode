@@ -351,6 +351,35 @@ describe('resumable provider setup', () => {
     },
   )
 
+  it('shows and stops what an Antigravity agent left running', async () => {
+    const { session } = await providerRuntime('antigravity', () => {}).start('/repo', {})
+    const stopBackgroundTask = vi.fn(async () => {})
+    const on = vi.fn()
+    Object.assign(turnAdapters.at(-1)!, {
+      hasBackgroundWork: () => true,
+      reportsBackgroundWork: () => false,
+      backgroundTasks: () => [{ id: 'c1', description: 'npm run dev' }],
+      stopBackgroundTask,
+      on,
+    })
+    expect(session.hasBackgroundWork!()).toBe(true)
+    expect(session.reportsBackgroundWork!()).toBe(false)
+    expect(session.backgroundTasks!()).toEqual([{ id: 'c1', description: 'npm run dev' }])
+    await session.stopBackgroundTask!('c1')
+    expect(stopBackgroundTask).toHaveBeenCalledWith('c1')
+    const listener = () => {}
+    session.onBackgroundWorkChanged!(listener)
+    session.onBackgroundTasksChanged!(listener)
+    session.onBackgroundTaskEnded!(listener)
+    session.onBackgroundTasksLost!(listener)
+    expect(on.mock.calls.map(([event]) => event)).toEqual([
+      'backgroundWorkChanged',
+      'backgroundTasksChanged',
+      'backgroundTaskEnded',
+      'backgroundTasksLost',
+    ])
+  })
+
   it('passes on how long a prompt a command-line engine can take', async () => {
     const { session } = await providerRuntime('cursor', () => {}).start('/repo', {})
     expect(session.promptLimit).toBe(15_000)

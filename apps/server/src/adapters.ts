@@ -861,6 +861,20 @@ function antigravityRuntime(
       setApproval: (approval) => adapter.setApproval(approval),
       listCommands: () => adapter.listCommands(),
       onCommandsChanged: (listener) => adapter.onCommandsChanged(listener),
+      hasBackgroundWork: () => adapter.hasBackgroundWork(),
+      reportsBackgroundWork: () => adapter.reportsBackgroundWork(),
+      onBackgroundWorkChanged: (listener) => {
+        adapter.on('backgroundWorkChanged', listener)
+        return () => adapter.off('backgroundWorkChanged', listener)
+      },
+      backgroundTasks: () => adapter.backgroundTasks(),
+      onBackgroundTasksChanged: (listener) => {
+        adapter.on('backgroundTasksChanged', listener)
+        return () => adapter.off('backgroundTasksChanged', listener)
+      },
+      onBackgroundTaskEnded: (listener) => adapter.on('backgroundTaskEnded', listener),
+      onBackgroundTasksLost: (listener) => adapter.on('backgroundTasksLost', listener),
+      stopBackgroundTask: (taskId) => adapter.stopBackgroundTask(taskId),
       onDisconnected: (listener) => adapter.onDisconnected(listener),
       dispose: () => adapter.dispose(),
       on: (event: 'event' | 'log', listener: never) => adapter.on(event, listener),

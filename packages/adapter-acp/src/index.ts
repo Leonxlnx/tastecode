@@ -2,6 +2,7 @@ export {
   AcpAdapter,
   parseAcpThreadId,
   probeAgentSession,
+  type AcpAdapterEvents,
   type AcpSessionProbe,
   type AcpLaunchOptions,
   type AcpManagedMcp,
