@@ -52,7 +52,7 @@ describe('mapCodexRateLimits', () => {
       {
         id: 'spark:primary',
         overall: false,
-        label: 'Weekly Spark',
+        label: 'Spark weekly',
         usedPercent: 100,
         windowMinutes: 10_080,
       },
@@ -90,12 +90,13 @@ describe('mapCodexRateLimits', () => {
             spark: snapshot({
               limitId: 'spark',
               limitName: 'GPT-5.3-Codex-Spark',
-              primary: { usedPercent: 0, windowDurationMins: 10_080, resetsAt: null },
+              primary: { usedPercent: 0, windowDurationMins: 300, resetsAt: null },
+              secondary: { usedPercent: 0, windowDurationMins: 10_080, resetsAt: null },
             }),
           },
         }),
       ).map((limit) => limit.label),
-    ).toEqual(['Weekly', 'Weekly Spark'])
+    ).toEqual(['Weekly', 'Spark 5 hours', 'Spark weekly'])
   })
 
   it('skips non-finite windows and stale reset metadata without losing valid rows', () => {

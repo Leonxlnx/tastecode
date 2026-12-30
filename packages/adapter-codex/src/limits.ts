@@ -143,7 +143,7 @@ function bucketRows(
 ): ProviderLimit[] {
   // Secondary buckets (e.g. Spark) carry their own name; the main
   // bucket falls back to the plain window label.
-  const prefix = limitId === 'codex' ? '' : `${snapshot.limitName ?? titleCaseLimitId(limitId)} `
+  const prefix = limitId === 'codex' ? '' : `${bucketName(limitId, snapshot.limitName)} `
   return [snapshot.primary, snapshot.secondary].flatMap((window, index) => {
     if (!window) return []
     const usedPercent = finitePercent(window.usedPercent)
@@ -151,13 +151,12 @@ function bucketRows(
     const resetsAt = resetTimestamp(window.resetsAt)
     const minutes = window.windowDurationMins
     const id = `${limitId}:${index === 0 ? 'primary' : 'secondary'}`
+    const length = rateLimitLabel(minutes, index === 0 ? 'Primary' : 'Secondary')
     return [
       {
         // primary and secondary are slots, not durations, so the slot names the row.
         id,
-        label:
-          friendlyLimitLabel(limitId, snapshot.limitName, window.windowDurationMins) ??
-          prefix + rateLimitLabel(window.windowDurationMins, index === 0 ? 'Primary' : 'Secondary'),
+        label: prefix ? prefix + length : length.charAt(0).toUpperCase() + length.slice(1),
         usedPercent,
         overall: codexOverallLimit(id),
         ...(resetsAt !== undefined ? { resetsAt } : {}),
@@ -211,26 +210,17 @@ function titleCaseLimitId(limitId: string): string {
     .join(' ')
 }
 
-/**
- * Friendly names for the two weekly windows this account actually shows: the
- * main codex quota reads "Weekly", the Spark quota "Weekly Spark".
- * Every other bucket or window keeps the raw duration label.
- */
-function friendlyLimitLabel(
-  limitId: string,
-  limitName: string | null,
-  windowDurationMins: number | null,
-): string | undefined {
-  if (windowDurationMins !== 7 * 24 * 60) return undefined
-  if (limitId === 'codex') return 'Weekly'
-  if (limitId === 'spark' || limitName?.toLowerCase().includes('spark')) return 'Weekly Spark'
-  return undefined
+/** What a bucket beside the main one is called: Codex names Spark's after its whole model id. */
+function bucketName(limitId: string, limitName: string | null): string {
+  if (limitId === 'spark' || limitName?.toLowerCase().includes('spark')) return 'Spark'
+  return limitName ?? titleCaseLimitId(limitId)
 }
 
 function rateLimitLabel(minutes: number | null, fallback: string): string {
   if (minutes === null || !Number.isFinite(minutes) || minutes <= 0) {
     return `${fallback} limit`
   }
+  if (minutes === 7 * 1440) return 'weekly'
   if (minutes % 1440 === 0) return `${minutes / 1440} day${minutes === 1440 ? '' : 's'}`
   if (minutes % 60 === 0) return `${minutes / 60} hour${minutes === 60 ? '' : 's'}`
   return `${minutes} minutes`
