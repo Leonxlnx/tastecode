@@ -16,7 +16,7 @@ import { plainOutput } from './ansi'
 import { capped, parseDiff, type FileDiff } from './diff'
 import { failureOf } from './failure'
 import { helperOf } from './helpers'
-import { knownTool, labelledTool, scriptCalls } from './known-tools'
+import { knownTool, labelledTool, patchedFile, scriptCalls } from './known-tools'
 import { globWords, grepWords } from './search-words'
 import { servedPage } from './served'
 import { withoutT3Marks } from './t3-text'
@@ -482,11 +482,12 @@ export function describe(
   // Words already, which the agent chose for its step ("Reading src/App.tsx"): as they are.
   if (!server && /\s/.test(name))
     return { tool, title: capital(labelWords(name, cwd)), ...some(about(args)) }
-  // `server.tool`, as some agents name an MCP server's.
-  const [, from = server, last = name] = /^([\w-]+)\.([\w-]+)$/.exec(name) ?? []
+  // `server.tool` or `server__tool`, as some agents name an MCP server's.
+  const parts = server ? undefined : /^([\w-]+?)(?:\.|__)([\w-]+)$/.exec(name)
+  const [, from = server, last = name] = parts ?? []
   return {
     tool,
-    title: plain(last) || name,
+    title: plain(last) || name.trim() || TOOL.some,
     ...some(serverName(from) || (server ? '' : about(args))),
   }
 }
@@ -734,7 +735,12 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'tool_call') {
     if (item.subagent) return helper(id, item, item.subagent)
     const call = parseToolCall(item.text)
-    const said = isScript(call) ? scriptWords(item.text!, cwd) : describe(call.name, call.args, cwd)
+    const patched = /^apply_?patch$/i.test(call.name) ? patchedFile(item.text ?? '') : undefined
+    const said = isScript(call)
+      ? scriptWords(item.text!, cwd)
+      : patched
+        ? { tool: 'edit' as const, title: TOOL.edit, detail: label(patched, cwd) }
+        : describe(call.name, call.args, cwd)
     // Some name what they look at after the call, where its answer stands.
     const named =
       said.title === TOOL.picture && !said.detail && /^[^\n]{1,120}$/.test(call.output ?? '')

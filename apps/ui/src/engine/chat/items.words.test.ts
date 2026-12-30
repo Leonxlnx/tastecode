@@ -118,6 +118,19 @@ describe('the tools agents name in their own ways', () => {
     ['Write a.ts', call('write_file', { path: 'C:\\work\\hello\\a.ts', content: 'x' })],
     // As opencode's names its card.
     ['Ask a question', call('question', { questions: [{ question: 'Which color?' }] })],
+    // As agents that speak ACP title theirs.
+    ['Write wake.txt', { text: 'Write wake.txt' }],
+    ['Edit src/a.ts', { text: 'Edit src/a.ts' }],
+    ['Read notes.txt', { text: 'notes.txt' }],
+    ['Fetch a.b/c', { text: 'https://a.b/c' }],
+    ['Send mail toy', { text: 'toy__send_mail' }],
+    ['Node.js | endoflife.date', { text: 'Node.js | endoflife.date' }],
+    ['Use a tool', { text: 'tool' }],
+    ['Use a tool', {}],
+    [
+      'Edit src/a.ts',
+      { text: 'apply_patch\n\n*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b' },
+    ],
     // Unknown ones: their name, and no id or data after it.
     ['Fetch URL list', call('fetch_url_list', { request_id: 'req_011CNha8iCJc', ids: '[1,2]' })],
     ['Do things two words', call('doThings', { id: 'x1', note: 'two words' })],

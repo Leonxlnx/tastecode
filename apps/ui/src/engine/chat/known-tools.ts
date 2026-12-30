@@ -74,6 +74,11 @@ const READERS: [names: string, words: Reader][] = [
     'task_output get_task_output get_command_or_subagent_output command_status',
     always('other', TOOL.checkWork),
   ],
+  [
+    'js js_repl node_repl repl run_code execute_code code_interpreter',
+    always('other', TOOL.script),
+  ],
+  ['tool undefined unknown null other', always('other', TOOL.some)],
   ['kill_shell kill_bash kill_terminal kill_command', always('other', TOOL.stopCommand)],
   ['task_stop kill_task kill_command_or_subagent', always('other', TOOL.stopWork)],
   ['sleep', always('other', TOOL.pause)],
@@ -225,6 +230,15 @@ const LABELS: [RegExp, tool: string, field: string][] = [
   [/^(?:list|listed|listing)(?: files)?(?: in)?:? (\S+|.*[\\/].*)$/i, 'list', 'path'],
   [/^(?:search|searched|searching)(?: for)?:? "?(.+?)"?$/i, 'grep', 'pattern'],
   [/^(?:fetch|fetched|fetching):? (https?:\/\/\S+)$/i, 'fetch', 'url'],
+  [/^(?:edit|editing|edited):? (\S*[\\/.]\S+)$/i, 'edit_file', 'path'],
+  [/^(?:write|writing|wrote):? (\S*[\\/.]\S+)$/i, 'write_file', 'path'],
+  // An address or a file alone, which agents name the steps by that open them.
+  [/^(https?:\/\/\S+)$/i, 'fetch', 'url'],
+  [
+    /^((?:[a-z]:[\\/]|(?:~|\.\.?)?\/)\S+|\S+\.(?:md|txt|json|[jt]sx?|css|html|py|rs|go|java|ya?ml|toml))$/i,
+    'read',
+    'path',
+  ],
   [/^web search:? "?(.+?)"?$/i, 'web_search', 'query'],
 ]
 
@@ -262,6 +276,9 @@ const PATCHED = /\*\*\* (?:Add|Update|Delete) File: ([^\n\\]+(?:\\(?!n)[^\n\\]+)
 /** How much of a script is read for its words. */
 const SCRIPT = 20_000
 
+/** The first file a patch in a text changes. */
+export const patchedFile = (text: string) => PATCHED.exec(text.slice(0, SCRIPT))?.[1]?.trim()
+
 /** The text a quoted piece of a script stands for. */
 function literal(quoted: string): string {
   return quoted
@@ -289,6 +306,6 @@ export function scriptCalls(text: string): ScriptCalls | undefined {
   const tools = [...script.matchAll(CALLS)].map((found) => found[1] ?? found[2]!)
   if (tools.length === 0) return undefined
   const commands = [...script.matchAll(COMMAND)].map((found) => literal(found[1]!)).filter(Boolean)
-  const patched = PATCHED.exec(script)?.[1]?.trim()
+  const patched = patchedFile(script)
   return { tools, commands, ...(patched ? { patched } : {}) }
 }
