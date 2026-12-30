@@ -18,18 +18,22 @@ export type StepPlace = {
 const inner = (row: ChatRowOf): Row[] =>
   row.kind === 'steps' ? [row] : row.kind === 'item' ? [] : row.from
 
+type Step = Extract<Row, { kind: 'steps' }>['items'][number]
+
+/** The row a step is drawn in: its own, or the one of the helper it is a step of. */
+function topmost(items: readonly Step[], step: Step): Step {
+  const parent = step.kind === 'tool' ? step.parent : undefined
+  const above = parent === undefined ? undefined : items.find((item) => item.id === parent)
+  return above ? topmost(items, above) : step
+}
+
 export function placeOfStep(rows: readonly ChatRowOf[], step: string): StepPlace | null {
   for (const row of rows) {
     for (const run of inner(row)) {
       if (run.kind !== 'steps') continue
-      let found = run.items.find((item) => item.id === step)
-      if (!found) continue
-      for (;;) {
-        const parent = found.kind === 'tool' ? found.parent : undefined
-        const above = parent && run.items.find((item) => item.id === parent)
-        if (!above) break
-        found = above
-      }
+      const itself = run.items.find((item) => item.id === step)
+      if (!itself) continue
+      const found = topmost(run.items, itself)
       const order = new Map<string, number>()
       for (const one of rows)
         if (one.turn === row.turn)

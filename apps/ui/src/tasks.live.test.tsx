@@ -20,6 +20,8 @@ vi.mock('./host', () => ({
   },
 }))
 
+// The rows' own motion is Flipping's (Flipping.test.tsx); this window has none.
+vi.mock('./flip', () => ({ play: () => {}, snapshot: () => new Map() }))
 const tabs: unknown[] = []
 vi.mock('./tabAsk', () => ({ askTab: (tab: unknown) => void tabs.push(tab) }))
 const jumps: unknown[] = []
@@ -282,6 +284,42 @@ describe('the Background tasks tool in the app', () => {
     }
     act(() => look())
     expect(box.querySelector('.yl-task__out')!.textContent).toBe('built in 3.81s')
+  })
+
+  it('keeps the row that is read further down where it is as others come and go over it', () => {
+    const many = Array.from({ length: 12 }, (_, n) => ({
+      ...row,
+      id: `past${n}`,
+      description: `past ${n}`,
+      startedAt: Date.now() - 20_000 + n,
+    }))
+    tell({ type: 'tasks.list', tasks: many })
+    for (let n = 1; n <= many.length; n++) tell({ type: 'tasks.list', tasks: many.slice(n) })
+    const box = pane()
+    const body = box.querySelector<HTMLElement>('.yl-pane__body')!
+    // Each row and group line is 40 high, one under the other.
+    const place = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const at = [...body.querySelectorAll('[data-flip]')].indexOf(this)
+        const top = at < 0 ? 0 : at * 40 - body.scrollTop
+        return { top, bottom: top + 40, left: 0, width: 400, height: 40 } as DOMRect
+      })
+    body.scrollTop = 170
+    const seen = [...body.querySelectorAll<HTMLElement>('[data-past]')][4]!
+    const before = seen.getBoundingClientRect().top
+    // One begins: its row and its group's line come in above.
+    tell({ type: 'tasks.list', tasks: [{ ...row, id: 'fresh', description: 'fresh' }] })
+    expect(body.scrollTop).toBe(250)
+    expect(seen.getBoundingClientRect().top).toBe(before)
+    // It ends and goes under the line of the day.
+    tell({ type: 'tasks.list', tasks: [] })
+    expect(seen.getBoundingClientRect().top).toBe(before)
+    // At the top, what is new is seen.
+    body.scrollTop = 0
+    tell({ type: 'tasks.list', tasks: [{ ...row, id: 'fresher', description: 'fresher' }] })
+    expect(body.scrollTop).toBe(0)
+    place.mockRestore()
   })
 
   it('has the to-do list of the open chat, with the step it is at marked', () => {
