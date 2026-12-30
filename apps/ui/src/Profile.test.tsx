@@ -160,6 +160,20 @@ describe('the profile page', () => {
     expect(rule).toMatch(/padding:\s*0 var\(--room\) var\(--room\)/)
   })
 
+  it('says the plan beside an account, and once where the account goes by it', async () => {
+    const [own] = codex.accounts
+    codex.accounts = [
+      { ...own!, email: 'ada@example.com', plan: 'Ultra' },
+      { ...own!, id: 'second', plan: 'Ultra' },
+    ]
+    try {
+      await page()
+      expect(texts('.yl-prof__acct-top')).toEqual(['ada@example.comUltra', 'Ultra'])
+    } finally {
+      codex.accounts = [own!]
+    }
+  })
+
   it("names the model from the agent's own list and counts the account's use", async () => {
     await page()
     expect(texts('.yl-prof__model-name')).toEqual(['GPT-5.5'])

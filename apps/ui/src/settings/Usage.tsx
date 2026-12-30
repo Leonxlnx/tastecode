@@ -506,7 +506,7 @@ function Share({
 }) {
   return (
     <div className="f-set__row f-usage-share" role="row" data-marked={mark ? '' : undefined}>
-      <span role="cell" className="f-usage-table__name" title={id}>
+      <span role="cell" className="f-usage-table__name" title={id ?? name}>
         {mark && <ProviderLogo src={mark} />}
         {name}
       </span>

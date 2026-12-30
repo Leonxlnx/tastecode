@@ -210,7 +210,8 @@ function Account({
 
   const who = [
     account.label && account.email,
-    account.plan && planName(account.plan),
+    // One without a name or an address goes by its plan: that is said once.
+    (account.label || account.email) && planName(account.plan),
     account.org,
   ].filter(Boolean)
   // Alone, its limits are right under it: the row says only what they don't.

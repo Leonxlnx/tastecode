@@ -492,6 +492,9 @@ function Providers({ stats }: { stats: ProfileStats | null }) {
                 const used = ran.find((one) => one.account === account.id)
                 const limit = tightest(account)
                 const state = limit && showLimit(limit, display)
+                const name = nameOf(agent, account)
+                // One without a name or an address goes by its plan: that is said once.
+                const plan = (account.label || account.email) && planName(account.plan)
                 return (
                   <div key={account.id} className="yl-prof__acct">
                     <span
@@ -501,10 +504,8 @@ function Providers({ stats }: { stats: ProfileStats | null }) {
                     />
                     <span className="yl-prof__acct-words">
                       <span className="yl-prof__acct-top">
-                        <span className="yl-set__name">{nameOf(agent, account)}</span>
-                        {account.plan && (
-                          <span className="yl-set__plan">{planName(account.plan)}</span>
-                        )}
+                        <span className="yl-set__name">{name}</span>
+                        {plan && <span className="yl-set__plan">{plan}</span>}
                       </span>
                       <span className="yl-prof__acct-sub">
                         {used
