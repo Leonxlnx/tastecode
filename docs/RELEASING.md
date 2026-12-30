@@ -109,7 +109,7 @@ confirm**.
 2. Gates: `pnpm install --frozen-lockfile`, then `pnpm licenses:verify`, `pnpm lint`,
    `pnpm typecheck`, `pnpm test`, `pnpm build`.
 3. **Windows (Leon)**: `pnpm --filter @harness/desktop dist:release --win --x64 --publish never`.
-   Plain `dist` and `dist:dir` build the dev edition, which offers every provider; only
+   Plain `dist` and `dist:dir` build the dev edition, which offers every provider but Pi; only
    `dist:release` gives the release edition (Claude Code, Codex, Grok, Cursor). The installer
    stays unsigned, as in 0.5.1 (**to confirm** that this is still Leon's choice; signing it now
    changes what Windows shows, not whether 0.5.1 accepts it, **to confirm** against

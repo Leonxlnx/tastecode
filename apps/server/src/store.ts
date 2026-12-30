@@ -2998,7 +2998,7 @@ export class Store {
 
   /**
    * The starts and ends of the chat's own turns and the user's messages in them, by which
-   * provider echoes of those are told. Their steps stay on disk: a chat can have 730 MB of
+   * provider echoes of those are told. Their steps stay on disk: a chat can have hundreds of MB of
    * them. Looks at a few hundred rows at a time, with other work in between.
    *
    * `seen` is what an earlier call found. This one goes on from there and adds to it.
@@ -6280,7 +6280,7 @@ export class Store {
   /**
    * After which row the chat's newest rows are no more than `bytes`, from a turn's start on;
    * `afterSeq` when all rows after that one are. A saved session of another app was seen to
-   * bring 730 MB into one chat, and all of it in memory at once ended the server.
+   * bring hundreds of MB into one chat, and all of it in memory at once ended the server.
    * `before`: the rows from that one on do not count. `anywhere`: the first one may stand
    * inside a turn, which then is not left out whole.
    */

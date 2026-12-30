@@ -83,8 +83,8 @@ const MAX_LINEAGE = 32
 const READER = 3
 /**
  * How many characters of a session one read holds. Codex was seen to work in one session for
- * weeks: its rollout had 12 GB, of which 730 MB were steps the chat shows, and held at once
- * they took more memory than the server's process has. The next read goes on where one ends.
+ * weeks: its rollout had many gigabytes, and the steps the chat shows, held all at once, took
+ * more memory than the server's process has. The next read goes on where one ends.
  * Four times as many made the server's peak 350 MB higher for that session.
  * The turn that goes over it is read to its end: left out, it would be read from disk twice.
  */
