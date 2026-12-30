@@ -11,7 +11,7 @@
  * `skills` service (engine/skills/service.ts), as the classic client's Settings › Skills did.
  */
 import { Fold } from '../Fold'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AgentSkill, AgentSkillsState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
 import {
@@ -29,7 +29,7 @@ import { PRODUCT_NAME } from '../product'
 import { PlusIcon, RefreshIcon, RunningIcon, ToolIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading, PageTop } from '../Settings'
-import { Nothing, Sign } from './parts'
+import { Nothing, Sign, useInSight } from './parts'
 import { Tip } from '../Tip'
 import { useEscapeCloses } from './escape'
 import { whenCut } from './cut'
@@ -144,6 +144,8 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
   const [typing, setTyping] = useState(false)
   const [folder, setFolder] = useState('')
   useEscapeCloses(typing, () => setTyping(false))
+  const box = useRef<HTMLFormElement>(null)
+  useInSight(box, typing)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const agentName = state.agents.find((one) => one.id === state.agent)?.name ?? ''
@@ -185,6 +187,7 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
         <div className="yl-acc" data-open={typing || undefined} inert={!typing}>
           <div className="yl-acc__inner">
             <form
+              ref={box}
               className="yl-set__form"
               onSubmit={(e) => {
                 e.preventDefault()
