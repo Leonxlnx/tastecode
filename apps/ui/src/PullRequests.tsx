@@ -261,9 +261,8 @@ function Row({
           Changes asked
         </span>
       )}
-      <span className="yl-pr__repo">
-        {!bare && `${pr.repo.split('/')[1]} `}
-        <span>#{pr.number}</span>
+      <span className="yl-pr__repo yl-pr__repo--pr">
+        {!bare && <b>{pr.repo.split('/')[1]}</b>} <span>#{pr.number}</span>
       </span>
       <span className="yl-pr__who" title={pr.mine ? undefined : pr.author}>
         {!pr.mine && pr.author && <Avatar who={pr.author} src={pr.avatar} size={16} />}
@@ -284,6 +283,18 @@ function checkIcon(state: PullRequestCheck['state']) {
   ) : (
     <SkippedIcon />
   )
+}
+
+/** Whose review it waits for: "You and mara were asked". */
+export function askedLine(who: readonly string[]): string {
+  // You first, whoever else there is.
+  const names = [
+    ...who.filter((one) => one === 'you').map(() => 'You'),
+    ...who.filter((one) => one !== 'you'),
+  ]
+  const last = names.at(-1)
+  const all = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${last}` : last
+  return `${all} ${names.length > 1 || last === 'You' ? 'were' : 'was'} asked`
 }
 
 function StatusRow({
@@ -671,8 +682,12 @@ function Detail({
             ? [
                 <ReviewIcon key="m" size={14} />,
                 false,
-                'Waiting for a review',
-                asked.length ? `${names(asked)} asked` : 'A review is required to merge',
+                asked.some((one) => one.who === 'you')
+                  ? 'Waiting for your review'
+                  : 'Waiting for a review',
+                asked.length
+                  ? askedLine(asked.map((one) => one.who))
+                  : 'A review is required to merge',
               ]
             : commented.length > 0
               ? [<ReviewIcon key="m" size={14} />, false, 'Commented', `By ${names(commented)}`]
@@ -1067,6 +1082,8 @@ export function PullRequests({
   const allowed = (pr: PullRequest) =>
     (prefs.drafts || pr.state !== 'draft') && (!prefs.onlyOpened || Boolean(pr.folder))
   const prs = (answer?.prs ?? []).filter(allowed)
+  /** Left out by the person's own settings: an empty list says so. */
+  const hidden = (answer?.prs ?? []).filter((pr) => isOpen(pr) && !allowed(pr)).length
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   const found = (pr: PullRequest) => {
     const all = `${pr.title} ${pr.repo} #${pr.number} ${pr.branch} ${pr.author}`.toLowerCase()
@@ -1341,7 +1358,9 @@ export function PullRequests({
                     <p>
                       {searching
                         ? 'Nothing matches your search.'
-                        : 'Nothing of yours is open, and nothing waits for your review.'}
+                        : hidden > 0
+                          ? `Nothing to show. ${hidden === 1 ? 'One that is open is' : `${hidden} that are open are`} hidden by your GitHub settings.`
+                          : 'Nothing of yours is open, and nothing waits for your review.'}
                     </p>
                   </div>
                 )}

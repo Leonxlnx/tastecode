@@ -6183,6 +6183,24 @@ html[data-away] .yl-working {
   font-variant-numeric: tabular-nums;
 }
 
+/* A long repository name is cut before its number, and leaves the title its room. */
+.yl-pr__repo--pr {
+  display: flex;
+  gap: 4px;
+  max-width: 26%;
+}
+
+.yl-pr__repo--pr > b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: inherit;
+  text-overflow: ellipsis;
+}
+
+.yl-pr__repo--pr > span {
+  flex: none;
+}
+
 .yl-pr__who {
   display: grid;
   flex: none;

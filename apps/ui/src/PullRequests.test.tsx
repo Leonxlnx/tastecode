@@ -131,6 +131,37 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+describe('an empty list', () => {
+  it('says when there are open ones that the person’s own settings hide', async () => {
+    fakePr({ number: 1, draft: true })
+    await draw()
+    expect(place.textContent).not.toContain('Nothing')
+    await act(async () => setGitHubPrefs({ drafts: false }))
+    expect(place.textContent).toContain('One that is open is hidden by your GitHub settings.')
+    expect(place.textContent).not.toContain('Nothing of yours is open')
+  })
+
+  it('says that nothing is open when nothing is', async () => {
+    await draw()
+    expect(place.textContent).toContain('Nothing of yours is open')
+  })
+})
+
+describe('whose review it waits for', () => {
+  it.each([
+    [['you'], 'Waiting for your review', 'You were asked'],
+    [['mara'], 'Waiting for a review', 'mara was asked'],
+    [['mara', 'you'], 'Waiting for your review', 'You and mara were asked'],
+    [['mara', 'jon', 'kim'], 'Waiting for a review', 'mara, jon and kim were asked'],
+  ])('says it for %j', async (requested, title, detail) => {
+    const pr = fakePr({ number: 1, author: 'lea', requested })
+    await draw()
+    await click(row(pr))
+    expect(place.textContent).toContain(title)
+    expect(place.textContent).toContain(detail)
+  })
+})
+
 describe('a pull request’s page, once the list no longer has it', () => {
   it.each([
     ['commented', 'Commented'],
