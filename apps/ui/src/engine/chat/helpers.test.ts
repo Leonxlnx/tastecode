@@ -72,9 +72,15 @@ describe('helperOf', () => {
   it('keeps how long a finished one took, and not the tool it was on', () => {
     const one = helperOf(
       { id: 'c1', createdAt: 1000 },
-      agent({ state: 'completed', durationMs: 41_000, lastTool: 'Read', attention: 'approval' }),
+      agent({
+        state: 'completed',
+        durationMs: 41_000,
+        endedAt: 90_000,
+        lastTool: 'Read',
+        attention: 'approval',
+      }),
     )
-    expect(one).toMatchObject({ state: 'done', ms: 41_000 })
+    expect(one).toMatchObject({ state: 'done', ms: 41_000, ended: 90_000 })
     expect(one).not.toHaveProperty('now')
     expect(one).not.toHaveProperty('needs')
   })

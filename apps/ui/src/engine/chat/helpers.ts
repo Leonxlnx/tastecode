@@ -45,6 +45,7 @@ export function helperOf(item: Pick<Item, 'id' | 'createdAt'>, agent: Subagent):
     ...(agent.tokens ? { tokens: agent.tokens } : {}),
     at: item.createdAt,
     ...(!running && agent.durationMs !== undefined ? { ms: agent.durationMs } : {}),
+    ...(!running && agent.endedAt !== undefined ? { ended: agent.endedAt } : {}),
     ...(running && agent.lastTool ? { now: doingOf(describe(agent.lastTool, undefined, '')) } : {}),
     ...(running && agent.attention ? { needs: agent.attention } : {}),
     ...(running && agent.askingThreadId ? { asking: agent.askingThreadId } : {}),

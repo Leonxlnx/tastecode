@@ -2398,7 +2398,9 @@ export class SubagentBroker implements AgentToolsBroker {
       ...(live.background ? { background: true } : {}),
       ...(live.tools > 0 ? { toolUses: live.tools } : {}),
       ...(live.tokens > 0 ? { tokens: live.tokens } : {}),
-      ...(finished && run.finishedAt !== undefined ? { durationMs: this.#workedMs(run) } : {}),
+      ...(finished && run.finishedAt !== undefined
+        ? { durationMs: this.#workedMs(run), endedAt: run.finishedAt }
+        : {}),
       ...(!finished && live.lastTool ? { lastTool: live.lastTool } : {}),
       ...(finished && summary
         ? {

@@ -25,8 +25,11 @@ export type ChatHelper = {
   tokens?: number
   /** When it started. */
   at: number
-  /** How long it ran, once it's over. */
+  /** How long it worked, once it's over. */
   ms?: number
+  /** When it ended, where that is known: later than `at` plus `ms` once it was sent on after a
+      rest. */
+  ended?: number
   /** The tool it's using now, while it runs. */
   now?: string
   /** What it reported: how it's going, or what it found. */
