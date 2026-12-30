@@ -4997,6 +4997,13 @@ section + section > .yl-filter__group {
   text-overflow: ellipsis;
 }
 
+/* Three sizes of letters in a row stand on one line: each centred by itself, the name was a pixel
+   lower. As tall as the row, so they stay in its middle. */
+.yl-filter__list .yl-tree__row > :is(.yl-tree__name, .yl-filter__dir, .yl-th__counts) {
+  align-self: baseline;
+  line-height: 28px;
+}
+
 .yl-filter__none {
   padding-left: 18px;
 }
