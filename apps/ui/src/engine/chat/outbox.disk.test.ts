@@ -99,6 +99,17 @@ describe('the app ended by force after a message in a new chat', () => {
     expect(second.of('chat.draft')).toEqual([])
   })
 
+  it('keeps the chat of one that could not be started', async () => {
+    await send({ 'thread.start': () => Promise.reject(new Error('codex is not on PATH')) })
+    const second = startAgain({}, ['th-old'])
+    second.watch()
+    await wait(FLUSH_MS)
+    expect(second.of('chat.list').at(-1)?.chats).toEqual([
+      expect.objectContaining({ id: 'ui-new', state: 'failed' }),
+      expect.objectContaining({ id: 'th-old' }),
+    ])
+  })
+
   it('hands back one that never got there', async () => {
     await send({ 'thread.start': () => new Promise(() => {}) })
     const second = startAgain({}, ['th-old'])
