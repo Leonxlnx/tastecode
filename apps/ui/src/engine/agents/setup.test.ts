@@ -131,10 +131,18 @@ function start(change: Partial<Extra> = {}) {
           verification: extra.silent
             ? {
                 status: 'error',
+                checkedAt: 1,
                 summary: 'It doesn’t work',
-                checks: [{ id: 'handshake', status: 'failed', detail: extra.silent }],
+                checks: [
+                  {
+                    id: 'handshake',
+                    label: 'Answers',
+                    status: 'failed',
+                    detail: extra.silent,
+                  },
+                ],
               }
-            : { status: 'ready', summary: 'It works', checks: [] },
+            : { status: 'ready', checkedAt: 1, summary: 'It works', checks: [] },
         }
       case 'harnesses.upsert':
         extra.own = [...extra.own, params as Extra['own'][number]]
