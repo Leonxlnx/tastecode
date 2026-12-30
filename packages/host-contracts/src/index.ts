@@ -857,6 +857,8 @@ export type ChatItem =
       kind: 'turn'
       state: 'done' | 'stopped' | 'failed'
       ms: number
+      /** When it ended, where that is known. */
+      ended?: number
       tokens?: number
       files: ChatFile[]
       /** Its changes were undone since: `files` is what it had changed. */

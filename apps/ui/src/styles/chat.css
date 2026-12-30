@@ -2005,6 +2005,60 @@ html[data-render='soft'] .yl-thread__scroll {
   pointer-events: auto;
 }
 
+/* When it was, seen while the pointer or the focus is on it, also under the newest answer, whose
+   Copy and Fork always stand there. After those it has what is left of the line, and where that is
+   too little for all of it, it drops to a second line that is cut off: it is there whole or not at
+   all, and nothing makes room for it. */
+.yl-said-at {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 18px;
+  overflow: clip;
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.yl-said-at::before {
+  width: 0;
+  height: 18px;
+  content: '';
+}
+
+.yl-msg:is(:hover, :focus-within) .yl-said-at,
+.yl-turn:is(:hover, :focus-within) .yl-said-at,
+.yl-thread__col > :hover > .yl-turn .yl-said-at {
+  opacity: 1;
+}
+
+/* The pointer on your message is not on its answer. */
+.yl-msg:hover ~ .yl-turn .yl-said-at {
+  opacity: 0;
+}
+
+/* Under a message of yours and under the box of a failed turn, in the gap before the next row. */
+:is(.yl-msg__row, .yl-turn[data-state='failed']) > .yl-said-at {
+  position: absolute;
+  top: 100%;
+  height: 14px;
+  line-height: 14px;
+}
+
+.yl-msg__row > .yl-said-at {
+  right: 6px;
+}
+
+.yl-turn[data-state='failed'] > .yl-said-at {
+  left: 12px;
+}
+
 .yl-turn__error {
   min-width: 0;
   max-height: 240px;
@@ -2026,6 +2080,7 @@ html[data-render='soft'] .yl-thread__scroll {
 /* A failed turn: a quiet notice of its own (after Sable's), the warm mark carrying the colour,
    its way on a real secondary button. */
 .yl-turn[data-state='failed'] {
+  position: relative;
   align-self: stretch;
   gap: 10px;
   margin-top: 2px;
@@ -2124,10 +2179,16 @@ html[data-render='soft'] .yl-thread__scroll {
   animation: none;
 }
 
-/* The turn's own line under the answer keeps only its Copy and Fork: no empty row at rest. */
+/* The turn's own line under the answer keeps only its Copy and Fork: no empty row at rest, so
+   its time alone is no row either. */
 .yl-turn[data-folded] {
   min-height: 0;
   margin-top: -4px;
+}
+
+.yl-turn[data-folded] > .yl-said-at {
+  align-self: flex-start;
+  margin-bottom: -18px;
 }
 
 .yl-wrap__card {
@@ -5556,6 +5617,10 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-thread__col > :not(:last-child) > .yl-turn[data-folded] .yl-turn__acts {
   margin-top: 0;
+}
+
+.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] > .yl-said-at {
+  margin-top: 4px;
 }
 
 @media (prefers-reduced-motion: reduce) {

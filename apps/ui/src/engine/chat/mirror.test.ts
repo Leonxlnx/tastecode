@@ -93,7 +93,7 @@ describe('a turn', () => {
       { id: 'u1', kind: 'user', at: 1000, parts: [{ text: 'hello' }] },
       { id: 'r1', kind: 'thinking', ms: 1200 },
       { id: 'm1', kind: 'text', text: 'Hi there' },
-      { id: 'turn:t1', kind: 'turn', state: 'done', ms: 3000, files: [] },
+      { id: 'turn:t1', kind: 'turn', state: 'done', ms: 3000, ended: 4000, files: [] },
     ])
   })
 

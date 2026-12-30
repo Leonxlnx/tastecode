@@ -41,8 +41,9 @@ const GLIDED_MS = 3000
 /** Closed folds that Find can open, by their `data-fold` (items.tsx). */
 const CLOSED = '.yl-acc[data-fold]:not([data-open]), .yl-msg__bubble[data-fold]:not([data-open])'
 /** Not on the screen, and nothing to open: a hidden element (a drawn diagram's source,
-    Mermaid.tsx), a row that is shut for now. */
-const AWAY = '[hidden], .yl-acc:not([data-open]):not([data-fold])'
+    Mermaid.tsx), a row that is shut for now, the time that is seen under the pointer alone
+    (SaidAt.tsx). */
+const AWAY = '[hidden], .yl-acc:not([data-open]):not([data-fold]), .yl-said-at'
 /** Some rows of a long list, which come and go together (LongRows.tsx). */
 const PART = 'data-chunk'
 /** Boxes in a row that scroll by themselves. */
