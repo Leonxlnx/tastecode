@@ -11,7 +11,12 @@ import {
   PRODUCT_NAME,
   UNTIL_PROMPT_PREFIX,
 } from '@harness/contracts'
-import type { BackgroundTask, LostBackground, ThreadBackground } from '@harness/contracts'
+import type {
+  BackgroundTask,
+  EndedBackgroundTask,
+  LostBackground,
+  ThreadBackground,
+} from '@harness/contracts'
 import {
   providerRuntime,
   verifyCustomHarness as verifyCustomHarnessCompatibility,
@@ -274,6 +279,7 @@ import { StepTimes } from './step-times.js'
 import { isDiskFull, isStorageFailure } from './sqlite.js'
 import { NotSavedError, UnsavedEvents } from './unsaved-events.js'
 import { LatestWrite } from './latest-write.js'
+import { TaskEnds } from './task-ends.js'
 import {
   affectsInboxProjection,
   applyInboxProjectionEvent,
@@ -1084,12 +1090,14 @@ export class Orchestrator {
   #onEvent: RecordedEventHandler
   #onSideEvent: RecordedEventHandler
   #onQueue: (threadId: string, state: QueueState) => void
-  #onBackgroundTasks: (tasks: BackgroundTask[]) => void
+  #onBackgroundTasks: (tasks: BackgroundTask[], ended: EndedBackgroundTask[]) => void
   #onChatRow: () => void
   /** The chats that change files in the same checkout as this one right now, by chat. */
   #writingBeside = new Map<string, readonly string[]>()
   /** Each chat's background work a user can see and stop, by chat, in the order it started. */
   #backgroundTaskLists = new Map<string, BackgroundTask[]>()
+  readonly #taskEnds: TaskEnds
+  readonly #taskEndsWrite: LatestWrite<string>
   #onLog: (line: string) => void
   #onLogin: (
     provider: ProviderId,
@@ -1197,7 +1205,8 @@ export class Orchestrator {
       /** How the command a chat works towards runs; tests give their own. */
       runUntilCheck?: typeof runUntilCheck
       /** A chat's background work that still runs changed: every chat's, oldest first. */
-      onBackgroundTasks?: (tasks: BackgroundTask[]) => void
+      /** What runs now, and what ended with this or has more known of its end. */
+      onBackgroundTasks?: (tasks: BackgroundTask[], ended: EndedBackgroundTask[]) => void
       /**
        * A chat's row in the list says something new that no event of the chat carries: what it
        * goes on with in the background, what was lost, who writes beside it.
@@ -1321,6 +1330,17 @@ export class Orchestrator {
           .filter((run) => run.parentThreadId === threadId && run.state === 'running')
           .map(subagentName),
       changed: (threadId) => this.#chatRowChanged(threadId),
+      log: (line) => handlers.onLog(line),
+    })
+    this.#taskEndsWrite = new LatestWrite({
+      name: 'how background tasks ended',
+      write: (value) => store.setTaskEndsSnapshot(value),
+      onLog: (message) => handlers.onLog(message),
+    })
+    this.#taskEnds = new TaskEnds({
+      read: () => store.taskEndsSnapshot(),
+      write: (value) => this.#taskEndsWrite.write(value),
+      exists: (threadId) => store.thread(threadId) !== undefined,
       log: (line) => handlers.onLog(line),
     })
     this.#afterCrash = new GoOnAfterCrash(
@@ -7801,17 +7821,32 @@ export class Orchestrator {
     return [...this.#backgroundTaskLists.values()].flat().sort((a, b) => a.startedAt - b.startedAt)
   }
 
+  /** The last background tasks that ended, oldest first, with what is known of their end. */
+  endedBackgroundTasks(): EndedBackgroundTask[] {
+    return this.#taskEnds.list()
+  }
+
   /** Ends one background task of a chat's agent; one that already ended is no error. */
   async stopBackgroundTask(threadId: string, taskId: string): Promise<void> {
     this.#staysAfterCrash(threadId)
-    if (!this.#backgroundTaskLists.get(threadId)?.some((task) => task.id === taskId)) {
+    if (!this.#runsTask(threadId, taskId)) {
       // Asked for from a list that is out of date: every window hears the current one.
-      this.#onBackgroundTasks(this.backgroundTasks())
+      this.#onBackgroundTasks(this.backgroundTasks(), [])
       return
     }
     const session = this.#threads.get(threadId)?.session
     if (!session?.stopBackgroundTask) throw new Error('This agent cannot stop a background task.')
-    await session.stopBackgroundTask(taskId)
+    this.#taskEnds.stopAsked(threadId, taskId, true)
+    try {
+      await session.stopBackgroundTask(taskId)
+    } catch (error) {
+      if (this.#runsTask(threadId, taskId)) this.#taskEnds.stopAsked(threadId, taskId, false)
+      throw error
+    }
+  }
+
+  #runsTask(threadId: string, taskId: string): boolean {
+    return this.#backgroundTaskLists.get(threadId)?.some((task) => task.id === taskId) === true
   }
 
   /** Ends one sub-agent the chat's engine runs, named by its row; one that ended is no error. */
@@ -7889,7 +7924,14 @@ export class Orchestrator {
       return
     if (next.length) this.#backgroundTaskLists.set(threadId, next)
     else this.#backgroundTaskLists.delete(threadId)
-    this.#onBackgroundTasks(this.backgroundTasks())
+    for (const { id } of next)
+      if (!was.some((task) => task.id === id)) this.#taskEnds.runs(threadId, id)
+    this.#onBackgroundTasks(
+      this.backgroundTasks(),
+      was.flatMap((task) =>
+        next.some((one) => one.id === task.id) ? [] : [this.#taskEnds.ended(task, now)],
+      ),
+    )
   }
 
   /** Whether the agent is inside a turn, rather than merely attached to the session. */
@@ -7991,6 +8033,7 @@ export class Orchestrator {
     this.#reviewUndos.delete(threadId)
     this.#turnUndos.delete(threadId)
     this.#background.forget(threadId)
+    this.#taskEnds.forget(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#planAsked.delete(threadId)
     this.#until.stop(threadId)
@@ -8018,6 +8061,7 @@ export class Orchestrator {
         this.#unsavedEvents.discard(childId)
         this.#subagentParents.delete(childId)
         this.#background.forget(childId)
+        this.#taskEnds.forget(childId)
       }
     }
     this.#inboxProjections.delete(threadId)
@@ -10638,6 +10682,7 @@ export class Orchestrator {
     this.#unsavedEvents.close()
     this.#untilWrite.close()
     this.#backgroundWrite.close()
+    this.#taskEndsWrite.close()
     this.#recordedDeltas.flushAll()
     this.#threads.clear()
     this.#runtimeThreadIdsByProject.clear()
@@ -11566,6 +11611,14 @@ export class Orchestrator {
     })
     // A final loss report also counts during dispose, after the runtime has been detached.
     const disposeGeneration = this.#disposeGeneration
+    session.onBackgroundTaskEnded?.((end) => {
+      // One that is over may be told of late, also by a session that was let go meanwhile.
+      if (this.#disposeGeneration !== disposeGeneration) return
+      const running = this.#runsTask(thread.id, end.id)
+      if (running && this.#threads.get(thread.id)?.session !== session) return
+      const more = this.#taskEnds.told(thread.id, end, running)
+      if (more) this.#onBackgroundTasks(this.backgroundTasks(), [more])
+    })
     session.onBackgroundTasksLost?.((tasks) => {
       if (
         !tasks.length ||

@@ -29,6 +29,7 @@ import { PRODUCT_NAME } from '@harness/contracts'
 import { patience, type Patience } from '@harness/proc/patience'
 import type { ModelListRead } from './model-list-cache.js'
 import { retryableLazy } from './retryable-lazy.js'
+import type { BackgroundTaskEnd } from './task-ends.js'
 import {
   isProviderSessionMissing,
   mapProviderSession,
@@ -210,6 +211,11 @@ export interface AgentSession {
   hasPendingBackgroundAgentReport?(): boolean
   /** The answer of `backgroundTasks` or `backgroundAgents` changed. */
   onBackgroundTasksChanged?(listener: () => void): () => void
+  /**
+   * How one of `backgroundTasks` ended, as far as the agent says: just before that list loses
+   * it, or later. It may be told in parts, each with what is new.
+   */
+  onBackgroundTaskEnded?(listener: (end: BackgroundTaskEnd) => void): void
   /** Ends one of `backgroundTasks`; one that already ended is no error. */
   stopBackgroundTask?(taskId: string): Promise<void>
   /** Ends one sub-agent the engine runs (`Subagent.id`) while the chat's turn goes on; one that
@@ -1268,6 +1274,7 @@ function claudeRuntime(
       adapter.on('backgroundTasksChanged', listener)
       return () => adapter.off('backgroundTasksChanged', listener)
     },
+    onBackgroundTaskEnded: (listener) => adapter.on('backgroundTaskEnded', listener),
     stopBackgroundTask: (taskId) => adapter.stopBackgroundTask(taskId),
     stopSubagent: (id) => adapter.stopSubagent(id),
     onDisconnected: (listener) => adapter.onDisconnected(listener),
