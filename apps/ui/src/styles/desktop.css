@@ -7855,8 +7855,13 @@ html[data-away] .yl-working {
   color: var(--nd-text-3);
 }
 
-/* Two families leave a narrow chat no room for the account but a letter: its agent's logo says it. */
+/* A narrow chat keeps the plan's own limits and what closes the line. Two families leave no room for
+   the account but a letter: its agent's logo says it. */
 @container yl-status (width < 640px) {
+  .yl-top__item[data-part] {
+    display: none;
+  }
+
   .yl-top__who:has(~ .yl-top__family) > .yl-top__name {
     display: none;
   }
@@ -7866,9 +7871,7 @@ html[data-away] .yl-working {
   }
 }
 
-/* Narrower still, the plan's own limits stay and what closes the line keeps its place. */
 @container yl-status (width < 560px) {
-  .yl-top__item[data-part],
   .yl-top__family ~ .yl-top__item > .yl-top__ring {
     display: none;
   }
