@@ -32,7 +32,6 @@ const STARTS_PROCESSES = [
   'apps/desktop/src/open-project-file.ts',
   'apps/desktop/src/performance-memory.ts',
   'apps/desktop/src/server-supervisor.ts',
-  'apps/server/src/computer-use/windows-driver.ts',
   // The launcher it writes to disk starts the app's own Node.js.
   'apps/server/src/simulator/agent-shim.ts',
   // Starts nothing: it hides the consoles of what the simulator tools start.
