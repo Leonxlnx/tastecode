@@ -222,11 +222,23 @@ describe('a very long Codex session', () => {
     const late = await source.readOn!(await list(), { since: next.mark! })
     expect(late.later).toBeUndefined()
     expect(late.events).toEqual(await source.read(await list()))
+    // Only once: the record stands behind the mark, and is met again by the reads after it.
+    await add(run('unheard', 'more'))
+    const after = await source.readOn!(await list(), { since: late.mark! })
+    expect(after).toMatchObject({ later: true, known: ['t3'] })
+    expect(after.mark!.length).toBeLessThan(100_000)
 
-    await add([event({ type: 'thread_rolled_back', num_turns: 380 }), ...turn('new', 1)])
-    const back = await source.readOn!(await list(), { since: late.mark! })
+    await add([event({ type: 'thread_rolled_back', num_turns: 380 })])
+    const back = await source.readOn!(await list(), { since: after.mark! })
     expect(back.later).toBeUndefined()
     expect(back.events).toEqual(await source.read(await list()))
+    await add([event({ type: 'agent_message', message: 'All taken back' })])
+    const again = await source.readOn!(await list(), { since: back.mark! })
+    expect(again.later).toBe(true)
+    await add([...turn('new', 1)])
+    const last = await source.readOn!(await list(), { since: again.mark! })
+    expect(last.later).toBe(true)
+    expect(only(last.events, 'new')).toEqual(only(await source.read(await list()), 'new'))
   })
 
   it('is read from its beginning when the file is another one now', async () => {

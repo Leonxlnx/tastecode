@@ -366,7 +366,17 @@ export function codexHistoryParser(
   ): TurnPlace {
     let calls = last ? KNOWN_CALLS : Infinity
     let room = KNOWN_CHANGES
-    const kept = last ? before.slice(-KNOWN_TURNS) : before
+    // What comes after the opening is read again from here: a turn it is about stays known.
+    const late = ({ entries, ends }: SavedTurn) =>
+      (entries.at(-1)?.index ?? -1) > opening.index || (ends.at(-1)?.index ?? -1) > opening.index
+    const present = new Set(turns)
+    const takenBack = before.findIndex((saved) => !present.has(saved))
+    const first = Math.min(
+      before.length - KNOWN_TURNS,
+      takenBack === -1 ? before.length : takenBack,
+    )
+    const kept = last ? before.filter((saved, at) => at >= first || late(saved)) : before
+    const named = new Set(kept)
     const known = kept.toReversed().map((saved): KnownTurn => {
       // The record that opens a turn can end the one before it.
       const ended = saved.ends.findLast(({ index }) => index <= opening.index)?.value
@@ -393,7 +403,7 @@ export function codexHistoryParser(
       older:
         (from?.older ?? '') +
         before
-          .slice(0, before.length - kept.length)
+          .filter((saved) => !named.has(saved))
           .map(({ id }) => told(id))
           .join(''),
       inner: [...innerTurns].slice(last ? -KNOWN_TURNS : 0),
