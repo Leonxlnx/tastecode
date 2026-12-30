@@ -24,6 +24,7 @@ export type KeyId =
   | 'editor'
   | 'newTab'
   | 'closeTab'
+  | 'reopenTab'
   | 'nextTab'
   | 'previousTab'
   | `tool:${string}`

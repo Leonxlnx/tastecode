@@ -29,8 +29,14 @@ export type PageTab = {
   draft?: string
 }
 /** `left`: the draft keys of New chat tabs that closed or turned to another page, last one last.
-    What still holds something there comes back in the next New chat tab. */
-export type Pages = { tabs: PageTab[]; on: string; left?: string[] }
+    What still holds something there comes back in the next New chat tab. `closed`: the tabs closed
+    since the app started and where they stood, last one last (`reopenTab`). */
+export type Pages = {
+  tabs: PageTab[]
+  on: string
+  left?: string[]
+  closed?: { tab: PageTab; at: number }[]
+}
 
 const KEY = 'yolren.tabs'
 const MAC = navigator.userAgent.includes('Mac')
@@ -201,7 +207,8 @@ export function openTab(pages: Pages, page: string, last = false, state?: TabSta
     ...(draft === undefined ? {} : { draft }),
   }
   const at = last ? pages.tabs.length : pages.tabs.findIndex((one) => one.id === pages.on) + 1
-  return { tabs: [...pages.tabs.slice(0, at), tab, ...pages.tabs.slice(at)], on: tab.id, left }
+  const tabs = [...pages.tabs.slice(0, at), tab, ...pages.tabs.slice(at)]
+  return { ...pages, tabs, on: tab.id, left }
 }
 
 export const moveTab = (pages: Pages, id: string, to: number): Pages => ({
@@ -248,10 +255,42 @@ export function closeTab(pages: Pages, id: string): Pages {
   const at = pages.tabs.findIndex((tab) => tab.id === id)
   if (at < 0) return pages
   const tabs = pages.tabs.filter((tab) => tab.id !== id)
-  const left = leaving(pages, pages.tabs[at]!)
-  if (tabs.length === 0) return fresh(left)
+  const tab = pages.tabs[at]!
+  const left = leaving(pages, tab)
+  const closed = [...(pages.closed ?? []).slice(1 - CLOSED_KEPT), { tab, at }]
+  if (tabs.length === 0) return { ...fresh(left), closed }
   const on = pages.on === id ? (tabs[at] ?? tabs[at - 1])!.id : pages.on
-  return { tabs, on, left }
+  return { ...pages, tabs, on, left, closed }
+}
+
+/** How many closed tabs can be brought back. */
+const CLOSED_KEPT = 20
+
+/** The tab closed last, back where it stood and in front: its page, its panel, what the page kept.
+    One there is nothing to bring back of is passed over: a chat that is gone (`gone`), a page that
+    is open again, a New chat tab nothing was typed in. None left: the tabs as they are. */
+export function reopenTab(pages: Pages, gone: (chat: string) => boolean): Pages {
+  const closed = [...(pages.closed ?? [])]
+  for (let one = closed.pop(); one; one = closed.pop()) {
+    const { tab, at } = one
+    const chat = chatOf(tab.page)
+    if (chat && gone(chat)) continue
+    const typed = tab.draft
+    if (tab.page === 'new-chat') {
+      if (typed === undefined || !holdsDraft(typed)) continue
+      if (pages.tabs.some((other) => other.draft === typed)) continue
+    } else if (!kindOf(tab.page)?.keeps && pages.tabs.some((other) => other.page === tab.page))
+      continue
+    const back = { ...tab, id: newId(pages.tabs) }
+    return {
+      ...pages,
+      tabs: [...pages.tabs.slice(0, at), back, ...pages.tabs.slice(at)],
+      on: back.id,
+      left: pages.left?.filter((key) => key !== typed),
+      closed,
+    }
+  }
+  return pages
 }
 
 export function withoutChats(pages: Pages, gone: (chat: string) => boolean): Pages {

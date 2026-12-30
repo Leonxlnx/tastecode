@@ -62,7 +62,7 @@ import {
   YouIcon,
 } from '../icons'
 import { isWaitingKey, WAITING_KEYS } from '../features/waiting/keys'
-import { ownPress, windowChords } from '../appKeys'
+import { ownPress, REOPEN_TAB_KEYS, windowChords } from '../appKeys'
 import { useKeys } from '../features/shortcuts/keys'
 import { windowKeysFromPages } from '../features/browser/shell'
 import { WAITING_WORDS } from '../features/waiting/items'
@@ -98,6 +98,7 @@ import {
   NEW_CHAT_KEYS,
   NEW_TAB_KEYS,
   openTab,
+  reopenTab,
   pageOn,
   PageTabs,
   savePages,
@@ -823,6 +824,14 @@ export function NewDesign() {
     focusShown(shownField)
   }
 
+  /** The tab closed last, back in its place and in front (its chat's box takes the typing). */
+  const reopened = () => reopenTab(pages, isGoneChat)
+  const reopen = () => {
+    if (reopened() === pages) return
+    show((was) => reopenTab(was, isGoneChat))
+    focusShown(shownField)
+  }
+
   // Settings is a pop-up over the window. The section it shows is kept while the app runs: by the
   // key, the sidebar or the profile menu it is where the user left it. A place that names a
   // section (`run` goes up) goes there; a new start opens General.
@@ -1175,6 +1184,13 @@ export function NewDesign() {
         icon: <CloseIcon />,
         run: closeShown,
       },
+      reopened() !== pages && {
+        id: 'reopen-tab',
+        label: 'Reopen closed tab',
+        keys: keys('reopenTab', REOPEN_TAB_KEYS),
+        icon: <NewTabIcon />,
+        run: reopen,
+      },
       here !== undefined && {
         id: 'message-index',
         label: 'Go to a message…',
@@ -1429,6 +1445,10 @@ export function NewDesign() {
         } else if (e.code === 'KeyE' && panel.open) {
           e.preventDefault()
           setWide(!panel.wide)
+        } else if (e.code === 'KeyT') {
+          // Held down, it brings back one tab, as the key that closes one closes one.
+          e.preventDefault()
+          if (!e.repeat) reopen()
         }
         return
       }
@@ -1658,8 +1678,9 @@ export function NewDesign() {
             onGone={(id) => setPages((was) => withoutChats(was, (one) => one === id))}
             onReveal={() => !railUp && setRail(true)}
           />
-          {/* How the line to the server is doing (features/sidebar). */}
-          <ConnectionLine />
+          {/* How the line to the server is doing, over the page while the sidebar is closed
+              (features/sidebar). */}
+          <ConnectionLine float={!railOpen && !peek} />
           {/* Once, after the classic interface: what changed (features/upgrade/NewLook.tsx). */}
           <NewLook />
           {/* Once, on a first start: the chats other agents saved here (features/imports). */}

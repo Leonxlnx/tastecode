@@ -10,8 +10,12 @@
  * the pointer or the focus is on it. It folds in and out like the agents card. When this window's
  * own server couldn't start (another program holds its port, or it stopped for a reason it wrote)
  * it says why, with Try again.
+ *
+ * With the sidebar closed nobody would see any of it (the server gone, no editor found, an Undo), so
+ * it floats over the page then (`float`), at the top in its middle: the foot is the chat box's.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Gliding } from '../../Gliding'
 import { host } from '../../host'
 import { RunningIcon } from '../../icons'
@@ -57,7 +61,7 @@ type Line = {
   retry?: boolean
 }
 
-export function ConnectionLine() {
+export function ConnectionLine({ float = false }: { float?: boolean }) {
   const state = useEngineState()
   const notice = useNotice()
   // Why this window's own server didn't start, said in place of "Connecting…".
@@ -107,6 +111,14 @@ export function ConnectionLine() {
   // holds nothing any more.
   const [over, setOver] = useState<number | null>(null)
   const [focused, setFocused] = useState<number | null>(null)
+  // As the sidebar opens or closes the line is drawn anew in its other place, and the one that was
+  // under the pointer or had the focus goes without a word: it would hold the notice for good.
+  const [floated, setFloated] = useState(float)
+  if (floated !== float) {
+    setFloated(float)
+    setOver(null)
+    setFocused(null)
+  }
   const held = noticed !== null && (over === noticed || focused === noticed)
   const stays = undoable ? UNDO_MS : NOTICE_MS
   useEffect(() => {
@@ -131,10 +143,19 @@ export function ConnectionLine() {
   if (line && (line.key !== last?.key || line.text !== last.text)) setLast(line)
   const shown = line ?? last
 
-  return (
+  // The window it floats over. In a window that comes up with the sidebar closed it isn't in the
+  // document while this is first drawn.
+  const [page, setPage] = useState<Element | null>(null)
+  useLayoutEffect(() => setPage(document.querySelector('.nd') ?? document.body), [])
+
+  const drawn = (
     <>
-      <div className="yl-acc f-sidebar-foot" data-open={line ? '' : undefined} inert={!line}>
-        <div className="yl-acc__inner">
+      <div
+        className={float ? 'f-sidebar-float' : 'yl-acc f-sidebar-foot'}
+        data-open={line ? '' : undefined}
+        inert={!line}
+      >
+        <div className={float ? 'f-sidebar-float__inner' : 'yl-acc__inner'}>
           {shown && (
             <Gliding className="f-sidebar-foot__line" of={shown.key}>
               <p
@@ -186,4 +207,6 @@ export function ConnectionLine() {
       </span>
     </>
   )
+  // Drawn elsewhere, but the same line still: its time runs on while the sidebar opens or closes.
+  return float && page ? createPortal(drawn, page) : drawn
 }

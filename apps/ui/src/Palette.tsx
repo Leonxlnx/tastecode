@@ -96,7 +96,9 @@ export function Palette({
     if (!findMessages || q.length < 2) return
     let live = true
     const timer = setTimeout(() => {
-      void findMessages(q).then((found) => live && setMessages({ query: q, items: found }))
+      void findMessages(q)
+        .catch(() => [])
+        .then((found) => live && setMessages({ query: q, items: found }))
     }, MESSAGES_AFTER)
     return () => {
       live = false
@@ -104,6 +106,13 @@ export function Palette({
     }
   }, [q])
   const said = messages.query && q.startsWith(messages.query) ? messages.items : []
+  // The messages are still being looked through: nothing is said to match nothing yet. Words that
+  // only grew find no more than the shorter ones did, so none found stays none.
+  const looking =
+    !!findMessages &&
+    q.length >= 2 &&
+    messages.query !== q &&
+    !(messages.query && q.startsWith(messages.query) && !messages.items.length)
   const shown: PaletteItem[] = q
     ? GROUPS.flatMap((group) =>
         group === 'Messages'
@@ -242,7 +251,9 @@ export function Palette({
                 </Fragment>
               ))}
               {!shown.length && (
-                <div className="yl-mp__empty">Nothing matches “{query.trim()}”</div>
+                <div className="yl-mp__empty">
+                  {looking ? 'Searching…' : `Nothing matches “${query.trim()}”`}
+                </div>
               )}
             </div>
           </div>

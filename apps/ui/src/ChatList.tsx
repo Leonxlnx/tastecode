@@ -73,7 +73,8 @@ import {
   WaitingIcon,
 } from './icons'
 import { reducedMotion } from './pages/motion'
-import { allProjects, setProjectLook, useWorkspace } from './workspace'
+import { isCut, whenCut } from './settings/cut'
+import { allProjects, placeName, setProjectLook, useWorkspace } from './workspace'
 import { ChevronIcon, DotsIcon, FolderIcon, ProjectIcon, SortIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { NO_FOLDER, type Project } from './places'
@@ -170,6 +171,19 @@ type Lifted = { id: string; box: DOMRect; dx: number; dy: number }
 const shownRow = (row: HTMLElement) =>
   row.getClientRects().length > 0 && !row.closest('.yl-acc:not([data-open])')
 
+/** Scrolls the list until a row out of sight stands in its middle: over a screen's height it
+    glides, and what is further away than that it jumps first (a list of hundreds would rush by). */
+function bringIntoView(area: HTMLElement, row: HTMLElement, atOnce: boolean) {
+  const view = area.getBoundingClientRect()
+  const box = row.getBoundingClientRect()
+  const middle = box.top + box.height / 2
+  if (!view.height || (middle > view.top && middle < view.bottom)) return
+  const by = middle - (view.top + view.height / 2)
+  const glide = atOnce || reducedMotion() ? 0 : Math.sign(by) * Math.min(Math.abs(by), view.height)
+  area.scrollTop += by - glide
+  if (glide) area.scrollBy({ top: glide, behavior: 'smooth' })
+}
+
 function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; agent?: string }) {
   // Which agent works on it: its own mark, one calm sign (WorkingMark.tsx).
   if (status === 'running')
@@ -180,12 +194,36 @@ function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; ag
   return null
 }
 
+/** What a folded project's row shows for its chats: one that waits for you, one that failed and
+    you haven't seen yet, one that works, one with something new. */
 function loudest(chats: Chat[]): ChatStatus | null {
-  const has = (...states: ChatStatus[]) => chats.some((chat) => states.includes(chat.status))
-  if (has('waiting', 'failed')) return 'waiting'
+  const has = (status: ChatStatus) => chats.some((chat) => chat.status === status)
+  if (has('waiting')) return 'waiting'
+  if (chats.some((chat) => chat.status === 'failed' && chat.unread !== false)) return 'failed'
   if (has('running')) return 'running'
   if (has('ready')) return 'ready'
   return null
+}
+
+/** A chat's hint: the whole of a name that is cut off, and its project where the list doesn't say
+    it (two chats called "Fix the login" looked the same). */
+const chatHint = (title: string, place: string | null) => ({
+  onPointerEnter: ({ currentTarget: at }: ReactPointerEvent<HTMLElement>) => {
+    const words = [isCut(at) ? title : null, place].filter(Boolean).join('\n')
+    if (words) at.title = words
+    else at.removeAttribute('title')
+  },
+})
+
+/** What a project with no chat of its own to list says: `chats` are those that are its, all of them
+    pinned, archived or snoozed, so listed elsewhere. */
+function emptyWords(chats: Chat[]): string {
+  if (!chats.length) return 'No chats yet'
+  const its = chats.length === 1 ? 'Its chat is' : 'Its chats are'
+  if (chats.every((one) => one.archived)) return `${its} archived`
+  if (chats.every((one) => !one.archived && one.snoozed !== undefined)) return `${its} snoozed`
+  if (!chats.some(isPutAway)) return `${its} pinned`
+  return 'No other chats'
 }
 
 function Count({ n }: { n: number }) {
@@ -1247,6 +1285,34 @@ export function ChatList({
     next?.scrollIntoView({ block: 'nearest' })
   }
 
+  // The chat that's up is in sight in the list: one opened elsewhere (Search, a tab, a
+  // notification) could be hundreds of rows away, with nothing in the list that said where it is.
+  // The row of its project or group stands for it while that is folded. A row you pressed is in
+  // sight already.
+  const revealed = useRef<string | null | undefined>(undefined)
+  useEffect(() => {
+    // A chat just sent is listed a moment after it came up.
+    if (!known || revealed.current === selected || (selected && !shownChat)) return
+    const first = revealed.current === undefined
+    revealed.current = selected
+    const area = scroller.current
+    if (!selected || !area) return
+    const rowOf = (flip: string) =>
+      area.querySelector<HTMLElement>(`[data-flip="${CSS.escape(flip)}"]`)
+    const section = sections.find((one) => one.chats.some(({ id }) => id === selected))
+    const own = rowOf(`chat:${selected}`)
+    const there = own && shownRow(own) ? own : section && rowOf(section.key)
+    if (!there) return
+    const go = () => {
+      if (revealed.current === selected && there.isConnected) bringIntoView(area, there, first)
+    }
+    // Archived and Snoozed open for the chat that's up: until they have, the list is too short to
+    // go to it.
+    const opening = there.closest('.yl-acc')?.getAnimations() ?? []
+    if (!opening.length) go()
+    else void Promise.allSettled(opening.map((one) => one.finished)).then(go)
+  }, [known, selected, !shownChat])
+
   // The row the keys went to is made by now (WindowedRows keeps it): focus it, then bring it
   // into view.
   useLayoutEffect(() => {
@@ -1308,7 +1374,15 @@ export function ChatList({
             <Mark status={chat.status} id={chat.id} agent={chat.agent} />
             {SAID[chat.status] && <span className="yl-sr">{SAID[chat.status]}: </span>}
           </span>
-          <span className="yl-crow__title" title={chat.title}>
+          <span
+            className="yl-crow__title"
+            {...chatHint(
+              chat.title,
+              isPinned || isPutAway(chat) || view.organize !== 'project'
+                ? placeName(chat.project)
+                : null,
+            )}
+          >
             <span className="yl-crow__text">{chat.title}</span>
           </span>
           <span className="yl-crow__end">
@@ -1380,6 +1454,7 @@ export function ChatList({
     menu === 'chat' && menuChat ? `chat:${menuChat}` : null,
     renaming && `chat:${renaming}`,
     aim && `chat:${aim.id}`,
+    selected && `chat:${selected}`,
   ]
   const rowsOf = (key: string, all: Chat[], first: number) => {
     const { rows, hidden } = foldChats(all, first, selected)
@@ -1560,7 +1635,7 @@ export function ChatList({
                         // the chat box's note in its chats (no new look on the row).
                         {...(placeOf(section.project.id)?.gone
                           ? { title: `${section.project.path} is gone (moved or deleted)` }
-                          : {})}
+                          : whenCut(section.project.name))}
                       >
                         {section.project.name}
                       </span>
@@ -1571,6 +1646,7 @@ export function ChatList({
                             id={section.key}
                             agent={section.chats.find((one) => one.status === 'running')?.agent}
                           />
+                          <span className="yl-sr">{SAID[quiet]}</span>
                         </span>
                       )}
                       <span className="yl-cproj__room" aria-hidden />
@@ -1619,7 +1695,11 @@ export function ChatList({
                           section.chats.length ? (
                             rowsOf(section.key, section.chats, FIRST.project)
                           ) : (
-                            <div className="yl-chats__empty">No chats yet</div>
+                            <div className="yl-chats__empty">
+                              {emptyWords(
+                                chats.filter((one) => one.project === section.project.id),
+                              )}
+                            </div>
                           )
                         }
                       </FoldedRows>

@@ -65,6 +65,8 @@ const primary = (key: string, more: Omit<Chord, 'mod' | 'key'> = {}): Chord => (
   ...more,
 })
 
+export const REOPEN_TAB_KEYS = alt('T')
+
 const DIGITS = [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
 /** "Everywhere" and "Tabs", with the keys they come with. */
@@ -171,6 +173,16 @@ function ownGroups(): { name: string; rows: KeyRow[] }[] {
           keys: mod('W'),
           chords: [primary('w')],
           fromPages: true,
+        },
+        // Not Ctrl+Shift+T, a browser's key for it: that one opens Tasks. AltGr+T types a letter
+        // in some languages, so a page keeps it.
+        {
+          id: 'reopenTab',
+          label: 'Reopen the closed tab',
+          shell: !MAC,
+          keys: REOPEN_TAB_KEYS,
+          chords: [primary('t', { alt: true })],
+          fromPages: false,
         },
         {
           label: 'Go to a tab',
