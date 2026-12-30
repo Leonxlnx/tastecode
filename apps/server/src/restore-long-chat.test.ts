@@ -222,6 +222,58 @@ describe('going back in a long chat', () => {
     })
   })
 
+  it('keeps what it took out without one text for all of it', () => {
+    const file = path.join(root, 'undo.db')
+    const removed = () => {
+      const db = new DatabaseSync(file)
+      const { rows } = db.prepare('SELECT COUNT(*) AS rows FROM restore_undo_events').get() as {
+        rows: number
+      }
+      db.close()
+      return rows
+    }
+    withStore(file, (store) => {
+      store.addProject(root)
+      store.addThread({ id: 'long', projectPath: root, provider: 'codex', title: 'Long' })
+      const saved = importedEvents(
+        [
+          {
+            type: 'turn.started',
+            turn: { id: 's', threadId: 'long', status: 'running', createdAt: 1 },
+          },
+          item('item.completed', 'saved', 's', { command: 'saved' }),
+          { type: 'turn.completed', turnId: 's', status: 'completed' },
+        ],
+        'long',
+        [],
+      )
+      store.append('long', item('item.completed', 'kept', 'turn', { command: 'x' }))
+      const seq = store.lastSeq('long')
+      store.mergeProviderHistory('long', 'r1', saved)
+      for (let at = 0; at < 50; at += 1)
+        store.append('long', item('item.completed', `i${at}`, 'turn', { text: 'y'.repeat(10_000) }))
+      const before = store.history('long')
+      const write = vi.spyOn(JSON, 'stringify')
+      const undo = store.saveRestoreUndo('long', seq, 'a'.repeat(40))
+      const longest = write.mock.results.map(({ value }) => String(value).length)
+      expect(Math.max(0, ...longest)).toBeLessThan(1000)
+      write.mockRestore()
+      expect(store.lastSeq('long')).toBe(seq)
+      expect(removed()).toBe(before.length - 1)
+
+      store.applyRestoreUndo('long', undo)
+      expect(store.history('long')).toEqual(before)
+      // Nothing of it is left behind, either after the Undo or once the chat goes on.
+      expect(removed()).toBe(0)
+      store.saveRestoreUndo('long', seq, 'a'.repeat(40))
+      store.append('long', {
+        type: 'turn.started',
+        turn: { id: 'next', threadId: 'long', status: 'running', createdAt: 2 },
+      })
+      expect(removed()).toBe(0)
+    })
+  })
+
   it('takes back more sub-agents than a call takes arguments', async () => {
     const store = new Store(':memory:')
     try {

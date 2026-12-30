@@ -711,6 +711,17 @@ CREATE TABLE IF NOT EXISTS restore_undos (
 
 CREATE INDEX IF NOT EXISTS idx_restore_undos_thread ON restore_undos (thread_id);
 
+-- What a restore took out of its chat, row by row: a long chat is more than one text can hold.
+CREATE TABLE IF NOT EXISTS restore_undo_events (
+  seq       INTEGER PRIMARY KEY,
+  token     TEXT NOT NULL REFERENCES restore_undos(token) ON DELETE CASCADE,
+  at        INTEGER NOT NULL,
+  payload   TEXT NOT NULL,
+  event_key TEXT,
+  active    INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_restore_undo_events_token ON restore_undo_events (token);
+
 -- The prompts that restores took out of a chat. A provider that saves no times
 -- keeps them in its session with nothing that tells them from new ones.
 CREATE TABLE IF NOT EXISTS withdrawn_prompts (
@@ -1140,6 +1151,12 @@ const HISTORY_DELTA_RUNS_PER_THREAD = 8
 function historyDeltaRunKey(event: { turnId: string; itemId: string }): string {
   return `${event.turnId.length}:${event.turnId}${event.itemId}`
 }
+
+/**
+ * In place of the removed rows where `restore_undo_events` has them. No JSON: an older build then
+ * refuses the Undo, where an empty list would have it end the Undo with nothing put back.
+ */
+const REMOVED_IN_ROWS = 'restore_undo_events'
 
 const StoredEventRowsSchema = z.array(
   z.object({
@@ -8232,17 +8249,6 @@ export class Store {
   ): string {
     this.#returnHiddenImportsNow(threadId)
     const token = randomUUID()
-    const events = sqliteRows<
-      EventRow & { event_key: string | null; active: SqliteInteger | null }
-    >(
-      this.#db.prepare(
-        `SELECT e.*, p.event_key, p.active FROM events e
-         LEFT JOIN provider_history_events p ON p.event_seq = e.seq
-         WHERE e.thread_id = ? AND e.seq > ? ORDER BY e.seq`,
-      ),
-      threadId,
-      seq,
-    )
     const checkpoints = sqliteRows<CheckpointRow>(
       this.#db.prepare(`SELECT * FROM checkpoints WHERE thread_id = ? AND seq > ? ORDER BY seq`),
       threadId,
@@ -8267,7 +8273,7 @@ export class Store {
           threadId,
           seq,
           commit,
-          JSON.stringify(events),
+          REMOVED_IN_ROWS,
           JSON.stringify(checkpoints),
           files === undefined ? null : JSON.stringify(files),
           threadId,
@@ -8276,6 +8282,14 @@ export class Store {
             ? JSON.stringify(dismissedSubagents)
             : null,
         )
+      this.#db
+        .prepare(
+          `INSERT INTO restore_undo_events (seq, token, at, payload, event_key, active)
+           SELECT e.seq, ?, e.at, e.payload, p.event_key, p.active FROM events e
+           LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+           WHERE e.thread_id = ? AND e.seq > ? ORDER BY e.seq`,
+        )
+        .run(token, threadId, seq)
       this.#db
         .prepare(
           `INSERT OR REPLACE INTO withdrawn_prompts (thread_id, seq, payload)
@@ -8465,6 +8479,31 @@ export class Store {
     }
   }
 
+  /** The rows a restore took out, oldest first; an older build kept them as one text. */
+  *#removedEvents(undo: RestoreUndoRow): Generator<z.infer<typeof StoredEventRowsSchema>[number]> {
+    if (undo.events_json !== REMOVED_IN_ROWS) {
+      yield* StoredEventRowsSchema.parse(JSON.parse(undo.events_json))
+      return
+    }
+    const rows = this.#db.prepare(
+      'SELECT seq, at, payload, event_key, active FROM restore_undo_events WHERE token = ? ORDER BY seq',
+    )
+    for (const row of rows.iterate(undo.token) as Iterable<{
+      seq: SqliteInteger
+      at: SqliteInteger
+      payload: string
+      event_key: string | null
+      active: SqliteInteger | null
+    }>)
+      yield {
+        ...row,
+        thread_id: undo.thread_id,
+        seq: Number(row.seq),
+        at: Number(row.at),
+        active: row.active === null ? null : Number(row.active) === 0 ? 0 : 1,
+      }
+  }
+
   /**
    * Put back the exact event/checkpoint rows removed by the latest stacked restore.
    * Returns the next remaining undo token on the stack, if any.
@@ -8489,7 +8528,6 @@ export class Store {
       .get(threadId, Number(row.checkpoint_seq))
     if (continued) throw new Error('restore can only be undone before the session continues')
 
-    const events = StoredEventRowsSchema.parse(JSON.parse(row.events_json))
     const checkpoints = StoredCheckpointRowsSchema.parse(JSON.parse(row.checkpoints_json))
 
     this.#db.exec('BEGIN IMMEDIATE')
@@ -8505,11 +8543,13 @@ export class Store {
         `INSERT INTO provider_history_events (thread_id, event_key, event_seq, active)
          VALUES (?, ?, ?, ?)`,
       )
-      for (const event of events) {
+      let imports = false
+      for (const event of this.#removedEvents(row)) {
         insertEvent.run(event.seq, event.thread_id, event.at, event.payload)
         if (event.event_key != null) {
           insertProviderEvent.run(event.thread_id, event.event_key, event.seq, event.active ?? 1)
           if (event.active === 0) continue
+          imports = true
         }
         // The row is restored verbatim even when this build cannot read it —
         // the transcript is the user's; only derived indexing is skipped.
@@ -8551,7 +8591,7 @@ export class Store {
         )
       }
       // A read since can have shown an older version of an entry whose newer one is back now.
-      const older = events.some((event) => event.event_key != null && event.active !== 0)
+      const older = imports
         ? sqliteRows<{ event_seq: SqliteInteger }>(
             this.#db.prepare(
               `SELECT event_seq FROM provider_history_events
