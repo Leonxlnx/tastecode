@@ -205,7 +205,7 @@ it('keeps the chat at its end as the panel begins to change its width for anothe
   await act(async () => root.render(<NewDesign />))
   keptAt.length = 0
   await act(async () => {
-    host.querySelector<HTMLElement>('.yl-panel__card [role="tab"][aria-selected="false"]')!.click()
+    host.querySelector<HTMLElement>('.yl-panel [role="tab"][aria-selected="false"]')!.click()
   })
   // Once it stands as wide as it was again: measured before, the end is that of the new width.
   expect(keptAt).toEqual([`${PANEL_WIDTH.browser + 8}px`])
