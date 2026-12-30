@@ -33,6 +33,7 @@ import {
   DATE_PATTERN,
   dayName,
   endRun,
+  inOrder,
   lastText,
   nameOf,
   pauseSchedule,
@@ -40,7 +41,6 @@ import {
   readSchedules,
   removeSchedule,
   runSchedule,
-  runTime,
   saveSchedule,
   showAllSchedules,
   TIME_PATTERN,
@@ -56,6 +56,7 @@ import { modelById, modelKey, defaultModel, parseModelKey } from '../models'
 import { ChevronIcon } from '../pages/NavIcons'
 import { folderName, PERMISSIONS } from '../places'
 import { Field, PageTop, Toggle } from '../Settings'
+import { dayAndTime } from '../when'
 import { allProjects, useWorkspace } from '../workspace'
 import { whenCut } from './cut'
 import { useEscapeCloses } from './escape'
@@ -195,7 +196,7 @@ export function Schedules() {
   const onlyName = only
     ? (allProjects(opened).find((one) => one.id === only)?.name ?? only)
     : undefined
-  const shown = only ? schedules.list.filter((one) => one.cwd === only) : schedules.list
+  const shown = inOrder(only ? schedules.list.filter((one) => one.cwd === only) : schedules.list)
   return (
     <>
       <PageTop title="Schedules" />
@@ -323,7 +324,7 @@ function ScheduleRow({
   const [open, setOpen] = useState(false)
   const [asking, setAsking] = useState(false)
   useEscapeCloses(asking, () => setAsking(false))
-  useNow()
+  const now = useNow()
   const { opened } = useWorkspace()
   const project = allProjects(opened).find((one) => one.id === schedule.cwd)
   const { progress, steps } = schedule
@@ -333,7 +334,7 @@ function ScheduleRow({
       : schedule.paused
         ? 'Paused'
         : schedule.next !== undefined
-          ? `Next ${runTime(schedule.next)}`
+          ? `Next ${dayAndTime(schedule.next, now)}`
           : schedule.when.kind === 'webhook'
             ? 'Started by a program'
             : 'Done'
@@ -403,7 +404,7 @@ function ScheduleRow({
             {schedule.when.kind === 'webhook' && (
               <Webhook id={schedule.id} address={address} busy={busy !== undefined} />
             )}
-            {schedule.last && <p className="yl-set__note">{lastText(schedule.last)}</p>}
+            {schedule.last && <p className="yl-set__note">{lastText(schedule.last, now)}</p>}
             <Fold>{started && <p className="yl-set__note">Started a new chat.</p>}</Fold>
             <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
             {asking || busy === 'remove' ? (
