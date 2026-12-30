@@ -293,7 +293,16 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-29 dev #3400 to #3408, #3410 to #3412 · A build for a few testers. Prompts on a
+          >2026-12-30 · A tester's feedback. Settings › General sets what every new chat starts on
+          and whether a notification has a sound; the agents that can work stand first, and those
+          that aren't installed wait behind the +; the agents through ACP are in developer builds,
+          19 of them, and one of your own by its command; agents may hand work to your other agents
+          unless switched off; plan limits in short words, tokens where no price is known; the time
+          of a message under the pointer; New chat names the model that draws and suggests words.
+          The server goes on after an error nobody handled and reads very long Codex sessions in
+          parts. Not proven yet: any of it in a packaged app, the sound on a real Mac or Linux
+          desktop, setting up an ACP agent in the app's own terminal.<br />
+          2026-12-29 dev #3400 to #3408, #3410 to #3412 · A build for a few testers. Prompts on a
           busy computer are kept and reach the agent once, and the window reconnects only when the
           line is really gone (#3403), also what was sent without a connection (#3410); Stop ends
           the turn on the press, also in a new chat (#3410), and a chat's agent is brought back
@@ -5705,18 +5714,18 @@
         <p class="sub">
           In the code, and left out of release builds, which offer only Claude Code, Codex, Grok and
           Cursor. A packaged developer build (a local package from pnpm run dist or dist:dir) adds
-          OpenCode and Antigravity, the list for v1 (#3287). Pi and the ACP agents show only where
-          no edition is set, as under pnpm dev and in other unpackaged runs; in both packaged builds
-          their old chats stay readable. Cursor left this list with v0.5 (#2007); Antigravity did
-          too and left release builds again on 2026-11-03. Phone access is separate: it needs
-          HARNESS_PHONE_ACCESS=1, which pnpm dev sets. On dev the designer's interface lists every
-          provider the server offers; pairing a phone from Settings › Phone came with #2754 (#2717)
-          and shows only when the server has phone access.
+          OpenCode and Antigravity, the list for v1 (#3287), and since 2026-12-30 the ACP agents. Pi
+          shows only where no edition is set, as under pnpm dev and in other unpackaged runs; where
+          a packaged build leaves a provider out, its old chats stay readable. Cursor left this list
+          with v0.5 (#2007); Antigravity did too and left release builds again on 2026-11-03. Phone
+          access is separate: it needs HARNESS_PHONE_ACCESS=1, which pnpm dev sets. On dev the
+          designer's interface lists every provider the server offers; pairing a phone from Settings
+          › Phone came with #2754 (#2717) and shows only when the server has phone access.
         </p>
         <div class="parked">
           <span>OpenCode adapter, also for a user's own API key</span> <span>Antigravity</span>
           <span>Pi over RPC (pnpm dev only)</span>
-          <span>ACP agent library, 12 agents (pnpm dev only)</span>
+          <span>ACP agent library, 19 agents, and one of your own by its command</span>
           <span>GLM and Z.ai coding plans through OpenCode</span>
           <span>Phone access and the iPhone app</span>
         </div>
