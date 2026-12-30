@@ -436,6 +436,27 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     ])
   })
 
+  it.each([
+    ['at once beside a server its agent knows nothing of', false, 'completed'],
+    ['only with the turn its agent starts when its own work ends', undefined, 'running'],
+  ] as const)('ends %s', async (_, reports, state) => {
+    let changed = () => {}
+    const h = harness({
+      opened: (session, provider) => {
+        if (provider !== 'claude-code') return
+        Object.assign(session, {
+          hasBackgroundWork: () => true,
+          ...(reports === undefined ? {} : { reportsBackgroundWork: () => reports }),
+          onBackgroundWorkChanged: (listener: () => void) => (changed = listener),
+        })
+      },
+    })
+    const { parent, childSession } = await runningChild(h)
+    changed()
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+    expect(h.orchestrator.subagents(parent.id)).toMatchObject([{ subagent: { state } }])
+  })
+
   it('keeps the default model on the row until the provider reports the one it ran', async () => {
     const h = harness()
     const { parent, childSession, childId } = await runningChild(h)

@@ -565,7 +565,10 @@ type AttachedThreadRuntime = {
   thread: Thread
   session: AgentSession
   projectPath: string
+  /** Its session can be opened again once this process is gone. */
   resumable: boolean
+  /** Its chat goes on once this process is gone: in that session, or in a new one told of it. */
+  replaceable: boolean
   discarded?: true
   worktree?: Worktree
 }
@@ -1421,7 +1424,7 @@ export class Orchestrator {
           )
         },
         steerChild: (threadId, text) => this.#steerSubagent(threadId, text),
-        hasBackgroundWork: (threadId) => this.hasBackgroundWork(threadId),
+        hasBackgroundWork: (threadId) => this.#reportsBackgroundWork(threadId),
         parentWakeMode: (threadId) => this.#parentWakeMode(threadId),
         saveRunOptions: (itemId, options) => this.#store.subagents.setOptions(itemId, options),
         wakeParent: (threadId, options) => this.#wakeWithResults(threadId, options),
@@ -7848,6 +7851,14 @@ export class Orchestrator {
     return this.#backgroundWorkThreads.has(threadId)
   }
 
+  /** Whether the agent starts a turn of its own once that work is done. */
+  #reportsBackgroundWork(threadId: string): boolean {
+    return (
+      this.hasBackgroundWork(threadId) &&
+      this.#threads.get(threadId)?.session.reportsBackgroundWork?.() !== false
+    )
+  }
+
   /**
    * Whether the chat has native background agents still running or awaiting their follow-up turn
    * (excluding long-lived background shell commands, dev servers, and monitors).
@@ -9867,13 +9878,13 @@ export class Orchestrator {
       if (!stop) throw error
       // The turn has ended meanwhile, by the agent or with its process.
       if (this.#settlingStops.get(threadId) !== stop) return
-      if (!entry.resumable) {
+      if (!entry.replaceable) {
         // The agent runs on and nothing can end it without losing the chat; say so.
         this.#finishSettlingStop(threadId, stop)
         throw error
       }
       // The chat already shows the turn as stopped, so end the agent that refused to stop.
-      // The next prompt resumes the session in a new process.
+      // The next prompt resumes the session in a new process, or hands the chat to a new one.
       await this.#endUnconfirmedStop(
         threadId,
         stop,
@@ -9886,7 +9897,7 @@ export class Orchestrator {
    * A Stop waits for the prompt before it to start, so that it reaches the turn. An agent that
    * never answers that start would keep the Stop waiting for good: once the settle deadline has
    * passed, its process ends as one that never ends a stopped turn does. An agent whose chat
-   * could not resume keeps running, and the Stop reaches its turn when it starts.
+   * could not go on keeps running, and the Stop reaches its turn when it starts.
    */
   #endStartOverdueAtStop(threadId: string): OverdueStart {
     const overdue: OverdueStart = { clear: () => clearInterval(timer) }
@@ -9896,7 +9907,7 @@ export class Orchestrator {
       const entry = this.#threads.get(threadId)
       const barrier = this.#turnStartBarriers.get(threadId)
       const abandon = barrier?.abandon
-      if (!entry?.resumable || !abandon) return
+      if (!entry?.replaceable || !abandon) return
       const why = `The agent did not answer a turn's start within ${Math.ceil(this.#stopSettleMs / 1000)} s of a Stop`
       // Some agents report the turn they begin before they answer the request for it.
       const begun = this.#settleStoppedTurn(threadId, entry)
@@ -10046,13 +10057,14 @@ export class Orchestrator {
 
   /**
    * The agent did not end a stopped turn in time, or refused the Stop: end its process, as
-   * a disconnect would. A resumable chat continues in a new one with its next prompt.
+   * a disconnect would. The chat continues in a new one with its next prompt: an agent that
+   * cannot open its session again gets the conversation in a new session.
    */
   #endUnconfirmedStop(threadId: string, stop: SettlingStop, why: string): Promise<void> {
     if (this.#settlingStops.get(threadId) !== stop) return Promise.resolve()
-    if (this.#threads.get(threadId) !== stop.entry || !stop.entry.resumable) {
+    if (this.#threads.get(threadId) !== stop.entry || !stop.entry.replaceable) {
       if (this.#threads.get(threadId) === stop.entry)
-        this.#onLog(`${why}; it keeps its process because the chat could not resume without it`)
+        this.#onLog(`${why}; it keeps its process because the chat could not go on without it`)
       this.#finishSettlingStop(threadId, stop)
       return Promise.resolve()
     }
@@ -11604,6 +11616,7 @@ export class Orchestrator {
       session,
       projectPath,
       resumable: resumable && session.resumable !== false,
+      replaceable: resumable,
       ...(worktree ? { worktree } : {}),
     }
     this.#threads.set(thread.id, entry)
@@ -11676,7 +11689,8 @@ export class Orchestrator {
       if (this.#threads.get(thread.id)?.session !== session) return
       if (session.hasBackgroundWork?.() === true) {
         this.#backgroundWorkThreads.add(thread.id)
-        this.#subagents.childBackgroundWorkChanged(thread.id, true)
+        if (this.#reportsBackgroundWork(thread.id))
+          this.#subagents.childBackgroundWorkChanged(thread.id, true)
         return
       }
       if (!this.#backgroundWorkThreads.delete(thread.id)) return

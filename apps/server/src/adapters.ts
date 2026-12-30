@@ -189,6 +189,11 @@ export interface AgentSession {
    * both. Absent: the agent runs nothing between turns.
    */
   hasBackgroundWork?(): boolean
+  /**
+   * False while the agent starts no such turn when that work ends, since it knows nothing of it:
+   * the app found a server the agent left running. Absent: it always starts one.
+   */
+  reportsBackgroundWork?(): boolean
   /** The answer of `hasBackgroundWork` may have changed. */
   onBackgroundWorkChanged?(listener: () => void): (() => void) | void
   /** Final task descriptions from a process that ended, including during dispose or reconfiguration. */
@@ -856,6 +861,20 @@ function antigravityRuntime(
       setApproval: (approval) => adapter.setApproval(approval),
       listCommands: () => adapter.listCommands(),
       onCommandsChanged: (listener) => adapter.onCommandsChanged(listener),
+      hasBackgroundWork: () => adapter.hasBackgroundWork(),
+      reportsBackgroundWork: () => adapter.reportsBackgroundWork(),
+      onBackgroundWorkChanged: (listener) => {
+        adapter.on('backgroundWorkChanged', listener)
+        return () => adapter.off('backgroundWorkChanged', listener)
+      },
+      backgroundTasks: () => adapter.backgroundTasks(),
+      onBackgroundTasksChanged: (listener) => {
+        adapter.on('backgroundTasksChanged', listener)
+        return () => adapter.off('backgroundTasksChanged', listener)
+      },
+      onBackgroundTaskEnded: (listener) => adapter.on('backgroundTaskEnded', listener),
+      onBackgroundTasksLost: (listener) => adapter.on('backgroundTasksLost', listener),
+      stopBackgroundTask: (taskId) => adapter.stopBackgroundTask(taskId),
       onDisconnected: (listener) => adapter.onDisconnected(listener),
       dispose: () => adapter.dispose(),
       on: (event: 'event' | 'log', listener: never) => adapter.on(event, listener),

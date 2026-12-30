@@ -28,6 +28,9 @@ export const EXIT_STDERR_CHARS = 8192
 const EXITED = / exited \(code (-?\d+)\)$/
 const NODE_VERSION = /^Node\.js v\d/
 const STACK_FRAME = /^at .+[:)]/
+/** What a Rust program says under every panic. */
+const BACKTRACE_HINT = /^note: .*RUST_BACKTRACE=/
+const NOT_THE_REASON = [STACK_FRAME, NODE_VERSION, BACKTRACE_HINT]
 /** Colours, which a line shown in the window must not carry. */
 // eslint-disable-next-line no-control-regex
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g
@@ -47,7 +50,7 @@ export function explainExit(
   let said: string | undefined
   for (const raw of stderr.split(/\r?\n/)) {
     const line = raw.replace(ANSI, '').trim()
-    if (/\p{L}{2}/u.test(line) && !STACK_FRAME.test(line) && !NODE_VERSION.test(line)) said = line
+    if (/\p{L}{2}/u.test(line) && !NOT_THE_REASON.some((one) => one.test(line))) said = line
   }
   // A short one ("1", "true") is a setting, and its letters stand in ordinary words.
   for (const secret of secrets.flatMap((value) => [value, value.replace(/^Bearer /i, '')]))
@@ -136,6 +139,9 @@ function dataHttpStatus(data: JsonRpcValue | undefined): number | undefined {
 /** ACP's `auth_required` error, or an older agent that only says so in words. */
 export function isAuthRequired(cause: unknown): boolean {
   if (cause instanceof JsonRpcError && cause.code === ACP_AUTH_REQUIRED) return true
+  // An agent that ended while it started answered nothing. Its last words, which `explainExit`
+  // added, can name an "author" or a folder called "auth", and are shown as they are.
+  if (cause instanceof Error && 'startExitCode' in cause) return false
   return /auth/i.test(cause instanceof Error ? cause.message : String(cause))
 }
 

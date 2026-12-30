@@ -11,6 +11,20 @@ import { pack } from './packed-rollout.test-support.js'
 import { readCodexSubagentTranscript } from './subagent-transcript.js'
 
 const { opened } = vi.hoisted(() => ({ opened: [] as string[] }))
+/** Runs once, right before the first look at a listed file. */
+const beforeStat = vi.hoisted(() => ({ run: undefined as ((file: string) => unknown) | undefined }))
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return {
+    ...fs,
+    stat: (async (file: string) => {
+      const run = file.includes('rollout-') ? beforeStat.run : undefined
+      if (run) beforeStat.run = undefined
+      await run?.(file)
+      return fs.stat(file)
+    }) as typeof fs.stat,
+  }
+})
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
   return {
@@ -183,6 +197,24 @@ describe('a session Codex packed', () => {
     const [listed] = await later.list()
     await unpack(packed)
     expect(await later.read(listed!)).toEqual(events)
+  })
+
+  it('is listed when Codex packs or unpacks it in the middle of the listing', async () => {
+    const { root, save } = await home()
+    const file = await save(turn('a'))
+    const source = createCodexHistorySource({ codexHome: root })
+    beforeStat.run = () => pack(file)
+    await expect(source.list()).resolves.toMatchObject([{ id: THREAD }])
+    expect(beforeStat.run).toBeUndefined()
+
+    const plain = zstdDecompressSync(await readFile(`${file}.zst`))
+    beforeStat.run = async () => {
+      await writeFile(file, plain)
+      await rm(`${file}.zst`)
+    }
+    const again = createCodexHistorySource({ codexHome: root })
+    await expect(again.list()).resolves.toMatchObject([{ id: THREAD }])
+    expect(beforeStat.run).toBeUndefined()
   })
 
   it('names turns without an id alike in both forms', async () => {

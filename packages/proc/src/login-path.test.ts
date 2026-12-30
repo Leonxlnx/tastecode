@@ -70,6 +70,27 @@ describe('refreshLoginPath', () => {
     expect(run).toHaveBeenCalledTimes(3)
   })
 
+  it('asks a shell again that was too slow, after a while and ever more rarely', async () => {
+    vi.useFakeTimers()
+    try {
+      const run = shell('/Users/someone/tools')
+      run.mockRejectedValueOnce(new Error('too slow')).mockRejectedValueOnce(new Error('too slow'))
+      await expect(ask(run)).resolves.toBe(false)
+      await expect(ask(run)).resolves.toBe(false)
+      expect(run).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(60_000)
+      await expect(ask(run)).resolves.toBe(false)
+      vi.advanceTimersByTime(60_000)
+      await ask(run)
+      expect(run).toHaveBeenCalledTimes(2)
+      vi.advanceTimersByTime(60_000)
+      await expect(ask(run)).resolves.toBe(true)
+      expect(run).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('changes nothing where the shell fails or says nothing, and is not for Windows', async () => {
     await ask(shell('/a'))
     expireLoginPath()

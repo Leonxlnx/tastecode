@@ -1,11 +1,10 @@
 import { EventEmitter } from 'node:events'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { AcpAdapter, prepareAcpMcpServers } from '@harness/adapter-acp'
+import { AcpAdapter, prepareAcpMcpServers, type AcpAdapterEvents } from '@harness/adapter-acp'
 import type {
   ApprovalDecision,
   ApprovalMode,
   Capabilities,
-  DomainEvent,
   McpServerConfig,
   Model,
   ProviderCommand,
@@ -89,12 +88,17 @@ const AgyAnswerSchema = z.object({
 /** A command's answer is a few KB; /changelog is the longest. */
 const ANSWER_LIMIT_CHARS = 1024 * 1024
 
-export type AntigravityAdapterEvents = {
-  event: [DomainEvent]
-  log: [string]
-  commandsChanged: []
-  disconnected: []
-}
+export type AntigravityAdapterEvents = Pick<
+  AcpAdapterEvents,
+  | 'event'
+  | 'log'
+  | 'commandsChanged'
+  | 'disconnected'
+  | 'backgroundWorkChanged'
+  | 'backgroundTasksChanged'
+  | 'backgroundTaskEnded'
+  | 'backgroundTasksLost'
+>
 
 type SpawnFn = AgySpawn
 
@@ -228,6 +232,23 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
     return () => this.off('commandsChanged', listener)
   }
 
+  /** A command its agent left running, such as a dev server: the agent stays for it. */
+  hasBackgroundWork(): boolean {
+    return this.#acp?.hasBackgroundWork() ?? false
+  }
+
+  reportsBackgroundWork(): boolean {
+    return this.#acp?.reportsBackgroundWork() ?? false
+  }
+
+  backgroundTasks(): ReadonlyArray<{ id: string; description: string }> {
+    return this.#acp?.backgroundTasks() ?? []
+  }
+
+  async stopBackgroundTask(taskId: string): Promise<void> {
+    await this.#acp?.stopBackgroundTask(taskId)
+  }
+
   onDisconnected(listener: () => void): () => void {
     this.on('disconnected', listener)
     return () => this.off('disconnected', listener)
@@ -291,6 +312,10 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
     acp.on('log', (line) => this.emit('log', line))
     acp.on('commandsChanged', () => this.emit('commandsChanged'))
     acp.on('disconnected', () => this.emit('disconnected'))
+    acp.on('backgroundWorkChanged', () => this.emit('backgroundWorkChanged'))
+    acp.on('backgroundTasksChanged', () => this.emit('backgroundTasksChanged'))
+    acp.on('backgroundTaskEnded', (end) => this.emit('backgroundTaskEnded', end))
+    acp.on('backgroundTasksLost', (tasks) => this.emit('backgroundTasksLost', tasks))
     this.#acp = acp
     return acp
   }

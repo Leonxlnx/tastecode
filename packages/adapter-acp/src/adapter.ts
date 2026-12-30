@@ -866,8 +866,13 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
    * pending/running wake turn after the user's turn ended.
    */
   hasBackgroundWork(): boolean {
+    return this.#leftRunning.rows().length > 0 || this.reportsBackgroundWork()
+  }
+
+  /** A command the app itself found running is news to the agent: no turn follows its end. */
+  reportsBackgroundWork(): boolean {
     return (
-      this.#allBackgroundTasks().length > 0 ||
+      this.#backgroundTaskMap.size > 0 ||
       this.#allBackgroundAgents().length > 0 ||
       this.#pendingWakes > 0 ||
       this.#activeTurn?.providerInitiated === true
@@ -1165,6 +1170,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       START_QUIET_MS,
     )
     this.#initialize = init
+    this.#leftRunning.ready()
     if (init.protocolVersion !== undefined && init.protocolVersion !== PROTOCOL_VERSION) {
       this.emit(
         'log',

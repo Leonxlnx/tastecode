@@ -154,9 +154,14 @@ export type UsageFileFingerprint = Pick<
   'path' | 'provider' | 'accountId' | 'mtimeMs' | 'size' | 'checkpoint'
 >
 
+/** A damaged file as it was when it could not be read. */
+type DamagedUsageFile = Pick<CachedUsageFile, 'path' | 'mtimeMs' | 'size'>
+
 export type UsageScanRequest = {
   sources: UsageSourceRoot[]
   indexed: UsageFileFingerprint[]
+  /** Found by the scan before: they are not read again until they change. */
+  damaged?: DamagedUsageFile[]
 }
 
 /** A file parsed in a scan. `appended` entries add to the indexed ones instead of replacing them. */
@@ -167,6 +172,8 @@ export type UsageScanResult = {
   paths: string[]
   /** The files parsed in this scan. Any other path keeps the entries already indexed for it. */
   files: ParsedUsageFile[]
+  /** The damaged ones among them, for the next scan. */
+  damaged?: DamagedUsageFile[]
   sources: SourceState[]
   warnings: string[]
 }
@@ -277,6 +284,7 @@ export class UsageHistoryService {
   #aggregateDate: string | undefined
   #sources: SourceState[] = emptySources()
   #scanWarnings: string[] = []
+  #damaged: DamagedUsageFile[] = []
   #scan: UsageHistoryResult['scan'] = {
     status: 'idle',
     filesProcessed: 0,
@@ -359,6 +367,7 @@ export class UsageHistoryService {
     this.#generatedAt = 0
     this.#sources = cache.sources
     this.#scanWarnings = []
+    this.#damaged = []
     this.#scan = { status: 'idle', filesProcessed: 0, filesTotal: 0 }
     this.#lastRefreshStartedAt = undefined
     this.#harnessUsageCache = undefined
@@ -414,6 +423,7 @@ export class UsageHistoryService {
           ? { checkpoint: file.checkpoint }
           : {}),
       })),
+      ...(this.#damaged.length > 0 ? { damaged: this.#damaged } : {}),
     }
     const unscanned = unscannedProviders()
     const abort = new AbortController()
@@ -429,8 +439,9 @@ export class UsageHistoryService {
         ),
       )
       .then((result) => {
-        if (!abort.signal.aborted)
-          return this.#applyScan(base, result, generatedAt, unscanned, scannedAccounts)
+        if (abort.signal.aborted) return
+        this.#damaged = result.damaged ?? []
+        return this.#applyScan(base, result, generatedAt, unscanned, scannedAccounts)
       })
       .catch((error: unknown) => {
         if (this.#disposed) return
@@ -829,7 +840,14 @@ export async function runUsageHistoryScan(
 ): Promise<UsageScanResult> {
   const { files, sources } = await discoverUsageSources(request.sources)
   const indexed = new Map(request.indexed.map((file) => [file.path, file]))
+  const known = new Map(request.damaged?.map((file) => [file.path, file]))
+  const damaged: DamagedUsageFile[] = []
   const changed = files.filter((file) => {
+    const before = known.get(file.path)
+    if (before?.mtimeMs === file.mtimeMs && before.size === file.size) {
+      damaged.push(before)
+      return false
+    }
     const prior = indexed.get(file.path)
     return !(
       prior?.provider === file.provider &&
@@ -840,16 +858,20 @@ export async function runUsageHistoryScan(
   })
 
   const parsed: ParsedUsageFile[] = []
-  let failedFiles = 0
+  let failedFiles = damaged.length
   let filesProcessed = files.length - changed.length
   const reportProgress = () => onProgress({ filesProcessed, filesTotal: files.length })
   reportProgress()
   await mapWithConcurrency(changed, PARSE_CONCURRENCY, async (file) => {
     try {
       parsed.push(await parseUsageFile(file, indexed.get(file.path)))
-    } catch {
+    } catch (error) {
       // The indexed entries, if any, stay until the file can be read again.
       failedFiles += 1
+      // One that is only locked now can be read by the next scan. One Codex compressed and that is
+      // damaged takes as long as a whole one to find out.
+      if ((error as { code?: unknown }).code === 'UNREADABLE_PROVIDER_HISTORY')
+        damaged.push({ path: file.path, mtimeMs: file.mtimeMs, size: file.size })
     } finally {
       filesProcessed += 1
       if (filesProcessed === files.length || filesProcessed % 25 === 0) reportProgress()
@@ -862,7 +884,13 @@ export async function runUsageHistoryScan(
           `${failedFiles.toLocaleString()} history ${failedFiles === 1 ? 'file could' : 'files could'} not be read.`,
         ]
       : []
-  return { paths: files.map((file) => file.path), files: parsed, sources, warnings }
+  return {
+    paths: files.map((file) => file.path),
+    files: parsed,
+    ...(damaged.length > 0 ? { damaged } : {}),
+    sources,
+    warnings,
+  }
 }
 
 /** Reads a log on from the checkpoint the index holds for it, or a whole file otherwise. */

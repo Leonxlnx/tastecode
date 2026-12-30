@@ -511,6 +511,45 @@ export class ProviderHistory {
     this.#remember({ provider, threadId, session, loadedRevision: null })
   }
 
+  /**
+   * Whether a saved session was begun before an import looked through its project, as far as what
+   * that left there says: the sessions it held back, and its copies of another app's chats, which
+   * stand for the sessions those ran on. An unknown one from before was not listed then: older
+   * builds did not see what Codex had compressed. It was not chosen, or a copy has its chat.
+   */
+  #missedByImport(provider: ProviderId, folders: ProjectFolders) {
+    let held: Map<string, number> | undefined
+    const heldBack = () => {
+      const newest = new Map<string, number>()
+      for (const { provider: from, session, loadedRevision, threadId } of this.#entries.values()) {
+        if (from !== provider || session.internal || loadedRevision !== null) continue
+        if (this.store.thread(threadId)) continue
+        const project = folders.project(session.workspacePath)
+        if (project !== undefined)
+          newest.set(project, Math.max(newest.get(project) ?? 0, session.updatedAt))
+      }
+      return newest
+    }
+    const copies = new Map<string, StoredThread[]>()
+    const until = new Map<string, number>()
+    return ({ createdAt }: ProviderHistorySession, project: string): boolean => {
+      if (createdAt <= ((held ??= heldBack()).get(project) ?? 0)) return true
+      let imported = copies.get(project)
+      if (!imported) {
+        imported = this.store.threads(project).filter(({ id }) => id.startsWith('imported:'))
+        copies.set(project, imported)
+      }
+      return imported.some(({ id, lastActiveAt }) => {
+        // One gone on with here since is newer than its import: its last imported message tells,
+        // and is looked up only where it can matter.
+        if (createdAt > lastActiveAt) return false
+        const last = until.get(id) ?? this.store.importedUntil(id) ?? 0
+        until.set(id, last)
+        return createdAt <= last
+      })
+    }
+  }
+
   /** Native child history is read on demand; it never starts or resumes an engine. */
   /** `leftOut` is told how many older items a very long conversation has. */
   async readSubagentTranscript(
@@ -745,6 +784,7 @@ export class ProviderHistory {
           )
           this.store.batchLifecycleUpdates(() => {
             const folders = new ProjectFolders(this.store)
+            const missedByImport = this.#missedByImport(provider, folders)
             for (const session of sessions) {
               if (session.internal || !session.id || left.has(session.id)) continue
               if (!path.isAbsolute(session.workspacePath) || !Number.isFinite(session.createdAt))
@@ -807,6 +847,10 @@ export class ProviderHistory {
                   session: internal,
                   loadedRevision: null,
                 })
+                continue
+              }
+              if (!existing && missedByImport(session, projectPath)) {
+                this.holdBack(provider, session)
                 continue
               }
               const threadId = existing?.id ?? `external:${provider}:${session.id}`

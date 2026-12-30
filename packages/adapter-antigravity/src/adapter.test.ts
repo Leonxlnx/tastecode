@@ -1,4 +1,4 @@
-import { ChildProcess } from 'node:child_process'
+import { ChildProcess, spawn } from 'node:child_process'
 import { PassThrough } from 'node:stream'
 import type { DomainEvent, McpServerConfig } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
@@ -286,6 +286,45 @@ describe('Antigravity ACP adapter', () => {
     )
     await adapter.dispose()
   })
+
+  it('shows a server its agent left running, keeps the agent for it and can stop it', async () => {
+    const agent = `
+      const { spawn } = require('node:child_process')
+      const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\\n')
+      const tool = (update) => send({ method: 'session/update', params: { sessionId: 's1', update } })
+      require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+        const { id, method } = JSON.parse(line)
+        if (method === 'initialize') return send({ id, result: { protocolVersion: 1 } })
+        if (method === 'session/new') return send({ id, result: { sessionId: 's1' } })
+        if (method !== 'session/prompt') return send({ id, result: {} })
+        const call = { toolCallId: 'c1', kind: 'execute', title: 'serve', rawInput: { command: 'serve' } }
+        tool({ sessionUpdate: 'tool_call', status: 'in_progress', ...call })
+        spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true })
+        tool({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed' })
+        send({ id, result: { stopReason: 'end_turn' } })
+      })`
+    const adapter = new AntigravityAdapter({
+      spawn: () => spawn(process.execPath, ['-e', agent], { windowsHide: true }),
+    })
+    try {
+      const thread = await adapter.startThread(process.cwd())
+      const heard: string[] = []
+      adapter.on('backgroundTasksChanged', () => heard.push('tasks'))
+      adapter.on('backgroundTaskEnded', ({ id }) => heard.push(`ended ${id}`))
+      const seen = new Promise<void>((resolve) => adapter.once('backgroundWorkChanged', resolve))
+      await adapter.sendTurn(thread.id, 'Serve it')
+      await seen
+      expect(adapter.hasBackgroundWork()).toBe(true)
+      expect(adapter.reportsBackgroundWork()).toBe(false)
+      const [task] = adapter.backgroundTasks()
+      expect(task).toMatchObject({ description: 'serve' })
+      await adapter.stopBackgroundTask(task!.id)
+      expect(adapter.hasBackgroundWork()).toBe(false)
+      expect(heard).toEqual(['tasks', `ended ${task!.id}`, 'tasks'])
+    } finally {
+      await adapter.dispose()
+    }
+  }, 60_000)
 
   it('gives the answered commands of a resumed chat ids of their own', async () => {
     const answered = async () => {
