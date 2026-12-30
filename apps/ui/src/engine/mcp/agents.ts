@@ -35,7 +35,6 @@ export function toolAgents(roster: RosterStore): ToolAgent[] {
     if (
       source.ref.agent === undefined ||
       source.installed !== true ||
-      full.detail?.(source.id)?.kind !== 'agent' ||
       roster.source(id) ||
       through.some((one) => one.id === id)
     )
@@ -43,6 +42,24 @@ export function toolAgents(roster: RosterStore): ToolAgent[] {
     through.push({ id, name: full.providerName?.(provider) ?? provider })
   }
   return [...own, ...through]
+}
+
+/**
+ * The one of `toolAgents` whose servers and skills an agent's chats load: its own, or those of
+ * the provider it is reached through. "" for one that is there and has none: nobody else's may
+ * stand in for them, or a change made on its page would reach another agent. The first one for
+ * an agent that is not there (any more).
+ */
+export function toolAgentFor(
+  roster: RosterStore,
+  agents: readonly ToolAgent[],
+  asked: string,
+): string {
+  const has = (id: string) => agents.some((one) => one.id === id)
+  if (has(asked)) return asked
+  const ref = parseSourceId(asked)
+  if (ref?.agent !== undefined && has(ref.provider)) return ref.provider
+  return roster.source(asked) ? '' : (agents[0]?.id ?? '')
 }
 
 /** The provider the server knows an agent by (`toolAgents` names a provider reached only

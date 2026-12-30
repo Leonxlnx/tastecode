@@ -14,6 +14,7 @@ import { Fold } from '../Fold'
 import { useEffect, useRef, useState } from 'react'
 import type { AgentSkill, AgentSkillsState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
+import { SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
 import {
   installSkill,
   keepAgent,
@@ -140,7 +141,15 @@ function SkillRow({
 }
 
 /** Installs a skill from a folder: the system's picker asks for it, or its path is typed. */
-function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: string) => void }) {
+function Install({
+  state,
+  agentName,
+  onDone,
+}: {
+  state: AgentSkillsState
+  agentName: string
+  onDone: (text: string) => void
+}) {
   const [typing, setTyping] = useState(false)
   const [folder, setFolder] = useState('')
   useEscapeCloses(typing, () => setTyping(false))
@@ -148,7 +157,6 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
   useInSight(box, typing)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const agentName = state.agents.find((one) => one.id === state.agent)?.name ?? ''
   const install = async (typed?: string) => {
     if (busy) return
     setBusy(true)
@@ -235,6 +243,7 @@ export function SkillList({
   const [picked, setAgent] = useState(keptAgent)
   const agent = only ?? picked
   const [made, setMade] = useState('')
+  const { name: agentName, others, none } = useToolsOf(state, only)
 
   useEffect(() => {
     if (host.engine) watchSkills(agent, cwd)
@@ -243,7 +252,6 @@ export function SkillList({
 
   if (!host.engine || !state) return null
   const current = state.cwd === cwd ? state : null
-  const agentName = state.agents.find((one) => one.id === state.agent)?.name ?? ''
   const pick = (id: string) => {
     keepAgent(id)
     setAgent(id)
@@ -289,6 +297,15 @@ export function SkillList({
         <div className="yl-set__card">
           {!state.agentsKnown ? (
             <Looking className="yl-set__loading" running />
+          ) : none ? (
+            <Nothing
+              of="skills"
+              title={
+                none === 'missing'
+                  ? `${agentName} isn’t installed`
+                  : `${agentName} can’t use skills`
+              }
+            />
           ) : !state.agent ? (
             <Nothing
               of="skills"
@@ -336,7 +353,12 @@ export function SkillList({
           )}
         </Fold>
         {current?.known && current.can.install && (
-          <Install key={`install:${state.agent}`} state={current} onDone={setMade} />
+          <Install
+            key={`install:${state.agent}`}
+            state={current}
+            agentName={agentName}
+            onDone={setMade}
+          />
         )}
       </div>
       {both && (
@@ -355,6 +377,7 @@ export function SkillList({
           Couldn’t read <span className="yl-set__path">{problem.path}</span>: {problem.message}
         </p>
       ))}
+      {current?.known && (current.listed || current.can.install) && <SharedWith others={others} />}
       {current?.known && current.included.length > 0 && (
         <>
           <Heading title={`Included with ${PRODUCT_NAME}, for every agent`} />
