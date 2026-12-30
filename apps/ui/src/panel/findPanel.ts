@@ -93,6 +93,8 @@ export function findPanel(view: EditorView): Panel {
   const replaceToggle = toggle('Replace', 'Replace')
   replaceToggle.classList.add('yl-edfind__more')
   const close = button('Close (Esc)', icon(CLOSE))
+  // Nothing to replace in a text that can only be read (one too long to edit).
+  const reads = view.state.readOnly
   top.append(
     find,
     count,
@@ -101,7 +103,7 @@ export function findPanel(view: EditorView): Panel {
     caseToggle,
     wordToggle,
     patternToggle,
-    replaceToggle,
+    ...(reads ? [] : [replaceToggle]),
     close,
   )
 
@@ -112,7 +114,7 @@ export function findPanel(view: EditorView): Panel {
   const one = button('Replace this match', 'Replace', 'yl-edfind__action')
   const all = button('Replace every match', 'All', 'yl-edfind__action')
   bottom.append(replace, one, all)
-  dom.append(top, bottom)
+  dom.append(top, ...(reads ? [] : [bottom]))
 
   const pressed = (b: HTMLButtonElement) => b.getAttribute('aria-pressed') === 'true'
   const show = (query: SearchQuery) => {
