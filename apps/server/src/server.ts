@@ -778,6 +778,7 @@ export function startServer(
       announceSettings(threadId)
     },
     providerBinary: async (provider) => (await providerService()).providerBinary(provider),
+    providerInstalled: async (provider) => (await providerService()).providerInstalled(provider),
     defaultSkillsRoot: defaultSkillsRoot(),
     onModelsChanged: (provider, agent, accountId) =>
       push.broadcast('models.changed', {

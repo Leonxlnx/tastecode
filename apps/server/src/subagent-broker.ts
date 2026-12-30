@@ -177,9 +177,15 @@ export interface SubagentHost {
   choices(): AgentModelChoice[]
   /**
    * Whether the user allows sub-agents on providers other than the chat's own
-   * without asking for one in the prompt. False until the user answered.
+   * without asking for one in the prompt. True until the user switches it off.
    */
   otherProvidersAllowed(): boolean
+  /**
+   * Why a source could not run a sub-agent now: its last sign-in check said signed
+   * out, or its CLI is not on this computer. From held readings and a look at the
+   * PATH; never starts a vendor process. Undefined: nothing is known against it.
+   */
+  unfit?(choice: AgentModelChoice): Promise<'signed_out' | 'missing' | undefined>
   /** Whether the provider declares a plan mode: a turn that reads and plans, and changes nothing. */
   canPlan(provider: ProviderId): Promise<boolean>
   /**
@@ -510,7 +516,10 @@ export class SubagentBroker implements AgentToolsBroker {
   async listModels(caller: AgentToolsCaller): Promise<unknown> {
     const parent = this.#host.parent(caller.threadId)
     let accounts = false
-    const providers = this.#host.choices().map((choice) => {
+    const known = this.#host.choices()
+    const unfit = await Promise.all(known.map((choice) => this.#unfit(parent, choice)))
+    const fit = known.filter((_choice, at) => unfit[at] === undefined)
+    const providers = fit.map((choice) => {
       // An agent signs in by itself; the provider's accounts are not its.
       const rooms =
         choice.agent === undefined ? this.#host.accountRooms?.(choice.provider) : undefined
@@ -552,6 +561,7 @@ export class SubagentBroker implements AgentToolsBroker {
     this.#parentPlan.set(caller.threadId, Boolean(parent.planning))
     const choice = resolveAgentChoice(this.#host.choices(), parent, args, 'sub-agents')
     this.#checkProvider(parent, choice, args.model)
+    if (!sameSource(choice, parent)) await this.#checkFit(caller.threadId, parent, choice)
     if (parent.planning) await this.#checkPlan(caller.threadId, parent, choice)
     this.#checkOpen(caller.threadId)
     const placement = this.#place(
@@ -1769,6 +1779,22 @@ export class SubagentBroker implements AgentToolsBroker {
     if (namesAgentChoice(parent.prompt, choice, model)) return
     throw new AgentToolError(
       `Sub-agents in this chat run on ${parent.providerName}. ${choice.name} is only allowed when the user's message asks for it, or when the user allows other providers for sub-agents in Settings. Start it on ${sourceKey(parent)}, or ask the user.`,
+    )
+  }
+
+  /** The chat's own source runs this very turn, so nothing is held against it. */
+  async #unfit(parent: SubagentParent, choice: AgentModelChoice) {
+    return sameSource(choice, parent) ? undefined : this.#host.unfit?.(choice)
+  }
+
+  /** A source that is signed out or not here is refused now, not started to fail. */
+  async #checkFit(parentThreadId: string, parent: SubagentParent, choice: AgentModelChoice) {
+    const reason = await this.#unfit(parent, choice)
+    // The turn may have ended meanwhile.
+    this.#host.parent(parentThreadId)
+    if (reason === undefined) return
+    throw new AgentToolError(
+      `${choice.name} ${reason === 'missing' ? 'is not installed on this computer' : 'is not signed in'}. Start it on ${sourceKey(parent)}, or do this part yourself.`,
     )
   }
 

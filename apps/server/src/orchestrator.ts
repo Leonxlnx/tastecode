@@ -1254,6 +1254,8 @@ export class Orchestrator {
       createCodex?: ProviderControlsOptions['createCodex']
       /** Names the binary a provider's own model lists come from (path and version). */
       providerBinary?: (provider: ProviderId) => Promise<string | undefined>
+      /** Whether a provider's own CLI is on this computer, without starting it; absent: it is. */
+      providerInstalled?: (provider: ProviderId) => Promise<boolean>
 
       /** Where a file a queued message names is now; absent, where the message says. */
       attachmentPath?: (file: string) => string
@@ -1305,7 +1307,14 @@ export class Orchestrator {
       {
         parent: (threadId) => this.#subagentParent(threadId),
         choices: () => this.#agentModelChoices(),
-        otherProvidersAllowed: () => this.#store.subagentSettings().otherProviders === true,
+        otherProvidersAllowed: () => this.#store.subagentSettings().otherProviders !== false,
+        unfit: async (choice) =>
+          this.#knownSignedOut(choice)
+            ? 'signed_out'
+            : choice.agent === undefined &&
+                (await handlers.providerInstalled?.(choice.provider)) === false
+              ? 'missing'
+              : undefined,
         canPlan: async (provider) => (await declaredCapabilities(provider))?.plan !== undefined,
         placeChild: (request) => this.#placeSubagent(request),
         accountFailure: (provider, accountId) => this.#subagentAccountFailure(provider, accountId),
@@ -4856,6 +4865,17 @@ export class Orchestrator {
     } catch {
       return undefined
     }
+  }
+
+  /**
+   * Whether the last sign-in check of every account of a provider said signed out. An
+   * agent signs in by itself, so nothing is known of its sign-in here.
+   */
+  #knownSignedOut({ provider, agent }: Pick<AgentModelChoice, 'provider' | 'agent'>): boolean {
+    if (agent !== undefined || !PROVIDER_CAPABILITIES[provider].account) return false
+    const listed = this.#accounts.accounts?.(provider) ?? []
+    const ids = listed.length > 0 ? listed.map(({ id }) => id) : [DEFAULT_ACCOUNT_ID]
+    return ids.every((id) => this.#heldSignIn(provider, id) === false)
   }
 
   /** Whether the account's held model list offers the model; undefined without a list. */

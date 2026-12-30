@@ -82,16 +82,22 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-/** `otherProviders`: the user allows sub-agents on other providers, as most of these tests need. */
+/** `otherProviders`: false once the user switched sub-agents on other providers off. */
 function harness({
   otherProviders = true,
   opened = () => {},
+  providerInstalled,
+  signedIn,
   database = ':memory:',
   directory = mkdtempSync(path.join(os.tmpdir(), 'harness-subagents-')),
   worktrees,
   runUntilCheck,
 }: {
   otherProviders?: boolean
+  /** Whether a provider's CLI is on this computer. */
+  providerInstalled?: (provider: ProviderId) => Promise<boolean>
+  /** What a sign-in check of Grok says. */
+  signedIn?: boolean
   database?: string
   /** The project's folder, when it is an earlier harness's. */
   directory?: string
@@ -103,7 +109,7 @@ function harness({
   runUntilCheck?: () => Promise<UntilCheck>
 } = {}) {
   const store = new Store(database)
-  if (otherProviders) store.setSubagentOtherProviders(true)
+  if (!otherProviders) store.setSubagentOtherProviders(false)
   const resumed: Array<{ threadId: string; workspacePath: string }> = []
   const sessions: FakeSession[] = []
   const started: Array<{ provider: ProviderId; workspacePath: string; options: StartOptions }> = []
@@ -160,6 +166,7 @@ function harness({
     },
     ...(worktrees ? { worktreeRoot: worktrees({ directory }) } : {}),
     ...(runUntilCheck ? { runUntilCheck } : {}),
+    ...(providerInstalled ? { providerInstalled } : {}),
     onLog: () => {},
     onLogin: () => {},
     mcpConfig: new McpConfigStore(path.join(directory, 'mcp.json')),
@@ -173,6 +180,7 @@ function harness({
         },
       },
       grok: {
+        ...(signedIn === undefined ? {} : { account: async () => ({ signedIn }) }),
         projectInventory: {
           mcpCapabilities: GROK_MCP_CAPABILITIES,
           skillCapabilities: { inventory: true, configure: false, install: false },
@@ -1049,10 +1057,75 @@ describe('independent chats started by an agent', () => {
   })
 })
 
-describe('sub-agents on another provider without the setting', { timeout: 30_000 }, () => {
+describe(
+  'sub-agents on another provider with the setting never touched',
+  { timeout: 30_000 },
+  () => {
+    /** A Claude Code chat in a turn whose words name nobody. */
+    async function chat(options: Parameters<typeof harness>[0] = {}) {
+      const h = harness(options)
+      const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+        approval: 'full',
+      })
+      const session = h.sessions[0]!
+      await h.orchestrator.sendTurn(parent.id, 'Review src/a.ts and fix what fails.')
+      session.emit({
+        type: 'turn.started',
+        turn: { id: session.turnId, threadId: parent.id, status: 'running', createdAt: Date.now() },
+      })
+      const call = (name: string, args: Record<string, unknown> = {}) =>
+        callTool(h.started[0]!.options, name, args)
+      return { ...h, call }
+    }
+
+    it('starts one, and nothing before the agent asks for it', async () => {
+      const h = await chat()
+      await h.orchestrator.listModels('opencode')
+      await expect(h.call('list_agent_models')).resolves.toMatchObject({
+        providers: [{ provider: 'opencode' }],
+        other_providers: 'allowed when another provider or model fits the task better',
+      })
+      expect(h.started).toHaveLength(1)
+      await expect(
+        h.call('start_agent', { provider: 'opencode', task: 'Review src/a.ts' }),
+      ).resolves.toMatchObject({ status: 'running', provider: 'opencode' })
+    })
+
+    it('offers and starts none that was last seen signed out', async () => {
+      const h = await chat({ signedIn: false })
+      await h.orchestrator.listModels('opencode')
+      await h.orchestrator.listModels('grok')
+      const offered = async () =>
+        ((await h.call('list_agent_models')).providers as { provider: string }[]).map(
+          (one) => one.provider,
+        )
+      // Nothing is held against one whose sign-in was never read.
+      expect((await offered()).sort()).toEqual(['grok', 'opencode'])
+      await h.orchestrator.account('grok')
+      expect(await offered()).toEqual(['opencode'])
+      const refused = await h.call('start_agent', { provider: 'grok', task: 'Review src/a.ts' })
+      expect(refused.error).toContain('Grok is not signed in')
+      expect(h.started).toHaveLength(1)
+    })
+
+    it('offers and starts none whose CLI is not here', async () => {
+      const h = await chat({ providerInstalled: async (provider) => provider !== 'opencode' })
+      await h.orchestrator.listModels('opencode')
+      await h.orchestrator.listModels('grok')
+      await expect(h.call('list_agent_models')).resolves.toMatchObject({
+        providers: [{ provider: 'grok' }],
+      })
+      const refused = await h.call('start_agent', { provider: 'opencode', task: 'Review src/a.ts' })
+      expect(refused.error).toContain('OpenCode is not installed on this computer')
+      expect(h.started).toHaveLength(1)
+    })
+  },
+)
+
+describe('sub-agents on another provider with the setting off', { timeout: 30_000 }, () => {
   it("starts one only when the user's prompt asks for that provider", async () => {
     const h = harness({ otherProviders: false })
-    expect(h.store.subagentSettings()).toEqual({})
+    expect(h.store.subagentSettings()).toEqual({ otherProviders: false })
     await h.orchestrator.listModels('opencode')
     const parent = await h.orchestrator.startThread('claude-code', h.directory, {
       approval: 'full',

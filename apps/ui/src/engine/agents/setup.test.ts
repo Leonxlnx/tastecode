@@ -321,6 +321,19 @@ describe('agents setup', () => {
     expect(last().helpers).toBe(true)
   })
 
+  it('shows it on where the server says so untouched, and sends that along with the others', async () => {
+    const { setup, last, asked } = start({ helpers: true })
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last().helpers).toBe(true)
+    setup.handle({ type: 'agents.helpersGoOn', on: false })
+    await settle()
+    expect(asked('subagents.updateSettings')).toEqual([
+      { otherProviders: true, continueAfterRestart: false },
+    ])
+    expect(last().helpers).toBe(true)
+  })
+
   it('reads and sets whether agents reply before they work', async () => {
     const { setup, last, asked } = start({ replyFirst: true })
     setup.handle({ type: 'agents.setup.watch' })
