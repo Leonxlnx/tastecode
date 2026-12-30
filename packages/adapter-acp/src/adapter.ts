@@ -293,6 +293,8 @@ const TURN_CONTENT_UPDATES = new Set([
 
 type BackgroundRow = { id: string; description: string }
 
+type ListedModel = { current: string | undefined; name: string | undefined }
+
 type PendingPermission = {
   respond: (result: JsonRpcValue) => void
   options: PermissionOption[]
@@ -401,6 +403,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   /** The session's config selects, read from the session itself where it names them. */
   #modelConfigId: string | undefined
   #modelConfigFromFallback = false
+  /** What an agent that lists its models the older way, without such a select, runs on now. */
+  #listedModel: ListedModel | undefined
   #effortConfigId: string | undefined
   #modeConfigId: string | undefined
   #modeValues: string[] = []
@@ -983,6 +987,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#model = undefined
     this.#effort = undefined
     this.#modelConfigId = undefined
+    this.#listedModel = undefined
     this.#effortConfigId = undefined
     this.#modeConfigId = undefined
     this.#modeValues = []
@@ -1001,7 +1006,11 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     if (!this.#argsFor) {
       // An agent that selects its model or effort in-session (Kimi, Antigravity)
       // switches without a relaunch; skipping this silently kept the start settings.
-      if (settings.model && settings.model !== this.#model && this.#modelConfigId) {
+      if (
+        settings.model &&
+        settings.model !== this.#model &&
+        (this.#modelConfigId || this.#listedModel)
+      ) {
         await this.#selectSessionModel(settings.model)
         this.#model = settings.model
       }
@@ -1192,8 +1201,16 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   #recordConfigOptions(data: NewSessionResult | undefined): void {
     const discovered = data ? modelConfigOption(data)?.id : undefined
-    this.#modelConfigId = discovered ?? this.#spec.modelConfigId
-    this.#modelConfigFromFallback = !discovered && Boolean(this.#spec.modelConfigId)
+    const listed = discovered ? undefined : data?.models
+    const current = listed?.currentModelId
+    this.#listedModel = listed?.availableModels?.length
+      ? {
+          current,
+          name: listed.availableModels.find((model) => model.modelId === current)?.name ?? current,
+        }
+      : undefined
+    this.#modelConfigId = discovered ?? (this.#listedModel ? undefined : this.#spec.modelConfigId)
+    this.#modelConfigFromFallback = !discovered && Boolean(this.#modelConfigId)
     this.#effortConfigId = data ? effortConfigOption(data)?.id : undefined
     const modeOption = data ? modeConfigOption(data) : undefined
     this.#modeConfigId = modeOption?.id
@@ -1201,7 +1218,9 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   async #selectStartSettings(options: AcpStartOptions): Promise<void> {
-    await this.#selectSessionModel(options.model)
+    // One that takes its model at launch runs on it already, whatever it lists.
+    const launched = this.#listedModel && (this.#argsFor || this.#spec.modelArg)
+    if (!launched) await this.#selectSessionModel(options.model)
     await this.#setConfigOption(this.#effortConfigId, options.effort)
     await this.#selectSessionMode(this.#approval)
   }
@@ -1215,7 +1234,28 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     })
   }
 
+  /** `session/set_model`, which agents took before config options and some still do. */
+  async #selectListedModel(listed: ListedModel, model: string): Promise<void> {
+    if (listed.current === model || !this.#rpc || !this.#sessionId) return
+    try {
+      await this.#rpc.request('session/set_model', { sessionId: this.#sessionId, modelId: model })
+    } catch (error) {
+      const unknown = error instanceof JsonRpcError && error.code === JSONRPC_METHOD_NOT_FOUND
+      if (!unknown) throw error
+      // Going on would leave the chosen name in the box over a chat that runs on another model.
+      if (listed.name)
+        throw new Error(
+          `${this.#spec.name} cannot change its model here. It runs on ${listed.name}: choose that one, or change it in ${this.#spec.name} itself.`,
+          { cause: error },
+        )
+      this.emit('log', `${this.#spec.name} does not support session/set_model`)
+      return
+    }
+    this.#listedModel = { current: model, name: model }
+  }
+
   async #selectSessionModel(model: string | undefined): Promise<void> {
+    if (this.#listedModel && model) return this.#selectListedModel(this.#listedModel, model)
     try {
       await this.#setConfigOption(this.#modelConfigId, model)
     } catch (error) {

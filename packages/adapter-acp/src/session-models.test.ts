@@ -35,7 +35,13 @@ const signedOut = z
 
 type Answer = (params: unknown) => JsonRpcValue | Promise<JsonRpcValue>
 /** How the fake agent answers the two requests a probe or a new chat makes. */
-type AgentAnswers = { initialize: Answer; 'session/new': Answer }
+type AgentAnswers = {
+  initialize: Answer
+  'session/new': Answer
+  'session/load'?: Answer
+  'session/set_model'?: Answer
+  'session/prompt'?: Answer
+}
 let answers: AgentAnswers | undefined
 const sent: Array<{ method: string; params: unknown }> = []
 
@@ -214,6 +220,79 @@ describe('ACP session probe', () => {
         params: { sessionId: devin.sessionId, configId: 'model', value: 'swe-2-high' },
       },
     ])
+    await adapter.dispose()
+  })
+})
+
+describe('an ACP agent that lists its models the older way', () => {
+  const models = {
+    currentModelId: 'swift',
+    availableModels: [
+      { modelId: 'swift', name: 'Swift' },
+      { modelId: 'deep', name: 'Deep 2 Pro' },
+    ],
+  }
+  const asked = () =>
+    sent
+      .filter(({ method }) => /set_|prompt/.test(method))
+      .map(({ method, params }) => [method, (params as { modelId?: string }).modelId])
+
+  it('is told the chosen model at the start, and again when the choice changes', async () => {
+    answers = {
+      initialize,
+      'session/new': () => ({ sessionId: 's1', models }),
+      'session/prompt': () => ({ stopReason: 'end_turn' }),
+    }
+    sent.length = 0
+    const adapter = new AcpAdapter('droid')
+    const ended = () =>
+      new Promise<void>((resolve) =>
+        adapter.on('event', (event) => event.type === 'turn.completed' && resolve()),
+      )
+    const thread = await adapter.startThread(process.cwd(), { model: 'deep' })
+    let end = ended()
+    await adapter.sendTurn(thread.id, 'one', [], { model: 'deep' })
+    await end
+    end = ended()
+    await adapter.sendTurn(thread.id, 'two', [], { model: 'swift' })
+    await end
+    expect(asked()).toEqual([
+      ['session/set_model', 'deep'],
+      ['session/prompt', undefined],
+      ['session/set_model', 'swift'],
+      ['session/prompt', undefined],
+    ])
+    await adapter.dispose()
+  })
+
+  it('is told again for a saved chat, but never the model it runs on', async () => {
+    answers = {
+      initialize,
+      'session/new': () => ({ sessionId: 's1', models }),
+      'session/load': () => ({ models }),
+    }
+    sent.length = 0
+    const adapter = new AcpAdapter('droid')
+    await adapter.startThread(process.cwd(), { model: 'swift' })
+    expect(asked()).toEqual([])
+    await adapter.resumeThread('acp-droid-s1', process.cwd(), { model: 'deep' })
+    expect(asked()).toEqual([['session/set_model', 'deep']])
+    await adapter.dispose()
+  })
+
+  it('is not left on another model than the one shown when it cannot change it', async () => {
+    answers = {
+      initialize,
+      'session/new': () => ({ sessionId: 's1', models }),
+      'session/set_model': () => {
+        throw new JsonRpcError(-32601, 'Method not found')
+      },
+    }
+    const adapter = new AcpAdapter('droid')
+    await expect(adapter.startThread(process.cwd(), { model: 'deep' })).rejects.toThrow(
+      'Droid cannot change its model here. It runs on Swift: choose that one, or change it in Droid itself.',
+    )
+    await adapter.startThread(process.cwd(), { model: 'swift' })
     await adapter.dispose()
   })
 })
