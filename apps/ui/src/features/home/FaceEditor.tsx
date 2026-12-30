@@ -26,7 +26,7 @@ import {
 import { LetterPad } from './LetterPad'
 import { Looks } from './Looks'
 import { wishOf } from './make'
-import { CHANGE_FORM, DrawnOne, MAKE_FORM, MakeOne, NOTHING, type Asked } from './MakeOne'
+import { CHANGE_FORM, DrawnOne, MAKE_FORM, MakeOne, NOTHING } from './MakeOne'
 import { Says, SUGGEST_FORM } from './Says'
 // The second goes on from the first, so in this order wherever it is loaded from.
 import '../../styles/features/home.css'
