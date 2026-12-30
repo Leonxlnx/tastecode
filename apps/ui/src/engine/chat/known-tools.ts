@@ -74,6 +74,11 @@ const READERS: [names: string, words: Reader][] = [
     'task_output get_task_output get_command_or_subagent_output command_status',
     always('other', TOOL.checkWork),
   ],
+  [
+    'js js_repl node_repl repl run_code execute_code code_interpreter',
+    always('other', TOOL.script),
+  ],
+  ['tool undefined unknown null other', always('other', TOOL.some)],
   ['kill_shell kill_bash kill_terminal kill_command', always('other', TOOL.stopCommand)],
   ['task_stop kill_task kill_command_or_subagent', always('other', TOOL.stopWork)],
   ['sleep', always('other', TOOL.pause)],
@@ -96,15 +101,28 @@ const READERS: [names: string, words: Reader][] = [
       detail: say.file(first(fields, ...FILE, 'paths', 'uri')),
     }),
   ],
+  // The change itself is a row with its lines; this is one that has none of them to show.
   [
-    'list_dir list_directory list_files list_folder ls list',
+    'search_replace str_replace str_replace_editor edit_file replace_in_file multi_edit',
+    (fields, say) => ({ tool: 'edit', title: TOOL.edit, detail: say.file(first(fields, ...FILE)) }),
+  ],
+  [
+    'write_file create_file write_to_file',
+    (fields, say) => ({
+      tool: 'edit',
+      title: TOOL.write,
+      detail: say.file(first(fields, ...FILE)),
+    }),
+  ],
+  [
+    'list_dir list_directory list_files listed_files list_folder ls list',
     (fields, say) => {
       const folder = say.file(first(fields, ...FOLDER))
       return { tool: 'search', title: TOOL.list, detail: folder === '.' ? '' : folder }
     },
   ],
   [
-    'grep grep_search rip_grep search_files search_file_content code_search codebase_search semantic_search glob find_files file_search',
+    'grep grep_search rip_grep search_files search_file_content code_search codebase_search semantic_search glob find_files file_search searched',
     (fields, say) => {
       const pattern = first(fields, ...LOOK_FOR)
       const place = first(fields, 'path', 'target_directory', 'dir_path', 'directory')
@@ -167,7 +185,7 @@ const READERS: [names: string, words: Reader][] = [
   ],
   ['wait_agent wait_agents', always('other', TOOL.waitAgents)],
   ['close_agent interrupt_agent stop_agent', always('other', TOOL.stopAgent)],
-  ['ask_user ask_question request_user_input', always('other', TOOL.question)],
+  ['ask_user ask_question request_user_input question', always('other', TOOL.question)],
   ['exit_plan_mode', always('other', TOOL.plan)],
   ['hook_prompt', always('other', TOOL.hook)],
   ['enter_review_mode', always('other', TOOL.reviewStarts)],
@@ -201,6 +219,38 @@ export function knownTool(name: string, fields: Fields, say: Say): Words | undef
   return detail ? { ...words, detail } : words
 }
 
+/** A name with what it is on in it ("Read src/a.ts", "Listed src", "Web search: tide tables"): how
+    some agents write their step. The tool, and the field it stands for. */
+const LABELS: [RegExp, tool: string, field: string][] = [
+  [
+    /^(?:read|reading|view|viewing|viewed)(?: file)?:? (\S+|.*(?:[\\/]|\.\w{1,6}$).*)$/i,
+    'read',
+    'path',
+  ],
+  [/^(?:list|listed|listing)(?: files)?(?: in)?:? (\S+|.*[\\/].*)$/i, 'list', 'path'],
+  [/^(?:search|searched|searching)(?: for)?:? "?(.+?)"?$/i, 'grep', 'pattern'],
+  [/^(?:fetch|fetched|fetching):? (https?:\/\/\S+)$/i, 'fetch', 'url'],
+  [/^(?:edit|editing|edited):? (\S*[\\/.]\S+)$/i, 'edit_file', 'path'],
+  [/^(?:write|writing|wrote):? (\S*[\\/.]\S+)$/i, 'write_file', 'path'],
+  // An address or a file alone, which agents name the steps by that open them.
+  [/^(https?:\/\/\S+)$/i, 'fetch', 'url'],
+  [
+    /^((?:[a-z]:[\\/]|(?:~|\.\.?)?\/)\S+|\S+\.(?:md|txt|json|[jt]sx?|css|html|py|rs|go|java|ya?ml|toml))$/i,
+    'read',
+    'path',
+  ],
+  [/^web search:? "?(.+?)"?$/i, 'web_search', 'query'],
+]
+
+/** The words for a step whose name carries its object already. */
+export function labelledTool(name: string, fields: Fields, say: Say): Words | undefined {
+  for (const [label, tool, field] of LABELS) {
+    const on = label.exec(name)?.[1]
+    if (on) return knownTool(tool, { ...fields, [field]: on }, say)
+  }
+  return undefined
+}
+
 /** Steps that only look whether something under way is done: no work of their own. */
 const POLLS = new Set<string>([TOOL.waitCommand, TOOL.checkWork, TOOL.pause, TOOL.waitAgents])
 export const isPoll = (step: { title: string; tool: string }) =>
@@ -225,6 +275,9 @@ const COMMAND =
 const PATCHED = /\*\*\* (?:Add|Update|Delete) File: ([^\n\\]+(?:\\(?!n)[^\n\\]+)*)/
 /** How much of a script is read for its words. */
 const SCRIPT = 20_000
+
+/** The first file a patch in a text changes. */
+export const patchedFile = (text: string) => PATCHED.exec(text.slice(0, SCRIPT))?.[1]?.trim()
 
 /** The text a quoted piece of a script stands for. */
 function literal(quoted: string): string {
@@ -253,6 +306,6 @@ export function scriptCalls(text: string): ScriptCalls | undefined {
   const tools = [...script.matchAll(CALLS)].map((found) => found[1] ?? found[2]!)
   if (tools.length === 0) return undefined
   const commands = [...script.matchAll(COMMAND)].map((found) => literal(found[1]!)).filter(Boolean)
-  const patched = PATCHED.exec(script)?.[1]?.trim()
+  const patched = patchedFile(script)
   return { tools, commands, ...(patched ? { patched } : {}) }
 }

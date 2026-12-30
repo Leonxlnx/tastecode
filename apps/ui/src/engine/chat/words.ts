@@ -41,6 +41,8 @@ export const TOOL = {
   checkWork: 'Check on work in the background',
   stopWork: 'Stop work in the background',
   pause: 'Wait a moment',
+  /** A step whose agent gave it no name. New. */
+  some: 'Use a tool',
   /** A script the agent wrote to call its tools. New. */
   script: 'Run a script',
   list: 'List files',
@@ -144,6 +146,7 @@ const UNNAMED: Record<string, { row?: string; doing: string }> = {
   [TOOL.stopWork]: { doing: 'Stopping work in the background' },
   [TOOL.pause]: { doing: 'Waiting a moment' },
   [TOOL.script]: { doing: 'Running a script' },
+  [TOOL.some]: { doing: 'Using a tool' },
   [TOOL.list]: { doing: 'Listing files' },
   [TOOL.picture]: { doing: 'Looking at a picture' },
   [TOOL.makePicture]: { doing: 'Making a picture' },

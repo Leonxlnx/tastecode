@@ -16,7 +16,7 @@ import { plainOutput } from './ansi'
 import { capped, parseDiff, type FileDiff } from './diff'
 import { failureOf } from './failure'
 import { helperOf } from './helpers'
-import { knownTool, scriptCalls } from './known-tools'
+import { knownTool, labelledTool, patchedFile, scriptCalls } from './known-tools'
 import { globWords, grepWords } from './search-words'
 import { servedPage } from './served'
 import { withoutT3Marks } from './t3-text'
@@ -469,12 +469,13 @@ export function describe(
   const call = name.replace(/^functions\./, '')
   if (SHELL.test(call))
     return { tool: 'run', title: TOOL.run, ...commandWords(commandIn(fields), cwd) }
-  const known = knownTool(call, fields, {
+  const say = {
     cwd,
-    file: (path) => label(path, cwd),
-    site: (url) => oneLine(site(url)),
-    line: (text) => oneLine(text, 120),
-  })
+    file: (path: string) => label(path, cwd),
+    site: (url: string) => oneLine(site(url)),
+    line: (text: string) => oneLine(text, 120),
+  }
+  const known = knownTool(call, fields, say) ?? labelledTool(call, fields, say)
   if (known) return known
   // Any other agent's tool: told by what its name says it does.
   const lower = name.toLowerCase()
@@ -495,11 +496,12 @@ export function describe(
   // Words already, which the agent chose for its step ("Reading src/App.tsx"): as they are.
   if (!server && /\s/.test(name))
     return { tool, title: capital(labelWords(name, cwd)), ...some(about(args)) }
-  // `server.tool`, as some agents name an MCP server's.
-  const [, from = server, last = name] = /^([\w-]+)\.([\w-]+)$/.exec(name) ?? []
+  // `server.tool` or `server__tool`, as some agents name an MCP server's.
+  const parts = server ? undefined : /^([\w-]+?)(?:\.|__)([\w-]+)$/.exec(name)
+  const [, from = server, last = name] = parts ?? []
   return {
     tool,
-    title: plain(last) || name,
+    title: plain(last) || name.trim() || TOOL.some,
     ...some(serverName(from) || (server ? '' : about(args))),
   }
 }
@@ -755,7 +757,12 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'tool_call') {
     if (item.subagent) return helper(id, item, item.subagent)
     const call = parseToolCall(item.text)
-    const said = isScript(call) ? scriptWords(item.text!, cwd) : describe(call.name, call.args, cwd)
+    const patched = /^apply_?patch$/i.test(call.name) ? patchedFile(item.text ?? '') : undefined
+    const said = isScript(call)
+      ? scriptWords(item.text!, cwd)
+      : patched
+        ? { tool: 'edit' as const, title: TOOL.edit, detail: label(patched, cwd) }
+        : describe(call.name, call.args, cwd)
     // Some name what they look at after the call, where its answer stands.
     const named =
       said.title === TOOL.picture && !said.detail && /^[^\n]{1,120}$/.test(call.output ?? '')

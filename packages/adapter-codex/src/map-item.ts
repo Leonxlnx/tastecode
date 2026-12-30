@@ -135,6 +135,10 @@ const WebSearchSchema = z.object({
   type: z.literal('webSearch'),
   id: z.string().optional(),
   query: z.string().optional(),
+  action: z
+    .object({ type: z.string(), url: z.string().nullish(), pattern: z.string().nullish() })
+    .nullish()
+    .catch(null),
 })
 const ImageGenerationSchema = z.object({
   type: z.literal('imageGeneration'),
@@ -339,7 +343,7 @@ export function mapThreadItem(
       return {
         ...base,
         type: 'tool_call',
-        text: toolCallText('web search', item.query ? { query: item.query } : undefined, undefined),
+        text: toolCallText('web search', webSearchArguments(item), undefined),
       }
 
     case 'imageView': {
@@ -387,6 +391,14 @@ function toolCallText(name: string, args: unknown, output: string | null | undef
       ? JSON.stringify(args)
       : undefined
   return [name, argumentLine, output?.trim() || undefined].filter(Boolean).join('\n')
+}
+
+/** What was searched for. A page opened, or words looked for on one, are no search: Codex says
+ * them again as the query (`'LTS' in https://…`), which read as if that had been searched. */
+function webSearchArguments(item: Extract<CodexThreadItem, { type: 'webSearch' }>): unknown {
+  const { url, pattern } = item.action ?? {}
+  if (url) return pattern ? { url, pattern } : { url }
+  return item.query ? { query: item.query } : undefined
 }
 
 function isEmpty(value: object): boolean {

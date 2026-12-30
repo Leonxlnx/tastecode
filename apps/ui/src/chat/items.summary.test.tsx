@@ -53,6 +53,16 @@ describe("a group of steps' closed header", () => {
     expect(summary([agent(), flow])).toBe('Started 1 subagent, started 1 workflow')
   })
 
+  it('says a look at running work only of steps that are nothing else', () => {
+    const look = row({ tool: 'other', name: 'wait', title: 'Wait for a running command' })
+    expect(summary([look, look])).toBe('Waited for running work')
+    expect(summary([look, row({ tool: 'run', title: 'Run', detail: 'ls' }), look])).toBe(
+      'Ran 1 command',
+    )
+    // Thoughts alone have no steps to speak of.
+    expect(summary([])).toBe('')
+  })
+
   it("counts Claude Code's own plan file as the plan, not as an edit or another tool", () => {
     const tools = [
       row({ tool: 'read', title: 'Read', detail: 'todo.txt' }),

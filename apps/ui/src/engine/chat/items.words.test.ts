@@ -55,6 +55,11 @@ describe('the tools agents name in their own ways', () => {
     ],
     ['Look at a picture shot.png', { text: 'image view\nshot.png' }],
     ['Search the web tide tables', call('web search', { query: 'tide tables' })],
+    ['Fetch vite.dev/guide', call('web search', { url: 'https://vite.dev/guide' })],
+    [
+      'Search hmr on vite.dev/guide',
+      call('web search', { url: 'https://vite.dev/guide', pattern: 'hmr' }),
+    ],
     ['Read a hook’s message', { text: 'hook prompt' }],
     // As a saved session of Codex has them.
     [
@@ -91,8 +96,41 @@ describe('the tools agents name in their own ways', () => {
     ['Search files Google Drive', call('mcp__claude_ai_Google_Drive__search_files', { q: 'x' })],
     ['Get page', call('mcp__5d1f0c3a-8d0e-4b5e-9d0f-3a5b6c7d8e9f__get_page', { id: '1' })],
     // Words an ACP agent chose for its step.
-    ['Reading src/App.tsx', { text: 'Reading src/App.tsx' }],
-    ['Reading src\\App.tsx', { text: 'reading `C:\\work\\hello\\src\\App.tsx`' }],
+    ['Read src/App.tsx', { text: 'Reading src/App.tsx' }],
+    ['Checking src\\App.tsx', { text: 'checking `C:\\work\\hello\\src\\App.tsx`' }],
+    ['Search the web rust 2024 edition', { text: 'Web search: "rust 2024 edition"' }],
+    ['Fetch example.com', { text: 'Fetch: https://example.com' }],
+    // As Grok's adapter names its steps, its input after them.
+    [
+      'Read notes.txt',
+      call('Read C:\\repo\\notes.txt', { target_file: 'C:\\repo\\notes.txt', limit: 5 }),
+    ],
+    ['List files repo', call('Listed C:\\repo', { target_directory: 'C:\\repo' })],
+    ['Search "needle" in the chat’s folder', call('Searched needle', { pattern: 'needle' })],
+    [
+      'Edit src/a.ts',
+      call('search_replace', {
+        file_path: 'C:\\work\\hello\\src\\a.ts',
+        old_string: 'a',
+        new_string: 'b',
+      }),
+    ],
+    ['Write a.ts', call('write_file', { path: 'C:\\work\\hello\\a.ts', content: 'x' })],
+    // As opencode's names its card.
+    ['Ask a question', call('question', { questions: [{ question: 'Which color?' }] })],
+    // As agents that speak ACP title theirs.
+    ['Write wake.txt', { text: 'Write wake.txt' }],
+    ['Edit src/a.ts', { text: 'Edit src/a.ts' }],
+    ['Read notes.txt', { text: 'notes.txt' }],
+    ['Fetch a.b/c', { text: 'https://a.b/c' }],
+    ['Send mail toy', { text: 'toy__send_mail' }],
+    ['Node.js | endoflife.date', { text: 'Node.js | endoflife.date' }],
+    ['Use a tool', { text: 'tool' }],
+    ['Use a tool', {}],
+    [
+      'Edit src/a.ts',
+      { text: 'apply_patch\n\n*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b' },
+    ],
     // Unknown ones: their name, and no id or data after it.
     ['Fetch URL list', call('fetch_url_list', { request_id: 'req_011CNha8iCJc', ids: '[1,2]' })],
     ['Do things two words', call('doThings', { id: 'x1', note: 'two words' })],
