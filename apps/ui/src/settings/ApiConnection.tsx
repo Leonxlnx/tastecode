@@ -6,16 +6,16 @@
  * TasteCode knows) and the key. The key goes to the server once and is never shown again; a
  * connection only says whether one is saved. Shown only where the server keeps connections.
  */
-import { Fold } from '../Fold'
+import { Fold, FoldEach } from '../Fold'
 import { Acts } from './Acts'
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import type { ApiConnection as Connection, ApiProtocol, ApiService } from '@yolren/contracts'
 import { logoFor } from '../agents'
 import { PlusIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { ProviderLogo } from '../ProviderLogo'
 import { Field, Heading } from '../Settings'
-import { Pick, SettingRow } from './parts'
+import { Pick, SettingRow, useInSight } from './parts'
 import { validUrl } from '../engine/agents/connections'
 import { dropConnection, saveConnection } from '../features/agentset/store'
 import { useEscapeCloses } from './escape'
@@ -197,10 +197,39 @@ const idOf = (name: string) =>
 
 export function ApiConnections({ connections }: { connections: Connection[] }) {
   const [adding, setAdding] = useState(false)
+  const close = () => setAdding(false)
+  useEscapeCloses(adding, close)
+  return (
+    <>
+      <Heading title="API connections" />
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <FoldEach items={connections} keyOf={(connection) => connection.id}>
+            {(connection) => <ConnectionRow connection={connection} />}
+          </FoldEach>
+        </div>
+        <button className="yl-set__add" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+          <span className="yl-set__icon yl-set__plus" data-open={adding || undefined}>
+            <PlusIcon />
+          </span>
+          Add an API connection
+          {connections.length === 0 && !adding && (
+            <span className="yl-set__end">Your own key, kept on this computer</span>
+          )}
+        </button>
+        <Fold>{adding && <ConnectionForm onDone={close} />}</Fold>
+      </div>
+    </>
+  )
+}
+
+/** A key is a secret: closing the form lets go of it. */
+function ConnectionForm({ onDone }: { onDone: () => void }) {
   const [form, setForm] = useState(BLANK)
-  useEscapeCloses(adding, () => setAdding(false))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const box = useRef<HTMLFormElement>(null)
+  useInSight(box)
   const service = serviceOf(form.service)
   const ready = form.name.trim() !== '' && validUrl(form.url) && form.key.trim() !== '' && !busy
 
@@ -221,98 +250,70 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
     )
     setBusy(false)
     if (failed !== undefined) return setError(failed || 'It couldn’t be added.')
-    setAdding(false)
-    setForm(BLANK)
+    onDone()
   }
 
   return (
-    <>
-      <Heading title="API connections" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          {connections.map((connection) => (
-            <ConnectionRow key={connection.id} connection={connection} />
-          ))}
-        </div>
-        <button
-          className="yl-set__add"
-          aria-expanded={adding}
-          onClick={() => {
-            setAdding(!adding)
-            setError('')
+    <form
+      ref={box}
+      className="yl-set__form"
+      aria-label="Add an API connection"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void add()
+      }}
+    >
+      <SettingRow label="Service">
+        <Pick
+          label="Service"
+          value={form.service}
+          options={SERVICES.map((one) => ({ id: one.id, label: one.label }))}
+          onChange={(id) => {
+            const next = serviceOf(id)
+            // The address follows the service, unless you typed your own.
+            const typed = !SERVICES.some((one) => one.url === form.url)
+            setForm({ ...form, service: id, url: typed ? form.url : next.url })
           }}
-        >
-          <span className="yl-set__icon yl-set__plus" data-open={adding || undefined}>
-            <PlusIcon />
-          </span>
-          Add an API connection
-          {connections.length === 0 && !adding && (
-            <span className="yl-set__end">Your own key, kept on this computer</span>
-          )}
-        </button>
-        <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
-          <div className="yl-acc__inner">
-            <form
-              className="yl-set__form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                void add()
-              }}
-            >
-              <SettingRow label="Service">
-                <Pick
-                  label="Service"
-                  value={form.service}
-                  options={SERVICES.map((one) => ({ id: one.id, label: one.label }))}
-                  onChange={(id) => {
-                    const next = serviceOf(id)
-                    // The address follows the service, unless you typed your own.
-                    const typed = !SERVICES.some((one) => one.url === form.url)
-                    setForm({ ...form, service: id, url: typed ? form.url : next.url })
-                  }}
-                />
-              </SettingRow>
-              <div className="yl-set__form-row">
-                <Field
-                  label="Name"
-                  value={form.name}
-                  placeholder={`For example: ${service.id === 'custom' ? 'My models' : service.label}`}
-                  focus={adding}
-                  onChange={(name) => setForm({ ...form, name })}
-                />
-                <Field
-                  label="Address"
-                  value={form.url}
-                  mono
-                  placeholder="https://api.example.com/v1"
-                  onChange={(url) => setForm({ ...form, url })}
-                />
-                <KeyField value={form.key} onChange={(key) => setForm({ ...form, key })} />
-              </div>
-              <div className="yl-set__form-row yl-set__form-row--foot">
-                <span className="yl-set__about">Your own key, kept on this computer</span>
-                <button
-                  className="yl-set__btn yl-set__submit"
-                  data-ink=""
-                  type="submit"
-                  disabled={!ready}
-                >
-                  {busy && <RunningIcon kind="chase" />}
-                  Add
-                </button>
-              </div>
-              <Fold>
-                {form.url.trim() !== '' && !validUrl(form.url) && (
-                  <p className="yl-set__note yl-set__note--error">
-                    The address needs https, or http on 127.0.0.1.
-                  </p>
-                )}
-              </Fold>
-              <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
-            </form>
-          </div>
-        </div>
+        />
+      </SettingRow>
+      <div className="yl-set__form-row">
+        <Field
+          label="Name"
+          value={form.name}
+          placeholder={`For example: ${service.id === 'custom' ? 'My models' : service.label}`}
+          focus
+          onChange={(name) => setForm({ ...form, name })}
+        />
+        <Field
+          label="Address"
+          value={form.url}
+          mono
+          placeholder="https://api.example.com/v1"
+          onChange={(url) => setForm({ ...form, url })}
+        />
+        <KeyField value={form.key} onChange={(key) => setForm({ ...form, key })} />
       </div>
-    </>
+      <div className="yl-set__form-row yl-set__form-row--foot">
+        <span className="yl-set__about">Your own key, kept on this computer</span>
+        <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ready}>
+          {busy && <RunningIcon kind="chase" />}
+          Add
+        </button>
+      </div>
+      <Fold>
+        {form.url.trim() !== '' && !validUrl(form.url) && (
+          <p className="yl-set__note yl-set__note--error">
+            The address needs https, or http on 127.0.0.1.
+          </p>
+        )}
+      </Fold>
+      <Fold>
+        {error && (
+          <p className="yl-set__note yl-set__note--error" role="alert">
+            {error}
+          </p>
+        )}
+      </Fold>
+    </form>
   )
 }
