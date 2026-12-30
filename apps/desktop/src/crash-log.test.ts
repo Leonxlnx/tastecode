@@ -2,7 +2,13 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { crashLines, CrashLog, serverExitReport } from './crash-log.js'
+import {
+  crashLines,
+  CrashLog,
+  forcedStopReport,
+  serverExitReport,
+  survivedReport,
+} from './crash-log.js'
 
 let folder: string
 beforeEach(async () => {
@@ -89,6 +95,57 @@ describe('a report about a stopped server', () => {
     expect(text).toContain('before it was ready')
     expect(text).toContain('Memory: not measured yet')
     expect(text).toContain('No errors said')
+    expect(text).toContain('Never heard from it')
+    expect(text).toContain('Computer did not sleep since the app started')
+  })
+
+  const pulse = {
+    at: 9_000,
+    heapMb: 320,
+    heapLimitMb: 4_192,
+    pauseMs: 140,
+    chats: 4,
+    work: 'reading usage',
+    asked: 'thread.open',
+  }
+
+  it('says what it was doing, and that the computer had just slept', () => {
+    const text = serverExitReport(
+      { ...exit, pulse },
+      { build: 'Syntax 0.6.0', now: 13_000, sleep: { asleepAt: 5_000, awakeAt: 11_000 } },
+    )
+    expect(text).toContain(
+      'Last heard from it 4 s before: heap 320 of 4192 MB, longest pause 140 ms, 4 chats working, at work: reading usage, last asked: thread.open',
+    )
+    expect(text).toContain('Computer went to sleep 8 s before, woke 2 s before')
+  })
+
+  it('tells an end from outside, which leaves no error, from one of its own', () => {
+    const silent = serverExitReport({ ...exit, code: 1, stderr: [] }, { build: 'Syntax 0.6.0' })
+    expect(silent).toContain('this app did not end it: exit code 1')
+    expect(silent).toContain('most likely another program on this computer ended it')
+    const own = serverExitReport(
+      { ...exit, code: 1, stderr: ['Error: write EPIPE'] },
+      { build: 'Syntax 0.6.0' },
+    )
+    expect(own).toContain('Error: write EPIPE')
+    expect(own).not.toContain('another program')
+  })
+
+  it('says when this app ended it itself', () => {
+    const text = forcedStopReport(pulse, { build: 'Syntax 0.6.0', now: 13_000 })
+    expect(text).toContain('This app was closing and ended the core server by force')
+    expect(text).toContain('Last heard from it 4 s before')
+  })
+
+  it('keeps what an error said that the server went on after, without what it quotes', () => {
+    const text = survivedReport(
+      "Error: open 'E:\\work\\secret plan.docx'\n    at pipe (server.js:1:1)\n  code: 'EPIPE'\nplain words",
+      'Syntax 0.6.0',
+    )
+    expect(text).toContain('went on')
+    expect(text).toContain("code: 'EPIPE'")
+    expect(text).not.toMatch(/secret|plain words/)
   })
 })
 

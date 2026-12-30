@@ -57,6 +57,20 @@ const spawnPty: SpawnPty = (file, args, options) => {
   return loadedSpawn(file, args, options)
 }
 
+type ErrorSource = { on?: (event: 'error', listener: () => void) => unknown }
+
+/**
+ * A terminal that is gone must cost only itself. node-pty throws an error of its output that
+ * nobody else listens to, and on Windows leaves its input without any listener: typing into a
+ * shell that has just ended would end the whole server. Its exit is told as always.
+ */
+function outliveErrors(pty: IPty): void {
+  const known = () => undefined
+  const parts = pty as IPty & ErrorSource & { _agent?: { inSocket?: ErrorSource } }
+  parts.on?.('error', known)
+  parts._agent?.inSocket?.on?.('error', known)
+}
+
 type TerminalEntry = {
   key: string
   threadId: string
@@ -288,6 +302,7 @@ export class TerminalManager {
       cwd,
       env: { ...terminalEnvironment(), ...env },
     })
+    outliveErrors(process)
     const status: TerminalStatus = {
       status: 'running',
       output: '',

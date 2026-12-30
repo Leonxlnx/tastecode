@@ -103,6 +103,7 @@ import { MOVED_CHATS, REPLACED_IMPORT_KEY, UNSEARCHED_MOVES_SETTING } from './mo
 import { LOOKED_THROUGH_IMPORTS_SETTING } from './replaced-imports.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
+import { SearchThread } from './search-thread.js'
 import { SEEN_CHANGES_TABLE, SeenChangeTable } from './seen-changes.js'
 import { SUBAGENT_LIMITS, SUBAGENT_RESTART_LIMIT_MS } from './subagent-limits.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
@@ -116,6 +117,8 @@ import {
   type InboxProjection,
 } from './inbox-projection.js'
 
+/** What the write-ahead log's file may keep; long work fills 20 to 40 MB between two copies. */
+const KEPT_LOG_BYTES = 64 * 1024 * 1024
 const BACKGROUND_MODEL_SETTING = 'background-model'
 const PROVIDER_CONTEXT_SETTING = 'provider-context'
 /** Further accounts' own context settings; the rest follow their provider's. */
@@ -1323,6 +1326,7 @@ export class Store {
   #restores = new Map<string, number>()
   #historyOrder: HistoryOrder
   #checkpoints: BackgroundCheckpoints
+  #searchThread: SearchThread
   /** Counts, per chat, the times rows went, so a read spread over time notices. */
   #historyEpochs = new Map<string, number>()
   /** Chats that may get turns back which a move hid, see `returnHiddenImports`. */
@@ -1352,10 +1356,14 @@ export class Store {
     // the tail of the log but cannot corrupt the database, which is the right
     // trade for a local event log rebuilt from the agent on resume.
     this.#db.exec('PRAGMA synchronous = NORMAL')
+    // One large import leaves a log of its size, which SQLite then keeps for good. From here
+    // on the file is cut back to this once its content is in the database.
+    this.#db.exec(`PRAGMA journal_size_limit = ${KEPT_LOG_BYTES}`)
     this.#db.exec('PRAGMA foreign_keys = ON')
     this.#db.exec(SCHEMA)
     this.#historyOrder = new HistoryOrder(this.#db)
     this.#checkpoints = new BackgroundCheckpoints(this.#db, location, () => this.#closed)
+    this.#searchThread = new SearchThread(location)
     this.#readSidebarSettings = this.#db.prepare(
       `SELECT mode, auto_settle_days FROM sidebar_settings WHERE id = 1`,
     )
@@ -2074,6 +2082,7 @@ export class Store {
     this.#threadRunFlags.started.clear()
     this.#threadRunFlags.fallbackTitled.clear()
     this.#searchSnapshots.clear()
+    void this.#searchThread.stop()
     clearTimeout(this.#replaySnapshotWrite)
     this.#replaySnapshotWrite = undefined
     clearTimeout(this.#oversizedReplaySnapshotTimer)
@@ -6371,17 +6380,45 @@ export class Store {
   }
 
   searchSessions(options: SessionSearchOptions): SessionSearchPage {
-    const requestedLimit = options.limit ?? 25
-    const limit = Number.isSafeInteger(requestedLimit)
-      ? Math.min(Math.max(requestedLimit, 1), MAX_SEARCH_PAGE_SIZE)
-      : 25
-    const terms = searchTerms(options.query)
-    if (terms.length === 0) return { results: [], nextCursor: null }
-    const ftsQuery = toFtsQuery(terms)
-    const cursor = decodeCursor(options.cursor)
-    const parameters: Array<string | number> = [ftsQuery]
-    let filterMask = 0
+    return this.#searchPage(options)
+  }
 
+  /** The same page; what ranks every match runs beside the server (search-thread.ts). */
+  async searchSessionsAside(options: SessionSearchOptions): Promise<SessionSearchPage> {
+    if (!this.#searchNeedsRanking(options)) return this.#searchPage(options)
+    const { statement, parameters } = this.#searchRanking(options)
+    // Of the moment it is asked: what is written while it runs may be missing from it.
+    const revision = this.#searchRevision
+    const rowIds = await this.#searchThread.rank(statement.sourceSQL, parameters)
+    if (this.#closed) throw new Error('The search was stopped.')
+    return this.#searchPage(options, rowIds === undefined ? undefined : { rowIds, revision })
+  }
+
+  /** Settles once the thread that ranks searches has let go of the database. */
+  stopSearches(): Promise<void> {
+    return this.#searchThread.stop()
+  }
+
+  /** Whether no ranking that is kept answers this search. */
+  #searchNeedsRanking(options: SessionSearchOptions): boolean {
+    const terms = searchTerms(options.query)
+    if (terms.length === 0 || decodeCursor(options.cursor)) return false
+    const now = Date.now()
+    const ftsQuery = toFtsQuery(terms)
+    return ![...this.#searchSnapshots.values()].some(
+      (kept) =>
+        kept.expiresAt > now &&
+        kept.revision === this.#searchRevision &&
+        kept.ftsQuery === ftsQuery &&
+        kept.projectPath === (options.projectPath ?? null) &&
+        kept.provider === (options.provider ?? null),
+    )
+  }
+
+  /** The statement that ranks every match of a search. */
+  #searchRanking(options: SessionSearchOptions) {
+    const parameters: Array<string | number> = [toFtsQuery(searchTerms(options.query))]
+    let filterMask = 0
     if (options.projectPath) {
       filterMask |= 1
       parameters.push(options.projectPath)
@@ -6391,6 +6428,24 @@ export class Store {
       parameters.push(options.provider)
     }
     if (this.#threadDeletes.pending.size > 0) filterMask |= 4
+    const statement = this.#selectSearchSnapshot.get(filterMask)
+    if (!statement) throw new Error('search filter statement is unavailable')
+    return { statement, parameters }
+  }
+
+  /** One page of a kept ranking, of the one given, or else of one made here and now. */
+  #searchPage(
+    options: SessionSearchOptions,
+    given?: { rowIds: string; revision: number },
+  ): SessionSearchPage {
+    const requestedLimit = options.limit ?? 25
+    const limit = Number.isSafeInteger(requestedLimit)
+      ? Math.min(Math.max(requestedLimit, 1), MAX_SEARCH_PAGE_SIZE)
+      : 25
+    const terms = searchTerms(options.query)
+    if (terms.length === 0) return { results: [], nextCursor: null }
+    const ftsQuery = toFtsQuery(terms)
+    const cursor = decodeCursor(options.cursor)
 
     const now = Date.now()
     this.#pruneSearchSnapshots(now, false)
@@ -6438,18 +6493,21 @@ export class Store {
         this.#searchSnapshots.set(snapshotId, snapshot)
       } else {
         this.#pruneSearchSnapshots(now, true)
-        const selectSnapshot = this.#selectSearchSnapshot.get(filterMask)
-        if (!selectSnapshot) throw new Error('search filter statement is unavailable')
-        const row = sqliteRow<SearchRowIdsRow>(selectSnapshot, ...parameters)
+        const revision = given?.revision ?? this.#searchRevision
+        const { statement, parameters } = this.#searchRanking(options)
+        const rowIds =
+          given?.rowIds ??
+          sqliteRow<SearchRowIdsRow>(statement, ...parameters)?.search_rowids ??
+          '[]'
         snapshotId = randomUUID()
         snapshot = {
           ftsQuery,
           terms,
           projectPath,
           provider,
-          revision: this.#searchRevision,
+          revision,
           expiresAt: now + SEARCH_SNAPSHOT_TTL_MS,
-          rowIds: parseSearchRowIds(row?.search_rowids ?? '[]'),
+          rowIds: parseSearchRowIds(rowIds),
         }
         this.#searchSnapshots.set(snapshotId, snapshot)
       }

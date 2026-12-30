@@ -1446,6 +1446,8 @@ function runUsageWorker<Result>(
       {
         workerData: job,
         name: 'harness-usage-index',
+        // Without a limit of its own a thread that fills the heap ends the whole server.
+        resourceLimits: { maxOldGenerationSizeMb: 2_048 },
         execArgv: process.execArgv.filter((argument) => !argument.startsWith('--input-type')),
       },
     )

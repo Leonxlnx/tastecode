@@ -542,6 +542,27 @@ describe('durable history ownership', () => {
         [filler + 0, ...short].map((text) => message(text)),
       )
     })
+    it('cuts the write-ahead log back after one large write', () => {
+      const { store, location } = setup()
+      const large = new DatabaseSync(location)
+      try {
+        large.exec('PRAGMA wal_autocheckpoint = 0')
+        large.exec('CREATE TABLE large (bytes BLOB)')
+        large.exec(`INSERT INTO large VALUES (zeroblob(${80 * 1024 * 1024}))`)
+        large.exec('DROP TABLE large')
+      } finally {
+        large.close()
+      }
+      expect(statSync(`${location}-wal`).size).toBeGreaterThan(80 * 1024 * 1024)
+      // The first copies the log into the database, the second begins it anew.
+      store.append('thread', message('first'))
+      store.append('thread', message('second'))
+      expect(statSync(`${location}-wal`).size).toBeLessThanOrEqual(64 * 1024 * 1024)
+      expect(store.history('thread').map(({ event }) => event)).toEqual([
+        message('first'),
+        message('second'),
+      ])
+    })
     it('retires every active link of a changed key, not only its newest', () => {
       // Writes keep one active link per key; a database that has two anyway
       // must not keep the older one showing next to the change.

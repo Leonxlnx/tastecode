@@ -3,6 +3,11 @@ import { z } from 'zod'
 
 /** Claude Code's subagent launcher; releases before 2.1 named it Task. */
 const AGENT_TOOLS = new Set(['Agent', 'Task'])
+/**
+ * The model Claude Code names on a message it made up itself, such as an API error
+ * (claude 2.1.332). No model ran it, so it says nothing about the turn's model.
+ */
+export const SYNTHETIC_MODEL = '<synthetic>'
 /** The id suffix the adapter gives a tool_use block's item. */
 const CALL_SUFFIX = '-call'
 /** Progress repeats the whole item, so a chatty subagent re-renders its row at most once a second. */
@@ -159,7 +164,8 @@ export class ClaudeSubagents {
     if (!parsed.success) return
     const run = this.#runs.get(parsed.data.parent_tool_use_id)
     // The launcher may only name a family. The child's own assistant message has the model id.
-    const model = parsed.data.message?.model
+    const named = parsed.data.message?.model
+    const model = named === SYNTHETIC_MODEL ? undefined : named
     if (
       !run ||
       (run.subagent.transcriptId === parsed.data.agent_id &&

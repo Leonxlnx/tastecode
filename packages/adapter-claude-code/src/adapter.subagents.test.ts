@@ -400,6 +400,56 @@ describe('Claude subagents', () => {
     expect(itemsFor(events, FOREGROUND).at(-1)?.subagent).toMatchObject({ toolUses: 3 })
   })
 
+  it('keeps the model of an agent whose request the API refused', async () => {
+    const { events, replay } = await session()
+    const child = (model: string) =>
+      ({
+        type: 'assistant',
+        parent_tool_use_id: 'toolu_task',
+        agent_id: 'child',
+        uuid: crypto.randomUUID(),
+        session_id: 'session',
+        message: { id: model, role: 'assistant', type: 'message', model, content: [] },
+      }) as unknown as SDKMessage
+    await replay([
+      {
+        type: 'assistant',
+        parent_tool_use_id: null,
+        uuid: crypto.randomUUID(),
+        session_id: 'session',
+        message: {
+          id: 'message-task',
+          role: 'assistant',
+          type: 'message',
+          model: 'claude-sonnet-5-5',
+          content: [
+            {
+              type: 'tool_use',
+              id: 'toolu_task',
+              name: 'Agent',
+              input: { subagent_type: 'Explore', description: 'Look around', prompt: 'Go' },
+            },
+          ],
+        },
+      } as unknown as SDKMessage,
+      child('claude-haiku-5-5'),
+      child('<synthetic>'),
+      { type: 'system', subtype: 'task_started', task_id: 'child', tool_use_id: 'toolu_task' },
+      {
+        type: 'system',
+        subtype: 'task_notification',
+        task_id: 'child',
+        tool_use_id: 'toolu_task',
+        status: 'failed',
+        summary: 'API Error',
+      },
+    ] as SDKMessage[])
+    expect(itemsFor(events, 'toolu_task').at(-1)?.subagent).toMatchObject({
+      state: 'failed',
+      model: 'claude-haiku-5-5',
+    })
+  })
+
   it('fails an agent call that ended before Claude started it', async () => {
     const { events, replay } = await session()
     await replay([

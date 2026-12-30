@@ -8,6 +8,7 @@ import {
   SERVER_SHUTDOWN_TIMEOUT_MS,
   SERVER_TREE_STOP_BUDGET_MS,
   restartDelayMs,
+  serverPulse,
   ServerSupervisor,
   takenPortIn,
   type ServerExit,
@@ -751,5 +752,93 @@ describe('ServerSupervisor crashes', () => {
     await vi.advanceTimersByTimeAsync(1_000)
     expect(onCrashed).toHaveBeenCalledOnce()
     expect(onExited).toHaveBeenCalledOnce()
+  })
+
+  describe('what the server says of itself on the way', () => {
+    function talking() {
+      const child = new FakeChild()
+      const listeners: Array<(value: unknown) => void> = []
+      const onExited = vi.fn<(exit: ServerExit) => void>()
+      const onForced = vi.fn<(pulse: ServerExit['pulse']) => void>()
+      const onSurvivedError = vi.fn<(text: string) => void>()
+      const sup = new ServerSupervisor({
+        launch: () => ({
+          ...supervised(child),
+          onMessage: (listener) => listeners.push(listener),
+          requestShutdown: () => undefined,
+        }),
+        onLog: vi.fn(),
+        onExited,
+        onForced,
+        onSurvivedError,
+      })
+      sup.start()
+      const say = (value: unknown) => listeners.forEach((listener) => listener(value))
+      return { sup, child, say, onExited, onForced, onSurvivedError }
+    }
+    const pulse = {
+      type: 'harness:pulse',
+      heapMb: 300,
+      heapLimitMb: 4_192,
+      pauseMs: 20,
+      chats: 2,
+      work: 'reading saved chats, indexing older chats',
+      asked: 'thread.open',
+    }
+
+    it('hands on its last pulse with how it ended', async () => {
+      const { sup, child, say, onExited } = talking()
+      say(pulse)
+      await vi.advanceTimersByTimeAsync(10_000)
+      say({ ...pulse, heapMb: 900, asked: 'usage.report' })
+      await vi.advanceTimersByTimeAsync(4_000)
+      child.emit('exit', 1, null)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(onExited.mock.calls[0]![0].pulse).toMatchObject({
+        heapMb: 900,
+        asked: 'usage.report',
+        work: 'reading saved chats, indexing older chats',
+      })
+      expect(onExited.mock.calls[0]![0].pulse!.at).toBe(Date.now() - 5_000)
+      void sup.stop()
+    })
+
+    it('says when a stop had to end it by force, and not when it closed in time', async () => {
+      const slow = talking()
+      slow.say(pulse)
+      const stopped = slow.sup.stop()
+      await vi.advanceTimersByTimeAsync(SERVER_SHUTDOWN_TIMEOUT_MS)
+      await stopped
+      expect(slow.onForced).toHaveBeenCalledOnce()
+      expect(slow.onForced.mock.calls[0]![0]).toMatchObject({ chats: 2 })
+      const quick = talking()
+      const closed = quick.sup.stop()
+      await vi.advanceTimersByTimeAsync(0)
+      quick.child.emit('exit', 0, null)
+      await closed
+      expect(quick.onForced).not.toHaveBeenCalled()
+    })
+
+    it('passes on an error the server went on after', () => {
+      const { say, onSurvivedError } = talking()
+      say({ type: 'harness:survivedError', text: 'Error: write EPIPE' })
+      expect(onSurvivedError).toHaveBeenCalledExactlyOnceWith('Error: write EPIPE')
+      say({ type: 'harness:survivedError', text: 'x'.repeat(4_001) })
+      say({ type: 'harness:survivedError', text: 'Error', more: 1 })
+      expect(onSurvivedError).toHaveBeenCalledOnce()
+    })
+
+    it('takes nothing that is not exactly a pulse', () => {
+      expect(serverPulse(pulse)).toMatchObject({ heapMb: 300 })
+      for (const other of [
+        null,
+        [pulse],
+        { ...pulse, more: 1 },
+        { ...pulse, heapMb: '300' },
+        { ...pulse, asked: 'C:\\work\\secret plan.docx' },
+        { ...pulse, work: 'x'.repeat(201) },
+      ])
+        expect(serverPulse(other)).toBeUndefined()
+    })
   })
 })

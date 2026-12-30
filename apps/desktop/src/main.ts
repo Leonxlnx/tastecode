@@ -90,7 +90,15 @@ import { commandLineAnswer } from './command-line.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
 import { endApp } from './app-end.js'
-import { crashLines, CrashLog, serverExitReport, type ServerMemory } from './crash-log.js'
+import {
+  crashLines,
+  CrashLog,
+  forcedStopReport,
+  serverExitReport,
+  survivedReport,
+  type ServerMemory,
+  type Sleep,
+} from './crash-log.js'
 import { CrashGuard } from './crash-guard.js'
 import { InstallAttempt } from './install-attempt.js'
 import { localDiagnosticsDirectory, LocalDiagnostics } from './local-diagnostics.js'
@@ -501,8 +509,14 @@ function sampleServerMemory(): void {
   }
 }
 
+/** When the computer slept: an end close to it is explained by it. */
+const sleep: Sleep = {}
+
 function recordServerExit(exit: ServerExit): void {
-  crashLog.record('server', serverExitReport(exit, { build: buildName(), memory: serverMemory }))
+  crashLog.record(
+    'server',
+    serverExitReport(exit, { build: buildName(), memory: serverMemory, sleep }),
+  )
   serverMemory = undefined
 }
 
@@ -931,6 +945,12 @@ function startOwnedServer(): boolean {
     // The window says why instead of "Connecting to the server…".
     onStartFailed: setServerStartFailure,
     onExited: recordServerExit,
+    onSurvivedError: (text: string) => crashLog.record('server', survivedReport(text, buildName())),
+    onForced: (pulse: ServerExit['pulse']) =>
+      crashLog.record(
+        'server',
+        forcedStopReport(pulse, { build: buildName(), memory: serverMemory, sleep }),
+      ),
     onCrashed: (ready: boolean) => {
       // One that never listened did not get as far as a chat.
       if (!ready) return
@@ -2530,7 +2550,11 @@ if (ownsSingleInstance) {
       }
     })
     appUpdater.start()
-    powerMonitor.on('resume', () => appUpdater?.resume())
+    powerMonitor.on('suspend', () => (sleep.asleepAt = Date.now()))
+    powerMonitor.on('resume', () => {
+      sleep.awakeAt = Date.now()
+      appUpdater?.resume()
+    })
     if (!startOwnedServer()) return
     // Not in a startup benchmark, whose own readings each sample would cut short.
     if (process.env['HARNESS_STARTUP_EXIT_AFTER_READY'] !== '1')

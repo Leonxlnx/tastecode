@@ -75,7 +75,7 @@ import {
 import { mapClaudeRateLimitEvent, type ProviderLimit } from './limits.js'
 import { asksIn, PERMISSION_MODE } from './permission-mode.js'
 import { readOnlyOptions } from './read-only.js'
-import { ClaudeSubagents } from './subagents.js'
+import { ClaudeSubagents, SYNTHETIC_MODEL } from './subagents.js'
 import { ClaudeWaits } from './waits.js'
 import { nextCronFire, parseCron, type CronMatch } from './cron.js'
 
@@ -153,11 +153,6 @@ const WAKE_HOLD_MS = 60 * 60_000
 const WAKE_GRACE_MS = 2 * 60_000
 const DAY_MS = 24 * 60 * 60_000
 const WAKE_TOOLS = new Set(['ScheduleWakeup', 'CronCreate', 'CronDelete'])
-/**
- * The model Claude Code names on a message it made up itself, such as an API error
- * (claude 2.1.332). No model ran it, so it says nothing about the turn's model.
- */
-const SYNTHETIC_MODEL = '<synthetic>'
 const ScheduleWakeupResultSchema = z.object({
   scheduledFor: z.number().optional(),
   stopped: z.boolean().optional(),

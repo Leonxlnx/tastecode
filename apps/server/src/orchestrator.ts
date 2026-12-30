@@ -7597,6 +7597,11 @@ export class Orchestrator {
     )
   }
 
+  /** How many chats and agents of chats are inside a turn. */
+  runningTurns(): number {
+    return this.#activeTurns.size
+  }
+
   /** Whether a chat is on its way to another account or agent, whose session no chat has yet. */
   isMovingChat(): boolean {
     return this.#changingProvider.size > 0

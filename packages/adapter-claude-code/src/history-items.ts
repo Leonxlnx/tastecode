@@ -124,7 +124,9 @@ const T3_FILE = /^\[Attached file "[^"\n]*" is saved at: ([^\n]*)\]\s*$/gm
 
 /** A prompt as it was typed in T3 Code, and the files it had. Its pictures are saved with the row. */
 export function withoutT3Context(text: string): SavedPromptParts {
-  const context = T3_CONTEXT.exec(text)
+  // Every prompt of a history comes through here, and in one without the block the pattern walks
+  // each run of blanks again from every blank in it: 14 s for a pasted 100 KB of them.
+  const context = text.includes('<t3_context ') ? T3_CONTEXT.exec(text) : null
   if (!context) return { text, files: [] }
   const named = new Set(
     [...context[1]!.matchAll(/<context [^>]*\bid="([^"]+)"/g)].map((m) => m[1]!),

@@ -60,22 +60,70 @@ function exitCode(code: number | null): string {
   return Math.abs(code) > 255 ? `${code} (0x${(code >>> 0).toString(16)})` : String(code)
 }
 
-/** One entry about a server that stopped by itself. */
-export function serverExitReport(
-  exit: ServerExit,
-  about: { build: string; memory?: ServerMemory | undefined; now?: number },
-): string {
-  const now = about.now ?? Date.now()
-  const { memory } = about
+/** When this computer last went to sleep and woke, as far as the desktop has seen it. */
+export type Sleep = { asleepAt?: number | undefined; awakeAt?: number | undefined }
+
+type About = {
+  build: string
+  memory?: ServerMemory | undefined
+  sleep?: Sleep | undefined
+  now?: number
+}
+
+/**
+ * One entry about a server that ended without this app ending it. The numbers before the end
+ * tell a full memory and a busy computer from an error, and an end that says nothing at all is
+ * one that something outside the app brought about.
+ */
+export function serverExitReport(exit: ServerExit, about: About): string {
   const lines = crashLines(exit.stderr)
   return [
-    `The core server stopped by itself: exit code ${exitCode(exit.code)}, signal ${exit.signal ?? 'none'}, after ${duration(exit.ranForMs)}${exit.ready ? '' : ', before it was ready'}`,
-    memory
-      ? `Memory ${duration(now - memory.at)} before: server ${memory.usedMb} MB, free ${memory.freeMb} of ${memory.totalMb} MB`
-      : 'Memory: not measured yet',
-    about.build,
-    ...(lines.length ? ['Last errors:', ...lines.map((line) => `  ${line}`)] : ['No errors said']),
+    `The core server ended and this app did not end it: exit code ${exitCode(exit.code)}, signal ${exit.signal ?? 'none'}, after ${duration(exit.ranForMs)}${exit.ready ? '' : ', before it was ready'}`,
+    ...before(exit.pulse, about),
+    ...(lines.length
+      ? ['Last errors:', ...lines.map((line) => `  ${line}`)]
+      : [
+          exit.code === 1 || exit.signal !== null
+            ? 'No errors said: most likely another program on this computer ended it'
+            : 'No errors said',
+        ]),
   ].join('\n')
+}
+
+/** One entry about a server this app ended by force, as it did not save and close in time. */
+export function forcedStopReport(pulse: ServerExit['pulse'], about: About): string {
+  return [
+    'This app was closing and ended the core server by force: it did not close in time',
+    ...before(pulse, about),
+  ].join('\n')
+}
+
+/** One entry about an error the server went on after. */
+export function survivedReport(text: string, build: string): string {
+  const lines = crashLines(text.split(/\r?\n/))
+  return [
+    'The core server met an error nobody handled and went on',
+    build,
+    ...lines.map((line) => `  ${line}`),
+  ].join('\n')
+}
+
+/** What is known of the moments before the end. */
+function before(pulse: ServerExit['pulse'], { build, memory, sleep, now = Date.now() }: About) {
+  const ago = (at: number) => `${duration(now - at)} before`
+  return [
+    memory
+      ? `Memory ${ago(memory.at)}: server ${memory.usedMb} MB, free ${memory.freeMb} of ${memory.totalMb} MB`
+      : 'Memory: not measured yet',
+    pulse
+      ? `Last heard from it ${ago(pulse.at)}: heap ${pulse.heapMb} of ${pulse.heapLimitMb} MB, longest pause ${pulse.pauseMs} ms, ${pulse.chats} chats working, at work: ${pulse.work || 'nothing'}, last asked: ${pulse.asked || 'nothing'}`
+      : 'Never heard from it',
+    [
+      ...(sleep?.asleepAt ? [`Computer went to sleep ${ago(sleep.asleepAt)}`] : []),
+      ...(sleep?.awakeAt ? [`woke ${ago(sleep.awakeAt)}`] : []),
+    ].join(', ') || 'Computer did not sleep since the app started',
+    build,
+  ]
 }
 
 export class CrashLog {
