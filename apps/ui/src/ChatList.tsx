@@ -170,6 +170,19 @@ type Lifted = { id: string; box: DOMRect; dx: number; dy: number }
 const shownRow = (row: HTMLElement) =>
   row.getClientRects().length > 0 && !row.closest('.yl-acc:not([data-open])')
 
+/** Scrolls the list until a row out of sight stands in its middle: over a screen's height it
+    glides, and what is further away than that it jumps first (a list of hundreds would rush by). */
+function bringIntoView(area: HTMLElement, row: HTMLElement, atOnce: boolean) {
+  const view = area.getBoundingClientRect()
+  const box = row.getBoundingClientRect()
+  const middle = box.top + box.height / 2
+  if (!view.height || (middle > view.top && middle < view.bottom)) return
+  const by = middle - (view.top + view.height / 2)
+  const glide = atOnce || reducedMotion() ? 0 : Math.sign(by) * Math.min(Math.abs(by), view.height)
+  area.scrollTop += by - glide
+  if (glide) area.scrollBy({ top: glide, behavior: 'smooth' })
+}
+
 function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; agent?: string }) {
   // Which agent works on it: its own mark, one calm sign (WorkingMark.tsx).
   if (status === 'running')
@@ -1259,6 +1272,24 @@ export function ChatList({
     main.scrollIntoView({ block: 'nearest' })
   }, [aim])
 
+  // The chat that's up is in sight in the list: one opened elsewhere (Search, a tab, a
+  // notification) could be hundreds of rows away, with nothing in the list that said where it is.
+  // Its project's row stands for it while that is folded. A row you pressed is in sight already.
+  const revealed = useRef<string | null | undefined>(undefined)
+  useEffect(() => {
+    // A chat just sent is listed a moment after it came up.
+    if (!known || revealed.current === selected || (selected && !shownChat)) return
+    const first = revealed.current === undefined
+    revealed.current = selected
+    const area = scroller.current
+    if (!selected || !area) return
+    const at = area.querySelector<HTMLElement>(`[data-flip="chat:${CSS.escape(selected)}"]`)
+    const place = shownChat && `project:${CSS.escape(shownChat.project)}`
+    const there =
+      at && shownRow(at) ? at : area.querySelector<HTMLElement>(`[data-flip="${place}"]`)
+    if (there) bringIntoView(area, there, first)
+  }, [known, selected, !shownChat])
+
   const row = (chat: Chat, pinAt?: number): ReactNode => {
     const isPinned = pinAt !== undefined
     const current = chat.id === selected
@@ -1380,6 +1411,7 @@ export function ChatList({
     menu === 'chat' && menuChat ? `chat:${menuChat}` : null,
     renaming && `chat:${renaming}`,
     aim && `chat:${aim.id}`,
+    selected && `chat:${selected}`,
   ]
   const rowsOf = (key: string, all: Chat[], first: number) => {
     const { rows, hidden } = foldChats(all, first, selected)
