@@ -3548,11 +3548,25 @@ export class Store {
             first = Math.min(first, seq)
       } else first = 0
     }
-    const placed = this.#db.prepare('SELECT at FROM events WHERE seq = ?')
-    const named = this.#db.prepare(
-      `SELECT json_extract(payload, '$.item.turnId') AS turn FROM events
-       WHERE seq = ? AND json_valid(payload)`,
+    const placed = this.#db.prepare(
+      `SELECT at, CASE WHEN json_valid(payload) THEN json_extract(payload, '$.item.turnId') END AS turn
+       FROM events WHERE seq = ?`,
     )
+    // Asked of every row that is still to come, by every part: that is kept, or each of forty
+    // parts went through 700 MB of rows.
+    const places = reading?.places ?? new Map<number, RowPlace>()
+    const names = new Map<string, string>()
+    const placeOf = (seq: number): RowPlace => {
+      const known = places.get(seq)
+      if (known) return known
+      const row = sqliteRow<{ at: SqliteInteger; turn: string | null }>(placed, seq)
+      // One text for all rows of a turn, not one each.
+      const turn = row?.turn ?? undefined
+      if (turn !== undefined && !names.has(turn)) names.set(turn, turn)
+      const place = { at: Number(row?.at), turn: turn && names.get(turn) }
+      places.set(seq, place)
+      return place
+    }
     for (const [key, seqs] of current) {
       yield
       if (kept.has(key) || goneItems?.has(key)) continue
@@ -3561,13 +3575,11 @@ export class Store {
       const last = unread && reading.until === undefined
       const turn =
         turnOfKey(key) ??
-        (key.startsWith('item:') && (seq >= first || last)
-          ? sqliteRow<{ turn: string | null }>(named, seq)?.turn
-          : undefined)
+        (key.startsWith('item:') && (seq >= first || last) ? placeOf(seq).turn : undefined)
       if (turn && turns.has(turn)) continue
       if (last && !(turn && cut.has(turn))) continue
       if (unread && !last) {
-        const at = Number(sqliteRow<{ at: SqliteInteger }>(placed, seq)?.at)
+        const { at } = placeOf(seq)
         if (at >= reading.from && at < reading.until!) {
           awaited.add(key)
           continue
@@ -8965,8 +8977,15 @@ export type ProviderHistoryPart = {
    * The parts so far go through the session from its beginning. After the last one, which has
    * no `until`, what the chat has and none of them held is gone.
    */
-  reading?: { kept: ReadonlySet<string>; from: number; until?: number | undefined }
+  reading?: {
+    kept: ReadonlySet<string>
+    from: number
+    until?: number | undefined
+    /** When rows that no part held yet are from, and of which turn. Each part adds to it. */
+    places: Map<number, RowPlace>
+  }
 }
+type RowPlace = { at: number; turn: string | undefined }
 
 type EarlierImportRow = {
   provider: string | null

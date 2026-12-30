@@ -100,6 +100,9 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
       return store
     },
     shown,
+    get parts() {
+      return parts
+    },
     get begun() {
       return begun
     },
@@ -401,6 +404,22 @@ describe('a chat whose saved session is too long to be read whole', () => {
     expect(await found()).toBe(3)
     store.applyRestoreUndo(CHAT, undo)
     expect(await found()).toBe(6)
+  })
+
+  it('goes through the rows it has once, in however many parts it is read again', async () => {
+    const during = countLooks()
+    const chat = await session({ heldCharacters: 2_000 })
+    const many = Array.from({ length: 200 }, (_, at) => `T${at}`)
+    await writeFile(chat.first, lines([meta(), ...many.flatMap((id) => turn(id))]))
+    const all = await chat.read()
+    await chat.elsewhere((db) => {
+      db.exec("UPDATE provider_history SET loaded_revision = 'older', read_mark = NULL")
+    })
+    const before = chat.parts
+    const looks = await during(() => chat.read())
+    expect(chat.parts - before).toBeGreaterThan(20)
+    expect(looks).toBeLessThan(2 * chat.store.history(CHAT).length)
+    expect(chat.shown()).toEqual(all)
   })
 
   it('has every turn of its read-only copy before that one goes', async () => {

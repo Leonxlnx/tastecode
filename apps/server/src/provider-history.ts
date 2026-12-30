@@ -67,7 +67,12 @@ type Reading = {
    * It began at the session's beginning in a chat that has rows of it already: those that no
    * part held are gone at its end. `said`: the prompts, by which an earlier session's are told.
    */
-  whole?: { kept: Set<string>; cut: Set<string>; said: ProviderHistoryEntry[] }
+  whole?: {
+    kept: Set<string>
+    cut: Set<string>
+    said: ProviderHistoryEntry[]
+    places: NonNullable<ProviderHistoryPart['reading']>['places']
+  }
 }
 /** Before the revision a chat notes when only the first parts of its session were read. */
 const PART_READ = 'part:'
@@ -1127,10 +1132,10 @@ export class ProviderHistory {
         const incomplete =
           read !== undefined && (read.later || read.cut !== undefined || until !== undefined)
         // A chat that has nothing of the session yet can go on where a reading was cut short.
-        const whole =
+        const whole: Reading['whole'] =
           reading?.whole ??
           (incomplete && !read.later && (duplicate || this.store.hasImportedHistory(threadId))
-            ? { kept: new Set<string>(), cut: new Set<string>(), said: [] }
+            ? { kept: new Set<string>(), cut: new Set<string>(), said: [], places: new Map() }
             : undefined)
         const part = incomplete ? partOf(read, whole) : undefined
         // The canonical merge records the loaded revision that stops later repairs,
@@ -1514,6 +1519,7 @@ function partOf(read: ProviderHistoryRead, whole: Reading['whole']): ProviderHis
       ? {
           reading: {
             kept: whole.kept,
+            places: whole.places,
             from: starts.reduce((first, { createdAt }) => Math.min(first, createdAt), Infinity),
             until: read.until,
           },
