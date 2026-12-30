@@ -412,9 +412,12 @@ language of the message, at most 60 characters, plain text, with no quotes, mark
 period. Do not answer the message, and say nothing about the message itself or about naming it.`
 }
 
-/** An answer about the task instead of a name: "Task request is embedded in the message ...". */
+/**
+ * An answer about the task instead of a name: "Task request is embedded in the message ...". Only
+ * what models answered: many a chat is about a message or a request, or starts with "I can't".
+ */
 const NO_NAME =
-  /^(?:(?:the|this|your)\s+(?:(?:task|user)\s+)?|(?:task|user)\s+)(?:request|message)\s+(?:is|asks|contains|starts|has)\b|^title\s+task\b|^I(?:['’](?:m|ll|ve|d)|\s+(?:am|can|cannot|need|don['’]t|have|will))\b|<\/?message>/i
+  /^(?:(?:the|this|your)\s+(?:(?:task|user)\s+)?|(?:task|user)\s+)(?:request|message)\s+(?:is\s+embedded|asks\s+(?:for|to))\b|^title\s+task\s*:|^I(?:(?:['’]m|\s+am)\s+ready|\s+can\s+help|['’]ll)\b|^<\/?message>/i
 /** What a title cut in the middle of a sentence is left hanging on. */
 const DANGLING = /\s+(?:a|an|the|of|to|in|on|at|for|by|as|with|from|and|or|that)$/i
 

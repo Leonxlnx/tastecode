@@ -599,6 +599,10 @@ describe('background output shaping', () => {
     'Title task: a title for a session that starts two background agents',
     "I'm ready to name the chat once you share the message",
     'The message asks for a list of numbers',
+    'User request asks to run a command',
+    'I can help you name this chat',
+    "I'll name the chat after the message",
+    '<message>',
   ])('takes no answer about the task for a name: %s', (answer) => {
     expect(cleanGeneratedTitle(answer, 'Run exactly this command')).toBe('Run exactly this command')
   })
@@ -609,6 +613,20 @@ describe('background output shaping', () => {
     ['Request retries in the upload client', 'Request retries in the upload client'],
     ['User message bubbles too wide', 'User message bubbles too wide'],
     ['Chat is slow after long answers', 'Chat is slow after long answers'],
+    ...[
+      'User message is sent twice after reconnect',
+      'The message is lost when the socket reconnects',
+      'User request has no timeout in upload client',
+      "I can't log in after the update",
+      "I'm getting a blank window on Windows",
+      'I need a landing page for my bakery',
+      'Title task list overflow in sidebar',
+      'Parse <message> stanzas in the XMPP client',
+      'Nachricht wird nach dem Verbinden doppelt gesendet',
+      'Ich kann mich nach dem Update nicht anmelden',
+      'Le message est envoyé deux fois après la reconnexion',
+      "J'ai besoin d'une page pour ma boulangerie",
+    ].map((name) => [name, name] as const),
     [
       'Running a shell command requested by the user as part of a longer test',
       'Running a shell command requested by the user as part',
