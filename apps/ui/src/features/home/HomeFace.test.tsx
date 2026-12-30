@@ -429,6 +429,28 @@ describe('its editor', () => {
     expect(document.activeElement).toBe($('.yl-chat__field'))
   })
 
+  // What was half written about one stood in the other's field, and would have been asked of it.
+  it('keeps what is to change about a drawing with that drawing', async () => {
+    const drawn = (id: string) => ({ id, wish: `a ${id}`, svg: '<svg/>', chat: id, state: 'done' })
+    localStorage.setItem('yolren.home.drawings', JSON.stringify([drawn('cat'), drawn('sun')]))
+    await open({ face: 'drawn', drawing: 'cat' })
+    const field = () => $<HTMLTextAreaElement>('.f-panel:not([inert]) .f-wish textarea')
+    await tab('own')
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      set.call(field(), 'it with a hat')
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await tab('style')
+    await click("[data-look='sun']")
+    await tab('own')
+    expect(field().value).toBe('')
+    await tab('style')
+    await click("[data-look='cat']")
+    await tab('own')
+    expect(field().value).toBe('it with a hat')
+  })
+
   it('stays within reach with no face at all', async () => {
     await open({ face: 'none' })
     expect(host.querySelector('.f-face > *')).toBeNull()
