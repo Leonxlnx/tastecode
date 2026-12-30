@@ -69,7 +69,10 @@ export const SubagentSchema = z.object({
   toolUses: z.number().int().nonnegative().optional(),
   /** Tokens the subagent has used so far, as the provider counts them. */
   tokens: z.number().int().nonnegative().optional(),
+  /** How long it worked: without the time it rested before it was given more to do. */
   durationMs: z.number().nonnegative().optional(),
+  /** When it ended, where that is known; absent while it runs. */
+  endedAt: z.number().nonnegative().optional(),
   /** Name of the newest tool the subagent called. */
   lastTool: z.string().min(1).optional(),
   /** The provider's short account of progress or of the result. */
