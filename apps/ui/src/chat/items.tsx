@@ -593,7 +593,8 @@ function ThoughtRow({ item }: { item: Of<'thinking'> }) {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-export function summary(tools: Tool[]) {
+/** `among`: others of the same run are still at work, so these are said as those that ended. */
+export function summary(tools: Tool[], among = false) {
   // A new file is written, not edited; the agent's own plan file is its plan, not a tool.
   const made = (tool: Tool) => tool.file?.created === true
   const plan = (tool: Tool) => tool.name === 'plan_file'
@@ -614,7 +615,8 @@ export function summary(tools: Tool[]) {
   const began = (some: Tool[], one: string) => {
     const failed = some.filter((tool) => tool.state === 'failed').length
     return (
-      some.length && `started ${plural(some.length, one)}${failed ? ` (${failed} failed)` : ''}`
+      some.length &&
+      `${among ? 'finished' : 'started'} ${plural(some.length, one)}${failed ? ` (${failed} failed)` : ''}`
     )
   }
   // "files" once, with the first number: "Read 3 files, edited 2".
@@ -722,7 +724,12 @@ export function Steps({
           <span className="yl-tl__icon">
             <ChevronIcon className="yl-tl__chev" size={14} />
           </span>
-          <span className="yl-tl__detail">{summary(behind.length ? behind : tops)}</span>
+          <span className="yl-tl__detail">
+            {summary(
+              behind.length ? behind : tops,
+              tops.some((tool) => tool.tool === 'agent' && !isOver(tool)),
+            )}
+          </span>
         </button>
       </StepFold>
       <LongRows count={rows.length - from} within="yl-steps">

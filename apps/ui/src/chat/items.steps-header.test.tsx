@@ -77,8 +77,13 @@ describe('many subagents at work at once', () => {
       agent('e', 'running'),
       agent('f', 'done'),
     ]
-    expect(header(items, true)).toBe('Started 4 subagents (1 failed)')
+    expect(header(items, true)).toBe('Finished 4 subagents (1 failed)')
     expect(shown()).toEqual(['b', 'e'])
+  })
+
+  it('says how many were started once none is at work', () => {
+    const items = ['a', 'b', 'c', 'd'].map((name) => agent(name, 'done'))
+    expect(header(items, false)).toBe('Started 4 subagents')
   })
 
   it('leaves a single ended one where it is', () => {

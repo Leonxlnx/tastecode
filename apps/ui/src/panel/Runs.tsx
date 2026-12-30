@@ -1,9 +1,10 @@
 /**
  * The right panel's Runs: the groups of parallel runs started in this folder (`/parallel` in
- * the chat box): those with a run at work on top, then the newest first. Each run is a row in the Background tasks' pattern: where it
- * stands, what it changed (open the row for the files), Open brings its chat up in a tab, and
- * Keep takes its changes into the chat the prompt came from and removes every run's checkout,
- * which closes the runs' chats: Open is there only for a chat that still is in the chat list.
+ * the chat box): those with a run at work on top, then the newest first. Each run is a row in
+ * the Background tasks' pattern: where it stands, what it changed (open the row for the files),
+ * Open brings its chat up in a tab, and Keep takes its changes into the chat the prompt came
+ * from and removes every run's checkout, which closes the runs' chats: Open is there only for a
+ * chat that still is in the chat list.
  * Stop all stops the runs that still work.
  */
 import { Flipping } from '../Flipping'
