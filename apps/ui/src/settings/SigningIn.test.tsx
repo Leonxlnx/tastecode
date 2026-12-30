@@ -3,11 +3,12 @@ import type { Agent, AgentAccount, SignInTerminal } from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isAsking } from './asking'
 
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./SignInScreen', () => ({ default: () => <div data-screen="" /> }))
 
-const { isAsking, SigningIn } = await import('./SigningIn')
+const { SigningIn } = await import('./SigningIn')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -66,5 +67,22 @@ describe('a sign-in under way', () => {
     expect(isAsking('Code: \u001b[2;1HWaiting')).toBe(false)
     expect(isAsking('Waiting\u001b[2;1H\u001b[1mPaste the code >\u001b[0m')).toBe(true)
     expect(isAsking('Visit https://sign.example/in?')).toBe(false)
+  })
+
+  // Recorded from a Windows console: its first words, and the same screen after it was resized,
+  // as it is once the terminal was opened behind Details.
+  it('knows it still once the terminal has painted its screen anew', () => {
+    const first =
+      '\u001b[?25l\u001b[2J\u001b[m\u001b[1m\u001b[HDevin\u001b[22m sign-in\u001b[3;1H\u001b]0;cmd.exe\u0007' +
+      '\u001b[?25h\u001b[?25lOpen this page:\r\n  https://sign.example/in\u001b[6;1HYour code: ABCD-1234' +
+      '\u001b[8;1HPaste the code from the page: \u001b[?25h'
+    const again =
+      '\u001b[?25l\u001b[8;12;66t\u001b[1m\u001b[HDevin\u001b[22m sign-in\u001b[K\r\n\u001b[K\r\nOpen this page:\u001b[K' +
+      '\r\n  https://sign.example/in\u001b[K\r\n\u001b[K\r\nYour code: ABCD-1234\u001b[K\r\n\u001b[K\r\n' +
+      'Paste the code from the page:\u001b[K\r\n\u001b[K\r\n\u001b[K\u001b[8;31H\u001b[?25h'
+    expect(isAsking(first)).toBe(true)
+    expect(isAsking(first + again)).toBe(true)
+    // Answered: the cursor has gone on to the next line.
+    expect(isAsking(`${first + again}WXYZ-9\r\n`)).toBe(false)
   })
 })

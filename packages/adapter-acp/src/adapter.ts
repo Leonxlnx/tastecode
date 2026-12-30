@@ -1562,6 +1562,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     const streamer = new Streamer(turnId)
     this.#streamer = streamer
     this.#activeTurn = { threadId, turnId, ...extra }
+    this.#leftRunning.turnStarted()
     this.#wakesBeforeTurn = extra?.providerInitiated ? 0 : this.#pendingWakes
     if (extra?.providerInitiated) this.#emitBackgroundState()
     this.emit('event', {
