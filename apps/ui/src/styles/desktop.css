@@ -4886,6 +4886,9 @@ html[data-away] .yl-working {
 
 .yl-set__pick > span {
   overflow: hidden;
+  /* Room for the tails of g and y, which the short line cut off; the row stays as it is. */
+  margin-block: -2px;
+  padding-block: 2px;
   line-height: 16px;
   text-overflow: ellipsis;
 }
