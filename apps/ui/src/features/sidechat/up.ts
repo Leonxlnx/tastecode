@@ -7,6 +7,10 @@ import { perChat } from '../drafts/per-chat'
 
 type Up = { thread: string | null; draft: string; at: number }
 
+/** More of a draft than this isn't kept, as in the chat box (drafts/kept.ts): the storage holds the
+    window's tabs and every other draft too, and nothing is written once it is full. */
+const LONGEST = 500_000
+
 const { read, write } = perChat<Up>(
   'yolren.sidechat.up',
   (raw) => {
@@ -35,7 +39,7 @@ export function keepSideUp(key: string, pane: object, thread: string | null, dra
   if ((holders.get(key) ?? pane) !== pane) return
   holders.set(key, pane)
   const kept = read()
-  if (thread || draft) kept[key] = { thread, draft, at: Date.now() }
+  if (thread || draft) kept[key] = { thread, draft: draft.slice(0, LONGEST), at: Date.now() }
   else if (kept[key]) delete kept[key]
   else return
   write(kept)
