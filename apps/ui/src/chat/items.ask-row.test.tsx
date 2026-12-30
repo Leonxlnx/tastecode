@@ -56,6 +56,12 @@ describe('a step waiting for approval', () => {
     expect(row.querySelector('.yl-th__counts')?.textContent).toBe('+1')
     expect(host.querySelector('.yl-tl__will')).toBeNull()
   })
+
+  it('groups the digits of a large count, as Changes does', () => {
+    const file = { path: 'large.ts', added: 20000, removed: 1200 }
+    act(() => root.render(<Steps chat="c1" items={[{ ...write('done'), file }]} live={false} />))
+    expect(host.querySelector('.yl-th__counts')?.textContent).toBe('+20,000−1,200')
+  })
 })
 
 describe('what an ask wants to be allowed', () => {

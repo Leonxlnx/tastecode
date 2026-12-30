@@ -348,7 +348,7 @@ export function InfoPane({ open }: PaneProps) {
           end={
             info.files.length > 0 && (
               <>
-                <span className="yl-info__count">{info.files.length}</span>
+                <span className="yl-info__count">{info.files.length.toLocaleString('en-US')}</span>
                 <Lines added={added} removed={removed} />
               </>
             )
@@ -379,7 +379,9 @@ export function InfoPane({ open }: PaneProps) {
               className="yl-info__more"
               onClick={() => setAll(all === chat.id ? null : chat.id)}
             >
-              {all === chat.id ? 'Show fewer' : `Show all ${info.files.length} files`}
+              {all === chat.id
+                ? 'Show fewer'
+                : `Show all ${info.files.length.toLocaleString('en-US')} files`}
             </button>
           )}
           <Fold>
