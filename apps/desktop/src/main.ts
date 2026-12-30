@@ -593,13 +593,14 @@ function loadUpdateWindowModule(): Promise<typeof import('./update-window.js')> 
   return loadingUpdateWindow
 }
 
-function showUpdateWindow(state: UpdateWindowState): void {
+/** Resolves once the window is there, or could not be made. */
+function showUpdateWindow(state: UpdateWindowState): Promise<void> {
   pendingUpdateWindowState = state
   if (updateProgressWindow) {
     updateProgressWindow.show(state)
-    return
+    return Promise.resolve()
   }
-  void loadUpdateWindowModule()
+  return loadUpdateWindowModule()
     .then((mod) => {
       // Update says that it restarts the app until the app is gone.
       if (pendingUpdateWindowState === null || (appIsQuitting && !installingUpdate)) return
@@ -1954,7 +1955,7 @@ ipcMain.handle('harness:checkForUpdates', (event) => {
   return appUpdater?.check()
 })
 
-ipcMain.handle('harness:installUpdate', (event) => {
+ipcMain.handle('harness:installUpdate', async (event) => {
   requireOwnRenderer(event.sender)
   if (installingUpdate || appIsQuitting) return true
   const current = appUpdater?.state()
@@ -1962,14 +1963,19 @@ ipcMain.handle('harness:installUpdate', (event) => {
   if (!appUpdater?.installable()) return false
   installingUpdate = true
   updateWindowDismissed = false
-  showUpdateWindow({
+  const shown = showUpdateWindow({
     ...(current?.version ? { version: current.version } : {}),
     status: `Restarting ${PRODUCT_NAME}…`,
     progress: 82,
   })
-  // macOS hands the update over first and quits the app itself. On Windows the installer starts
-  // as the last step of this quit (finishQuitting): it ends whatever still runs of the app.
-  if (process.platform === 'darwin') return appUpdater.install()
+  // macOS hands the update over first and quits the app itself. That closes the windows there
+  // are and waits until none is left: this one made after it would hold the update up. On
+  // Windows the installer starts as the last step of this quit (finishQuitting): it ends
+  // whatever still runs of the app.
+  if (process.platform === 'darwin') {
+    await shown
+    return appUpdater.install()
+  }
   setImmediate(() => app.quit())
   return true
 })
@@ -1986,7 +1992,7 @@ ipcMain.on('harness:setUpdateWindow', (event, value: unknown) => {
       const parsed = mod.parseUpdateWindowState(value)
       if (parsed === undefined) return
       if (parsed === null) hideUpdateWindow()
-      else showUpdateWindow(parsed)
+      else void showUpdateWindow(parsed)
     })
     .catch(() => {})
 })
@@ -2554,7 +2560,7 @@ if (ownsSingleInstance) {
           .then((mod) => {
             if (installingUpdate || !userTriggeredUpdate || updateWindowDismissed) return
             const next = mod.updateWindowStateFromAppUpdate(state)
-            if (next) showUpdateWindow(next)
+            if (next) void showUpdateWindow(next)
           })
           .catch(() => {})
       } else if (
