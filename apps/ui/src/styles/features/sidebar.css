@@ -11,10 +11,11 @@
   margin: 0 8px;
 }
 
-/* The same line while the sidebar is closed: over the page, under its head, on a menu's surface. */
+/* The same line while the sidebar is closed: over the page, under its head, on a menu's surface.
+   Settings covers it (settings-sheet.css), as it covers the sidebar: it stood on a row's choice. */
 .f-sidebar-float {
   position: absolute;
-  z-index: 59;
+  z-index: 56;
   top: calc(var(--nd-head-h) + 52px);
   right: 0;
   left: 0;

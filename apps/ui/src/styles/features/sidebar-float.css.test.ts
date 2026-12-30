@@ -22,3 +22,13 @@ it('asks for the widths that aren’t handed down before it goes by them', () =>
     for (const [, name] of body.matchAll(/var\((--[\w-]+)/g))
       if (kept.includes(name!)) expect(body).toContain(`${name}: inherit`)
 })
+
+it('stands under Settings: over it, it covered a row’s choice for as long as the server was away', () => {
+  const layer = (css: string) => Number(/z-index:\s*(\d+)/.exec(css)?.[1])
+  const line = /\n\.f-sidebar-float \{([^}]*)\}/.exec(read('sidebar.css'))![1]!
+  const sheet = [...read('settings-sheet.css').matchAll(/z-index:\s*\d+/g)].map(([one]) =>
+    layer(one),
+  )
+  expect(sheet.length).toBeGreaterThan(0)
+  expect(layer(line)).toBeLessThan(Math.min(...sheet.filter((one) => one > 30)))
+})
