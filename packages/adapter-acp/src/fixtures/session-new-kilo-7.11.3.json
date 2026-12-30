@@ -1,5 +1,5 @@
 {
-  "sessionId": "ses_ea9cc8ac8ffecNdfnNDstEBAeN",
+  "sessionId": "ses_1",
   "configOptions": [
     {
       "id": "model",
@@ -13,12 +13,8 @@
           "name": "Kilo Gateway/AionLabs: Aion 3.5"
         },
         {
-          "value": "kilo/aion-labs/aion-3.5-mini",
-          "name": "Kilo Gateway/AionLabs: Aion 3.5 Mini"
-        },
-        {
-          "value": "kilo/aion-labs/aion-2.0",
-          "name": "Kilo Gateway/AionLabs: Aion-2.0"
+          "value": "kilo/kilo-auto/free",
+          "name": "Kilo Gateway/Auto Free"
         },
         {
           "value": "kilo/google/gemini-3-pro-image",

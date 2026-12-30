@@ -8,12 +8,36 @@
   margin-left: auto;
 }
 
+/* Its menu opens where its name would stand. */
+.f-agentset-tool[aria-expanded='true'] > .nd-tip {
+  visibility: hidden;
+}
+
 /* A button at work: the spinner stands before the words. In a plain button it is an inline box
    without a width, and was drawn over the first letter. */
 .yl-set__btn:has(> .yl-run) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* One that was asked for and isn't here yet can go again: quiet, before what its row is for. */
+.f-agentset-drop {
+  flex: none;
+  color: var(--nd-text-3);
+}
+
+.f-agentset-drop:hover {
+  color: var(--nd-text);
+}
+
+/* How an agent of your own is started, as it is typed. */
+.f-agentset-own {
+  display: block;
+  overflow: hidden;
+  font: 400 12px / 18px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* An install or update on an agent's own page: a row, its last line as the tool printed it. */

@@ -98,6 +98,10 @@ export const saveConnection = (
 ) => ask((id) => ({ type: 'agents.connection', id, connection, ...(key ? { key } : {}) }))
 export const dropConnection = (connection: string) =>
   ask((id) => ({ type: 'agents.dropConnection', id, connection }))
+/** An agent of your own, by the command that starts it: kept once it has answered. */
+export const addOwnAgent = (name: string, command: string) =>
+  ask((id) => ({ type: 'agents.addOwn', id, name, command }))
+export const dropOwnAgent = (agent: AgentId) => ask((id) => ({ type: 'agents.dropOwn', id, agent }))
 export const renameAccount = (agent: AgentId, account: string, name: string) =>
   ask((id) => ({ type: 'agents.rename', id, agent, account, name }))
 export const adoptAccount = (agent: AgentId, home: string, name: string) =>

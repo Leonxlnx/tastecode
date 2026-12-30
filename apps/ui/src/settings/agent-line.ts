@@ -6,7 +6,8 @@
 import type { Agent } from '@yolren/contracts'
 import { accountOf, nameOf, planName } from '../agents'
 import type { LimitDisplay } from '../features/usage/limitDisplay'
-import { needsSignIn, standingText } from './Accounts'
+import { standingText } from './Accounts'
+import { needsSignIn } from './problem'
 
 export type AgentLine = {
   /** Under its name; empty where there is nothing to add. */
@@ -32,6 +33,9 @@ export function agentLine(agent: Agent, now: number, display: LimitDisplay): Age
     return { about: who || 'No account yet', signsIn: true }
   const { text, high, of } = standingText(account, now, display)
   const state = { text, ...(high ? { high } : {}) }
+  // Nobody can ask one that has no sign-in of its own (a key, a tool you added) whether it is signed in.
+  if (!agent.login && account.signedIn === null && !account.problem && !of)
+    return { about: who || (agent.installed ? 'Ready' : 'Looking for it'), signsIn: false }
   if (who) return { about: who, state, signsIn: false }
   if (account.problem) return { about: '', state, signsIn: false }
   // Its limits, or that they are reached: said at its end, as every agent's are.

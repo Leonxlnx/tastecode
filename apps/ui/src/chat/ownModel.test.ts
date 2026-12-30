@@ -99,7 +99,7 @@ describe('a chat whose agent this build does not offer', () => {
   it('names the agent properly, from the provider the build leaves out', () => {
     const offered = ['claude-code', 'codex', 'grok', 'cursor']
     expect(notInBuild('opencode', offered)).toBe('OpenCode')
-    expect(notInBuild('acp:kimi', offered)).toBe('Kimi CLI')
+    expect(notInBuild('acp:kimi', offered)).toBe('Kimi Code')
     expect(notInBuild('claude-code', offered)).toBeUndefined()
     // A host that can't say: every provider counts as offered.
     expect(notInBuild('opencode', undefined)).toBeUndefined()

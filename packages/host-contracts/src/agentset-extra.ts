@@ -23,6 +23,21 @@ export type AgentChoice = {
   through?: string
   /** Its tool can be installed from here (`agents.install`); else only by its page. */
   canInstall?: boolean
+  /** That page: how its maker says to install it. */
+  guide?: string
+  /** What it is and what it is for, in half a line; absent: the backend can't say. */
+  about?: string
+  /** It is listed because you put it there; absent for one that is listed from the start. */
+  asked?: true
+}
+
+/** An agent of your own: any tool that speaks the Agent Client Protocol, by its command. */
+export type OwnAgent = {
+  /** As the window's lists name it. */
+  id: AgentId
+  name: string
+  /** The program and its arguments, as one line to read. */
+  command: string
 }
 
 /** An install or update of an agent's command-line tool, running on the backend or ended. */
@@ -98,6 +113,8 @@ export type AgentsSetup = {
   /** null: the backend keeps no API connections, so none can be made. */
   connections: ApiConnection[] | null
   found: FoundAccount[]
+  /** The agents you added by their command; absent: the backend can't run any. */
+  own?: OwnAgent[]
 }
 
 /** A way a model can be served, as the model declares it (a faster, pricier tier, say). */
@@ -147,6 +164,10 @@ export type AgentsSetupClientMessage =
       key?: string
     }
   | { type: 'agents.dropConnection'; id: string; connection: string }
+  /** Adds an agent of your own by its command, once it has answered as an agent does. Answered by
+      `agents.done` with `id`. */
+  | { type: 'agents.addOwn'; id: string; name: string; command: string }
+  | { type: 'agents.dropOwn'; id: string; agent: AgentId }
   /** Names an account (answered by `agents.done`). */
   | { type: 'agents.rename'; id: string; agent: AgentId; account: string; name: string }
   /** Makes a found folder an account of its agent (answered by `agents.done`). */

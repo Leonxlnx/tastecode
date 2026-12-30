@@ -17,7 +17,7 @@ import { NewerIcon } from './RowIcons'
 import '../styles/features/agentset.css'
 
 /** Opens a page in your browser (the desktop shell sends a window.open there). */
-const openPage = (url: string) => window.open(url, '_blank', 'noopener,noreferrer')
+export const openPage = (url: string) => window.open(url, '_blank', 'noopener,noreferrer')
 
 /** What is going on with an agent's tool comes and goes in a room of its own. `brief`: in the list. */
 export function AgentRunRows({ agent, brief = false }: { agent: Agent; brief?: boolean }) {

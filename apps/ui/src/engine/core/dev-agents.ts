@@ -8,7 +8,12 @@
  * Nothing here touches the page at import time; it loads in Node for the tests.
  */
 export { DEFAULT_ACCOUNT_ID } from '@harness/contracts/ids'
-export { agentMark, providerMark, type ProviderMark } from '../lib/provider-presentation.js'
+export {
+  agentMark,
+  providerMark,
+  sourceAbout,
+  type ProviderMark,
+} from '../lib/provider-presentation.js'
 export {
   beginLimitReset,
   beginLogin,

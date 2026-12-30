@@ -2,12 +2,13 @@ import { readFileSync } from 'node:fs'
 import type { JsonRpcValue } from '@harness/proc'
 import { JsonRpcError } from '@harness/proc'
 import { describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { AcpAdapter } from './adapter.js'
 import { NewSessionResultSchema } from './protocol.js'
 import { modelConfigOption, sessionModels } from './session-models.js'
 
 /**
- * Captured session/new results (2026-10-19), trimmed to a few model options:
+ * Captured session/new results (2026-10-19, Kilo 2026-12-30), trimmed to a few model options:
  * Devin and Kilo name their models only in a `model` config option; Mistral
  * Vibe sends the draft `models` list beside it.
  */
@@ -16,6 +17,21 @@ function fixture(name: string) {
     JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')),
   )
 }
+
+/** What agents answered to initialize and session/new with nobody signed in (2026-12-30). */
+const signedOut = z
+  .record(
+    z.string(),
+    z.object({
+      initialize: z.record(z.string(), z.json()),
+      refused: z.object({ code: z.number(), message: z.string() }),
+    }),
+  )
+  .parse(
+    JSON.parse(
+      readFileSync(new URL('./fixtures/signed-out-2026-12-30.json', import.meta.url), 'utf8'),
+    ),
+  )
 
 type Answer = (params: unknown) => JsonRpcValue | Promise<JsonRpcValue>
 /** How the fake agent answers the two requests a probe or a new chat makes. */
@@ -73,11 +89,10 @@ describe('ACP session models', () => {
   })
 
   it('keeps the select apart from other config options such as effort', () => {
-    const kilo = fixture('session-new-kilo-7.8.12.json')
+    const kilo = fixture('session-new-kilo-7.11.3.json')
     expect(sessionModels(kilo).map((model) => model.id)).toEqual([
       'kilo/aion-labs/aion-3.5',
-      'kilo/aion-labs/aion-3.5-mini',
-      'kilo/aion-labs/aion-2.0',
+      'kilo/kilo-auto/free',
       'kilo/google/gemini-3-pro-image',
     ])
   })
@@ -156,6 +171,26 @@ describe('ACP session probe', () => {
     }
     expect(await new AcpAdapter('droid').probeSession()).toEqual({ signedIn: false, models: [] })
   })
+
+  it.each(['bob', 'minimax', 'droid', 'qoder'] as const)(
+    'reads what %s answered while nobody was signed in',
+    async (id) => {
+      const captured = signedOut[id]!
+      answers = {
+        initialize: () => captured.initialize,
+        'session/new': () => {
+          throw new JsonRpcError(captured.refused.code, captured.refused.message)
+        },
+      }
+      expect(await new AcpAdapter(id).probeSession()).toEqual({ signedIn: false, models: [] })
+      // Its own words can hold a code for its own window; a chat names the way in the app.
+      const adapter = new AcpAdapter(id)
+      await expect(adapter.startThread('/tmp/project', {})).rejects.toThrow(
+        /^[\w ]+ is not signed in\. Sign in under Settings › Agents, or run `\w+(?: login)?` in a terminal\.$/,
+      )
+      await adapter.dispose()
+    },
+  )
 
   it('passes any other failure on', async () => {
     answers = {

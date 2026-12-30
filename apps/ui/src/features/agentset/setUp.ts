@@ -1,14 +1,19 @@
 /**
  * One press sets an agent up: its install, then its sign-in. What it was pressed for goes on to
  * the sign-in once it is installed, while the person is still there (`at`): a browser never opens
- * over something else.
+ * over something else. `onSignIn` hears of that, to show where it goes on: some agents ask for it
+ * in a terminal of their own.
  */
 import { useEffect, useRef, useState } from 'react'
 import type { AgentChoice } from '@yolren/contracts'
 import { signIn, useAgents } from '../../agents'
 import { listAgent, useSetup } from './store'
 
-export function useOnToSignIn(at: boolean, shown: readonly AgentChoice[]) {
+export function useOnToSignIn(
+  at: boolean,
+  shown: readonly AgentChoice[],
+  onSignIn?: (agent: string) => void,
+) {
   const setup = useSetup()
   const { agents } = useAgents()
   const [wants, setWants] = useState<readonly string[]>([])
@@ -27,8 +32,10 @@ export function useOnToSignIn(at: boolean, shown: readonly AgentChoice[]) {
       }
       const account = agent.accounts.find((one) => one.id === agent.active)
       if (!account || account.signedIn === null) return false
-      if (account.signedIn === false && !account.signingIn && agent.login)
+      if (account.signedIn === false && !account.signingIn && agent.login) {
         signIn(agent.id, account.id)
+        onSignIn?.(agent.id)
+      }
       return true
     })
     if (over.length > 0) setWants((all) => all.filter((id) => !over.includes(id)))

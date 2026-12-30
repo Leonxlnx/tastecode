@@ -1,0 +1,31 @@
+{
+  "updates": [
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "messageId": "msg_1",
+      "content": {
+        "type": "text",
+        "text": "Hi!"
+      }
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 13272,
+      "size": 256000,
+      "cost": {
+        "amount": 0,
+        "currency": "USD"
+      }
+    }
+  ],
+  "result": {
+    "stopReason": "end_turn",
+    "usage": {
+      "inputTokens": 13272,
+      "outputTokens": 3,
+      "totalTokens": 13276,
+      "thoughtTokens": 1
+    },
+    "_meta": {}
+  }
+}

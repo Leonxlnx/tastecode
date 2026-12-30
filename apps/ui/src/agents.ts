@@ -10,6 +10,7 @@ import opencodeLogo from './assets/providers/opencode.png'
 import { notifyLevel, showNotification } from './chat/store'
 import { isElapsed } from './engine/agents/limits'
 import { markUrl, warmMarks } from './engine/agents/logos'
+import { agentOrder } from './features/agentset/order'
 import { host } from './host'
 import { CLOCK, WORDS } from './locale'
 import { isMainWindow } from './windowKind'
@@ -61,12 +62,15 @@ function tellLimits(was: Agent[], now: Agent[]) {
     }
 }
 
+const inOrder = agentOrder()
+
 function set(agents: Agent[], complete = true, offered?: readonly string[]) {
   if (state.known) tellLimits(state.agents, agents)
+  const all = state.complete || complete
   state = {
     known: true,
-    complete: state.complete || complete,
-    agents,
+    complete: all,
+    agents: inOrder(agents, all),
     ...(offered ? { offered } : {}),
   }
   for (const listener of listeners) listener()

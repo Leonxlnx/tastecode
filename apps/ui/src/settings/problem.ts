@@ -5,6 +5,8 @@
  * on hover and in the account's opened detail. A problem that is already a sentence (the
  * server's "The browser window was closed") is shown as it is. New.
  */
+import type { AgentAccount } from '@yolren/contracts'
+
 export const CHECK_FAILED = 'Couldn’t check sign-in'
 
 // "Codex exited (code 1)": a JSON-RPC agent's process ended (packages/proc/src/jsonrpc.ts).
@@ -26,3 +28,10 @@ export const isExternalKeyProblem = (problem: string | undefined): boolean =>
 /** Whether a problem indicates an expired or refused sign-in that signing in again can recover. */
 export const isSignInProblem = (problem: string | undefined): boolean =>
   problem !== undefined && !EXTERNAL_KEY.test(problem) && SIGN_IN_REFUSED.test(problem)
+
+/** Whether signing in is what it takes to use it. */
+export const needsSignIn = (account: AgentAccount) =>
+  !isExternalKeyProblem(account.problem) &&
+  (!account.signedIn || isSignInProblem(account.problem)) &&
+  // Its sign-in is still being looked at: nothing to do yet.
+  !(account.signedIn === null && !account.problem)
