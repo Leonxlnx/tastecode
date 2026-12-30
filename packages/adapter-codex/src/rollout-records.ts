@@ -1,12 +1,19 @@
-import { createReadStream } from 'node:fs'
+import { createReadStream, type ReadStream } from 'node:fs'
+import { isPacked, UnpackedRollout, UnreadableRollout } from './compressed-rollout.js'
 import { innerRoot, type TurnPlace } from './history-transcript.js'
 import { object } from './history-values.js'
 import type { RolloutEnd } from './rollout-files.js'
 import { recordTrimmer } from './trimmed-record.js'
 
 type JsonObject = Record<string, unknown>
-/** Takes a record, its position among all and in the file. `false` ends the scan. */
-type Visit = (index: number, record: JsonObject, length: number, bytes: number) => boolean | void
+/** Takes a record, its position among all and in the file, and its line. `false` ends the scan. */
+type Visit = (
+  index: number,
+  record: JsonObject,
+  length: number,
+  bytes: number,
+  line: Buffer,
+) => boolean | void
 type Trim = ReturnType<typeof recordTrimmer>
 
 const LINE_FEED = 0x0a
@@ -43,6 +50,8 @@ const TURN_ENDS = new Set(['task_complete', 'turn_aborted', 'task_failed'])
  * prefix without being decoded. Nothing from `end` on is read, and nothing before `from`.
  * `trim` takes the place of the one that counts the changed files of the whole scan together.
  * An aborted `signal` ends the scan like the end of the file.
+ * `packed` is a packed rollout that stands at `from`, or at its beginning. When `visit` ends the
+ * scan it is left standing at that record.
  */
 export async function readTranscriptRecords(
   file: string,
@@ -53,11 +62,13 @@ export async function readTranscriptRecords(
     from,
     trim,
     signal,
+    packed,
   }: {
     end?: RolloutEnd | undefined
     from?: TurnPlace
     trim?: Trim
     signal?: AbortSignal | undefined
+    packed?: UnpackedRollout | undefined
   } = {},
 ): Promise<void> {
   if (end?.bytes === 0) return
@@ -66,20 +77,22 @@ export async function readTranscriptRecords(
       file,
       localTurnIds,
       from?.index ?? 0,
-      (index, record, length, bytes) => {
+      (index, record, length, bytes, line) => {
         const { ordinal } = record
         if (end?.ordinal === undefined || typeof ordinal !== 'number' || ordinal < end.ordinal)
-          return visit(index, record, length, bytes)
+          return visit(index, record, length, bytes, line)
       },
       {
         start: from?.bytes ?? 0,
         from,
         trim,
         signal,
+        packed,
         ...(end?.bytes === undefined ? {} : { end: end.bytes - 1 }),
       },
     )
-  } catch {
+  } catch (error) {
+    if (error instanceof UnreadableRollout) throw error
     /* Missing and concurrently removed history files are normal. */
   }
 }
@@ -91,6 +104,7 @@ type ScanRange = {
   from?: TurnPlace | undefined
   trim?: Trim | undefined
   signal?: AbortSignal | undefined
+  packed?: UnpackedRollout | undefined
 }
 
 /** Read a snapshot ending at an inclusive byte offset, starting at a complete record boundary. */
@@ -120,7 +134,7 @@ export async function scanTranscriptRecords(
     const record = parseRecord(line)
     if (!record) continue
     trim(record, line.length)
-    if (visit(index++, record, line.length, bytes) === false) break
+    if (visit(index++, record, line.length, bytes, line) === false) break
     turns.observe(record)
   }
   return index
@@ -191,11 +205,16 @@ async function* rolloutLines(
   const decide = () => {
     kept = keep(Buffer.concat(parts, Math.min(length, PREFIX_BYTES)).toString('latin1'))
   }
-  const input = createReadStream(file, {
-    highWaterMark: 1024 * 1024,
-    end: range?.end,
-    ...(range?.start && { start: range.start }),
-  })
+  const packed = range?.packed ?? (isPacked(file) ? new UnpackedRollout(file) : undefined)
+  const input = packed
+    ? packedBytes(packed, range)
+    : createReadStream(file, {
+        highWaterMark: 1024 * 1024,
+        end: range?.end,
+        ...(range?.start && { start: range.start }),
+      })
+  /** The line that was handed over last and what follows it in its piece. */
+  let given: Buffer[] | undefined
   try {
     for await (const chunk of input) {
       if (range?.signal?.aborted) return
@@ -216,8 +235,11 @@ async function* rolloutLines(
           }
         }
         if (newline === -1) break
-        if (kept)
+        if (kept) {
+          given = [...parts, chunk.subarray(newline)]
           yield { line: parts.length === 1 ? parts[0]! : Buffer.concat(parts, length), bytes }
+          given = undefined
+        }
         parts = []
         length = 0
         kept = undefined
@@ -229,7 +251,24 @@ async function* rolloutLines(
     if (length > 0 && kept === undefined) decide()
     if (length > 0 && kept) yield { line: Buffer.concat(parts, length), bytes }
   } finally {
-    input.destroy()
+    if (!packed) (input as ReadStream).destroy()
+    else if (!range?.packed) await packed.close()
+    else if (given) packed.putBack(given)
+  }
+}
+
+/** The bytes of a packed rollout from `start` to `end`, like a stream of a plain one. */
+async function* packedBytes(
+  packed: UnpackedRollout,
+  { start = 0, end = Infinity, signal }: Partial<ScanRange> = {},
+): AsyncGenerator<Buffer> {
+  if (!(await packed.goTo(start, signal))) return
+  while (packed.position <= end) {
+    const piece = await packed.next()
+    if (!piece) return
+    const within = piece.length - Math.max(0, packed.position - 1 - end)
+    if (within < piece.length) packed.putBack([piece.subarray(within)])
+    yield piece.subarray(0, within)
   }
 }
 

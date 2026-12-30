@@ -4,6 +4,13 @@ import { open, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { Item } from '@harness/contracts'
+import {
+  isPacked,
+  noteUnreadable,
+  plainPath,
+  presentRollout,
+  withoutTwins,
+} from './compressed-rollout.js'
 import { codexHistoryParser, recordWeight } from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
 import { RolloutMiss } from './rollout-miss.js'
@@ -174,7 +181,9 @@ async function readTranscript(
   const previous = same && size > same.size ? same.checkpoint : undefined
   if (same) delete same.checkpoint
   if (!size) return { items: [] }
-  const canCheckpoint = !same?.skipCheckpoint && (await endsAtNewline(file, size))
+  // A packed one does not grow, so there is nothing to go on from.
+  const canCheckpoint =
+    !same?.skipCheckpoint && !isPacked(file) && (await endsAtNewline(file, size))
   const checkedHeader =
     canCheckpoint && previous?.recheckHeader ? await readHeader(file, threadId) : undefined
   let resume: ChildParse | undefined
@@ -228,7 +237,8 @@ async function readTranscript(
       },
       {
         start,
-        end: size - 1,
+        // Its size says nothing about how much there is to read.
+        ...(isPacked(file) ? {} : { end: size - 1 }),
         observe: (chunk) => {
           hash?.update(chunk)
           consumed += chunk.length
@@ -236,7 +246,8 @@ async function readTranscript(
         },
       },
     )
-  } catch {
+  } catch (error) {
+    noteUnreadable(error)
     // Match whole-read behavior for a file removed partway through the scan.
   }
   const items = parser.items().map(withoutInlineData)
@@ -304,7 +315,9 @@ async function indexedRollout(
       db?.close()
     }
     if (typeof file === 'string') {
-      if (await allowedFile(home, file)) return file
+      // Codex keeps the plain name here for one it packed.
+      const present = await presentRollout(file)
+      if (await allowedFile(home, present)) return present
       // The target or a linked ancestor can appear without changing the index.
       miss.discard()
     }
@@ -328,9 +341,9 @@ async function searchedRollout(
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') miss.discard()
       return undefined
     }
-    for (const entry of entries) {
+    for (const entry of withoutTwins(entries, ({ name }) => name)) {
       const file = path.join(directory, entry.name)
-      if (entry.isFile() && entry.name.toLowerCase().endsWith(suffix)) return file
+      if (entry.isFile() && plainPath(entry.name).toLowerCase().endsWith(suffix)) return file
     }
     // Codex files sessions by date, so the newest folders are searched first.
     const folders = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)

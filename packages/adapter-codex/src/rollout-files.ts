@@ -1,7 +1,7 @@
-import { createReadStream } from 'node:fs'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import { isRollout, noteUnreadable, rolloutStream } from './compressed-rollout.js'
 import { object } from './history-values.js'
 
 type JsonObject = Record<string, unknown>
@@ -23,7 +23,7 @@ export async function allowedFile(home: string, file: string): Promise<boolean> 
         relative !== '' && !path.isAbsolute(relative) && !relative.split(path.sep).includes('..')
       )
     })
-    return inside && path.extname(file) === '.jsonl' && (await stat(file)).isFile()
+    return inside && isRollout(file) && (await stat(file)).isFile()
   } catch {
     return false
   }
@@ -70,7 +70,7 @@ export async function rolloutBase(
 }
 
 export async function* jsonLines(file: string): AsyncGenerator<JsonObject> {
-  const input = createReadStream(file, { encoding: 'utf8' })
+  const input = rolloutStream(file)
   const lines = createInterface({ input, crlfDelay: Infinity })
   try {
     for await (const line of lines) {
@@ -82,7 +82,8 @@ export async function* jsonLines(file: string): AsyncGenerator<JsonObject> {
         /* Partial trailing writes and malformed rows cannot hide the rest. */
       }
     }
-  } catch {
+  } catch (error) {
+    noteUnreadable(error)
     /* Missing and concurrently removed history files are normal. */
   } finally {
     lines.close()
