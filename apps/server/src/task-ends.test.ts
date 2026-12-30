@@ -63,7 +63,7 @@ describe('how background tasks ended', () => {
   })
 
   it('keeps the last ends for the next start, without those of deleted chats', () => {
-    const { open, gone } = ends()
+    const { open, gone, disk } = ends()
     const first = open()
     for (let at = 0; at < 60; at++) first.ended(task(`b${at}`, at % 2 ? 'th1' : 'th2'), at)
     first.told('th1', { id: 'b59', how: 'failed', exitCode: 2, output: 'no such file' }, false)
@@ -79,6 +79,7 @@ describe('how background tasks ended', () => {
     ).toBe(true)
     gone.add('th1')
     expect(open().list()).toEqual([])
+    expect(disk.value).toBe('[]')
   })
 
   it('forgets an end once a task by that name runs again', () => {

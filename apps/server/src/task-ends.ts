@@ -65,13 +65,15 @@ export class TaskEnds {
     const saved = deps.read()
     if (saved === undefined) return
     try {
-      this.#ended = z
-        .array(EndedBackgroundTaskSchema)
-        .parse(JSON.parse(saved))
-        .filter((task) => deps.exists(task.threadId))
+      this.#ended = z.array(EndedBackgroundTaskSchema).parse(JSON.parse(saved))
     } catch {
       deps.log('The ended background tasks could not be read; they start empty.')
     }
+    const left = this.#ended.filter((task) => deps.exists(task.threadId))
+    if (left.length === this.#ended.length) return
+    // What a deleted chat's tasks printed goes from the disk too.
+    this.#ended = left
+    this.#save()
   }
 
   /** The last tasks that ended, oldest first. */

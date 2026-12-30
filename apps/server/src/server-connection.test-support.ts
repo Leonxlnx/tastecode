@@ -46,6 +46,7 @@ export const state = {
   turnRunning: true,
   idleCheckouts: [] as string[],
   handled: [] as string[],
+  endedTasks: [] as object[],
   /** What had been handled each time the store was asked to finish deletes. */
   deletesFinished: [] as string[][],
   finishDeletesError: undefined as Error | undefined,
@@ -415,6 +416,9 @@ vi.mock('./orchestrator.js', () => ({
     }
     backgroundTasks() {
       return []
+    }
+    endedBackgroundTasks() {
+      return state.endedTasks
     }
     stopUntil(threadId: string) {
       state.handled.push(`orchestrator.stopUntil(${threadId})`)
