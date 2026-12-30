@@ -74,6 +74,7 @@ import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
 import { whyFailed } from './whyFailed'
+import { grouped } from './words'
 import { gliding, MEASURED, readFrom } from './follow'
 import {
   answerAsk,
@@ -585,7 +586,7 @@ function ThoughtRow({ item }: { item: Of<'thinking'> }) {
   )
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+const plural = (n: number, one: string, many = `${one}s`) => `${grouped(n)} ${n === 1 ? one : many}`
 
 export function summary(tools: Tool[]) {
   // A new file is written, not edited; the agent's own plan file is its plan, not a tool.
@@ -603,7 +604,7 @@ export function summary(tools: Tool[]) {
   // "files" once, with the first number: "Read 3 files, edited 2".
   let named = false
   const files = (count: number) => {
-    const words = named ? `${count}` : plural(count, 'file')
+    const words = named ? grouped(count) : plural(count, 'file')
     named = true
     return words
   }

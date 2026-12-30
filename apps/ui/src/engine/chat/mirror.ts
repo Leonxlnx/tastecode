@@ -40,7 +40,7 @@ import type {
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
 import { dropFiles, filesOf, headerPaths, mergeFiles, parseDiff } from './diff'
-import { Doing, overdueFrom } from './doing'
+import { Doing } from './doing'
 import { CutTurn } from './cut'
 import { leadOf } from './lead'
 import { withPaths } from './images'
@@ -993,11 +993,15 @@ export class ChatMirror {
       this.doing.runs(shown.id, {
         words: doingOf(shown),
         helper: shown.helper !== undefined,
-        ...(shown.tool === 'run' && shown.at !== undefined
-          ? { overdue: overdueFrom(shown.at, limit) }
+        ...(shown.tool === 'run' && shown.at !== undefined && limit !== undefined
+          ? { began: shown.at, limit }
           : {}),
       })
-    else this.doing.ended(shown.id)
+    else {
+      const { at, ms, state } = shown
+      const end = at !== undefined && ms !== undefined ? at + ms : this.now()
+      this.doing.ended(shown.id, state === 'asking' ? undefined : end)
+    }
     this.tellDoing()
   }
 

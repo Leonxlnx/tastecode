@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
+const sent = vi.hoisted(() => [] as unknown[])
 
 vi.mock('../host', async (original) => ({
   ...(await original<typeof import('../host')>()),
@@ -15,7 +16,9 @@ vi.mock('../host', async (original) => ({
     available: true,
     engine: false,
     demo: false,
-    send: () => {},
+    send: (message: { type: string }) => {
+      if (message.type === 'chat.stop') sent.push(message)
+    },
     on: (listener: (message: unknown) => void) => {
       heard.add(listener)
       return () => heard.delete(listener)
@@ -105,6 +108,7 @@ afterEach(async () => {
   root = null
   page.remove()
   view.reading = false
+  sent.length = 0
 })
 
 const draw = () =>
@@ -364,10 +368,71 @@ describe('where the working line stands', () => {
     expect(rows()).toEqual(['c', 'u2', 'line'])
   })
 
-  it('calls out a command past its time limit once it prints nothing either', async () => {
+  it('never calls an agent out for its silence: a model can think for as long as it needs', async () => {
     vi.useFakeTimers({ now: 1_000_000 })
     try {
-      const stuck = () => page.querySelector('.yl-now__stuck')?.textContent
+      const line = () => page.querySelector('.yl-now')!.textContent
+      await history([asked('u1', 'Check it'), step('t1')], { doing: '', since: 1_000_000 })
+      await draw()
+      await act(async () => void vi.advanceTimersByTime(600_000))
+      expect(line()).toBe('ThinkingThinking10m 0s· 1 step')
+      // Nor a command that has no time limit of its own.
+      await event(
+        { item: step('t2', { tool: 'run', state: 'running', at: 1_000_000 }) },
+        { info: { doing: 'Running npm test' } },
+      )
+      await act(async () => void vi.advanceTimersByTime(600_000))
+      expect(line()).toBe('Running npm test20m 0s· 2 steps')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says that there is no internet instead of Thinking, and goes on once it is back', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    const net = (on: boolean) =>
+      act(() => {
+        online.mockReturnValue(on)
+        window.dispatchEvent(new Event(on ? 'online' : 'offline'))
+      })
+    const setup = (agent: string) => ({ setup: { agent, model: '', effort: '', mode: 'ask' } })
+    const doing = () => page.querySelector('.yl-now__doing')!.textContent
+    try {
+      await history([asked('u1', 'Check it')], setup('codex') as Partial<ChatInfo>)
+      await draw()
+      await net(false)
+      expect(doing()).toContain('No internet connection')
+      // What runs on this computer goes on.
+      await event({ info: { doing: 'Running npm test' } })
+      await act(async () => void (await new Promise((done) => setTimeout(done, 30))))
+      expect(doing()).toBe('Running npm test')
+      await event({ info: { doing: '' } })
+      await act(async () => void (await new Promise((done) => setTimeout(done, 1000))))
+      expect(doing()).toContain('No internet connection')
+      await net(true)
+      expect(doing()).not.toContain('No internet connection')
+      // Its model answers all the same: it is on this computer, or the computer is wrong.
+      await net(false)
+      expect(doing()).toContain('No internet connection')
+      await event({ item: said('x1', 'All of it', true) })
+      expect(doing()).toContain('Writing')
+      await event({ item: said('x1', 'All of it.') })
+      expect(doing()).toContain('Thinking')
+      await net(true)
+      // The model of an API connection may be on this very computer.
+      await history([asked('u1', 'Check it')], setup('api:local') as Partial<ChatInfo>)
+      await net(false)
+      expect(doing()).not.toContain('No internet connection')
+    } finally {
+      await net(true)
+      online.mockRestore()
+    }
+  })
+
+  it('says when a command is past its time limit and prints nothing either, with the way out', async () => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    try {
+      const late = () => page.querySelector('.yl-now__late')?.textContent
       const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
       const run = (output: string) => ({
         item: step('t1', { tool: 'run', state: 'running', at: 1_000_000, output }),
@@ -378,15 +443,17 @@ describe('where the working line stands', () => {
       })
       await draw()
       await wait(80_000)
-      // Quiet for longer than a minute, but it still has time.
-      expect(stuck()).toBeUndefined()
+      // It has printed nothing for longer than a minute, but it still has time.
+      expect(late()).toBeUndefined()
       await event(run('one two'))
       await wait(50_000)
-      expect(stuck()).toBeUndefined()
+      expect(late()).toBeUndefined()
       await wait(11_000)
-      expect(stuck()).toBe('Not answering')
+      expect(late()).toBe('Past its time limitStop')
+      await act(() => page.querySelector<HTMLElement>('.yl-now__late button')!.click())
+      expect(sent).toEqual([{ type: 'chat.stop', chat: 'c1' }])
       await event(run('one two three'))
-      expect(stuck()).toBeUndefined()
+      expect(late()).toBeUndefined()
     } finally {
       vi.useRealTimers()
     }
@@ -400,7 +467,7 @@ describe('where the working line stands', () => {
   ])('leaves a command alone that %s', async (_, printed, more) => {
     vi.useFakeTimers({ now: 1_000_000 })
     try {
-      const stuck = () => page.querySelector('.yl-now__stuck')?.textContent
+      const late = () => page.querySelector('.yl-now__late')?.textContent
       const chat = new ChatMirror({
         cwd: '',
         setup: { agent: 'codex', model: '', effort: '', mode: 'ask' },
@@ -413,7 +480,7 @@ describe('where the working line stands', () => {
       const item = { id: 'r1', turnId: 't1', type: 'command' as const, status: 'started' as const }
       chat.apply({
         type: 'item.started',
-        item: { ...item, command: 'npm run get', text: printed, createdAt },
+        item: { ...item, command: 'npm run get', text: printed, timeoutMs: 600_000, createdAt },
       })
       const { items, info } = chat.history()
       await history([asked('u1', 'Get it'), ...items], info)
@@ -421,13 +488,13 @@ describe('where the working line stands', () => {
       await draw()
       for (let n = 0; n < 36; n++) {
         await act(async () => void vi.advanceTimersByTime(20_000))
-        expect(stuck()).toBeUndefined()
+        expect(late()).toBeUndefined()
         chat.delta('r1', 't1', more(n))
         await event(...chat.drain().events)
       }
       // Twelve minutes in, it goes quiet.
       await act(async () => void vi.advanceTimersByTime(61_000))
-      expect(stuck()).toBe('Not answering')
+      expect(late()).toBe('Past its time limitStop')
     } finally {
       vi.useRealTimers()
     }

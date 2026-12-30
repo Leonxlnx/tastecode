@@ -16,22 +16,13 @@ export function nowWord(items: ChatItem[], thoughts = false): 'Writing' | 'Think
   return thoughts && last?.kind === 'thinking' && last.text ? 'Working' : 'Thinking'
 }
 
-/** How much has been done: "1 step", "12 steps". */
-export const stepsSaid = (count: number) => `${count} ${count === 1 ? 'step' : 'steps'}`
+const thousands = new Intl.NumberFormat('en-US')
 
-/**
- * Whether the agent is known to be at work although nothing new arrives: a thinking block is
- * open, or a step runs (`doing`: a command running, a tool's input still being written). Then
- * the line says what it does and never "Quiet for". Claude's thinking streams no words (only
- * its start and end), so a long think sent nothing for minutes and read as stuck: a real
- * Claude Code turn thought for 91 s and the line showed "Quiet for 1m 25s". Looks at the last
- * row only, so it costs nothing per delta.
- */
-export function atWork(items: ChatItem[], doing: string | undefined): boolean {
-  if (doing) return true
-  const last = items[items.length - 1]
-  return last?.kind === 'thinking' && last.live === true
-}
+/** A count as a line of the chat says it: a turn of a night takes thousands of steps ("8,130"). */
+export const grouped = (count: number) => thousands.format(count)
+
+/** How much has been done: "1 step", "12 steps", "8,130 steps". */
+export const stepsSaid = (count: number) => `${grouped(count)} ${count === 1 ? 'step' : 'steps'}`
 
 /**
  * The steps the agent waits for now: those that run since it last wrote or thought (one it left

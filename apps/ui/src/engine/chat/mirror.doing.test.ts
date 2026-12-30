@@ -157,18 +157,37 @@ describe('the line over the chat box while a step runs', () => {
     const run = { id: 'r', type: 'command' as const, command: 'npm test', timeoutMs: 120_000 }
     // Its limit, and half a minute for its agent to stop it.
     expect(overdueAfter([started, step(run)])).toBe(151_000)
-    // An agent that names no limit: ten minutes.
+    // A command whose agent names no limit has none: a build may take an hour.
     const free = { ...run, id: 'f', timeoutMs: undefined }
-    expect(overdueAfter([started, step(run), step(free)])).toBe(631_000)
+    expect(overdueAfter([started, step(free)])).toBe(0)
     // Beside something without a limit nobody knows what the agent waits for.
+    expect(overdueAfter([started, step(run), step(free)])).toBe(0)
     const read = { id: 'a', type: 'tool_call' as const, text: 'Read\n{"file_path":"a.ts"}' }
     expect(overdueAfter([started, step(run), step(read)])).toBe(0)
-    expect(overdueAfter([started, step(run), step(read), step(read, false)])).toBe(151_000)
+    // The read was over at 5000: the command may have waited for it until then.
+    expect(overdueAfter([started, step(run), step(read), step(read, false)])).toBe(155_000)
     expect(overdueAfter([started, step(run), step(run, false)])).toBe(0)
     // The agent went on without it.
     expect(overdueAfter([started, step(run), step({ id: 'k', type: 'reasoning' })])).toBe(0)
     const end: DomainEvent = { type: 'turn.completed', turnId: 't1', status: 'completed' }
     expect(overdueAfter([started, step(run), end])).toBe(0)
+  })
+
+  it('gives a command its whole time after what it may have waited for', () => {
+    // Claude asks for both at once, and runs them one after the other.
+    let now = 1000
+    const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => now })
+    const types = { id: 'a', type: 'command' as const, command: 'tsc', timeoutMs: 600_000 }
+    const tests = { id: 'b', type: 'command' as const, command: 'npm test', timeoutMs: 300_000 }
+    for (const event of [started, step(types), step(tests)]) chat.apply(event)
+    expect(chat.history().info.overdue).toBe(631_000)
+    now = 280_000
+    chat.apply(step(types, false))
+    expect(chat.history().info).toMatchObject({ doing: 'Running npm test', overdue: 610_000 })
+    // Nothing that comes of it later takes that back.
+    now = 281_000
+    chat.apply(step(tests))
+    expect(chat.history().info.overdue).toBe(610_000)
   })
 
   it('counts a command you allowed from your answer on, and names it at once', () => {
@@ -182,7 +201,9 @@ describe('the line over the chat box while a step runs', () => {
     now = 90_000
     chat.apply({ type: 'approval.resolved', id: 'q' })
     const { info, items } = chat.history()
-    expect(info).toMatchObject({ doing: 'Running npm test', overdue: 90_000 + 630_000 })
+    // The ask names no limit, so none is made up for it.
+    expect(info.doing).toBe('Running npm test')
+    expect(info.overdue ?? 0).toBe(0)
     expect(items).toMatchObject([{ state: 'running', at: 90_000 }])
   })
 
@@ -263,7 +284,7 @@ describe('the line over the chat box while a step runs', () => {
     chat.settleApproval('ask:q', null)
     expect(chat.history()).toMatchObject({
       items: [{ state: 'asking' }],
-      info: { doing: '', overdue: 0 },
+      info: { doing: '' },
     })
   })
 

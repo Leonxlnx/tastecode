@@ -43,7 +43,6 @@ import {
   TaskDoneIcon,
   TaskOpenIcon,
   WaitingIcon,
-  WarningIcon,
   HistoryIcon,
 } from '../icons'
 import { ChevronIcon, FolderIcon } from '../pages/NavIcons'
@@ -63,6 +62,7 @@ import { useHeldChat } from './heldChat'
 import { FindLeaves, whenFindLeft } from './folds'
 import { warmCode } from './highlight'
 import { useLast } from './last'
+import { NO_INTERNET, useOffline } from './offline'
 import { followEnd, PUT, type Follower } from './follow'
 import { Compacting } from './Compacting'
 import { Counts } from './Counts'
@@ -145,7 +145,7 @@ import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { useThoughtsShown } from './thoughts'
 import { VisualAnswer, type VisualReply } from './visualKit'
-import { atWork, awaited, nowWord, stepsSaid } from './words'
+import { awaited, nowWord, stepsSaid } from './words'
 import { useLineGlide } from './lineGlide'
 import { usePlaceName } from '../workspace'
 
@@ -279,68 +279,47 @@ function NowWords({ doing, word }: { doing: string; word: string }) {
   return words ? <DoingWords key={words} text={words} /> : <SwapText text={word} still />
 }
 
-const STUCK_MS = 60_000
-
-const sizeOf = (item: ChatItem | undefined) => {
-  if (!item) return 0
-  switch (item.kind) {
-    case 'text':
-      return item.text.length
-    case 'tool':
-      return (item.output?.length ?? 0) + (item.detail?.length ?? 0) + item.state.length
-    case 'thinking':
-      return item.ms ?? 0
-    case 'question':
-      return item.state.length
-    case 'turn':
-      return item.ms
-    default:
-      return 0
-  }
-}
+/** How long a command past its time limit may print nothing before the line says so. */
+const LATE_MS = 60_000
 
 const sameSteps = (a: readonly ChatItem[], b: readonly ChatItem[]) =>
   a.length === b.length && a.every((step, at) => step === b[at])
 
-/** How long nothing has come from the agent, once that is long. It counts from the last change of
-    `pulse` or `steps` (what the agent waits for) by itself: the chat isn't drawn again for that
-    with every batch of an answer. `limit`: when what runs is past its own time limit, or 0; it is
-    called out only once it has printed nothing for as long as well. */
-function Stuck({ pulse, steps, limit }: { pulse: string; steps: ChatItem[]; limit: number }) {
-  const [heard, setHeard] = useState(() => ({ pulse, steps, at: Date.now() }))
-  const changed = heard.pulse !== pulse || !sameSteps(heard.steps, steps)
+/** That a command is past the time limit its agent gave it (`limit`: since when) and still there,
+    with the way out beside it. Nothing else of a turn under way is called out: a model can think
+    for many minutes without a word, so silence alone says nothing about an agent at work, and what
+    is known for certain has words of its own (its service is asked again, its program ended). While
+    the command prints (`steps`: what the agent waits for) it is left alone. */
+function Late({ limit, steps, onStop }: { limit: number; steps: ChatItem[]; onStop: () => void }) {
+  const [heard, setHeard] = useState(() => ({ steps, at: Date.now() }))
+  const changed = !sameSteps(heard.steps, steps)
   useEffect(() => {
-    if (changed) setHeard({ pulse, steps, at: Date.now() })
-  }, [changed, pulse, steps])
-  const overdue = limit > 0
-  const since = Math.max(heard.at, limit - STUCK_MS)
+    if (changed) setHeard({ steps, at: Date.now() })
+  }, [changed, steps])
+  const from = Math.max(heard.at + LATE_MS, limit)
   const [now, setNow] = useState(() => Date.now())
-  const late = now - since >= STUCK_MS
+  const late = now >= from
   useEffect(() => {
-    if (late) {
-      const timer = window.setInterval(() => setNow(Date.now()), 5000)
-      return () => clearInterval(timer)
-    }
-    const timer = window.setTimeout(
-      () => setNow(Date.now()),
-      Math.max(0, STUCK_MS - (Date.now() - since)) + 20,
-    )
+    if (late) return
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, from - Date.now()) + 20)
     return () => clearTimeout(timer)
-  }, [late, since])
-  const quiet = now - since
+    // `now`: looked at too early (the computer's clock was set back), it looks again.
+  }, [late, from, now])
   // `changed`: it has just been heard from (a tab that comes back in front, say).
   if (!late || changed) return null
   return (
-    <span
-      className="yl-now__stuck"
-      title={
-        overdue
-          ? 'This command is past its time limit and prints nothing. It may be stuck.'
-          : 'Nothing has come from the agent for a while. It may be stuck.'
-      }
-    >
-      <WarningIcon size={14} />
-      {overdue ? 'Not answering' : `Quiet for ${took(quiet)}`}
+    <span className="yl-now__late">
+      <span title="The command had a time limit, which is over, and it prints nothing.">
+        Past its time limit
+      </span>
+      <button
+        type="button"
+        className="yl-set__btn"
+        title="Stops the agent, and the command with it"
+        onClick={onStop}
+      >
+        Stop
+      </button>
     </span>
   )
 }
@@ -830,9 +809,7 @@ export function ChatView({
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
   const look = runningLook(id)
   const last = data.items[data.items.length - 1]
-  const busy = atWork(data.items, info?.doing)
   const overdue = info?.overdue ?? 0
-  const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}:${busy}`
   // The row the working line stood under last (it stays a moment past the turn's end).
   const [lineFor, setLineFor] = useState<string | null>(null)
   // What the agent is doing now, in the column right under the message it answers, or under its
@@ -888,7 +865,9 @@ export function ChatView({
     return () => clearTimeout(timer)
   }, [lingering])
   const plan = (working && fresh) || lingering
-  const word = nowWord(data.items, thoughts)
+  const offline = useOffline(info?.setup.agent, data.loaded ? data.items : null)
+  const between = nowWord(data.items, thoughts)
+  const word = offline && between !== 'Writing' ? NO_INTERNET : between
 
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
   const [length, setLength] = useState(data.items.length)
@@ -1334,8 +1313,8 @@ export function ChatView({
         </span>
         {info?.since && moves ? <Clock since={info.since} /> : null}
         {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
-        {working && !waiting && (!busy || overdue > 0) && (
-          <Stuck pulse={pulse} steps={awaited(data.items)} limit={busy ? overdue : 0} />
+        {working && !waiting && stops && overdue > 0 && (
+          <Late limit={overdue} steps={awaited(data.items)} onStop={() => stopChat(id)} />
         )}
       </div>
     </div>

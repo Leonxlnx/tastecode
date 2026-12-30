@@ -335,7 +335,8 @@ html[data-render='soft'] .yl-thread__scroll {
   height: 32px;
   padding: 0 4px 4px 6px;
   color: var(--nd-text-2);
-  font: 400 13px / 1 var(--font-ui);
+  /* As high as .yl-now__doing: on lines of 13 px the time and the steps stood one pixel lower. */
+  font: 400 13px / 18px var(--font-ui);
 }
 
 .yl-now__mark {
@@ -434,6 +435,25 @@ html[data-render='soft'] .yl-thread__scroll {
 
 @container yl-now (width < 420px) {
   .yl-now__steps {
+    display: none;
+  }
+}
+
+/* What is wrong with what runs, in the line's own quiet ink, and the way out right after it (off
+   the words by enough for the focus ring of the button). */
+.yl-now__late {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  white-space: nowrap;
+  animation: yl-fade 200ms ease-out backwards;
+}
+
+/* In the narrowest chats what is happening was cut to "Runn": the chat box has a Stop, too. */
+@container yl-now (width < 300px) {
+  .yl-now__late > button {
     display: none;
   }
 }
@@ -1341,7 +1361,7 @@ html[data-render='soft'] .yl-thread__scroll {
   height: 20px;
 }
 
-.yl-tl[data-card] > .yl-tl__paper > .yl-tl__row .yl-tl__words {
+.yl-tl[data-card] > .yl-tl__paper > .yl-tl__row > :is(.yl-tl__words, .yl-tl__note, .yl-tl__time) {
   height: auto;
 }
 
@@ -1396,6 +1416,17 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-tl__time:has(> :empty) {
   display: none;
+}
+
+/* On the base line of the words before them: in a box as high as theirs, on a line that begins
+   in their size. Centred for themselves they stood a pixel lower in Windows' own letters. */
+.yl-tl__row > :is(.yl-tl__note, .yl-tl__time) {
+  height: 20px;
+}
+
+.yl-tl__row > :is(.yl-tl__note, .yl-tl__time)::before {
+  content: '\200b';
+  font-size: 13px;
 }
 
 /* Under a closed step, on its words' line: why it failed, or the newest line a command printed. */
@@ -2413,22 +2444,6 @@ html[data-render='soft'] .yl-thread__scroll {
   background-color: var(--nd-text);
   color: var(--yl-on-ink);
 }
-.yl-now__stuck {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-left: 8px;
-  padding: 0 8px;
-  height: 22px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: rgb(var(--yl-warn-rgb) / 10%);
-  color: var(--yl-warn-3);
-  font: 500 12px / 22px var(--font-ui);
-  white-space: nowrap;
-  animation: yl-q-line-in 300ms ease backwards;
-}
-
 .yl-chat__over {
   position: absolute;
   right: 0;
@@ -5645,10 +5660,12 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* A turn's "Worked for" line starts on the column's edge in both its forms: where it can open,
    its chevron hangs into the margin (as a list marker does) instead of pushing the words in.
+   "Earlier work" stands among the rows of a turn under way, on their two columns: only the
+   line of a turn that is over has a state.
    Not found by :has(.yl-tl__chev): each step that came in with one then had the browser work
    out the styles of the whole page again. */
-.yl-work__head:not(:disabled) {
-  margin-left: -22px;
+.yl-work[data-state] > .yl-work__head:not(:disabled) {
+  margin-left: -24px;
 }
 
 /* TasteCode's: a step reads as the quiet working part of a turn (after Sable): its name in the
