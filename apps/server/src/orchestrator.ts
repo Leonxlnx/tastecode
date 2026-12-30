@@ -7859,9 +7859,10 @@ export class Orchestrator {
     )
   }
 
-  /** Whether a chat at rest works again without the person, such as when its command ends. */
+  /** Whether a chat at rest works again without the person: its command ends, or it goes on after
+      a crash. */
   startsByItself(threadId: string): boolean {
-    return this.#reportsBackgroundWork(threadId)
+    return this.#reportsBackgroundWork(threadId) || this.#afterCrash.waits(threadId)
   }
 
   /**

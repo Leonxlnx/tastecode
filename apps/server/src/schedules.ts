@@ -545,7 +545,8 @@ export class ScheduleBook {
     if (this.#started || this.#disposed) return
     this.#started = true
     // With nothing waiting there is nothing to look for, and no time zone to ask.
-    if (this.#earliest() !== undefined || this.#leftRuns.size > 0) this.#wait(firstCheckDelayMs)
+    if (this.#earliest() !== undefined || this.#leftRuns.size > 0 || this.#ended.size > 0)
+      this.#wait(firstCheckDelayMs)
   }
 
   /** Stop for good: no run starts after this, and nothing is written. */
@@ -1134,7 +1135,10 @@ export class ScheduleBook {
       // for the zone here would hold up the start.
       if (parsed.success) {
         this.#entries.set(parsed.data.schedule.id, parsed.data)
+        const alone = underWay(parsed.data.schedule)
         if (parsed.data.run) this.#leftRuns.add(parsed.data.schedule.id)
+        // The turn of one without steps ended with the last process, which told nobody.
+        else if (alone !== undefined) this.#ended.set(alone, { status: 'stopped' })
       } else this.#host.log?.('[schedules] one saved schedule could not be read and was left out')
     }
   }

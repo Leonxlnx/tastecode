@@ -214,8 +214,12 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     await first.end()
 
     const second = server(true)
+    const yetToGo = () =>
+      [cut, rests, alsoCut].map((chat) => second.orchestrator.startsByItself(chat))
+    expect(yetToGo()).toEqual([true, false, true])
     await soon(() => expect(second.sent(alsoCut)).toHaveLength(1))
     await settled()
+    expect(yetToGo()).toEqual([false, false, false])
     expect(second.sent(cut)).toEqual([GO_ON_PROMPT])
     expect(second.sent(alsoCut)).toEqual([GO_ON_PROMPT])
     expect(second.sent(rests)).toEqual([])

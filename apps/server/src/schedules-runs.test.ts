@@ -313,6 +313,32 @@ describe('the run of a schedule without steps', () => {
     await expect(h.book.runNow(id)).resolves.not.toBe(chat)
   })
 
+  it.each([
+    ['is over once the app closed under it', false],
+    ['is not over yet when its chat goes on after the app closed under it', true],
+  ])('%s', async (_, goesOn) => {
+    const h = makeHarness()
+    const { id } = h.book.save({ setup: { ...ALONE, rule: { kind: 'webhook' } } })
+    const chat = await h.book.runNow(id)
+    h.book.dispose()
+    h.busyThreads.delete(chat)
+    if (goesOn) h.startByThemselves.add(chat)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const book = new ScheduleBook(h.host)
+      book.start(10)
+      await vi.advanceTimersByTimeAsync(20)
+      expect('over' in book.list()[0]!.lastRun!).toBe(!goesOn)
+      expect(book.follows(chat)).toBe(goesOn)
+      expect(vi.getTimerCount()).toBe(0)
+      h.startByThemselves.delete(chat)
+      book.chatEnded(chat, { status: 'completed' })
+      expect(book.list()[0]!.lastRun).toMatchObject({ threadId: chat, over: true })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('is over with the last step of one that has some', async () => {
     const h = makeHarness()
     const { id } = h.book.save({ setup: DAILY_STEPPED })
