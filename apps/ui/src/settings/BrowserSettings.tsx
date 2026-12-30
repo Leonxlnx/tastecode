@@ -1,6 +1,8 @@
 /**
- * Settings › Browser: the in-app Browser's extensions and what sites may use. Built from Settings' own sheets, rows and switches, as Skills is:
+ * Settings › Browser: the browser you already use, then the in-app Browser's extensions and what
+ * sites may use. Built from Settings' own sheets, rows and switches, as Skills is:
  *
+ * - Your own browser: the ways into it for your agents (OwnBrowser.tsx).
  * - History: the pages you opened (BrowserHistory.tsx).
  * - Extensions: each unpacked Chrome extension a row with its switch; the row opens to Remove
  *   (asked first in place). "Add unpacked extension" picks a folder in the shell, which copies
@@ -25,6 +27,7 @@ import {
 import { forgetVisits } from '../features/browser/history'
 import { Heading } from '../Settings'
 import { BrowserHistory } from './BrowserHistory'
+import { OwnBrowser } from './OwnBrowser'
 import { Sign } from './parts'
 import { useEscapeCloses } from './escape'
 import '../styles/features/browser-page.css'
@@ -179,6 +182,7 @@ export function BrowserSettings({ onLeave = () => {} }: { onLeave?: () => void }
 
   return (
     <>
+      <OwnBrowser />
       <BrowserHistory onLeave={onLeave} />
       <Heading title="Chrome extensions" />
       <div className="yl-set__sheet">

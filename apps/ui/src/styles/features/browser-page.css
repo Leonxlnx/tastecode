@@ -127,3 +127,27 @@
   background: none;
   cursor: pointer;
 }
+
+/* Settings › Browser › Your own browser: what is still to be done, its button at the row's end. */
+.f-own-todo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.f-own-todo > .yl-set__note {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.f-own-todo > .yl-set__btn {
+  flex: none;
+}
+
+.f-own-todo__address {
+  display: block;
+  color: var(--nd-text);
+  user-select: text;
+}
