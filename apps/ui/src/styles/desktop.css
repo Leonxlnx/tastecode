@@ -7443,7 +7443,8 @@ html[data-away] .yl-working {
   margin: 0;
 }
 
-.yl-set__hint code {
+.yl-set__hint code,
+.yl-set__about > code:not([class]) {
   padding: 1px 5px;
   white-space: nowrap;
   border-radius: 5px;
