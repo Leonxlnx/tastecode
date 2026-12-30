@@ -103,10 +103,11 @@ export type ProviderHistorySource = {
    * The same for a session of any length: saved sessions reach many gigabytes, and one held
    * whole ends the server. It reads on from `since`, the mark of a read whose events were all
    * kept. Without one, or where that no longer tells, it begins at the session's beginning.
+   * It rejects soon after `signal` is aborted.
    */
   readOn?(
     session: ProviderHistorySession,
-    options?: { localTurnIds?: ReadonlySet<string>; since?: string },
+    options?: { localTurnIds?: ReadonlySet<string>; since?: string; signal?: AbortSignal },
   ): Promise<ProviderHistoryRead>
   /**
    * Read a native sub-agent's conversation without launching a provider. The server
