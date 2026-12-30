@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserExtension, ExtensionsAnswer } from '../features/browser/shell'
 import { BrowserSettings } from './BrowserSettings'
+import { closeInnermost } from './escape'
 
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 // Settings' heading only: the whole Settings module would start the window's demo engine.
@@ -130,6 +131,25 @@ describe('Settings › Browser', () => {
     expect(host.textContent).toContain('No site has asked')
   })
 
+  it('asks under its row, which keeps the keyboard, and Escape closes only the question', async () => {
+    act(() => root.render(<BrowserSettings />))
+    await settle()
+    const row = [...host.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Clear browsing data',
+    )!
+    expect(closeInnermost()).toBe(false)
+    row.focus()
+    act(() => row.click())
+    expect(row.isConnected).toBe(true)
+    expect(document.activeElement).toBe(row)
+    button('Clear').focus()
+    act(() => expect(closeInnermost()).toBe(true))
+    expect(document.activeElement).toBe(row)
+    expect(shell.clearBrowserData).not.toHaveBeenCalled()
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
+    expect(host.textContent).not.toContain('Sign out of every site')
+  })
+
   it('reads them again also when clearing a session failed, and keeps Cleared when only that read fails', async () => {
     const openClear = () => {
       act(() =>
@@ -145,6 +165,9 @@ describe('Settings › Browser', () => {
     shell.browserSitePermissions.mockResolvedValueOnce([])
     openClear()
     await settle()
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(
+      'Not everything could be cleared. Try again.',
+    )
     expect(host.querySelector('.yl-set__end')).toBeNull()
     expect(host.textContent).toContain('No site has asked')
 

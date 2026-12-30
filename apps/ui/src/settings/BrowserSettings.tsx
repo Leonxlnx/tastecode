@@ -13,7 +13,7 @@
  */
 import { Fold, FoldEach } from '../Fold'
 import { Acts } from './Acts'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { GlobeIcon, PlusIcon, RunningIcon, ToolIcon, TrashIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import {
@@ -146,7 +146,9 @@ export function BrowserSettings({ onLeave = () => {} }: { onLeave?: () => void }
   }, [extensions, sites])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [clearing, setClearing] = useState<'ask' | 'done' | null>(null)
+  const [clearing, setClearing] = useState<'ask' | 'busy' | 'done' | 'failed' | null>(null)
+  const asksClear = clearing === 'ask' || clearing === 'busy'
+  const clear = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     let live = true
@@ -175,6 +177,28 @@ export function BrowserSettings({ onLeave = () => {} }: { onLeave?: () => void }
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
       .finally(() => setBusy(false))
   }
+
+  /** The question is answered: the keyboard goes back to the row that asked. */
+  const answerClear = (next: 'busy' | null) => {
+    setClearing(next)
+    clear.current?.focus({ preventScroll: true })
+  }
+  useEscapeCloses(clearing === 'ask', () => answerClear(null))
+  const clearData = () =>
+    void shell
+      .clearBrowserData?.()
+      .then(
+        () => {
+          forgetVisits()
+          setClearing('done')
+        },
+        () => setClearing('failed'),
+      )
+      // Clearing forgets the sites' permissions first, also when a session could not be cleared:
+      // the list says what is left.
+      .then(() => shell.browserSitePermissions?.())
+      .then((list) => list && setSites(list))
+      .catch(() => {})
 
   return (
     <>
@@ -256,48 +280,54 @@ export function BrowserSettings({ onLeave = () => {} }: { onLeave?: () => void }
       </div>
       <Heading title="Browsing data" />
       <div className="yl-set__sheet">
-        {clearing === 'ask' ? (
-          <div className="yl-set__card">
+        {/* It stays while it asks under itself, so the keyboard stays on it as well. */}
+        <button
+          ref={clear}
+          className="yl-set__add"
+          aria-expanded={asksClear}
+          onClick={() => clearing !== 'busy' && setClearing(asksClear ? null : 'ask')}
+        >
+          <span className="yl-set__icon">
+            <TrashIcon />
+          </span>
+          Clear browsing data
+          {clearing === 'done' && <span className="yl-set__end">Cleared</span>}
+        </button>
+        <Fold>
+          {asksClear && (
             <div className="yl-set__detail">
               <div className="yl-set__ask">
                 <span>Sign out of every site, and clear their data and your history?</span>
-                <button className="yl-set__btn" onClick={() => setClearing(null)}>
+                <button
+                  className="yl-set__btn"
+                  disabled={clearing === 'busy'}
+                  onClick={() => answerClear(null)}
+                >
                   Cancel
                 </button>
                 <button
                   className="yl-set__btn"
                   data-ink=""
-                  onClick={() =>
-                    void shell
-                      .clearBrowserData?.()
-                      .then(
-                        () => {
-                          forgetVisits()
-                          setClearing('done')
-                        },
-                        () => setClearing(null),
-                      )
-                      // Clearing forgets the sites' permissions first, also when a session
-                      // could not be cleared: the list says what is left.
-                      .then(() => shell.browserSitePermissions?.())
-                      .then((list) => list && setSites(list))
-                      .catch(() => {})
-                  }
+                  disabled={clearing === 'busy'}
+                  onClick={() => {
+                    answerClear('busy')
+                    clearData()
+                  }}
                 >
+                  {clearing === 'busy' && <RunningIcon kind="chase" />}
                   Clear
                 </button>
               </div>
             </div>
-          </div>
-        ) : (
-          <button className="yl-set__add" onClick={() => setClearing('ask')}>
-            <span className="yl-set__icon">
-              <TrashIcon />
-            </span>
-            Clear browsing data
-            {clearing === 'done' && <span className="yl-set__end">Cleared</span>}
-          </button>
-        )}
+          )}
+        </Fold>
+        <Fold>
+          {clearing === 'failed' && (
+            <p className="yl-set__note yl-set__note--error" role="alert">
+              Not everything could be cleared. Try again.
+            </p>
+          )}
+        </Fold>
       </div>
     </>
   )
