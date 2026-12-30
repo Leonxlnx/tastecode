@@ -39,6 +39,7 @@ describe('commands an agent leaves running', () => {
       alive: (pid) => live.some((one) => one.pid === pid),
       end: (pid) => void killed.push(pid),
     })
+    left.ready()
     return { left, ended, killed, now: (rows: LiveProcessInfo[]) => (live = rows) }
   }
   /** A turn whose only command starts now and is over a second later. */
@@ -94,6 +95,35 @@ describe('commands an agent leaves running', () => {
     now([...kept, row(20, 13, Date.now() + 200, 'node')])
     await turn(left, 'c2')
     expect(left.rows()).toEqual([{ id: 'c2', description: 'npm run dev' }])
+  })
+
+  // `npx` fetches a tool server first and starts it seconds later, as the first command runs.
+  it.each([
+    ['on Windows', {}],
+    ['in the agent’s group', { pgid: 10 }],
+  ])('has none for what a tool server’s launcher starts meanwhile, %s', async (_, group) => {
+    vi.setSystemTime(990_000)
+    const { left, now } = setUp()
+    vi.setSystemTime(1_000_000)
+    const agent = [row(10, 1, 985_000), row(11, 10, 986_000)]
+    const helper = [row(30, 11, 992_000), row(31, 30, 1_000_100, 'cmd.exe'), row(32, 31, 1_000_300)]
+    now([...agent, ...helper].map((one) => ({ ...one, ...group })))
+    await turn(left)
+    expect(left.rows()).toEqual([])
+    const at = Date.now()
+    now([...agent, ...helper, row(12, 11, at + 200)].map((one) => ({ ...one, ...group })))
+    await turn(left, 'c2')
+    expect(left.rows()).toEqual([{ id: 'c2', description: 'npm run dev' }])
+  })
+
+  it('does not take what a command left running starts later for the next command', async () => {
+    const { left, now } = setUp()
+    const server = row(12, 10, 1_000_200)
+    now([server])
+    await turn(left)
+    now([server, row(13, 12, Date.now() + 200, 'esbuild')])
+    await turn(left, 'c2', 'git status')
+    expect(left.rows()).toEqual([{ id: 'c1', description: 'npm run dev' }])
   })
 
   // A `.cmd` shim starts the agent itself, and a quick first turn runs its command right after.

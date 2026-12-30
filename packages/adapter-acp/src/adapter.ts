@@ -1165,6 +1165,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       START_QUIET_MS,
     )
     this.#initialize = init
+    this.#leftRunning.ready()
     if (init.protocolVersion !== undefined && init.protocolVersion !== PROTOCOL_VERSION) {
       this.emit(
         'log',

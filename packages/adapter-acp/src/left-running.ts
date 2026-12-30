@@ -33,11 +33,14 @@ type Deps = {
  * with it. They are told from the agent's own processes: one that was started while a command of
  * the turn ran, and still runs once the turn is over. A tool server of the agent's own starts
  * with the session or a prompt, not with a command, and the agent's own programs (what a `.cmd`
- * shim or `npx` started) before the turn.
+ * shim or `npx` started) before the turn. What a tool server's `npx`, or a command that was left
+ * running before, starts in the meantime is not this turn's either.
  */
 export class LeftRunningCommands {
   readonly #deps: Required<Deps>
   #turn: Turn = { startedAt: 0, commands: new Map() }
+  /** When the agent first answered: what it had started by then is the agent itself. */
+  #readyAt = Infinity
   readonly #rows = new Map<string, Row>()
   #check: ReturnType<typeof setInterval> | undefined
   /** Counts the agent's processes, so an answer about one that is gone is not used. */
@@ -50,6 +53,11 @@ export class LeftRunningCommands {
       end: (pid) => process.kill(pid),
       ...deps,
     }
+  }
+
+  /** The agent answers now, and goes on to start what its session needs. */
+  ready(): void {
+    this.#readyAt = Date.now()
   }
 
   turnStarted(): void {
@@ -114,6 +122,7 @@ export class LeftRunningCommands {
   /** The agent's process ends, and with it all it started. */
   clear(): void {
     this.#run += 1
+    this.#readyAt = Infinity
     this.#turn.commands.clear()
     this.#rows.clear()
     clearInterval(this.#check)
@@ -129,13 +138,18 @@ export class LeftRunningCommands {
     const known = new Set(
       [...this.#rows.values()].flatMap((row) => row.processes.map((p) => p.pid)),
     )
-    for (const one of descendants(live, new Set([agent]))) {
+    const startedBy = (one: Started) =>
+      one.startedAtMs < asTold(startedAt, one)
+        ? undefined
+        : [...commands].findLast(
+            ([, { from, to }]) =>
+              one.startedAtMs >= from - SLACK_MS && one.startedAtMs <= (to ?? 0) + SLACK_MS,
+          )
+    const runsCommands = (one: LiveProcessInfo) =>
+      NO_WORK.test(one.comm) || one.startedAtMs <= this.#readyAt || startedBy(one) !== undefined
+    for (const one of descendants(live, new Set([agent]), runsCommands)) {
       if (known.has(one.pid) || NO_WORK.test(one.comm)) continue
-      if (one.startedAtMs < asTold(startedAt, one)) continue
-      const by = [...commands].findLast(
-        ([, { from, to }]) =>
-          one.startedAtMs >= from - SLACK_MS && one.startedAtMs <= (to ?? 0) + SLACK_MS,
-      )
+      const by = startedBy(one)
       if (!by) continue
       const [id, { command }] = by
       const row = this.#rows.get(id) ?? { description: command, processes: [] }
@@ -172,21 +186,29 @@ const asTold = (moment: number, { startedAtMs }: Started) =>
 /**
  * Everything started under these, and on macOS and Linux what is left of their group. Windows
  * gives a number out again while the children of the program that had it still name it as their
- * parent: one that is older than its parent was started by somebody else.
+ * parent: one that is older than its parent was started by somebody else. `through`: whether to
+ * go on to what a program started itself.
  */
-function descendants(live: readonly LiveProcessInfo[], roots: ReadonlySet<number>) {
-  const startedAt = new Map(live.map((one) => [one.pid, one.startedAtMs]))
+function descendants(
+  live: readonly LiveProcessInfo[],
+  roots: ReadonlySet<number>,
+  through: (one: LiveProcessInfo) => boolean = () => true,
+) {
+  const byPid = new Map(live.map((one) => [one.pid, one]))
   const under = new Set(roots)
   const isChild = ({ ppid, startedAtMs }: LiveProcessInfo) =>
-    under.has(ppid) && startedAtMs >= (startedAt.get(ppid) ?? 0) - SLACK_MS
-  const found: LiveProcessInfo[] = []
+    under.has(ppid) && startedAtMs >= (byPid.get(ppid)?.startedAtMs ?? 0) - SLACK_MS
+  // One whose parent is still in the group was started by that one.
+  const isLeft = ({ ppid, pgid }: LiveProcessInfo) =>
+    pgid !== undefined && roots.has(pgid) && byPid.get(ppid)?.pgid !== pgid
+  const found = new Set<LiveProcessInfo>()
   for (let grown = true; grown;) {
     grown = false
     for (const one of live) {
-      if (under.has(one.pid) || one.stat?.startsWith('Z')) continue
-      if (!isChild(one) && !(one.pgid !== undefined && roots.has(one.pgid))) continue
-      under.add(one.pid)
-      found.push(one)
+      if (found.has(one) || roots.has(one.pid) || one.stat?.startsWith('Z')) continue
+      if (!isChild(one) && !isLeft(one)) continue
+      if (through(one)) under.add(one.pid)
+      found.add(one)
       grown = true
     }
   }
