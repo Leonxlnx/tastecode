@@ -5,8 +5,9 @@
  * chat and for the chats Pull requests starts, whatever was picked in another chat since; what is
  * picked in a box counts for that chat, and goes on being kept as the last one.
  *
- * What starts chats by rules of its own keeps them: side chats, schedules, drawings, the Files
- * editor, Ship. Kept on this computer for all its windows; the server's defaults follow
+ * What starts chats by rules of its own keeps them: side chats, schedules, the Files editor, Ship;
+ * what stands over New chat's box is asked of this model until another one is chosen there
+ * (features/home/who.ts). Kept on this computer for all its windows; the server's defaults follow
  * (choices.ts), so a phone's new chat starts on them too, but for the worktree, which they have
  * no word for.
  */
