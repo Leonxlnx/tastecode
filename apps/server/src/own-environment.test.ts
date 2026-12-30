@@ -1,12 +1,5 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { ProviderId } from '@harness/contracts'
@@ -19,7 +12,6 @@ import { CustomHarnessStore } from './custom-harnesses.js'
 import { runCustomHarness } from './custom-harness-launch.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
-import { takeEdition } from './provider-edition.js'
 import { Store } from './store.js'
 import { TerminalManager } from './terminal.js'
 import { runUntilCheck } from './until.js'
@@ -49,9 +41,10 @@ beforeEach(() => {
   vi.stubEnv('HARNESS_PORT', '4311')
   vi.stubEnv('PROJECT_SETTING', 'kept')
 })
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllEnvs()
-  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  // Windows keeps a folder until the last program in it is gone.
+  await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
 })
 
 const noted = () => path.join(root, 'noted.jsonl')
@@ -148,9 +141,9 @@ describe('what the server hands on about itself', { timeout: 60_000 }, () => {
     ['codex', 'codex', 'app-server'],
     ['claude-code', 'claude', '--output-format'],
     ['grok', 'grok', 'agent'],
-    ['cursor', 'cursor-agent', 'acp'],
+    ['cursor', 'cursor-agent', '--output-format'],
     ['opencode', 'opencode', 'serve'],
-    ['antigravity', 'agy', '-p'],
+    ['antigravity', 'agy', 'acp'],
     ['pi', 'pi', '--mode'],
     ['acp', 'kiro-cli', 'acp'],
   ]
@@ -168,7 +161,6 @@ describe('what the server hands on about itself', { timeout: 60_000 }, () => {
     writeFileSync(shim, windows ? `@${line()} %*\r\n` : `#!/bin/sh\nexec ${line()} "$@"\n`)
     chmodSync(shim, 0o755)
     setCommandOverride(command, shim)
-    takeEdition({ HARNESS_EDITION: 'dev' })
     const store = new Store(':memory:')
     const orchestrator = new Orchestrator(store, {
       onEvent: () => {},
@@ -194,7 +186,6 @@ describe('what the server hands on about itself', { timeout: 60_000 }, () => {
       await orchestrator.disposeAll()
       store.close()
       setCommandOverride(command)
-      takeEdition({})
     }
     expectNothing()
   })
