@@ -449,7 +449,7 @@ describe('chat.helperStop', () => {
     expect(now()).toMatchObject({ state: 'running', stopping: true })
     expect(asked('thread.stopSubagent')).toEqual([{ threadId: 'th-2', itemId: 'c1' }])
     expect(asked('thread.interrupt')).toEqual([])
-    transport.push('thread.event', {
+    transport.emit('thread.event', {
       threadId: 'th-2',
       seq: 3,
       event: {
