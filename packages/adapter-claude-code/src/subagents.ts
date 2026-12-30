@@ -145,7 +145,7 @@ export class ClaudeSubagents {
     if (!run) return item
     const { subagent: _previous, ...plain } = item
     run.item = plain
-    if (run.workflow && run.taskId === undefined) {
+    if (neverRan(run)) {
       if (item.status === 'failed') this.#forget(toolUseId, run)
       return plain
     }
@@ -218,7 +218,7 @@ export class ClaudeSubagents {
   hasRunning(): boolean {
     for (const run of this.#runs.values()) {
       // A workflow Claude never said runs has nothing that would ever end it here.
-      if (run.workflow && run.taskId === undefined) continue
+      if (neverRan(run)) continue
       if (run.subagent.state === 'running') return true
     }
     return false
@@ -227,6 +227,7 @@ export class ClaudeSubagents {
   /** The Claude process is gone, and every agent it ran, background ones included, with it. */
   endSession(): void {
     for (const run of this.#runs.values()) {
+      if (neverRan(run)) continue
       if (run.subagent.state === 'running') {
         this.#settle(run, 'interrupted')
         this.#flush(run)
@@ -375,6 +376,9 @@ function notifiedState(status: string): SubagentState {
   if (status === 'stopped' || status === 'killed') return 'interrupted'
   return 'completed'
 }
+
+/** A workflow Claude never said runs: its call is a plain one. */
+const neverRan = (run: Run) => run.workflow && run.taskId === undefined
 
 function sameSubagent(a: Subagent, b: Subagent): boolean {
   if (a === b) return true

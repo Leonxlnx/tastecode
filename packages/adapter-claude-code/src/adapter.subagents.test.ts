@@ -223,11 +223,21 @@ describe('Claude subagents', () => {
         agent_id: 'child-7',
         message: { model: 'claude-haiku-4-5' },
       })
-      const item = { id: `${WORKFLOW}:call`, type: 'tool_call', status: 'completed' } as Item
+      const item = { id: `${WORKFLOW}-call`, type: 'tool_call', status: 'completed' } as Item
       const shown = runs.withSnapshot(item).subagent
       expect(shown).toMatchObject({ name: 'Workflow', state: 'running' })
       expect(shown?.transcriptId).not.toBe('child-7')
       expect(shown).not.toHaveProperty('model')
+    })
+
+    it('stays a plain call when the session ends before it ever ran', () => {
+      const sent: DomainEvent[] = []
+      const runs = new ClaudeSubagents((event) => sent.push(event))
+      runs.spawn(WORKFLOW, 'Workflow', { name: 'check-pages' })
+      const item = { id: `${WORKFLOW}-call`, type: 'tool_call', status: 'completed' } as Item
+      expect(runs.withSnapshot(item)).not.toHaveProperty('subagent')
+      runs.endSession()
+      expect(sent).toEqual([])
     })
 
     it('stays a plain call until Claude says that it runs, then tells its progress and end', async () => {
