@@ -17,6 +17,7 @@
 import { closesFence, fenceAt } from './fence'
 import { plain } from './marks'
 import { INLINE_MATH } from './math'
+import { signBegun } from './signs'
 
 const FORMULA = new RegExp(INLINE_MATH, 'y')
 
@@ -41,6 +42,17 @@ const HEAD_MAX = 600
 /** A row longer than this shows as it comes. */
 const ROW_MAX = 400
 
+/** What stands between `<` and `>` that isn't shown as it is written (marks.ts, HTML, and the parts
+    that fold): held back until it is there, or what follows says it is none of these. */
+const TAGS = ['<br>', '<br/>', '<br />', '<kbd>', '<sub>', '<sup>', '<http://', '<https://'].concat(
+  ['<details>', '</details>', '<summary>'],
+)
+/** Keys and small letters that have begun, and an address: their words show, the marks don't. */
+const SMALL_BEGUN = /^<(kbd|sub|sup)>([^<\n]{0,60})(?:<(?:\/[a-z]{0,3})?)?$/
+const ADDRESS_BEGUN = /^<(https?:\/\/[^\s<>]+)$/
+/** What a folding part is called, up to its close. */
+const NAME_BEGUN = /^\s*(?:<details(?:\s[^<>]*)?>\s*)?<summary>(?!.*<\/summary>).{0,200}$/i
+
 /** The chunk's end that may show now; the chunk itself when there is nothing to do. */
 export function steadyEnd(chunk: string): string {
   const lines = chunk.split('\n')
@@ -58,7 +70,10 @@ export function steadyEnd(chunk: string): string {
     const begun = last.trim()
     return begun && begun.length < fence.length && fence.startsWith(begun) ? without(at) : chunk
   }
-  if (last && (FENCE_BEGUN.test(last) || fenceAt(last) || MARKS_ALONE.test(last)))
+  if (
+    last &&
+    (FENCE_BEGUN.test(last) || fenceAt(last) || MARKS_ALONE.test(last) || NAME_BEGUN.test(last))
+  )
     return without(at)
   const head = tableBegun(lines, last ? at : at - 1)
   if (head >= 0) return without(head)
@@ -158,6 +173,17 @@ function steadyWords(line: string): string | null {
       else if (LINK_BEGUN.test(target) && target.length <= ADDRESS_MAX)
         return picture ? end(start) : end(at, line.slice(at + 1, close))
       else at++
+    } else if (char === '<') {
+      const rest = line.slice(at)
+      const [, tag, inner] = SMALL_BEGUN.exec(rest) ?? []
+      if (tag) return inner?.trim() ? end(at, `<${tag}>${inner}</${tag}>`) : end(at)
+      const address = ADDRESS_BEGUN.exec(rest)?.[1]
+      if (address) return end(at, address)
+      if (TAGS.some((one) => one.startsWith(rest))) return end(at)
+      at++
+    } else if (char === '&') {
+      if (line.length - at < 8 && signBegun(line.slice(at + 1))) return end(at)
+      at++
     } else if (char === '*' || line.startsWith('~~', at)) {
       const top = open.at(-1)?.mark
       const mark = char === '~' ? '~~' : line[at + 1] === '*' ? '**' : '*'

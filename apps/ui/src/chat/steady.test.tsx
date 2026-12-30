@@ -179,3 +179,23 @@ describe('stars that stay stars', () => {
     }
   })
 })
+
+describe('HTML and signs that are arriving', () => {
+  it('are never on the page as they are written', () => {
+    const reply =
+      'Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, H<sub>2</sub>O and R&amp;D, **a&nbsp;<kbd>b</kbd>**, see <https://example.com/rules> now.\n\n<details>\n<summary>The log</summary>\n\nAll well.\n\n</details>\n\nOne<br>two if a < b && c, Array<string> or AT&T.'
+    expect(arrive(reply, 1, true).takenBack).toBe(0)
+    for (let to = 1; to <= reply.length; to++) {
+      const { container, unmount } = render(<Markdown text={reply.slice(0, to)} live />)
+      expect(container.textContent!).not.toMatch(/<\/?(?:kbd|su|br|det|htt)|&(?:amp|nb)/)
+      unmount()
+    }
+  })
+
+  it('show as they are when they come to nothing', () => {
+    expect(steadyEnd('a <b')).toBe('a ')
+    expect(steadyEnd('a <bo')).toBe('a <bo')
+    expect(steadyEnd('x &a')).toBe('x ')
+    expect(steadyEnd('x &y')).toBe('x &y')
+  })
+})
