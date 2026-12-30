@@ -15,6 +15,7 @@ import type {
   HostMessage,
 } from '@yolren/contracts'
 import { draftGoes, settleDraft, settleDrafts } from '../features/drafts/kept'
+import { notifySound, playSound } from '../features/notify/sound'
 import { isMuted, setMuted } from '../features/sidebar/muted'
 import { clearNote } from '../features/sidechat/left'
 import { isTalk } from '../features/subagents/talk'
@@ -189,14 +190,16 @@ const pressed = (tag: string) => {
   if (tag) for (const listener of notified) listener(tag)
 }
 window.yolren?.onNotificationClick?.((tag) => pressed(tag))
+window.yolren?.onNotificationSound?.(playSound)
 
 export function showNotification(title: string, body: string, tag: string) {
+  const silent = notifySound() ? {} : { silent: true }
   if (window.yolren?.notify) {
-    window.yolren.notify({ title, body, tag })
+    window.yolren.notify({ title, body, tag, ...silent })
     return true
   }
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false
-  const shown = new Notification(title, { body, tag })
+  const shown = new Notification(title, { body, tag, ...silent })
   shown.onclick = () => pressed(tag)
   return true
 }

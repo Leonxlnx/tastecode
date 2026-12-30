@@ -11,6 +11,8 @@ export const LUNERI_CHANNELS = {
   pin: 'luneri:pin',
   notify: 'luneri:notify',
   notificationClick: 'luneri:notificationClick',
+  /** A notification came up where the system plays no sound with one: the page plays it. */
+  notificationSound: 'luneri:notificationSound',
   /** A right click in a terminal: main shows Copy and Paste. */
   terminalMenu: 'luneri:terminalMenu',
   minimize: 'luneri:minimize',

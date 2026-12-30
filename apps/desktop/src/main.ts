@@ -170,6 +170,7 @@ import { LUNERI_CHANNELS } from './luneri-channels.js'
 import { LuneriHost } from './luneri-host-supervisor.js'
 import {
   isAllowedLuneriSender,
+  pagePlaysSound,
   parseLuneriTheme,
   registerLuneriIpc,
   reportLuneriFrame,
@@ -1512,9 +1513,17 @@ function showLuneriNotification(note: LuneriNote, sender: WebContents): void {
   if (process.platform === 'win32' && asking && !asking.isDestroyed() && !asking.isFocused())
     flashUntilFocus(asking)
   if (!Notification.isSupported()) return
-  const shown = new Notification({ title: note.title, body: note.body })
+  const shown = new Notification({
+    title: note.title,
+    body: note.body,
+    silent: note.silent === true,
+  })
   luneriNotes.add(shown)
   shown.on('show', showOwnIcon)
+  if (pagePlaysSound(note, process.platform))
+    shown.on('show', () => {
+      if (!sender.isDestroyed()) sender.send(LUNERI_CHANNELS.notificationSound)
+    })
   const forget = () => luneriNotes.delete(shown)
   shown.on('click', () => {
     forget()
