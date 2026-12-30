@@ -121,6 +121,8 @@ import {
   lineOver,
   sightOf,
   stepsOfTurn,
+  TURN_TOP,
+  turnKey,
   type ChatRowOf,
   type EarlierRow,
   type Row,
@@ -778,7 +780,7 @@ export function ChatView({
   const [lineFor, setLineFor] = useState<string | null>(null)
   // What the agent is doing now, in the column right under the message it answers, or under its
   // reply to that once it set to work (rows.ts): the page is never empty while it works. A turn
-  // that began with no message of yours (carried on) has it at the column's end.
+  // that began with no message of yours (it went on by itself) has it over its rows.
   // Between the turn's state ending and its last item arriving the line stays (at most a moment):
   // it gives its place to the turn's own line in the same frame, so the answer does not jump.
   const nowAfter =
@@ -942,7 +944,7 @@ export function ChatView({
   const rested = rest !== null
   // A long chat's turns are drawn near where you are only (window.ts); after the follower,
   // so a chat opening is already at its end when the window looks where you are.
-  const keyOf = (turn: number) => rowKey(rows[starts[turn]!]!)
+  const keyOf = (turn: number) => turnKey(rows, starts[turn]!)
   const span = useTurnWindow({
     count: starts.length,
     keyOf,
@@ -1050,8 +1052,10 @@ export function ChatView({
     if (said || !hit.turn) return said
     const { rows: all, starts: firsts } = nav.current
     const end = all.find((row) => row.kind === 'item' && row.item.id === `turn:${hit.turn}`)
-    const first = all[(end ? firsts[end.turn] : working ? firsts.at(-1) : undefined) ?? -1]
-    return first ? col.querySelector(`[data-turn="${CSS.escape(rowKey(first))}"]`) : null
+    const first = end ? firsts[end.turn] : working ? firsts.at(-1) : undefined
+    return first === undefined
+      ? null
+      : col.querySelector(`[data-turn="${CSS.escape(turnKey(all, first))}"]`)
   }
   // Whether that message may still come: Find's rows are only just asked for, or those of its
   // turn come in some with each frame (LongRows).
@@ -1091,7 +1095,7 @@ export function ChatView({
     const line = lineOf(box, col)
     // The turn at the view's top: the last drawn one that starts at or above it.
     const turns = new Map<string, number>()
-    firsts.forEach((at, turn) => turns.set(rowKey(all[at]!), turn))
+    firsts.forEach((at, turn) => turns.set(turnKey(all, at), turn))
     let topTurn = -1
     let firstDrawn = -1
     for (const wrap of col.querySelectorAll<HTMLElement>(':scope > [data-turn]')) {
@@ -1383,7 +1387,10 @@ export function ChatView({
     const folded = own.some((row) => row.kind === 'work')
     return (
       <div key={key} data-turn={key} style={{ display: 'contents' }}>
-        {own.flatMap((row) => drawRow(row, folded))}
+        {[
+          nowAfter === TURN_TOP && turn === starts.length - 1 ? nowLine : null,
+          ...own.flatMap((row) => drawRow(row, folded)),
+        ]}
       </div>
     )
   }

@@ -259,6 +259,54 @@ describe('where the working line stands', () => {
     }
   })
 
+  describe('in a turn that goes on by itself after a restart', () => {
+    const went: ChatItem = { id: 'n1', kind: 'notice', text: 'Went on after the app restarted' }
+    const before = [
+      asked('u0', 'Fix it'),
+      step('t0'),
+      { ...ended('turn:t0'), cut: true } as ChatItem,
+    ]
+    const parts = (count: number) =>
+      Array.from({ length: count }, (_, n) => [said(`w${n}`, `Part ${n}.`), step(`s${n}`)]).flat()
+    const notice = ['turn', 'line']
+
+    it('is under the line that says so, and the work folds from there', async () => {
+      await history([...before, went, step('s')])
+      await draw()
+      expect(rows()).toEqual([...notice, 'steps'])
+      await event(...parts(4).map((item) => ({ item })))
+      await act(async () => void (await new Promise((done) => setTimeout(done, 500))))
+      expect(rows()).toEqual([...notice, 'work', 'w2', 'steps', 'w3', 'steps'])
+      expect(page.querySelector('.yl-now__steps')?.textContent).toBe('· 5 steps')
+    })
+
+    it('has it folded at once in a chat that is opened, hundreds of parts long', async () => {
+      await history([...before, went, ...parts(300)])
+      await draw()
+      expect(rows()).toEqual([...notice, 'work', 'w298', 'steps', 'w299', 'steps'])
+      const heads = [...page.querySelectorAll('.yl-work__head')]
+      expect(heads.at(-1)!.textContent).toBe('Earlier work · 298 steps')
+      // Nothing of it stands there first to fold up in front of the reader.
+      expect(page.querySelector('.yl-work__stood')).toBeNull()
+    })
+
+    it('is over the first row where no line says why it began, and stays there', async () => {
+      await history([
+        asked('u0', 'Fix it'),
+        step('t0'),
+        ended('turn:t0'),
+        said('w', 'On it.', true),
+      ])
+      await draw()
+      expect(rows()).toEqual(['line', 'w'])
+      const words = page.querySelector('[data-item="w"]')
+      await event({ item: said('w', 'Done.') }, { item: ended('turn:t1') })
+      await state('idle')
+      expect(rows()).toEqual(['work', 'w', 'turn'])
+      expect(page.querySelector('[data-item="w"]')).toBe(words)
+    })
+  })
+
   describe('while you read further up as the turn ends', () => {
     const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
     const inSight = () =>

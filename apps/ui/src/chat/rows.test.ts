@@ -4,6 +4,8 @@ import {
   chatRowsOf,
   foldEarlier,
   lineAfter,
+  TURN_TOP,
+  turnKey,
   rowsOf,
   sightOf,
   stepsIn,
@@ -115,9 +117,23 @@ describe('lineAfter', () => {
     }
   })
 
-  it('is none for a turn that began with no message of yours', () => {
-    expect(place([user('u0'), text('x0', 'a'), turn('turn0'), tool('t1')])).toBeUndefined()
-    expect(place([user('u0'), turn('turn0'), notice])).toBeUndefined()
+  it('is the top of a turn the agent began by itself, or the line that says why it began', () => {
+    const before = [user('u0'), text('x0', 'a'), turn('turn0')]
+    expect(place([...before, tool('t1')])).toBe(TURN_TOP)
+    // Its first words answer nobody: they are not lifted over the line.
+    expect(place([...before, text('x1', 'Going on'), tool('t1')])).toBe(TURN_TOP)
+    expect(place([...before, notice])).toBe('n1')
+    expect(place([...before, notice, text('x1', 'Going on'), tool('t1')])).toBe('n1')
+    // A line that folds with the work it belongs to does not hold the running one.
+    const allowed = { ...notice, id: 'n2', of: 'allowed' } as unknown as ChatItem
+    expect(place([...before, notice, allowed, tool('t1')])).toBe('n1')
+    // "Worked for" takes its place when the turn ends.
+    const done = [...before, notice, tool('t1'), text('x1', 'Done'), turn('turn1')]
+    expect(
+      chatRowsOf(done)
+        .rows.slice(-4)
+        .map((row) => (row.kind === 'item' ? row.item.id : row.kind)),
+    ).toEqual(['n1', 'work', 'x1', 'turn1'])
   })
 })
 
@@ -664,6 +680,68 @@ describe('the earlier work of a turn that goes on', () => {
       'steps:1',
       'x4',
     ])
+  })
+
+  describe('in a turn the agent began by itself', () => {
+    const before = [user('u1'), tool('t0'), turn('turn0')]
+    const went = { id: 'n1', kind: 'notice', text: 'Went on after the app restarted' } as ChatItem
+    const parts = (count: number, from = 0) =>
+      Array.from({ length: count }, (_, n) => [
+        text(`x${from + n}`, `Part ${from + n}`),
+        tool(`t${from + n + 1}`),
+      ]).flat()
+
+    it('folds as in any other, under the line that says why it began', () => {
+      expect(view([...before, went, ...parts(2)]).map(name)).not.toContain('earlier')
+      const rows = view([...before, went, tool('s1'), ...parts(300)])
+      expect(rows.slice(3).map((row) => (row.kind === 'earlier' ? row.steps : name(row)))).toEqual([
+        'n1',
+        299,
+        'x298',
+        'steps:1',
+        'x299',
+        'steps:1',
+      ])
+      // One with nothing over it.
+      expect(
+        view([...before, ...parts(4)])
+          .slice(3)
+          .map(name),
+      ).toEqual(['earlier[x0,steps:1,x1,steps:1]', 'x2', 'steps:1', 'x3', 'steps:1'])
+    })
+
+    it('stays folded once that turn was cut off as well', () => {
+      const cut = { id: 'e1', kind: 'turn', state: 'stopped', cut: true, files: [] }
+      const list = [...before, went, ...parts(3), cut as unknown as ChatItem]
+      const { rows } = chatRowsOf([...list, { ...went, id: 'n2' } as ChatItem, tool('s1')])
+      expect(rows.slice(3).map(name)).toEqual([
+        'n1',
+        'earlier[x0,steps:1]',
+        'x1',
+        'steps:1',
+        'x2',
+        'steps:1',
+        'e1',
+        'n2',
+        'steps:1',
+      ])
+    })
+
+    it('keeps its name as it folds, as it ends and as earlier rows of it come in', () => {
+      const keyOf = (list: ChatItem[]) => {
+        const { rows, starts } = chatRowsOf(list)
+        const start = starts.at(-1)!
+        return turnKey(foldEarlier(rows, start, sightOf(rows, start)), start)
+      }
+      const list = [...before, ...parts(1)]
+      expect(keyOf(list)).toBe('x0')
+      expect(keyOf([...before, ...parts(5)])).toBe('x0')
+      expect(keyOf([...before, ...parts(5), text('x9', 'Done'), turn('e1')])).toBe('x0')
+      expect(keyOf([...before, text('x9', 'Done'), turn('e1')])).toBe('x9')
+      const lineOf = (from: number) =>
+        view([went, ...parts(9 - from, from)]).find((row) => row.kind === 'earlier')!
+      expect(lineOf(4).id).toBe(lineOf(0).id)
+    })
   })
 
   it('is the same row while nothing in it changed', () => {
