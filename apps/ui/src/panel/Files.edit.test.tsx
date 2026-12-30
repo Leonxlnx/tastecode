@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { EditorView } from '@codemirror/view'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -49,7 +51,12 @@ vi.mock('../host', () => ({
       ).values(),
     ],
   }),
-  listAllFiles: async () => ({ files: [], truncated: false }),
+  listAllFiles: async (dir: string) => ({
+    files: [...disk.keys()]
+      .filter((path) => path.startsWith(`${dir}/`))
+      .map((path) => path.slice(dir.length + 1)),
+    truncated: false,
+  }),
   readChanges: async (root: string) => ({ repo: false, root, branch: null, files: [] }),
   readFile: async (path: string) => {
     const now = disk.get(path)
@@ -431,6 +438,29 @@ describe('the field a new file or folder is named in', () => {
     await press(button('New file'))
     expect(field()).not.toBeNull()
     expect(filter.value).toBe('')
+  })
+
+  it('lets a found file keep its name where its folder is long', async () => {
+    const deep = `${A}/packages/application-shell/src/features/authentication`
+    put(`${deep}/confirmation-dialog.tsx`, 'one')
+    put(`${A}/confirm.md`, 'two')
+    await draw()
+    const filter = place.querySelector<HTMLInputElement>('.yl-filter__bar input')!
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      set.call(filter, 'confirm')
+      filter.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await settle(300)
+    const named = (text: string) =>
+      [...place.querySelectorAll('.yl-filter__list .yl-tree__name')].find(
+        (one) => one.textContent === text,
+      )!
+    // The folder gives way first; a file with none beside it has the whole row.
+    expect(named('confirmation-dialog.tsx').classList.contains('yl-filter__name')).toBe(true)
+    expect(named('confirm.md').classList.contains('yl-filter__name')).toBe(false)
+    const css = readFileSync(join(import.meta.dirname, '../styles/panel.css'), 'utf8')
+    expect(css.match(/\.yl-filter__name \{([^}]*)\}/)?.[1]).toMatch(/flex:\s*none/)
   })
 })
 

@@ -2150,7 +2150,7 @@ function FileRow({
       <span className="yl-row__icon">
         {PICTURE.test(path) ? <PhotoIcon size={14} /> : <FileIcon size={14} />}
       </span>
-      <span className="yl-tree__name">
+      <span className={`yl-tree__name${nameAt > 0 ? ' yl-filter__name' : ''}`}>
         <Marked text={path.slice(nameAt)} from={nameAt} marks={marks ?? []} />
       </span>
       {nameAt > 0 && (
