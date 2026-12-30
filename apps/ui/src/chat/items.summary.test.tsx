@@ -61,6 +61,14 @@ describe("a group of steps' closed header", () => {
     expect(summary([agent(), flow])).toBe('Started 1 subagent, started 1 workflow')
   })
 
+  it('does not say of a step that was not allowed that it was done', () => {
+    const run = (state: Tool['state']) => row({ tool: 'run', title: 'Run', detail: 'ls', state })
+    expect(summary([run('done'), run('denied'), run('denied')])).toBe(
+      'Ran 1 command, 2 steps not allowed',
+    )
+    expect(summary([run('denied')])).toBe('1 step not allowed')
+  })
+
   it('says a look at running work only of steps that are nothing else', () => {
     const look = row({ tool: 'other', name: 'wait', title: 'Wait for a running command' })
     expect(summary([look, look])).toBe('Waited for running work')

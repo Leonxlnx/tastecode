@@ -622,7 +622,10 @@ const hintOf = (whole: string) =>
   whole.length > HINT_MOST ? `${whole.slice(0, HINT_MOST).trimEnd()}…` : whole
 
 /** `among`: others of the same run are still at work, so these are said as those that ended. */
-export function summary(tools: Tool[], among = false) {
+export function summary(all: Tool[], among = false) {
+  // One that was not allowed did nothing: it is no command that ran and no file that was edited.
+  const tools = all.filter((tool) => tool.state !== 'denied')
+  const refused = all.length - tools.length
   // A new file is written, not edited; the agent's own plan file is its plan, not a tool.
   const made = (tool: Tool) => tool.file?.created === true
   const plan = (tool: Tool) => tool.name === 'plan_file'
@@ -669,6 +672,7 @@ export function summary(tools: Tool[], among = false) {
     tools.some(plan) && 'wrote the plan',
     // A look at work under way is no work: it is said only of steps that are nothing else.
     others && `used ${plural(others, 'other tool')}`,
+    refused && `${plural(refused, 'step')} not allowed`,
   ].filter(Boolean) as string[]
   if (parts.length === 0 && tools.length > 0) parts.push('waited for running work')
   const words = parts.join(', ')

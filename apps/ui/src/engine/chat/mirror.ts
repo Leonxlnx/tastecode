@@ -130,6 +130,15 @@ const markAskRow = (row: ChatItem, id: string) => {
 }
 export const askIdOf = (item: ChatItem): string | undefined => askRowIds.get(item)
 
+/** Whether an ask is about a step by what both name (`call`: the tool call it names, if any). */
+function asksFor(request: ApprovalRequest, item: Item, call: ReturnType<typeof askedCall>) {
+  if (request.kind === 'command' && item.type === 'command')
+    return !!request.command && item.command?.trim() === request.command.trim()
+  if (request.kind === 'file_change' && item.type === 'file_change')
+    return !!request.path && !!item.path && samePath(item.path, request.path)
+  return !!call && sameCall(item, call)
+}
+
 const matchesApprovalKind = (request: ApprovalRequest, item: Item): boolean =>
   request.kind === 'command'
     ? item.type === 'command'
@@ -483,6 +492,7 @@ export class ChatMirror {
     this.endedOnStop = undefined
     switch (event.type) {
       case 'turn.started': {
+        this.unanswered = []
         this.endUnended(event.turn.id)
         const startedAt = event.turn.createdAt
         const plan = event.turn.plan
@@ -1430,6 +1440,7 @@ export class ChatMirror {
   private cutOff(rowId: string): void {
     const row = this.rowAt(rowId)
     if (row?.kind === 'turn') this.put({ ...row, cut: true })
+    this.neverAllowed(rowId.slice('turn:'.length))
   }
 
   /** The chat failed: it says so, what was open is closed, and the turn ends on it. A turn
@@ -1499,14 +1510,31 @@ export class ChatMirror {
     const call = askedCall(request)
     for (const [row, id] of this.open) {
       const item = id === undefined ? undefined : this.devs.get(id)?.item
-      if (!item || this.askRows.has(row)) continue
-      if (request.kind === 'command' && item.type === 'command') {
-        if (request.command && item.command?.trim() === request.command.trim()) return row
-      } else if (request.kind === 'file_change' && item.type === 'file_change') {
-        if (request.path && item.path && samePath(item.path, request.path)) return row
-      } else if (call && sameCall(item, call)) return row
+      if (item && !this.askRows.has(row) && asksFor(request, item, call)) return row
     }
     return undefined
+  }
+
+  /** The steps the app's closing cut off while they were still asked about: nobody said yes, so
+      they did not run, and must not look like ones that did. */
+  private neverAllowed(turn: string): void {
+    const taken = new Set<string>()
+    for (const { request, row } of this.unanswered) {
+      const call = askedCall(request)
+      const about = ([id, { item }]: [string, Dev]) =>
+        item.turnId === turn &&
+        item.status === 'failed' &&
+        !taken.has(id) &&
+        ((id === request.id && matchesApprovalKind(request, item)) || asksFor(request, item, call))
+      const step = [...this.devs].find(about)
+      if (step) taken.add(step[0])
+      const rows = step ? (step[1].rows ?? [step[1].row]) : row === undefined ? [] : [row]
+      for (const one of rows) {
+        const item = this.rowAt(one)
+        if (item?.kind === 'tool') this.put({ ...item, state: 'denied' })
+      }
+    }
+    this.unanswered = []
   }
 
   /** An ask's own row that a step now starting is about: the step takes the row over. Matches by
@@ -1642,6 +1670,9 @@ export class ChatMirror {
     if (behindTurn) this.toEnd(row)
   }
 
+  /** Asks of the turn that ended last that ended without an answer, until the log says why. */
+  private unanswered: Ask[] = []
+
   private showOpenAsks(): void {
     for (const [id, ask] of [...this.asks]) {
       if (ask.row || ask.state !== 'open') continue
@@ -1692,6 +1723,8 @@ export class ChatMirror {
   private askResolved(id: string, at: number | undefined, by?: ApprovalMode | null): void {
     const ask = this.asks.get(id)
     if (!ask) return
+    // An answer has its time (contracts): without one, the server closed over the question.
+    if (at === undefined && by === undefined && ask.state === 'open') this.unanswered.push(ask)
     // Allowed by the mode the person chose, not by their own Allow: a quiet line says so, in
     // a log too, where it stands after the step it allowed.
     if (by !== undefined) {
