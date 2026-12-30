@@ -797,11 +797,12 @@
                   ordinary prompt in this server session tells the agent which tasks lost their
                   completion reports. The note lists up to ten task names and stays out of the chat
                   history. The shell commands and monitors still running (a local server a turn
-                  started, for instance) are listed in the right panel's Background tasks tool, one
-                  row each named by its chat's title, with Stop, which asks Claude Code to stop that
-                  task (backgroundTasks.list, .changed and .stop; subagents stay in the Subagents
-                  panel); The list is read again after a reconnect and after Stop, and a row says
-                  that its task is stopping or why it could not be stopped</span
+                  started, for instance) are listed in the right panel's Background tasks tool, what
+                  runs now on top (in the order told under New on 30 December 2026), with Stop,
+                  which asks Claude Code to stop that task (backgroundTasks.list, .changed and
+                  .stop; subagents stay in the Subagents panel); The list is read again after a
+                  reconnect and after Stop, and a row says that its task is stopping or why it could
+                  not be stopped</span
                 ></span
               ></label
             >
@@ -2635,8 +2636,10 @@
                   duration, and a Background tag; a row opens to the task, newest tool and report;
                   subagents started together share one header; the live work summary names the
                   subagents the agent waits on, and a finished turn shows a background subagent that
-                  still runs; unfinished subagents show Stopped when their session ends or history
-                  is recovered after a restart</span
+                  still runs; with many at work those that ended fold into one line that counts the
+                  failures (Finished 8 subagents (1 failed)), as all of them do after the turn; a
+                  Claude Code workflow has a row of its own; unfinished subagents show Stopped when
+                  their session ends or history is recovered after a restart</span
                 ></span
               ></label
             >
@@ -2756,17 +2759,20 @@
                   (#3286), and names the step that started last and still runs (&quot;Editing
                   index.html&quot;, &quot;Running npm test&quot;) and clears it when that step ends,
                   and between steps says Writing while the agent's words arrive and Thinking
-                  otherwise (#3178), and never shows the Quiet sign while a thinking block is open
-                  or a step runs, only when nothing is open and nothing arrives (#3276), its words
-                  never cut: under 340 px of line the &quot;esc to stop&quot; hint goes first (the
-                  box's Stop and Escape still stop); in Claude Code a file being written is named
-                  while its input still streams, and the row reads Write (line Writing) for a new
-                  file from its first moment and Edit for one that exists (#3170); no bare verb and
-                  no raw tool name: a step whose command or file has not arrived yet says what it
-                  does (&quot;Run a command&quot;, line &quot;Writing a file&quot;), and the line
-                  names every kind of step in plain words (the Browser and computer tools, a
-                  question, the plan, the task list, an MCP tool as its row reads, &quot;List issues
-                  · github&quot;)</span
+                  otherwise (#3178), and no longer calls silence a fault (the Quiet sign is gone
+                  since 2026-12-30): only a command past the time limit its agent gave it, which has
+                  printed nothing for a minute, reads Past its time limit, with a Stop beside it
+                  that ends the turn, and a computer without a network reads No internet connection
+                  in the place of Thinking, not with an API connection; its words are never cut:
+                  under 340 px of line the &quot;esc to stop&quot; hint goes first (the box's Stop
+                  and Escape still stop); in Claude Code a file being written is named while its
+                  input still streams, and the row reads Write (line Writing) for a new file from
+                  its first moment and Edit for one that exists (#3170); no bare verb and no raw
+                  tool name: a step whose command or file has not arrived yet says what it does
+                  (&quot;Run a command&quot;, line &quot;Writing a file&quot;), and the line names
+                  every kind of step in plain words (the Browser and computer tools, a question, the
+                  plan, the task list, an MCP tool as its row reads, &quot;List issues ·
+                  github&quot;)</span
                 ></span
               ></label
             >
@@ -2801,14 +2807,17 @@
                   keeps its words), so a row left with nothing does not open (#3169); a step row
                   names a file outside the chat's folder by its name alone and still opens it,
                   AskUserQuestion rows say "Ask a question" (#3198); a step row says only the verb
-                  and its object, and its whole command, path or query is the first line when it is
+                  and its object, for a command the command itself without the shell around it
+                  (pwsh.exe -Command, cmd /c, bash -lc), the variables and the project's own path,
+                  and its whole command, path or query is in its hint and the first line when it is
                   opened; an opened Read has its line numbers in a quiet column of their own
                   (#3289); Claude Code's ToolSearch, a step meant only for the model, has no row,
                   and the plan file its plan mode writes to the account folder reads &quot;Write the
                   plan&quot;, opens to the plan, is counted as &quot;wrote the plan&quot; and never
                   as an edit or a changed file; a new file is counted as &quot;wrote 1 file&quot;,
                   not &quot;made 1 edit&quot;; a batch's header counts only the steps that ended,
-                  never one that still runs or waits for approval</span
+                  never one that still runs or waits for approval, and no look at a command that
+                  still runs</span
                 ></span
               ></label
             >
@@ -3035,7 +3044,11 @@
             <label
               ><input type="checkbox" /><span
                 >The agent's plan for the turn rendered as its own item
-                <span class="ui ui-yes">new UI</span></span
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >in a long to-do list the task the agent is on stays in view and is the only one
+                  in full ink</span
+                ></span
               ></label
             >
           </li>
@@ -3045,7 +3058,7 @@
                 >Image viewer overlay for attached and produced images
                 <span
                   class="ui ui-yes"
-                  title="Pictures in the chat box, in your messages, in the queue and in replies open in one viewer over the window, at once as the mouse goes down: the whole picture in the first frame, with its name, Copy, Download and Close; a press on it shows its own size, a pinch or + − 0 zoom, dragging moves it (#2713). A reply's screenshot by absolute path is asked for again while the server still refuses it (it hands it out once the reply is complete), so it shows without reopening the chat (verify-a); a relative path stays words."
+                  title="Pictures in the chat box, in your messages, in the queue and in replies open in one viewer over the window, at once as the mouse goes down: the whole picture in the first frame, with its name, Copy, Download and Close; a press on it shows its own size, a pinch or + − 0 zoom, dragging moves it (#2713). A reply's screenshot by absolute path is asked for again while the server still refuses it (it hands it out once the reply is complete), so it shows without reopening the chat (verify-a); one that is gone says Couldn’t be opened after its last try, about half a minute; a relative path stays words."
                   >new UI</span
                 ></span
               ></label
@@ -3270,7 +3283,7 @@
                 session
                 <span
                   class="ui ui-part"
-                  title="Once, session and deny; no Stop the turn. In a card under 360 px (a narrow chat beside a side panel) the question takes its line and the buttons fill even lines: Deny and Allow side by side and as wide as each other when both fit, else each across the card, the session-wide choice last."
+                  title="Once, session and deny; no Stop the turn. A command that waits stands there once, the agent’s reason under it in plain words. In a card under 360 px (a narrow chat beside a side panel) the question takes its line and the buttons fill even lines: Deny and Allow side by side and as wide as each other when both fit, else each across the card, the session-wide choice last."
                   >new UI: partial, gap 34</span
                 ></span
               ></label
@@ -4100,20 +4113,19 @@
             <label
               ><input type="checkbox" /><span
                 >Subagents tab lists native and cross-provider subagents
-                <span
-                  class="ui ui-yes"
-                  title="The Subagents panel shows the provider and model on a separate line."
-                  >new UI</span
-                >
+                <span class="ui ui-yes" title="panel/Agents.tsx">new UI</span>
                 <span class="d"
-                  >Running appears above Done, newest first. Each row shows the name, provider,
-                  reported model, task, tools, tokens and time. A native subagent with no model
-                  information says "Model not reported". "Needs you" marks a pending question or
-                  approval. A failed subagent's row ends with the first line of its error after
-                  "Failed · &lt;ago&gt;", cut with an ellipsis, and the whole error in the row's
-                  tooltip; rows on transcript pages not loaded yet come from thread.subagents; a
-                  hidden tab neither subscribes nor asks, and streamed text never rescans the
-                  list</span
+                  >Those at work stand on top, one that needs you first, then the newest, each with
+                  what it does now, its steps, its model and its time; many of them scroll in a part
+                  of their own. Under them those that ended, by the message of yours they were
+                  started for, with how many failed; only the newest message is open, ten rows and
+                  Show N more. Pointing at a row shows Stop and Show in the chat, which opens the
+                  turn and goes to that very row; Stop all stands in the head. Claude Code's and
+                  Codex's own subagents can be stopped too (thread.stopSubagent, capability
+                  subagentStop); one that doesn't end within 20 s says so and can be stopped again.
+                  Claude Code's workflows are listed with their steps; rows on transcript pages not
+                  loaded yet come from thread.subagents; a hidden tab neither subscribes nor asks,
+                  and streamed text never rescans the list</span
                 ></span
               ></label
             >
@@ -4142,8 +4154,9 @@
                   "[Screenshot 1280×800]" (Codex: "[Screenshot]") and a long one shows its newest
                   400 steps with "N earlier steps are not shown."; unsupported engines keep the
                   task, current tool and report snapshot, and a finished Claude helper without a
-                  saved file adds "This subagent's conversation was not saved." The back arrow
-                  returns to the list</span
+                  saved file adds "This subagent's conversation was not saved." One that ended opens
+                  on its result and says when it began and ended. The back arrow returns to the
+                  list</span
                 ></span
               ></label
             >
@@ -4631,7 +4644,9 @@
             <label
               ><input type="checkbox" /><span
                 >Cross-session title and full-text search with project and agent filters
-                <span class="ui ui-part" title="Titles and messages; no project or agent filters."
+                <span
+                  class="ui ui-part"
+                  title="Titles and messages; no project or agent filters. The window opens with the latest chats, what works or waits for you first and with its sign; archived and snoozed ones are found by name. It says Searching… while the messages are looked through."
                   >new UI: partial, gap 53</span
                 >
                 <span class="d"
@@ -5265,7 +5280,9 @@
                 <span class="d"
                   >Compact rows group reviews by who needs to act. The sidebar counts pending
                   reviews and failed checks. Open a PR for Review with agent or, when one of your
-                  checks fails, Fix with agent.</span
+                  checks fails, Fix with agent. What waits for you says Waiting for your review, an
+                  empty list says when your own settings hide something, and rows keep their places
+                  under the pointer.</span
                 ></span
               ></label
             >
@@ -5846,11 +5863,14 @@
                 EACCES for denied writes, preserving real download and stream-error checks across
                 platforms (#1394). On macOS, a DMG image that cannot be detached afterwards no
                 longer fails a prepared update, and a refused DMG keeps its real reason and is
-                discarded (#1487, not yet run on a real Mac). On dev, an update never installs while
-                chats run. A ready update shows as Update with its version in the sidebar's row and
-                in About. Update while chats run asks first, in a menu on that row or in About,
-                never with a browser dialog: Stop and update stops them and restarts at once,
-                keeping every queued prompt for after the restart; When they finish installs by
+                discarded (#1487, not yet run on a real Mac). On dev, an update never installs by
+                itself while chats run. A ready update shows as Update with its version in the
+                sidebar's row and in About. Update while chats run asks first, in a menu on that row
+                or in About, never with a browser dialog: Update now restarts at once, keeping every
+                queued prompt, and says what becomes of the chats (They go on after the update, or
+                how many wait for you; see Chats go on by themselves under New on 30 December 2026);
+                with Continue after a restart off, or when the server gives no answer within 1.5 s,
+                it reads Stop N chats and update and stops them; Update when they finish installs by
                 itself once the last one ends, after the server confirms no turn still runs or
                 starts (a chat waiting on an approval or a question counts; one that only holds
                 queued prompts, as after a restart, does not, since they come back after the
@@ -6877,12 +6897,14 @@
                   prompted, while the app quits; Full access needs a confirmation on every save,
                   edits included; the app's own window or a paired phone can make, change, pause,
                   run or remove a schedule; a run never carries computer use; Settings › Schedules
-                  lists them with the next run, the last run's time and result, Run now, Pause or
-                  Resume, Edit and Remove; a project's menu has Schedules…, which opens that list
-                  with the project's schedules alone; a schedule runs once a day also when the clock
-                  or the time zone goes back, and at the right time in the hour a clock change skips
-                  or repeats; editing its name or time keeps effort, speed, account and model; one
-                  whose project was removed shows its folder as "name (removed)"</span
+                  lists them, the next one first, then those a program starts, the paused and the
+                  done ones, with the next run, the last run's time and result (a closed row says
+                  Running, Stopped or Didn't run too), Run now, Pause or Resume, Edit and Remove; a
+                  project's menu has Schedules…, which opens that list with the project's schedules
+                  alone; a schedule runs once a day also when the clock or the time zone goes back,
+                  and at the right time in the hour a clock change skips or repeats; editing its
+                  name or time keeps effort, speed, account and model; one whose project was removed
+                  shows its folder as "name (removed)"</span
                 ></span
               ></label
             >
@@ -7060,25 +7082,25 @@
                   notifications asked per site in a native dialog and remembered (macOS camera
                   refused until the app declares a camera use), never for a tab an agent drives;
                   downloads saved straight to Downloads under a free name and listed at the
-                  Browser's foot with progress, Cancel and Show in folder; find in page
-                  (Ctrl/Command+F, Enter and Shift+Enter, match count, Esc); the page's own zoom
-                  (Ctrl/Command +, -, 0 while the page has focus) with its level shown in the
-                  address until reset; the browser keys pressed inside a page work again in the new
-                  interface; Settings › Browser adds unpacked Chrome extensions (copied into the
-                  data folder, loaded into the Browser's session only), turns them on and off and
-                  removes them, forgets a site's permissions, and clears browsing data (the agent's
-                  session too, and every remembered site permission, so sites ask again). Extensions
-                  get what Electron supports: content scripts, background scripts, runtime
-                  messaging, storage, scripting, parts of tabs; no toolbar buttons or pop-ups,
-                  context menus, declarativeNetRequest, Web Store or .crx; the first quit request
-                  takes every loaded extension out of the Browser's session and loads none after
-                  that, files on disk unchanged, because quitting while an extension's background
-                  worker was still starting ended the app with an access violation and left
-                  processes behind (#2900); right after a click or a key press on it a page may copy
-                  to the clipboard or fill the app's window ("Press Esc to leave full screen"); from
-                  its second message box on, a page can be told to show no more; a sign-in pop-up
-                  may start empty; a download's end shows also when its Browser was closed, and the
-                  zoom shows in every Browser on the same site</span
+                  Browser's foot with progress, Cancel and Show in folder, one still running always
+                  among those shown; find in page (Ctrl/Command+F, Enter and Shift+Enter, match
+                  count, Esc); the page's own zoom (Ctrl/Command +, -, 0 while the page has focus)
+                  with its level shown in the address until reset; the browser keys pressed inside a
+                  page work again in the new interface; Settings › Browser adds unpacked Chrome
+                  extensions (copied into the data folder, loaded into the Browser's session only),
+                  turns them on and off and removes them, forgets a site's permissions, and clears
+                  browsing data (the agent's session too, and every remembered site permission, so
+                  sites ask again). Extensions get what Electron supports: content scripts,
+                  background scripts, runtime messaging, storage, scripting, parts of tabs; no
+                  toolbar buttons or pop-ups, context menus, declarativeNetRequest, Web Store or
+                  .crx; the first quit request takes every loaded extension out of the Browser's
+                  session and loads none after that, files on disk unchanged, because quitting while
+                  an extension's background worker was still starting ended the app with an access
+                  violation and left processes behind (#2900); right after a click or a key press on
+                  it a page may copy to the clipboard or fill the app's window ("Press Esc to leave
+                  full screen"); from its second message box on, a page can be told to show no more;
+                  a sign-in pop-up may start empty; a download's end shows also when its Browser was
+                  closed, and the zoom shows in every Browser on the same site</span
                 ></span
               ></label
             >
@@ -7215,30 +7237,32 @@
                   button on the left or the right (default) of every tab, the right panel's and the
                   terminals' too; reorder by drag (Escape puts a held tab back) or
                   Ctrl+Shift+PageUp/PageDown with the focus in the strip (#2997), Ctrl/Cmd+T (or N),
-                  W and 1-9; the last tab cannot be closed; each tab keeps its own right panel; tabs
-                  that don't fit fold into an N more button (#2780); a tab can also be a Browser or
-                  a Terminal (#2978 #2988 #2989): the +, Ctrl/Cmd+T and Ctrl/Cmd+N open a New chat
-                  tab at once, a Browser or Terminal tab opens from the palette (New Browser tab,
-                  New Terminal tab), the Browser pane's Open in a tab, in its More menu, moves its
-                  page up, and a link's menu has Open in Tab; a Browser tab is named by its page, a
-                  Terminal tab keeps its shell while another tab is up (Ctrl+Tab, Ctrl+Shift+Tab and
-                  Ctrl+1-9 switch tabs from inside a Terminal too; its shell keeps Ctrl+K, B, N, T
-                  and W, and Settings › Keyboard shortcuts says "not in a Terminal" beside those;
-                  from inside a Browser page the tab keys of that list work (Ctrl+Tab,
-                  Ctrl+Shift+Tab, Ctrl+1-9, Ctrl+T, Ctrl+N, Ctrl+W) and Ctrl+, , as a browser keeps
-                  them from its pages, read from the same list (<code>appKeys.ts</code>, its rows
-                  marked <code>fromPages</code>), while the page keeps every other key, Ctrl+K,
-                  Ctrl+B and Ctrl+J among them), and both come back after a restart in their order,
-                  a Browser tab on its address (one whose page flooded its console and was slowed
-                  down or ended shows that address over its start page and loads it only on Enter or
-                  Reload, and says why it waits); a chat tab further back than the one just left
-                  gives its rows back after a second and draws only what is on the screen when it
-                  comes back, at the same place; the window's top row is 44 px high (was 40), the
-                  tabs and the sidebar's and window's buttons 8 px under its upper edge
-                  (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>, <code>tabs.ts</code>,
-                  <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>); each New chat tab keeps
-                  its own unsent text, also over a restart; the tab of a chat read from another app
-                  shows its title at once and comes back after a restart</span
+                  W and 1-9; the last tab cannot be closed; Ctrl+Alt+T, or Reopen closed tab in the
+                  palette, brings the last closed one back at its place with its panel, not over a
+                  restart; each tab keeps its own right panel; tabs that don't fit fold into an N
+                  more button (#2780); a tab can also be a Browser or a Terminal (#2978 #2988
+                  #2989): the +, Ctrl/Cmd+T and Ctrl/Cmd+N open a New chat tab at once, a Browser or
+                  Terminal tab opens from the palette (New Browser tab, New Terminal tab), the
+                  Browser pane's Open in a tab, in its More menu, moves its page up, and a link's
+                  menu has Open in Tab; a Browser tab is named by its page, a Terminal tab keeps its
+                  shell while another tab is up (Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1-9 switch tabs
+                  from inside a Terminal too; its shell keeps Ctrl+K, B, N, T and W, and Settings ›
+                  Keyboard shortcuts says "not in a Terminal" beside those; from inside a Browser
+                  page the tab keys of that list work (Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Ctrl+T,
+                  Ctrl+N, Ctrl+W) and Ctrl+, , as a browser keeps them from its pages, read from the
+                  same list (<code>appKeys.ts</code>, its rows marked <code>fromPages</code>), while
+                  the page keeps every other key, Ctrl+K, Ctrl+B and Ctrl+J among them), and both
+                  come back after a restart in their order, a Browser tab on its address (one whose
+                  page flooded its console and was slowed down or ended shows that address over its
+                  start page and loads it only on Enter or Reload, and says why it waits); a chat
+                  tab further back than the one just left gives its rows back after a second and
+                  draws only what is on the screen when it comes back, at the same place; the
+                  window's top row is 44 px high (was 40), the tabs and the sidebar's and window's
+                  buttons 8 px under its upper edge (<code>PageTabs.tsx</code>,
+                  <code>pageKinds.tsx</code>, <code>tabs.ts</code>, <code>MoreTabs.tsx</code>,
+                  <code>pages/rest.ts</code>); each New chat tab keeps its own unsent text, also
+                  over a restart; the tab of a chat read from another app shows its title at once
+                  and comes back after a restart</span
                 ></span
               ></label
             >
@@ -7308,7 +7332,9 @@
                   &lt;folder&gt; was made without a repository.&#8221; until Done (gaps G-03);
                   Cancel, Escape or closing the sheet calls a clone or a new folder off and removes
                   only the folder made for it, a click beside the sheet does not; a clone has no
-                  fixed limit and ends once git has said nothing for ten minutes</span
+                  fixed limit and ends once git has said nothing for ten minutes; the icon and color
+                  chosen meanwhile are kept, the address, name and place are held, and once the
+                  project is made only Done is left</span
                 ></span
               ></label
             >
@@ -7320,9 +7346,11 @@
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
                   >pinnable above other apps, with a searchable history; a deleted one can be
-                  brought back with Undo for ten seconds; Stop stays while you type; with no model
-                  picked it runs on the agents' default of the moment, the same in the panel and the
-                  window (<code>panel/SideChat.tsx</code>, <code>SideChatWindow.tsx</code>)</span
+                  brought back with Undo for ten seconds; its conversation and what was typed in it
+                  are there again after a restart, and it no longer takes the typing when it only
+                  comes up with its tab; Stop stays while you type; with no model picked it runs on
+                  the agents' default of the moment, the same in the panel and the window
+                  (<code>panel/SideChat.tsx</code>, <code>SideChatWindow.tsx</code>)</span
                 ></span
               ></label
             >
@@ -7350,7 +7378,12 @@
                   >Sort by activity or creation. Mark a chat as unread. Projects show the first four
                   chats and groups show the first eight. Running, waiting, unread and selected chats
                   stay visible beyond those limits. Show more reveals the remaining chats in sort
-                  order (<code>ChatList.tsx</code>).</span
+                  order (<code>ChatList.tsx</code>). By activity, what works or waits for you stands
+                  on top, the turn that began last first, and says now, or how long it has waited;
+                  pins and an order of your own stay. Rows keep their places while the pointer is at
+                  the list, until it leaves or rests for 4 seconds. A chat opened from Search, a tab
+                  or a notification is brought into sight, and a folded project says when a chat in
+                  it failed.</span
                 ></span
               ></label
             >
@@ -8005,10 +8038,10 @@
                 <span class="d"
                   >The time comes up with the pointer or the keyboard’s focus on it: under your
                   message at its right end, after Copy and Fork under an answer, under the box of a
-                  failed turn. 10:12 AM, Yesterday 10:12 AM, Tue 10:12 AM, Dec 12, 10:12 AM, Dec 12
-                  2025, 10:12 AM, with 24 hours where the computer’s clock has them. Nothing moves
-                  for it; in a chat too narrow for it it stays away. A waiting message has none, and
-                  Find passes over it</span
+                  failed turn. 10:12 AM, Yesterday 10:12 AM, Tue 10:12 AM, Dec 12, 10:12 AM, with
+                  the year from 300 days on, and with 24 hours where the computer’s clock has them.
+                  Nothing moves for it; in a chat too narrow for it it stays away. A waiting message
+                  has none, and Find passes over it</span
                 ></span
               ></label
             >
@@ -8044,14 +8077,17 @@
                 >
                 <span class="d"
                   >Codex can work in one session for weeks, and its file can reach many gigabytes. A
-                  session of 64 MB or more is read from its start in parts of whole turns, about 64
+                  session of 64 MB or more is read from its start in parts of whole turns, about 16
                   million characters of steps in each, until all of it is in the chat; later reads
-                  take only what is new. Until the first reading is done the chat shows what it had.
-                  A message can be sent meanwhile, and a turn only pauses the reading. If the app
-                  closes before the end, a chat that had messages already starts it over. Measured
-                  on made-up sessions, in a process held to 1.5 GB: 4.1 GB took 53 s and at most 268
-                  MB of heap, 939 MB with more steps in it 70 s and 376 MB. A single turn of more
-                  than 256 million characters is still cut</span
+                  take only what is new. Until the first reading is done the chat shows what it had,
+                  and one with nothing yet shows its oldest part. A message sent meanwhile waits two
+                  seconds at most, then the turn goes first and the reading goes on after it; only
+                  an agent that gets the chat as text, after a move or a restore, waits for all of
+                  it. If the app closes before the end, a chat that had messages already starts it
+                  over. The first reading of a copy of a real session of 12.3 GB took about 4 min 15
+                  s, with 1.4 GB of heap at most, in parts four times as large; a made-up one of 4.9
+                  GB took 317 s and 624 MB in today’s parts, 394 s and 1,008 MB in the larger ones.
+                  A single turn of more than 256 million characters is still cut</span
                 ></span
               ></label
             >
@@ -8066,18 +8102,21 @@
                   >new UI</span
                 >
                 <span class="d"
-                  >When the server ended by itself, the app or the computer went down, or Update or
-                  an installer ended the app, the chats whose turn that cut off, or whose agent lost
-                  work in the background, go on about 15 seconds after the server is back, one after
-                  the other, each at most twice an hour; the chat says Went on after the app
-                  restarted. When the whole app was gone it has to be open again within 12 hours.
+                  >When the server ended by itself, the app or the computer went down, or Update now
+                  or an installer ended the app, the chats that were cut off in an answer, or whose
+                  agent lost work in the background, go on about 15 seconds after the server is
+                  back, one after the other, each at most twice an hour; the chat says Went on after
+                  the app restarted. Messages that wait in a chat cut off in an answer follow when
+                  that turn ends, but not those that waited for you already, after a Stop or at a
+                  plan limit. When the whole app was gone it has to be open again within 12 hours.
                   Nothing goes on after a quit, also one that installs a waiting update, or after a
                   normal shutdown or sign-out of the computer. Left as it is: a chat that was
-                  stopped, also by Stop chats and update, one with a question open or messages
-                  waiting, one that was put away or written to meanwhile, and one whose account is
-                  signed out or at its limit. The app ended in the Task Manager counts as a crash.
-                  On unless the setting is off; its line there says Chats go on after a crash or an
-                  update, sub-agents after any restart</span
+                  stopped, one with a question open, one that was put away, moved, written to or
+                  taken up in the agent’s own program meanwhile, and one whose account is signed out
+                  or at its limit; one that only lost background work also when messages wait in it.
+                  The app ended in the Task Manager counts as a crash. On unless the setting is off;
+                  its line there says Chats go on after a crash or an update, sub-agents after any
+                  restart</span
                 ></span
               ></label
             >
@@ -8098,10 +8137,11 @@
                   MB of the newest others; a note counts what is missing. Restore to before a
                   message and its Undo read such a chat a few rows at a time, so other chats go on
                   meanwhile: in a made-up chat of 700 MB the longest standstill was 0.13 s instead
-                  of 38 s, with 18 s for the restore and 11 s for the list before it. Not so in a
-                  chat with turns read from an agent’s own saved session, where a restore still
-                  stops the server for as long as it takes. A restore that takes out more than about
-                  512 million characters fails</span
+                  of 38 s, with 18 s for the restore and 11 s for the list before it. In a chat with
+                  turns read from an agent’s own saved session a restore takes out what came after
+                  the message, not what was read in after it, and its Undo brings the rest of the
+                  session back. Going back very far still holds up the server: 5 to 6 s for 100 MB
+                  of the chat’s own work, 9 to 13 s for the Undo</span
                 ></span
               ></label
             >
@@ -8122,6 +8162,121 @@
                   sent to the user’s data that way. What is meant for a program still reaches it: a
                   workspace path, a token, an agent’s own environment in Settings. A copy started
                   without any of them still takes the usual data folder and port, as before</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Background tasks stand in the order of time
+                <span class="ui ui-yes" title="panel/Tasks.tsx, tasks.ts">new UI</span>
+                <span class="d"
+                  >What runs now is on top, the newest first, also a command of the open chat’s own
+                  turn once it has run for ten seconds; then the chat’s to-do list; then what ended
+                  by day, this chat before the others, with how it ended, how long it took and when.
+                  A row opens to its last output where the chat holds it, and leads to its step. The
+                  newest 200 that ended are kept over a restart. Of a task of another chat it isn’t
+                  known whether it failed, and a command inside a turn has no Stop of its own</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >What an agent writes shows as it was written
+                <span class="ui ui-yes" title="chat/marks.ts, chat/command-words.ts, known-tools.ts"
+                  >new UI</span
+                >
+                <span class="d"
+                  >File patterns and names keep their stars and lines (*.ts, __dirname), line breaks
+                  in a table’s cell, keys and entities are drawn, numbered steps all written 1.
+                  count on, and Copy table takes the same text. A paragraph, a list, a table and a
+                  message of yours read from the right in Arabic, Hebrew and Persian, by their first
+                  letter. The tools of every agent read as plain words, without ids or raw names,
+                  and a failed one gives the message in its data as the reason</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Changes and Files stand as they were left
+                <span
+                  class="ui ui-yes"
+                  title="panel/Changes.tsx, panel/Files.tsx; desktop host/panel.ts"
+                  >new UI</span
+                >
+                <span class="d"
+                  >Back in a project, the open folders, files and diffs and the place in the list
+                  are there at once (Changes keeps the last six folders). Files looks at the disk
+                  during a turn too, not only at its end. A folder that is gone is called gone, not
+                  slow; what Git ignores is grey in a folder of thousands of files too; a diff that
+                  was cut says so</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >One set of words for times
+                <span class="ui ui-yes" title="when.ts">new UI</span>
+                <span class="d"
+                  >now, 2m, 3h, Yesterday, Tue, Dec 12, and the year where the day alone would leave
+                  it open: in the sidebar, side chats, Waiting, schedules, pull requests, the
+                  import, Subagents, Background tasks and the Browser’s history, which has each day
+                  once. Never rounded up, by the calendar’s own days</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Notices show while the sidebar is closed
+                <span class="ui ui-yes" title="features/sidebar/ConnectionLine.tsx">new UI</span>
+                <span class="d"
+                  >The server that stopped, Reconnecting, a note such as No code editor was found
+                  and the Undo of an archived chat stood at the foot of the sidebar, where nobody
+                  saw them with it closed, as it always is in a small window. They float over the
+                  page then, under the chat’s head</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Long names, long prompts and small windows in the chat box
+                <span
+                  class="ui ui-yes"
+                  title="features/composer, ModelPicker, SlashMenu, styles/queue-row.css"
+                  >new UI</span
+                >
+                <span class="d"
+                  >A long model name stands whole in its card and no longer pushes the access mode’s
+                  words out of the row; a waiting message can be read in a narrow chat; the card
+                  beside the / menu says whose a command is; a saved prompt of 200 lines goes in at
+                  once (0.13 s, 7 s before) with the caret in view</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Pages of Settings say what went wrong where it did
+                <span class="ui ui-yes" title="settings/">new UI</span>
+                <span class="d"
+                  >A refused save, sign-in or connection says why in its own form, and the next form
+                  opens empty; Browser says when clearing failed; an expired GitHub sign-in of a
+                  second account has its Sign in; a connection’s name that can’t be used says why.
+                  Forms open in view, and Escape closes only the form or the question, not all of
+                  Settings. In the first start Back and Next stay in sight while a sign-in shows its
+                  terminal</span
                 ></span
               ></label
             >
