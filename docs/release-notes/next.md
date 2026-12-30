@@ -229,7 +229,8 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
 
 - A waiting message with a picture may offer no Edit when the chat's agent takes no pictures.
   Remove it and send it again.
-- Rarely, a program an agent started keeps running after Syntax quits.
+- Rarely, a program an agent started keeps running after Syntax quits. When Syntax itself is ended
+  by force on a Mac, its agents and their commands can run on until it starts again.
 - The first time Syntax reads a very long Codex session can take some minutes. Until then its chat
   shows what it had, or its oldest part, and closing Syntax meanwhile can make the reading start
   over.
