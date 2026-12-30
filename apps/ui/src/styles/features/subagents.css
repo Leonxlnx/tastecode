@@ -33,7 +33,6 @@
   content: '\200b';
   margin-right: -6px;
   font-size: 13px;
-  line-height: 20px;
 }
 
 /* An agent can be called anything: a long name gives way, not the row's title or its time. */
