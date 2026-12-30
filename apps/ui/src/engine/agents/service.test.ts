@@ -180,6 +180,46 @@ describe('agents service', () => {
     expect(api.login).toBeUndefined()
   })
 
+  it('lets an agent that names no models run, once it is signed in', async () => {
+    let answerModels: () => void = () => {}
+    let signedIn = false
+    let hold = false
+    const { service, transport, agent, state } = start(
+      (state) => {
+        state.roster = ['codex', 'acp:gemini']
+        state.models['acp:gemini'] = []
+        state.signedIn.delete('acp:gemini@default')
+      },
+      {
+        around: (method, answer) => {
+          // Held: the list its sign-in asks for, once the refresh's own are read.
+          if (method === 'auth.status') hold = signedIn
+          if (method !== 'models.list' || !hold) return answer()
+          return new Promise((resolve) => (answerModels = () => resolve(answer())))
+        },
+      },
+    )
+    const models = () => {
+      const { models = [], modelsState } = agent('acp:gemini')!
+      return [modelsState, ...models.map((model) => model.name)]
+    }
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    // Signed out, it is the sign-in that is missing.
+    expect(models()).toEqual(['ready'])
+
+    state.signedIn.add('acp:gemini@default')
+    signedIn = true
+    service.handle({ type: 'agents.refresh', now: true })
+    await settle()
+    // The list from before the sign-in says nothing: it is asked again.
+    expect(models()).toEqual(['loading'])
+    answerModels()
+    await settle()
+    expect(models()).toEqual(['ready', 'Provider default'])
+    expect(asked(transport, 'models.list')).toContainEqual({ provider: 'acp', agent: 'gemini' })
+  })
+
   it('says a provider that reports no limits has none to show', async () => {
     const { service, agent } = start((state) => {
       state.signedIn.add('claude-code@default')

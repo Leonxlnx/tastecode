@@ -76,6 +76,7 @@ export type AgentModelChoice = {
   agent?: string | undefined
   /** Its name as the app shows it. */
   name: string
+  /** Empty for one that names none and runs the model it is set up with. */
   models: Array<{ id: string; name: string; default?: true; efforts?: string[] }>
 }
 
@@ -520,6 +521,8 @@ export class SubagentBroker implements AgentToolsBroker {
     const unfit = await Promise.all(known.map((choice) => this.#unfit(parent, choice)))
     const fit = known.filter((_choice, at) => unfit[at] === undefined)
     const providers = fit.map((choice) => {
+      if (choice.models.length === 0)
+        return { ...choice, note: 'It names no models. Start it without one.' }
       // An agent signs in by itself; the provider's accounts are not its.
       const rooms =
         choice.agent === undefined ? this.#host.accountRooms?.(choice.provider) : undefined

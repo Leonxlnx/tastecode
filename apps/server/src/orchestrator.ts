@@ -1047,6 +1047,8 @@ export class Orchestrator {
       said now. */
   #leavesHelpers = new Set<string>()
   #onAccountPick: (threadId: string, moved: boolean) => void
+  /** What the last sign-in check of an agent said, by `provider:agent`. */
+  #agentsSignedIn = new Map<string, boolean>()
   /**
    * The turn that carried a chat's handover, until it ends. An engine that
    * runs a process per turn accepts the prompt before it reads it, so a turn
@@ -3113,7 +3115,7 @@ export class Orchestrator {
         scope.modelLists.invalidate(provider)
         this.#signInChanged(provider, scope.accountId)
       }
-    }
+    } else this.#agentsSignedIn.set(`${provider}:${agent}`, account.signedIn)
     return account
   }
 
@@ -4943,14 +4945,19 @@ export class Orchestrator {
     const roster = this.#store.providerRoster()
     const hidden = new Set(this.#store.hiddenModels())
     const choices: AgentModelChoice[] = []
-    const add = (provider: ProviderId, agent: string | undefined, listed: readonly Model[]) => {
+    const add = (
+      provider: ProviderId,
+      agent: string | undefined,
+      listed: readonly Model[],
+      runsUnnamed = false,
+    ) => {
       const key = agent === undefined ? provider : `${provider}:${agent}`
       const models = listed.filter(
         (model) =>
           !hidden.has(`${key}:${model.id}`) &&
           !hidden.has(`${key}:${encodeURIComponent(model.id)}`),
       )
-      if (models.length === 0) return
+      if (models.length === 0 && !(runsUnnamed && listed.length === 0)) return
       choices.push({
         provider,
         ...(agent !== undefined ? { agent } : {}),
@@ -4975,7 +4982,11 @@ export class Orchestrator {
           harness !== undefined
             ? harness.provider === provider
             : roster === null || roster.includes(`${provider}:${agent}`)
-        if (offered) add(provider, agent, models)
+        // One that names no models runs what it is set up to run, as the model picker has it.
+        // An agent that is signed out names none either: only one known to be signed in counts.
+        const runsUnnamed =
+          harness !== undefined || this.#agentsSignedIn.get(`${provider}:${agent}`) === true
+        if (offered) add(provider, agent, models, runsUnnamed)
       }
     }
     return choices
