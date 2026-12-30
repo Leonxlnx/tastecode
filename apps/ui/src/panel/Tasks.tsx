@@ -4,7 +4,7 @@
  * to what the task printed last, and leads to its place in the chat.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { shownCommand } from '../chat/command-words'
+import { scriptOf, shownCommand } from '../chat/command-words'
 import { askJump } from '../chat/navigator'
 import { shortPaths } from '../chat/step-text'
 import { took, useChatInfo, useCurrentChat, useSummary } from '../chat/store'
@@ -35,9 +35,12 @@ import '../styles/features/tasks.css'
 const NONE: ReadonlySet<string> = new Set()
 /** A line longer than this has its paths by their ends. */
 const LONG = 64
+/** Going to a folder that is not the chat's own first: the room is for what runs there. */
+const GOES_TO =
+  /^(?:cd|pushd|set-location|push-location|sl)\s+(?:"[^"]*"|'[^']*'|[^;&|\s]+)\s*(?:;|&&)\s*(?=\S)/i
 /** What a task runs, in one bounded line: the hint and the opened row carry all of it. */
 function lineOf(task: Task, cwd: string): string {
-  const line = oneLine(shownCommand(task.command, cwd))
+  const line = oneLine(shownCommand(shownCommand(task.command, cwd).replace(GOES_TO, ''), cwd))
   return shownLine(line.length > LONG ? shortPaths(line) : line)
 }
 const clockOf = (at: number) => new Date(at).toLocaleTimeString(WORDS, CLOCK)
@@ -80,7 +83,6 @@ export function TasksPane({ active, chat }: PaneProps) {
       key={task.id}
       task={task}
       here={here}
-      cwd={task.chat === here ? (summary?.cwd ?? '') : ''}
       open={openIds.has(task.id)}
       onToggle={() => toggle(task)}
     />
@@ -195,18 +197,16 @@ function endWords(task: Task): string {
 function TaskRow({
   task,
   here,
-  cwd,
   open,
   onToggle,
 }: {
   task: Task
   here: string | null
-  cwd: string
   open: boolean
   onToggle: () => void
 }) {
   const live = task.status === 'running'
-  const command = lineOf(task, cwd)
+  const command = lineOf(task, useSummary(task.chat ?? null)?.cwd ?? '')
   const from = task.chat !== undefined && task.chat === here ? '' : task.from
   const doing = live ? doingNow(task.output) : ''
   const said = live ? (doing ? [from, doing] : [task.from]) : [from]
@@ -295,12 +295,12 @@ function TaskRow({
   )
 }
 
-/** What a row opens to: all of the command where the line had only its useful part, what it
-    printed last, when it ran, and the way to it in its chat. */
+/** What a row opens to: all of the command where the line has only a part of it (the shell it went
+    through stays in the hint), what it printed last, when it ran, and the way to it in its chat. */
 function Detail({ task, here, line }: { task: Task; here: string | null; line: string }) {
   const out = useRef<HTMLDivElement>(null)
   const listed = useSummary(task.chat ?? null) !== null
-  const all = task.runs ?? task.command
+  const all = scriptOf(task.runs ?? task.command)
   const last = task.output.at(-1)
   // Its step is the task itself, not just the one that left it running.
   const prints = task.step !== undefined && task.step === (task.live?.taskId ?? task.step)

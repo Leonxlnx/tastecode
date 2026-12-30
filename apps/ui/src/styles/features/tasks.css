@@ -126,16 +126,39 @@
   text-overflow: ellipsis;
 }
 
-/* The end of the line is where a row's Stop stands, there or not. */
-.yl-tasks .yl-task[data-status='running'] .yl-task__main {
-  padding-right: 38px;
-}
-
+/* Under the pointer its Stop stands where the time does, so both keep to the list's edge. */
 .yl-tasks .yl-task__stop {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 3px;
+  right: 5px;
+  width: 24px;
+  height: 24px;
   margin: 0;
+}
+
+.yl-task__when {
+  transition: opacity 100ms ease;
+}
+
+.yl-tasks
+  .yl-task__row:is(:hover, :has(> .yl-task__stop:focus-visible)):has(> .yl-task__stop)
+  .yl-task__when {
+  opacity: 0;
+}
+
+/* With no pointer to hover, both are there. */
+@media (hover: none) {
+  .yl-tasks .yl-task__stop {
+    opacity: 1;
+  }
+
+  .yl-tasks .yl-task__row:has(> .yl-task__stop) > .yl-task__main {
+    padding-right: 36px;
+  }
+
+  .yl-tasks .yl-task__row:has(> .yl-task__stop) .yl-task__when {
+    opacity: 1 !important;
+  }
 }
 
 /* ---------- What it opens to ---------- */
