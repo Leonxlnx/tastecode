@@ -1,8 +1,9 @@
-import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { LocalUsageRecord } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { pack } from './packed-rollout.test-support.js'
 import {
   CODEX_USAGE_HISTORY,
   readCodexUsageHistory,
@@ -18,6 +19,51 @@ afterEach(async () => {
 })
 
 describe('Codex usage history', () => {
+  it('counts a rollout Codex packed like the plain one, and once beside it', async () => {
+    const root = path.join(await mkdtemp(path.join(os.tmpdir(), 'codex-usage-packed-')), 'sessions')
+    temporaryDirectories.push(path.dirname(root))
+    await mkdir(root)
+    const file = path.join(root, 'rollout-2026-06-02T10-00-00-one.jsonl')
+    const count = (tokens: number) =>
+      tokenCount('2026-06-02T10:01:00.000Z', { input_tokens: tokens, total_tokens: tokens })
+    await writeFile(
+      file,
+      jsonLines([
+        { type: 'session_meta', payload: { id: 'fixture' } },
+        { type: 'turn_context', payload: { model: 'first' } },
+        count(10),
+        // Longer than what is unpacked at once, and than any line that is counted.
+        { type: 'response_item', payload: { output: 'x'.repeat(20 * 1024 * 1024) } },
+        { padding: '€'.repeat(1_000_000), type: 'turn_context', payload: { model: 'second' } },
+        count(30),
+      ]),
+    )
+    // Node cannot set a time as exactly as Codex keeps it.
+    await utimes(file, new Date(), new Date('2026-06-02T11:00:00.000Z'))
+    const [plain] = (await CODEX_USAGE_HISTORY.discover(root)).files
+    const entries = await plain!.read(plain!.path)
+    expect(entries.map(({ model }) => model)).toEqual(['first', 'second'])
+
+    await pack(file, { frames: 3, beside: true })
+    expect((await CODEX_USAGE_HISTORY.discover(root)).files).toHaveLength(1)
+    await rm(`${file}.zst`)
+    await pack(file)
+    const { files } = await CODEX_USAGE_HISTORY.discover(root)
+    // The same place, size and time: an index that has it does not read it again.
+    expect(files).toMatchObject([{ path: file, size: plain!.size, mtimeMs: plain!.mtimeMs }])
+    expect(await files[0]!.read(files[0]!.path)).toEqual(entries)
+    expect(await files[0]!.readFrom!(files[0]!.path)).toEqual({ entries, appended: false })
+  })
+
+  it('does not count a packed rollout that was cut off as a whole one', async () => {
+    const file = await usageFile([
+      tokenCount('2026-06-02T10:01:00.000Z', { input_tokens: 10, total_tokens: 10 }),
+    ])
+    const packed = await pack(file)
+    await writeFile(packed, (await readFile(packed)).subarray(0, -4))
+    await expect(readCodexUsageHistory(file)).rejects.toThrow(/damaged/)
+  })
+
   it('matches CodexProfilePro cumulative and cache token accounting', async () => {
     const filePath = await usageFile([
       tokenCount('2026-06-02T10:01:00.000Z', {

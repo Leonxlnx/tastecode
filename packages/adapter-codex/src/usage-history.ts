@@ -1,14 +1,26 @@
-import { realpath } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { LocalUsageRecord, ProviderId } from '@harness/contracts'
-import { discoverJsonlArchive, type UsageHistorySource } from '@harness/proc/usage-archive'
+import {
+  discoverJsonlArchive,
+  type PackedLogs,
+  type UsageHistorySource,
+} from '@harness/proc/usage-archive'
 import {
   readUsageLog,
+  readUsageStream,
   type UsageCheckpoint,
   type UsageLogParser,
   type UsageLogRead,
 } from '@harness/proc/usage-log'
+import {
+  isPacked,
+  plainPath,
+  presentRollout,
+  unpacked,
+  unpackedSize,
+} from './compressed-rollout.js'
 
 type CodexUsage = {
   inputTokens: number
@@ -32,7 +44,7 @@ export const CODEX_USAGE_HISTORY: UsageHistorySource<ProviderId, LocalUsageRecor
     const isSessionsRoot =
       process.platform === 'linux' ? basename === 'sessions' : basename.toLowerCase() === 'sessions'
     if (!isSessionsRoot) {
-      return discoverJsonlArchive(root, readCodexUsageHistory, resumeCodexUsageHistory)
+      return discoverRollouts(root)
     }
     const archivedRoot = path.join(path.dirname(root), 'archived_sessions')
     const [primary, primaryReal, archivedReal] = await Promise.all([
@@ -56,9 +68,31 @@ export const CODEX_USAGE_HISTORY: UsageHistorySource<ProviderId, LocalUsageRecor
   },
 }
 
+/**
+ * Rollouts Codex packed, each as the plain one it was, with the size and time that had: what
+ * was counted before it was packed is neither counted twice nor read again.
+ */
+const PACKED_ROLLOUTS: PackedLogs<LocalUsageRecord> = {
+  ending: '.zst',
+  file: async (file) => {
+    const info = await stat(file)
+    return {
+      path: plainPath(file),
+      mtimeMs: info.mtimeMs,
+      size: (await unpackedSize(file)) ?? info.size,
+      createdMs: info.birthtimeMs,
+      read: readCodexUsageHistory,
+      readFrom: resumeCodexUsageHistory,
+    }
+  },
+}
+
+const discoverRollouts = (root: string) =>
+  discoverJsonlArchive(root, readCodexUsageHistory, resumeCodexUsageHistory, PACKED_ROLLOUTS)
+
 async function discoverOptionalCodexArchive(root: string) {
   try {
-    return await discoverJsonlArchive(root, readCodexUsageHistory, resumeCodexUsageHistory)
+    return await discoverRollouts(root)
   } catch {
     return { available: false, files: [] }
   }
@@ -66,15 +100,39 @@ async function discoverOptionalCodexArchive(root: string) {
 
 /** Reads Codex JSONL without exposing its cumulative wire format to the core. */
 export async function readCodexUsageHistory(filePath: string): Promise<LocalUsageRecord[]> {
-  return (await readUsageLog(filePath, CODEX_LOG_PARSER)).entries
+  return (await resumeCodexUsageHistory(filePath)).entries
 }
 
 /** Reads only what a rollout gained since the checkpoint of an earlier read, when it can. */
-export function resumeCodexUsageHistory(
+export async function resumeCodexUsageHistory(
   filePath: string,
   checkpoint?: UsageCheckpoint,
 ): Promise<UsageLogRead<LocalUsageRecord>> {
-  return readUsageLog(filePath, CODEX_LOG_PARSER, checkpoint)
+  const file = await presentRollout(filePath)
+  if (!isPacked(file)) return readUsageLog(file, CODEX_LOG_PARSER, checkpoint)
+  // Nobody writes to it, and there is no way to a place in it but from its beginning.
+  const entries = await unpacking(() =>
+    readUsageStream(unpacked(file), plainPath(file), CODEX_LOG_PARSER),
+  )
+  return { entries, appended: false }
+}
+
+/** Unpacking keeps the threads busy that all other reading of files needs too. */
+const UNPACKED_AT_ONCE = 2
+let unpackingNow = 0
+const waiting: Array<() => void> = []
+
+async function unpacking<Result>(read: () => Promise<Result>): Promise<Result> {
+  if (unpackingNow >= UNPACKED_AT_ONCE) await new Promise<void>((next) => waiting.push(next))
+  else unpackingNow += 1
+  try {
+    return await read()
+  } finally {
+    const next = waiting.shift()
+    // Its place goes to the one that waited longest.
+    if (next) next()
+    else unpackingNow -= 1
+  }
 }
 
 /** What the rollout's lines so far leave behind for the lines after them. */
