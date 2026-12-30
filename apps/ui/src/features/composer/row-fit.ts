@@ -6,11 +6,11 @@ import { WORD_CHANGED } from '../../pages/SwapText'
  * way in one order: what an effort says beyond its mode ("Ultracode · Extra high" to "Ultracode"),
  * the account's name, the access mode's name and with it the gaps, the arrows, then the model's
  * name (cut with a fade), and last the effort's word. Only a model's name longer than most is cut
- * before all of them: from there on it takes what the others leave. Names are of any length, so no fixed width
- * can say when: the row's words are measured, and only when a word changes. What gives way at
- * which width is then the stylesheet's (desktop.css, the box's width against these), in the same
- * layout as the resize: nothing is measured while a panel is dragged, and no width stands between
- * two states.
+ * before all of them: from there on it takes what the others leave. Names are of any length, so no
+ * fixed width can say when: the row's words are measured, and only when a word changes. What gives
+ * way at which width is then the stylesheet's (desktop.css, the box's width against these), in the
+ * same layout as the resize: nothing is measured while a panel is dragged, and no width stands
+ * between two states.
  */
 
 /** Widths in px. A word's costs what goes with it: the word, and its room beside its icon. */
