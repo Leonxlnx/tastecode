@@ -167,8 +167,38 @@ describe('going back in a long chat', () => {
     expect(removed).toBeGreaterThan(400)
   })
 
-  it('takes a short turn back without reading the chat before it', () => {
-    withStore(path.join(root, 'short.db'), (store) => {
+  it('leaves a turn that runs elsewhere to whoever runs it', () => {
+    const file = path.join(root, 'elsewhere.db')
+    const turns = () => derived(file).lifecycles.map((row) => row.lifecycle_key)
+    let undo = ''
+    withStore(file, (store) => {
+      store.addProject(root)
+      store.addThread({ id: 'long', projectPath: root, provider: 'codex', title: 'Long' })
+      const turn = (id: string): DomainEvent => ({
+        type: 'turn.started',
+        turn: { id, threadId: 'long', status: 'running', createdAt: 1 },
+      })
+      store.mergeProviderHistory('long', 'r1', importedEvents([turn('open')], 'long', []))
+      store.append('long', turn('kept'))
+      const seq = store.lastSeq('long')
+      store.append('long', turn('gone'))
+      store.mergeProviderHistory(
+        'long',
+        'r2',
+        importedEvents([turn('open'), turn('late')], 'long', []),
+      )
+      undo = store.saveRestoreUndo('long', seq, 'a'.repeat(40))
+    })
+    expect(turns()).toEqual(['turn:kept'])
+    withStore(file, (store) => store.applyRestoreUndo('long', undo))
+    expect(turns()).toEqual(['turn:gone', 'turn:kept'])
+  })
+
+  it.each([
+    ['', false],
+    [' that has turns of a saved session', true],
+  ])('takes a short turn back without reading the chat before it%s', (_what, saved) => {
+    withStore(path.join(root, `short-${saved}.db`), (store) => {
       store.addProject(root)
       store.addThread({ id: 'long', projectPath: root, provider: 'codex', title: 'Long' })
       const turn = (id: string, steps: number): DomainEvent[] => [
@@ -179,6 +209,8 @@ describe('going back in a long chat', () => {
         ]).flat(),
         { type: 'turn.completed', turnId: id, status: 'completed' },
       ]
+      if (saved)
+        store.mergeProviderHistory('long', 'r1', importedEvents(turn('saved', 100), 'long', []))
       for (const event of turn('old', 500)) store.append('long', event)
       const seq = store.lastSeq('long')
       for (const event of turn('new', 3)) store.append('long', event)

@@ -7336,12 +7336,7 @@ export class Store {
           if (rebuild.turnDiff && event.type === 'diff.updated') {
             this.#indexTurnDiff(seq, row.thread_id, event.turnId)
           }
-          if (rebuild.recovery) {
-            const mutation = recoveryMutation(event)
-            if (mutation) {
-              this.#indexRecoveryMutation(seq, row.thread_id, mutation, row.payload)
-            }
-          }
+          if (rebuild.recovery) this.#indexRecoveryEvent(seq, row.thread_id, event, row.payload)
         }
         cursor = Number(rows.at(-1)?.seq ?? cursor)
       }
@@ -7364,16 +7359,11 @@ export class Store {
 
   /**
    * What the rows after `seq` left of the chat's recovery state, by lifecycle: under which key the
-   * history index has the first row that can name it. Undefined when only a look at every row of
-   * the chat tells what is left without them: its index is not complete, or it holds turns of a
-   * saved session, which are in that state only since a restore.
+   * history index has the first row that can name it. Undefined while that index is not complete:
+   * then only a look at every row of the chat tells what is left without them.
    */
   #lifecyclesAfter(threadId: string, seq: number): Map<string, string | undefined> | undefined {
-    if (!this.historyIndexed(threadId) || this.historyHasImportedTurns(threadId)) return undefined
-    const imported = this.#db.prepare(
-      'SELECT 1 FROM provider_history_events WHERE thread_id = ? LIMIT 1',
-    )
-    if (imported.get(threadId)) return undefined
+    if (!this.historyIndexed(threadId)) return undefined
     const rows = sqliteRows<{ lifecycle_key: string; seq: SqliteInteger }>(
       this.#db.prepare(
         `SELECT lifecycle_key, COALESCE(terminal_seq, started_seq) AS seq FROM recovery_lifecycles
@@ -7438,10 +7428,22 @@ export class Store {
   /** Counts a row for the recovery state, or only what it says of one lifecycle. */
   #indexRecoveryRow(threadId: string, row: HistoryRow, only?: string): void {
     const event = parseDomainEvent(row.payload, `recovery index rebuild for thread ${threadId}`)
-    const mutation = event && recoveryMutation(event)
-    if (!mutation) return
+    if (event) this.#indexRecoveryEvent(Number(row.seq), threadId, event, row.payload, only)
+  }
+
+  /** As when the row was written: a restart ends what this server left running, never what a
+      provider saved. */
+  #indexRecoveryEvent(
+    seq: number,
+    threadId: string,
+    event: DomainEvent,
+    payload: string,
+    only?: string,
+  ): void {
+    const mutation = recoveryMutation(event)
+    if (!mutation || orderedTurnId(event)?.startsWith('import:')) return
     if (only !== undefined && (mutation.kind === 'error' || mutation.lifecycleKey !== only)) return
-    this.#indexRecoveryMutation(Number(row.seq), threadId, mutation, row.payload)
+    this.#indexRecoveryMutation(seq, threadId, mutation, payload)
   }
 
   #rebuildThreadRecoveryState(threadId: string): void {
@@ -8532,10 +8534,7 @@ export class Store {
         if (parsed.type === 'diff.updated') {
           this.#indexTurnDiff(event.seq, event.thread_id, parsed.turnId)
         }
-        const recovery = recoveryMutation(parsed)
-        if (recovery) {
-          this.#indexRecoveryMutation(event.seq, event.thread_id, recovery, event.payload)
-        }
+        this.#indexRecoveryEvent(event.seq, event.thread_id, parsed, event.payload)
       }
       const insertCheckpoint = this.#db.prepare(
         `INSERT INTO checkpoints (id, thread_id, seq, commit_sha, label, created_at)
