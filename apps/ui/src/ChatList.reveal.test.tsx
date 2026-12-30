@@ -133,6 +133,43 @@ it('waits for a chat that was just sent, and shows a folded project’s row for 
   expect(landsAt('project:/p25')).toBeCloseTo(VIEW / 2 - 14)
 })
 
+it('goes to an archived chat once Archived has opened for it', async () => {
+  let opened = () => {}
+  const finished = new Promise<void>((done) => (opened = done))
+  const was = proto['getAnimations']
+  proto['getAnimations'] = function (this: HTMLElement) {
+    return this.matches('.yl-acc[data-open]') ? [{ finished }] : []
+  }
+  try {
+    list.chats = CHATS.map((one) => (one.id === 'c258' ? { ...one, archived: true } : one))
+    await show(null)
+    await show('c258')
+    // It was measured while Archived was as good as closed: the list stopped short of the chat.
+    expect(area().scrollTop).toBe(0)
+    expect(glided).not.toHaveBeenCalled()
+    await act(async () => opened())
+    expect(landsAt('chat:c258')).toBeCloseTo(VIEW / 2 - 14)
+  } finally {
+    proto['getAnimations'] = was
+  }
+})
+
+it('shows a folded group’s row for the chat in it, too', async () => {
+  localStorage.setItem(
+    'yolren.chats.view',
+    JSON.stringify({
+      organize: 'activity',
+      sort: 'updated',
+      collapsed: ['activity:earlier'],
+      more: [],
+    }),
+  )
+  list.chats = CHATS.map((one, i) => (i < 60 ? { ...one, pinned: true } : one))
+  await show(null)
+  await show('c258')
+  expect(landsAt('activity:earlier')).toBeCloseTo(VIEW / 2 - 14)
+})
+
 it('stays where it is while the chat is in sight, and when the list changes under it', async () => {
   await show(null)
   await show('c258')

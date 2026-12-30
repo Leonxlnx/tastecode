@@ -1287,7 +1287,8 @@ export function ChatList({
 
   // The chat that's up is in sight in the list: one opened elsewhere (Search, a tab, a
   // notification) could be hundreds of rows away, with nothing in the list that said where it is.
-  // Its project's row stands for it while that is folded. A row you pressed is in sight already.
+  // The row of its project or group stands for it while that is folded. A row you pressed is in
+  // sight already.
   const revealed = useRef<string | null | undefined>(undefined)
   useEffect(() => {
     // A chat just sent is listed a moment after it came up.
@@ -1296,11 +1297,20 @@ export function ChatList({
     revealed.current = selected
     const area = scroller.current
     if (!selected || !area) return
-    const at = area.querySelector<HTMLElement>(`[data-flip="chat:${CSS.escape(selected)}"]`)
-    const place = shownChat && `project:${CSS.escape(shownChat.project)}`
-    const there =
-      at && shownRow(at) ? at : area.querySelector<HTMLElement>(`[data-flip="${place}"]`)
-    if (there) bringIntoView(area, there, first)
+    const rowOf = (flip: string) =>
+      area.querySelector<HTMLElement>(`[data-flip="${CSS.escape(flip)}"]`)
+    const section = sections.find((one) => one.chats.some(({ id }) => id === selected))
+    const own = rowOf(`chat:${selected}`)
+    const there = own && shownRow(own) ? own : section && rowOf(section.key)
+    if (!there) return
+    const go = () => {
+      if (revealed.current === selected && there.isConnected) bringIntoView(area, there, first)
+    }
+    // Archived and Snoozed open for the chat that's up: until they have, the list is too short to
+    // go to it.
+    const opening = there.closest('.yl-acc')?.getAnimations() ?? []
+    if (!opening.length) go()
+    else void Promise.allSettled(opening.map((one) => one.finished)).then(go)
   }, [known, selected, !shownChat])
 
   // The row the keys went to is made by now (WindowedRows keeps it): focus it, then bring it
