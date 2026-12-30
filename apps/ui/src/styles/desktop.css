@@ -6210,7 +6210,8 @@ html[data-away] .yl-working {
 
 .yl-pr__time {
   flex: none;
-  min-width: 34px;
+  /* As wide as "Yesterday", so what stands before it is one column. */
+  min-width: 54px;
   color: var(--nd-text-3);
   font: 400 12px / 16px var(--font-ui);
   font-variant-numeric: tabular-nums;
