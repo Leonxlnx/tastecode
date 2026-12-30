@@ -13,7 +13,7 @@ import type {
   Usage,
 } from '@harness/contracts'
 import { PRODUCT_NAME } from '@harness/contracts/product'
-import { demoDrawing } from './demo-drawing'
+import { demoDrawing, demoPhrases } from './demo-drawing'
 
 /**
  * The made-up world the design sandbox shows: three signed-in providers,
@@ -995,6 +995,8 @@ export function demoReply(prompt: string, providerName: string) {
       ? [SPECIMEN_ANSWER, SPECIMEN_ANSWER, SPECIMEN_ANSWER].join('\n\n')
       : /```svg/.test(prompt)
         ? demoDrawing(prompt)
-        : `This is a dummy answer from the design sandbox, streamed as ${providerName} would stream it. No provider ran and nothing left this browser tab.\n\nYou asked: “${shown}”\n\n- The prompt bar, sidebar and transcript are the real components.\n- This text arrives word by word through \`item.delta\` events, as in a real turn.\n- **Stop** ends the turn; a prompt sent meanwhile waits in the queue or steers it.\n\n\`\`\`ts\nconst sandbox = { provider: '${providerName}', streaming: true }\n\`\`\`\n\nEdit a stylesheet and Vite reloads it in place, so you can restyle this answer while it streams.`,
+        : /^Think of .*phrase/.test(prompt)
+          ? demoPhrases(prompt)
+          : `This is a dummy answer from the design sandbox, streamed as ${providerName} would stream it. No provider ran and nothing left this browser tab.\n\nYou asked: “${shown}”\n\n- The prompt bar, sidebar and transcript are the real components.\n- This text arrives word by word through \`item.delta\` events, as in a real turn.\n- **Stop** ends the turn; a prompt sent meanwhile waits in the queue or steers it.\n\n\`\`\`ts\nconst sandbox = { provider: '${providerName}', streaming: true }\n\`\`\`\n\nEdit a stylesheet and Vite reloads it in place, so you can restyle this answer while it streams.`,
   }
 }

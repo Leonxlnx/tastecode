@@ -13,12 +13,21 @@ import { Range } from './Range'
 import { HOURS_24 } from './ClockFace'
 import { ColourPanel } from './ColourPanel'
 import { useDrawings } from './drawings'
-import { DEFAULT_FACE, DEFAULT_LOOK, sameFace, setFace, useFace, type FaceId } from './face'
+import {
+  DEFAULT_FACE,
+  DEFAULT_LOOK,
+  MOST_PHRASES,
+  phrasesOf,
+  sameFace,
+  setFace,
+  useFace,
+  type FaceId,
+} from './face'
 import { LetterPad } from './LetterPad'
 import { Looks } from './Looks'
 import { wishOf } from './make'
 import { CHANGE_FORM, DrawnOne, MAKE_FORM, MakeOne, NOTHING, type Asked } from './MakeOne'
-import { Says } from './Says'
+import { Says, SUGGEST_FORM } from './Says'
 // The second goes on from the first, so in this order wherever it is loaded from.
 import '../../styles/features/home.css'
 import '../../styles/features/home-edit.css'
@@ -100,11 +109,13 @@ export function FaceEditor({
 
   const [asked, setAsked] = useState(NOTHING)
   const [change, setChange] = useState(NOTHING)
+  const [about, setAbout] = useState<string | null>(null)
 
   // Opened on what needs a look: a drawing that failed says why.
   const [wasOpen, setWasOpen] = useState(open)
   if (wasOpen !== open) {
     setWasOpen(open)
+    setAbout(null)
     if (open) setTab({ tab: drawing && drawing.state !== 'done' ? 'own' : 'style', way: 1 })
   }
 
@@ -136,6 +147,7 @@ export function FaceEditor({
       e.preventDefault()
       e.stopPropagation()
       // Out of a phrase first, then out of here.
+      if (on?.closest(`#${SUGGEST_FORM}`)) setAbout(null)
       if (on?.closest('.f-say'))
         sheet.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
       else close.current()
@@ -166,13 +178,16 @@ export function FaceEditor({
     go(to)
     sheet.current?.querySelector<HTMLElement>(`[data-tab='${to}']`)?.focus()
   }
-  const asking: [string, Asked] | null =
+  // What the round button sends, once there is something to send.
+  const says = now === 'dots' || now === 'braces'
+  const room = phrasesOf(face.words).length < MOST_PHRASES
+  const asking =
     tab === 'make'
-      ? [MAKE_FORM, asked]
+      ? wishOf(asked.text) && MAKE_FORM
       : tab === 'own' && drawing?.state === 'done'
-        ? [CHANGE_FORM, change]
-        : null
-  const sends = !!asking && !!wishOf(asking[1].text)
+        ? wishOf(change.text) && CHANGE_FORM
+        : tab === 'own' && says && room && about !== null && SUGGEST_FORM
+  const sends = asking === SUGGEST_FORM ? 'Ask for some' : asking ? 'Draw it' : ''
   const look = { ...DEFAULT_LOOK, face: face.face, drawing: face.drawing }
   const changed = !sameFace(face, look)
 
@@ -224,7 +239,7 @@ export function FaceEditor({
           />
         </div>
       )
-    return <Says words={face.words} onSay={onSay} />
+    return <Says words={face.words} about={about} onAbout={setAbout} onSay={onSay} />
   }
 
   return (
@@ -285,10 +300,10 @@ export function FaceEditor({
       <button
         type={sends ? 'submit' : 'button'}
         className="f-home-edit__done"
-        aria-label={sends ? 'Draw it' : 'Done'}
-        title={sends ? 'Draw it' : 'Done'}
-        data-sends={sends || undefined}
-        {...(sends ? { form: asking[0] } : { onClick: onClose })}
+        aria-label={sends || 'Done'}
+        title={sends || 'Done'}
+        data-sends={!!sends || undefined}
+        {...(asking ? { form: asking } : { onClick: onClose })}
       >
         <span>
           <CheckIcon size={17} />

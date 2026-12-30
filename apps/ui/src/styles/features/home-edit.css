@@ -725,7 +725,7 @@
 }
 
 /* On its corner, so the words keep their place. */
-.f-say > button,
+.f-corner,
 .f-shot > button {
   position: absolute;
   top: -6px;
@@ -744,7 +744,7 @@
     scale 220ms var(--nd-glide);
 }
 
-.f-say:is(:hover, :focus-within) > button,
+.f-say:is(:hover, :focus-within) > .f-corner,
 .f-shot:is(:hover, :focus-within) > button {
   opacity: 1;
   scale: 1;
@@ -763,6 +763,57 @@
   color: var(--nd-text);
 }
 
+/* The same words without the sign before them, as far from the last. */
+.f-says__suggest {
+  margin-left: -4px;
+  padding-inline: 9px 11px;
+}
+
+.f-says__add:focus-visible {
+  outline: 1.5px solid var(--f-accent);
+  outline-offset: -1.5px;
+}
+
+/* What the agent's are to be about: "about" is there already, like "I want" over a drawing. */
+.f-about {
+  align-items: center;
+  padding-left: 12px;
+  cursor: text;
+}
+
+.f-about > span {
+  color: var(--nd-text);
+}
+
+.f-about > input {
+  min-width: 68px;
+  max-width: 220px;
+  padding: 0 6px 0 5px;
+  text-align: left;
+}
+
+.f-about > .f-who {
+  height: 24px;
+  max-width: 170px;
+  margin: 0 2px 0 4px;
+}
+
+.f-says__asks {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 30px;
+  min-width: 0;
+  padding-left: 8px;
+  color: var(--nd-text-2);
+  white-space: nowrap;
+}
+
+.f-says__asks > span:not(.yl-run) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .f-says__note {
   flex: 1 0 100%;
   margin: 0;
@@ -770,6 +821,10 @@
   font: 400 12px / 14px var(--font-ui);
   text-align: center;
   animation: f-note-in 220ms ease 600ms backwards;
+}
+
+.f-says__note[data-now] {
+  animation-delay: 0s;
 }
 
 @keyframes f-note-in {
@@ -976,8 +1031,9 @@
 /* Too long for the row, it ends in the dots and not the row in the round button. */
 .f-who > span:not(.yl-logo) {
   min-width: 0;
+  /* On one line with what stands beside it, and still with room for a "g". */
+  padding-block: 3px;
   overflow: hidden;
-  line-height: 18px;
   text-overflow: ellipsis;
 }
 

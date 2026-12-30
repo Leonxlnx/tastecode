@@ -1,6 +1,6 @@
 /**
  * An agent is asked for something in a chat nobody has to see, and what it answers is taken from
- * there: a drawing (make.ts). It has nothing it may do and nobody to ask back.
+ * there: a drawing (make.ts), a few phrases (suggest.ts). It has nothing it may do and nobody to ask back.
  */
 import type { ChatSetup } from '@yolren/contracts'
 import { newSetup, runnableMode } from '../../chat/outgoing'
