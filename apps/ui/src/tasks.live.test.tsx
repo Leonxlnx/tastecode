@@ -204,7 +204,7 @@ describe('the Background tasks tool in the app', () => {
     const at = Date.now()
     chats.open = 'th1'
     const item = command('step1', {
-      full: '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "pnpm test"',
+      full: '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "cd ../site; pnpm test"',
       at: at - 60_000,
       output: ' RUN v4\n ✓ host/flush.test.ts (6 tests)\n\n',
     })
@@ -222,7 +222,8 @@ describe('the Background tasks tool in the app', () => {
     expect(box.querySelector('.yl-task__stop')).toBeNull()
 
     act(() => box.querySelector<HTMLButtonElement>('.yl-task__main')!.click())
-    expect(box.querySelector('.yl-task__all')!.textContent).toContain('pwsh.exe')
+    // All of what ran, without the shell it went through.
+    expect(box.querySelector('.yl-task__all')!.textContent).toBe('cd ../site; pnpm test')
     expect(box.querySelector('.yl-task__out')!.textContent).toContain('RUN v4')
     act(() => box.querySelector<HTMLButtonElement>('.yl-task__show')!.click())
     expect(jumps).toEqual([['th1', 'step1']])
@@ -357,6 +358,29 @@ describe('the Background tasks tool in the app', () => {
     expect(box.querySelector('[role="alert"]')).toBeNull()
     tell({ type: 'tasks.list', tasks: [] })
     expect(box.querySelector('.yl-task__meta')!.textContent).toMatch(/^Stopped after \d+s/)
+  })
+
+  it('leaves one that was stopped where it is, while its step still says it runs', () => {
+    const at = Date.now()
+    chats.open = 'th1'
+    chats.held = {
+      th1: { state: 'running', items: [command('b5', { detail: 'npm start', at: at - 60_000 })] },
+    }
+    tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b5', description: 'npm start' }] })
+    const box = pane()
+    act(() => box.querySelector<HTMLButtonElement>('.yl-task__stop')!.click())
+    tell({ type: 'tasks.list', tasks: [] })
+    act(() => look())
+    expect(read(box)).toEqual(['This chat Today', 'npm start'])
+    expect(box.querySelector('.yl-task__meta')!.textContent).toMatch(/^Stopped after/)
+  })
+
+  it('names what runs in a folder, not the way there', () => {
+    const description = 'cd "/srv/other site" && npm start'
+    tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b6', description }] })
+    const box = pane()
+    expect(read(box)).toEqual(['Running now 1', 'npm start'])
+    expect(box.querySelector('.yl-task__command')!.getAttribute('title')).toBe(description)
   })
 
   it('takes one that ended on its own off as finished', () => {

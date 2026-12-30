@@ -334,7 +334,8 @@ export function look(now = Date.now()) {
     for (const step of runningCommands(data.items, now)) {
       const id = keyOf(here, step.id)
       const was = next.find((task) => task.id === id)
-      if (was && running(was)) continue
+      // Stopped, it is over, also where its step still takes a moment to say so.
+      if (was && (running(was) || was.status === 'stopped')) continue
       seenAt.set(id, now)
       if (was) next = next.filter((task) => task !== was)
       next.push({
