@@ -58,12 +58,12 @@ export function ago(ms: number): string {
 
 const plural = (n: number, one: string) => `${count(n)} ${one}${n === 1 ? '' : 's'}`
 
-/** Its work in numbers: "3 tools · 5.2k tokens". */
+/** How many steps it took so far, as a chat's own are counted: "3 steps". */
+export const stepsOf = (helper: ChatHelper) => (helper.tools ? plural(helper.tools, 'step') : '')
+
+/** Its work in numbers: "3 steps · 5.2k tokens". */
 export function workOf(helper: ChatHelper): string[] {
-  return [
-    helper.tools ? plural(helper.tools, 'tool') : '',
-    helper.tokens ? `${count(helper.tokens)} tokens` : '',
-  ].filter(Boolean)
+  return [stepsOf(helper), helper.tokens ? `${count(helper.tokens)} tokens` : ''].filter(Boolean)
 }
 
 /** Why a failed helper failed: its report (the error it ended on), whole and its first line
@@ -71,15 +71,26 @@ export function workOf(helper: ChatHelper): string[] {
 export function failureOf(helper: ChatHelper): { line: string; whole: string } | undefined {
   if (helper.state !== 'failed') return undefined
   const whole = helper.report?.trim()
-  const line = whole
-    ?.split(/\r?\n/)
-    .map((one) => one.trim())
-    .find(Boolean)
+  const line = firstLine(whole)
   return whole && line ? { line, whole } : undefined
 }
 
+const firstLine = (text: string | undefined) =>
+  text
+    ?.split(/\r?\n/)
+    .map((one) => one.trim())
+    .find(Boolean)
+
+/** What one at work does at this moment: how it says so itself ("Reading rows.ts"), else by the
+    tool it is on. Before its first step it is only just starting. */
+export const doingNow = (helper: ChatHelper) =>
+  firstLine(helper.report) ?? helper.now ?? (helper.tools ? 'Working' : 'Starting')
+
 /** Its name, or what to call one that has none. */
 export const nameOf = (helper: ChatHelper) => helper.name || 'Subagent'
+
+/** What its row is about: what it was asked to do, else its name. */
+export const titleOf = (helper: ChatHelper) => helper.task || nameOf(helper)
 
 export const STATE_WORDS: Record<ChatHelper['state'], string> = {
   running: 'Running',
