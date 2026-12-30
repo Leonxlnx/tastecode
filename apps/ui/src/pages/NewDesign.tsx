@@ -1024,6 +1024,9 @@ export function NewDesign() {
   useEffect(() => {
     openAsked.current = ({ page, state }) => {
       if (!kindOf(page)) return
+      // A chat that has a tab comes up in that one, in view also where the panel lies over it.
+      if (chatOf(page) && pages.tabs.some((tab) => tab.page === page))
+        return show((was) => goTo(was, page))
       if (kept.open && kept.wide) setWide(false)
       setPages((was) => openTab(was, page, false, state))
     }
