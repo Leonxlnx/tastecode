@@ -81,6 +81,21 @@ describe('commands an agent leaves running', () => {
     expect(left.rows()).toEqual([])
   })
 
+  it('has none for the shell an agent keeps open, but for what runs in one', async () => {
+    const { left, now } = setUp()
+    const kept = [
+      row(12, 10, 1_000_200, 'pwsh.exe'),
+      row(13, 10, 1_000_300, '/bin/zsh'),
+      row(14, 10, 1_000_400, '-bash'),
+    ]
+    now(kept)
+    await turn(left)
+    expect(left.rows()).toEqual([])
+    now([...kept, row(20, 13, Date.now() + 200, 'node')])
+    await turn(left, 'c2')
+    expect(left.rows()).toEqual([{ id: 'c2', description: 'npm run dev' }])
+  })
+
   // A `.cmd` shim starts the agent itself, and a quick first turn runs its command right after.
   it('never takes the agent’s own program for one, however soon its first command came', async () => {
     const { left, now } = setUp()

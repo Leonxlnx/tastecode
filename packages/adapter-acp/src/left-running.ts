@@ -6,8 +6,11 @@ const LOOK_MS = 3_000
 const CHECK_MS = 5_000
 /** `ps` tells a start to the second, and an agent tells of its command shortly after or before. */
 const SLACK_MS = 1_500
-/** Every console program on Windows has one; it is no work of its own. */
-const CONSOLE_HOST = /^conhost\.exe$/i
+/**
+ * No work of their own: the console every program has on Windows, and a shell, which some agents
+ * keep open from command to command. What a shell runs is a program under it and counts itself.
+ */
+const NO_WORK = /(?:^|\/)-?(?:conhost|(?:ba|z|da|fi|k)?sh|cmd|pwsh|powershell)(?:\.exe)?$/i
 
 type Command = { command: string; from: number; to: number | undefined }
 type Turn = { startedAt: number; commands: Map<string, Command> }
@@ -127,7 +130,7 @@ export class LeftRunningCommands {
       [...this.#rows.values()].flatMap((row) => row.processes.map((p) => p.pid)),
     )
     for (const one of descendants(live, new Set([agent]))) {
-      if (known.has(one.pid) || CONSOLE_HOST.test(one.comm)) continue
+      if (known.has(one.pid) || NO_WORK.test(one.comm)) continue
       if (one.startedAtMs < asTold(startedAt, one)) continue
       const by = [...commands].findLast(
         ([, { from, to }]) =>
