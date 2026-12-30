@@ -41,7 +41,6 @@ import {
 } from './core/dev-runtime'
 import { createEmitter } from './core/emitter'
 import { lazyTransport } from './core/lazy-transport'
-import { keepStorage } from './lib/keep-storage'
 import { createProjectsStore } from './core/projects'
 import { createWorkspaceService } from './git/branches'
 import { createPrService } from './prs/service'
@@ -60,6 +59,7 @@ import { createTasksService } from './tasks/service'
 import { createSkillsService, type SkillsClientMessage } from './skills/service'
 import { createFeedbackService, type FeedbackClientMessage } from './feedback/service'
 import { createUsageService, type UsageClientMessage } from './usage/service'
+import { keepStorage } from '../keepStorage'
 import { isMainWindow } from '../windowKind'
 import { createProfileService, isProfileStats } from './profile/service'
 import { createResourcesService, type ResourcesClientMessage } from './resources/service'
@@ -168,7 +168,6 @@ function memory(): Kept {
   }
 }
 
-/** Kept on this computer: also when the app is ended by force right after. */
 export function pageStorage(): Kept {
   try {
     const storage = globalThis.localStorage
@@ -184,6 +183,7 @@ export function pageStorage(): Kept {
       setItem: (key, value) => {
         try {
           storage.setItem(key, value)
+          // Which chats are side chats, say: with that gone they stand among the others for good.
           keepStorage()
         } catch {
           // Full or refused: it lasts until the window closes.

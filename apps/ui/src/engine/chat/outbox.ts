@@ -6,6 +6,7 @@ import type { ChatPart, ChatSetup } from '@yolren/contracts'
 import type { DomainEvent, QueuedTurn } from '../core/dev'
 import type { Kept, SourceId } from '../core/types'
 import { isRecord, isString } from '../lib/fast-validation'
+import { keepStorageNow } from '../lib/keep-storage'
 import { parseSavedStart, type SavedStart } from './failed-starts'
 import { fileMark } from './voice-messages'
 
@@ -174,6 +175,7 @@ export function keptOutbox(kept: Kept) {
     try {
       const raw = JSON.stringify(list)
       kept.setItem(OUTBOX_KEY, raw)
+      keepStorageNow()
       return kept.getItem(OUTBOX_KEY) === raw
     } catch {
       return false
