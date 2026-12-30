@@ -296,7 +296,7 @@ const PREPARES =
   /^(?:[#<[$@.&(]|(?:set|chcp|echo|setlocal|source|cd|chdir|sl|pushd|push-location|env|cross-env|export|\/usr\/bin\/env)\b|[a-z_]\w*=)/i
 
 /** Without one step of its preparation, the first; the same text when it starts with none. */
-function withoutSetup(script: string, cwd: string): string {
+function withoutSetup(script: string, cwd: string, anywhere: boolean): string {
   if (!PREPARES.test(script)) return script
   for (const one of SETS_UP) {
     const found = one.exec(script)?.[0]
@@ -310,7 +310,9 @@ function withoutSetup(script: string, cwd: string): string {
   if (goes) {
     const folder = wordAt(script, goes.length)
     const went = folder && WENT.exec(script.slice(folder.end))?.[0]
-    return went && inProject(folder.text, cwd) ? script.slice(folder.end + went.length) : script
+    return went && (anywhere || inProject(folder.text, cwd))
+      ? script.slice(folder.end + went.length)
+      : script
   }
   // `NAME=value` before a command, `export NAME=value`, `$env:NAME = 'value';`, `$name = 'value'`.
   const env = /^(?:(?:\/usr\/bin\/)?env|cross-env)\s+(?:-u\s+\w+\s+|-i\s+)*(?=[\w"'./~$\\])/.exec(
@@ -363,16 +365,17 @@ const KEPT = 300
 
 /**
  * The part of a command its line shows: what is really run, from its first useful word on, with
- * all its lines. `cwd`: the project's folder, which is left out of it.
+ * all its lines. `cwd`: the project's folder, which is left out of it. `anywhere`: also without
+ * going to another folder first, where a line has room for what runs there only.
  */
-export function shownCommand(command: string, cwd = ''): string {
+export function shownCommand(command: string, cwd = '', anywhere = false): string {
   // A running command's row is made again each time it prints something.
-  const key = `${cwd}\n${command}`
+  const key = `${anywhere ? '*' : ''}${cwd}\n${command}`
   const known = kept.get(key)
   if (known !== undefined) return known
   let script = scriptOf(withoutLabel(command))
   for (let step = 0; step < MOST_SETUP; step += 1) {
-    const less = withoutSetup(script, cwd)
+    const less = withoutSetup(script, cwd, anywhere)
     if (less === script || !less.trim()) break
     script = scriptOf(less)
   }

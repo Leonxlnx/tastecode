@@ -35,12 +35,9 @@ import '../styles/features/tasks.css'
 const NONE: ReadonlySet<string> = new Set()
 /** A line longer than this has its paths by their ends. */
 const LONG = 64
-/** Going to a folder that is not the chat's own first: the room is for what runs there. */
-const GOES_TO =
-  /^(?:cd|pushd|set-location|push-location|sl)\s+(?:"[^"]*"|'[^']*'|[^;&|\s]+)\s*(?:;|&&|\n)\s*(?=\S)/i
 /** What a task runs, in one bounded line: the hint and the opened row carry all of it. */
 function lineOf(task: Task, cwd: string): string {
-  const line = oneLine(shownCommand(shownCommand(task.command, cwd).replace(GOES_TO, ''), cwd))
+  const line = oneLine(shownCommand(task.command, cwd, true))
   return shownLine(line.length > LONG ? shortPaths(line) : line)
 }
 

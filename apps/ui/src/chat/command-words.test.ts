@@ -136,6 +136,19 @@ describe('a command without the shell it is run through', () => {
   })
 })
 
+describe('a line with room for what runs only', () => {
+  it('leaves out the way to any folder, not a way that is all there is', () => {
+    expect(shownCommand('cd "/srv/other site" && npm start', MAC)).toBe(
+      'cd "/srv/other site" && npm start',
+    )
+    expect(shownCommand('cd "/srv/other site" && npm start', MAC, true)).toBe('npm start')
+    expect(
+      shownCommand("$env:CI = '1'; Set-Location 'C:\\work\\site'; node a.mjs", WINDOWS, true),
+    ).toBe('node a.mjs')
+    expect(shownCommand('cd /srv/other', MAC, true)).toBe('cd /srv/other')
+  })
+})
+
 describe('the useful part of a command', () => {
   const table: [name: string, command: string, shown: string, cwd?: string][] = [
     ['the way into the project', `cd ${MAC} && npm test`, 'npm test'],
