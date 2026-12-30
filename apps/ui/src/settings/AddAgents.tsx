@@ -99,7 +99,16 @@ export function AddAgentsTool({
         {...(setup.own
           ? {
               actions: [
-                { id: 'own', label: 'Add your own', icon: <TerminalIcon />, onSelect: onOwn },
+                {
+                  id: 'own',
+                  label: 'Add your own',
+                  icon: <TerminalIcon />,
+                  onSelect: () => {
+                    // Its form gives the keyboard back to what had it: this button, not the menu.
+                    button.current?.focus({ preventScroll: true })
+                    onOwn()
+                  },
+                },
               ],
             }
           : {})}

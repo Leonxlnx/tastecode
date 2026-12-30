@@ -217,6 +217,18 @@ describe('Settings › Agents: one of your own', () => {
     expect(page.querySelector('.yl-acc[data-open] form, .yl-room[data-open] form')).toBeNull()
   })
 
+  it('gives the keyboard back to Add agents, which opened its form', async () => {
+    openForm()
+    const cancel = [...page.querySelectorAll<HTMLElement>('form button')].find(
+      (one) => one.textContent === 'Cancel',
+    )!
+    cancel.focus()
+    press(cancel)
+    // Its room closes first (Fold.tsx).
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 280)))
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Add agents')
+  })
+
   it('says how it is started, in the list and on its page, where it can be removed', async () => {
     state.agents = [claude, agent('acp:mine', 'Mine', { login: undefined, accounts: [] })]
     state.setup = {

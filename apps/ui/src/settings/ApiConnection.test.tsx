@@ -20,6 +20,7 @@ vi.mock('../features/agentset/store', async (original) => ({
 }))
 
 const { ApiConnections } = await import('./ApiConnection')
+const { closeInnermost } = await import('./escape')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -74,4 +75,34 @@ it('brings the form into view: it opens at the end of a long page', async () => 
   await toggle()
   await folded()
   expect(seen).toHaveBeenCalled()
+})
+
+it('gives the keyboard back to its button on Escape, and leaves it where you put it', async () => {
+  const add = page.querySelector<HTMLElement>('.yl-set__add')!
+  add.focus()
+  await toggle()
+  await folded()
+  expect(document.activeElement).toBe(inputs()[NAME])
+  await act(async () => void expect(closeInnermost()).toBe(true))
+  expect(document.activeElement).toBe(add)
+
+  await toggle()
+  const other = document.createElement('button')
+  page.append(other)
+  other.focus()
+  await act(async () => void closeInnermost())
+  expect(document.activeElement).toBe(other)
+})
+
+it('still knows its button after a key was refused', async () => {
+  const add = page.querySelector<HTMLElement>('.yl-set__add')!
+  add.focus()
+  await toggle()
+  await type(NAME, 'Work')
+  await type(KEY, 'sk-secret')
+  inputs()[KEY]!.focus()
+  answer.error = 'This key was refused.'
+  await act(async () => page.querySelector<HTMLElement>('form [type="submit"]')!.click())
+  await act(async () => void closeInnermost())
+  expect(document.activeElement).toBe(add)
 })
