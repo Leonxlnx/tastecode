@@ -29,6 +29,8 @@ import { useEscapeCloses } from './escape'
 import '../styles/features/browser-page.css'
 
 const NONE: never[] = []
+/** As long as an extension's words may be to stand in its row whole. */
+const ROW_WORDS = 60
 
 const KIND_WORDS = { camera: 'Camera', microphone: 'Microphone', notifications: 'Notifications' }
 
@@ -93,6 +95,8 @@ function ExtensionRow({
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
+            {/* The row has a short one in full, and cuts a longer one. */}
+            {about.length > ROW_WORDS && <p className="yl-set__note">{about}</p>}
             {removing ? (
               <Acts at="asks">
                 <span>Remove {extension.name}?</span>

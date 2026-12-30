@@ -73,6 +73,17 @@ describe('Settings › Browser', () => {
     expect(host.querySelector('button[role="switch"]')!.getAttribute('aria-checked')).toBe('false')
   })
 
+  it('says in full under its row why one did not load, where the row cuts it', async () => {
+    const error =
+      'Manifest version 2 is no longer supported. Ask its maker for a version 3 package.'
+    shell.browserExtensions.mockResolvedValueOnce({ extensions: [{ ...helper, error }] })
+    act(() => root.render(<BrowserSettings />))
+    await settle()
+    expect(host.querySelector('.yl-set__detail .yl-set__note')?.textContent).toBe(
+      `Didn’t load: ${error}`,
+    )
+  })
+
   it('says why an extension was not added', async () => {
     act(() => root.render(<BrowserSettings />))
     await settle()
