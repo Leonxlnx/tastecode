@@ -44,6 +44,7 @@ import { baseName, dirName } from '../paths'
 import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
 import { scriptOf } from './command-words'
+import { CommandText } from './CommandText'
 import { DiffLine, useDiffInk } from './DiffLine'
 import { Folds } from './folds'
 import { PictureChip } from './Lightbox'
@@ -213,6 +214,11 @@ const FoldSeen = createContext(true)
     what the agent thought). */
 function OnceOpened({ children }: { children: ReactNode }) {
   return useContext(FoldSeen) ? children : null
+}
+
+/** A closed fold has a command only for Find: how its lines end matters once it is seen. */
+function OpenedCommand({ text }: { text: string }) {
+  return useContext(FoldSeen) ? <CommandText text={text} /> : text
 }
 
 export function useOpen(id: string): [boolean, (open: boolean) => void] {
@@ -478,7 +484,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
                 data-mono={item.tool === 'run' || undefined}
                 {...(short !== whole ? { title: hintOf(whole) } : {})}
               >
-                {short}
+                {card && short && item.tool === 'run' ? <CommandText text={short} /> : short}
               </span>
             )}
           </span>
@@ -501,7 +507,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
         <Fold id={item.id} open={Boolean(open)}>
           {showWhole && (
             <p className="yl-tl__full" data-mono={item.tool === 'run' || undefined}>
-              {whole}
+              {item.tool === 'run' ? <OpenedCommand text={whole} /> : whole}
             </p>
           )}
           {more && (

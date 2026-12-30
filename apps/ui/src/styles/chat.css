@@ -1684,6 +1684,11 @@ html[data-render='soft'] .yl-thread__scroll {
   font: 400 11.5px / 18px var(--font-mono);
 }
 
+/* A hyphen of a command and the letter after it (CommandText.tsx): no line ends between them. */
+.yl-tl__hyphen {
+  white-space: nowrap;
+}
+
 /* An opened Read: the numbers in their own quiet column, a long line wraps under its text. */
 .yl-tl__lines {
   white-space: normal;
