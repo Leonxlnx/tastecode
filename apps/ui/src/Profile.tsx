@@ -11,6 +11,8 @@ import type { Agent, GitHubStatus, ProfileDay, ProfileStats } from '@yolren/cont
 import { logoFor, nameOf, planName, tightest, useAgents } from './agents'
 import { Avatar } from './Avatar'
 import { githubStatus, listPullRequests, useGitHubAccount, type PullRequests } from './connect'
+import { shortLimit } from './engine/agents/limit-words'
+import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 import { CameraIcon, GitHubIcon, PhotoIcon, TrashIcon } from './icons'
 import { keptStats, NAME_MAX, readStats, saveMe, useMe, faceOf } from './me'
 import { WORDS } from './locale'
@@ -28,7 +30,6 @@ import './styles/chat.css'
 
 const MAC = navigator.userAgent.includes('Mac')
 const WEEKS = 53
-const HIGH = 80
 const REREAD_MS = 1200
 
 const NUMBER = new Intl.NumberFormat(WORDS)
@@ -445,6 +446,7 @@ function Activity({ year, ready }: { year: Year; ready: boolean }) {
 
 function Providers({ stats }: { stats: ProfileStats | null }) {
   const { agents } = useAgents()
+  const display = useLimitDisplay()
   const shown = agents.filter(
     (agent) => agent.installed !== false || stats?.accounts.some((one) => one.agent === agent.id),
   )
@@ -489,6 +491,7 @@ function Providers({ stats }: { stats: ProfileStats | null }) {
               {accounts.map((account) => {
                 const used = ran.find((one) => one.account === account.id)
                 const limit = tightest(account)
+                const state = limit && showLimit(limit, display)
                 return (
                   <div key={account.id} className="yl-prof__acct">
                     <span
@@ -511,12 +514,9 @@ function Providers({ stats }: { stats: ProfileStats | null }) {
                             : 'Signed out'}
                       </span>
                     </span>
-                    {limit && (
-                      <span
-                        className="yl-set__state"
-                        data-high={limit.percent >= HIGH ? '' : undefined}
-                      >
-                        {limit.percent}% of {limit.label.toLowerCase()}
+                    {limit && state && (
+                      <span className="yl-set__state" data-high={state.high ? '' : undefined}>
+                        {state.text} · {shortLimit(limit.label)}
                       </span>
                     )}
                   </div>

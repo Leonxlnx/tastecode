@@ -11,6 +11,7 @@ import {
   useNow,
 } from './agents'
 import { toneOf } from './logo-tones'
+import { shortLimit } from './engine/agents/limit-words'
 import { accountCanReadLimits, isElapsed, lastReset } from './engine/agents/limits'
 import { sameSource } from './engine/core/sources'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
@@ -58,14 +59,6 @@ export function Close({ onClose, label }: { onClose: () => void; label: string }
     </button>
   )
 }
-
-const short = (label: string) =>
-  label
-    .replace(/^current session$/i, 'Session')
-    .replace(/(\d+)\s*-?\s*hours?(\s+limit)?/i, '$1h')
-    .replace(/weekly/i, 'Week')
-    .replace(/\s*limit$/i, '')
-    .replace(/\s*·\s*/g, ' ')
 
 export function StatusBand({
   agent: agentId,
@@ -115,7 +108,7 @@ export function StatusBand({
               <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
                 <circle cx="8" cy="8" r="6" pathLength={100} />
               </svg>
-              <span className="yl-top__quiet">{short(limit.label)}</span>
+              <span className="yl-top__quiet">{shortLimit(limit.label)}</span>
               <span className="yl-top__value">Unknown</span>
             </span>
           )
@@ -139,7 +132,7 @@ export function StatusBand({
                 />
               )}
             </svg>
-            <span className="yl-top__quiet">{short(limit.label)}</span>
+            <span className="yl-top__quiet">{shortLimit(limit.label)}</span>
             <span className="yl-top__value">
               {percent}%<span className="yl-sr"> {display}</span>
             </span>

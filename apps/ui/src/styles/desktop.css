@@ -831,6 +831,33 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
+/* An account and its plan: a long name gives way, the plan is said whole. */
+.yl-dd__who {
+  display: flex;
+  align-items: baseline;
+}
+
+.yl-dd__who > * {
+  flex: none;
+}
+
+.yl-dd__who > .yl-dd__who-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yl-dd__who > .yl-dd__inuse {
+  align-self: center;
+}
+
+.yl-dd__who > .yl-dd__plan {
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .yl-dd__plan {
   margin-left: 6px;
   color: var(--nd-text-3);
@@ -1102,6 +1129,23 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin-top: 8px;
 }
 
+/* A family of models with limits of its own, said once over them. */
+.yl-limit__family {
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yl-limit__family + .yl-limit {
+  margin-top: 4px;
+}
+
+.yl-limit + .yl-limit__family {
+  margin-top: 12px;
+}
+
 .yl-limit__top {
   display: flex;
   align-items: baseline;
@@ -1111,7 +1155,15 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 400 12px / 14px var(--font-ui);
 }
 
+.yl-limit__top > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .yl-limit__value {
+  flex: none;
   color: var(--nd-text);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -8079,6 +8131,7 @@ textarea.yl-np__input {
 .yl-crow__title,
 .yl-cproj__name,
 .yl-dd__label,
+.yl-dd__who > *,
 .yl-dd__me .yl-dd__name,
 .yl-pal__label {
   margin-block: -2px;

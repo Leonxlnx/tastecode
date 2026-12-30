@@ -10,6 +10,7 @@
  * features/usage/usage.ts. Styles: styles/features/usage.css.
  */
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -26,6 +27,7 @@ import type {
   UsagePeriod,
 } from '@yolren/contracts'
 import { logoFor, nameOf, planName, useAgents, useNow } from '../agents'
+import { limitGroups } from '../engine/agents/limit-words'
 import { sameSource } from '../engine/core/sources'
 import antigravityLogo from '../assets/providers/antigravity-mono.png'
 import claudeLogo from '../assets/providers/claude-mono.png'
@@ -239,7 +241,12 @@ function PlanLimits({ now }: { now: number }) {
       .map((account) => ({ agent, account })),
   )
   if (plans.length === 0) return null
-  const most = Math.max(...plans.map(({ account }) => account.limits.length))
+  // A plan split by family has the families' names in a column before their rings.
+  const most = Math.max(
+    ...plans.flatMap(({ account }) =>
+      limitGroups(account.limits).map((group) => group.limits.length + (group.family ? 1 : 0)),
+    ),
+  )
   const columns: CSSProperties & Record<'--limits', number> = {
     '--limits': Math.min(most, LIMITS_BESIDE),
   }
@@ -324,8 +331,20 @@ function Plan({
         )}
       </span>
       <div className="f-usage-rings">
-        {account.limits.map((limit) => (
-          <LimitRing key={limit.id} name={name} limit={limit} display={display} now={now} />
+        {limitGroups(account.limits).map(({ family, limits }) => (
+          <Fragment key={family}>
+            {family && <span className="f-usage-family">{family}</span>}
+            {limits.map(({ limit, word }) => (
+              <LimitRing
+                key={limit.id}
+                name={name}
+                limit={limit}
+                word={word}
+                display={display}
+                now={now}
+              />
+            ))}
+          </Fragment>
         ))}
       </div>
     </div>

@@ -8,7 +8,8 @@ import grokLogo from './assets/providers/grok.png'
 import openaiLogo from './assets/providers/openai.png'
 import opencodeLogo from './assets/providers/opencode.png'
 import { notifyLevel, showNotification } from './chat/store'
-import { isElapsed } from './engine/agents/limits'
+import { limitName } from './engine/agents/limit-words'
+import { isElapsed, planLimits } from './engine/agents/limits'
 import { markUrl, warmMarks } from './engine/agents/logos'
 import { host } from './host'
 import { CLOCK, WORDS } from './locale'
@@ -268,20 +269,11 @@ export function shortNameOf(agent: Agent, account: AgentAccount) {
   return taken ? name : short
 }
 
-/**
- * A limit's name as a sentence has it: "5-hour limit", "session limit", "weekly limit". The
- * server's labels differ by agent ("5 hours", "Session", "Weekly limit"), so one that has no
- * "limit" in it gets one, and a bare count of hours is joined with a hyphen.
- */
-export function limitName(label: string | undefined) {
-  if (!label) return 'usage limit'
-  const hours = /^(\d+) hours?$/i.exec(label.trim())
-  if (hours) return `${hours[1]}-hour limit`
-  return (/limit/i.test(label) ? label : `${label} limit`).toLowerCase()
-}
+export { limitName }
 
+/** The fullest limit of an account, the one it is told by. */
 export function tightest(account: AgentAccount, now = Date.now()): AgentLimit | undefined {
-  const shared = account.limits.filter((limit) => limit.kind !== 'model' && !isElapsed(limit, now))
+  const shared = planLimits(account.limits).filter((limit) => !isElapsed(limit, now))
   return shared.reduce<AgentLimit | undefined>(
     (most, limit) => (!most || limit.percent > most.percent ? limit : most),
     undefined,

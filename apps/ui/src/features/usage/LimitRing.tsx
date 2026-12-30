@@ -13,11 +13,14 @@ const ROUND = 2 * Math.PI * R
 export function LimitRing({
   name,
   limit,
+  word,
   display,
   now,
 }: {
   name: string
   limit: AgentLimit
+  /** What it is called beside its ring, in few words (engine/agents/limit-words.ts). */
+  word: string
   display: LimitDisplay
   now: number
 }) {
@@ -52,7 +55,7 @@ export function LimitRing({
         <b>{over ? '–' : percent}</b>
       </span>
       <span className="f-ring__words">
-        <span title={limit.label}>{limit.label}</span>
+        <span title={limit.label}>{word}</span>
         {(over || time) && (
           <span title={when}>
             {/* Left out in every ring of the list where one has no room for it (fitResets.ts). */}
