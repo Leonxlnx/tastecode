@@ -147,6 +147,7 @@ const COMPUTER_USE_SETTING = 'computer-use'
 const REPLY_FIRST_SETTING = 'agent-note-reply-first'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const BACKGROUND_WORK_SETTING = 'background-work'
+const GO_ON_SETTING = 'go-on-after-crash'
 const CLI_VERSIONS_SETTING = 'cli-versions'
 /**
  * When the user put a thread away, or NULL. Archive settles a chat; `closed_at` is set only for
@@ -1303,6 +1304,8 @@ export class Store {
   #searchSnapshots = new Map<string, SearchSnapshot>()
   /** Fresh searches may share ranked IDs only while the searchable event index is unchanged. */
   #searchRevision = 0
+  /** The chats that waited for an answer when the last process ended (recoverInterruptedThreads). */
+  readonly #askedWhenCut = new Set<string>()
   /** Keeps the streamed-event path from querying SQLite just to skip search indexing. */
   #ephemeralThreads = new Set<string>()
   /** Sub-agent runs: what each chat started, and where its result stands. */
@@ -4396,6 +4399,15 @@ export class Store {
     this.#writeAppSetting.run(BACKGROUND_WORK_SETTING, value)
   }
 
+  /** The chats that go on by themselves after a crash, as `GoOnAfterCrash` serialized them. */
+  goOnSnapshot(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, GO_ON_SETTING)?.value
+  }
+
+  setGoOnSnapshot(value: string): void {
+    this.#writeAppSetting.run(GO_ON_SETTING, value)
+  }
+
   savedPrompts(): string | undefined {
     return sqliteRow<StringValueRow>(this.#readAppSetting, SAVED_PROMPTS_SETTING)?.value
   }
@@ -5544,6 +5556,7 @@ export class Store {
         // An open turn ended when the old process last wrote to its chat (its last output),
         // not at this restart, which can come much later.
         const endedAt = state.openTurns.size > 0 ? this.#lastEventAt(threadId) : undefined
+        if (state.approvals.size > 0 || state.userInputs.size > 0) this.#askedWhenCut.add(threadId)
         for (const event of interruptedLifecycleEvents(state, at, { endedAt })) {
           this.#appendEvent(threadId, event, at)
         }
@@ -5579,6 +5592,11 @@ export class Store {
       this.#searchRevision += 1
       throw error
     }
+  }
+
+  /** Whether the chat waited for the person's answer when the last process ended. */
+  askedWhenCut(threadId: string): boolean {
+    return this.#askedWhenCut.has(threadId)
   }
 
   /**

@@ -4,6 +4,7 @@ import { dataFolder } from '@harness/proc/data-folder'
 import { takeFeedbackConfig } from './feedback-config.js'
 import { takeEdition } from './provider-edition.js'
 import { desktopMessage } from './desktop-message.js'
+import { takeAfterCrash } from './go-on-after-crash.js'
 import { keepServing } from './keep-serving.js'
 import { startPulse } from './pulse.js'
 import { DEFAULT_PORT, startServer } from './server.js'
@@ -27,6 +28,7 @@ delete process.env['HARNESS_FLEET_WINDOW_TOKEN']
 const instanceToken = process.env['HARNESS_INSTANCE_TOKEN']
 delete process.env['HARNESS_INSTANCE_TOKEN']
 const accessToken = takeAccessToken(process.env)
+const afterCrash = takeAfterCrash(process.env)
 // A `separate-sign-ins` folder in the data folder: every agent signs in inside it, before
 // anything reads a tool's home (signed-out-start.ts).
 enterSignedOutStart(dataFolder(process.env))
@@ -58,6 +60,7 @@ const server = startServer({
   instanceToken,
   fleetWindowToken,
   feedback,
+  afterCrash,
   ...(toDesktop ? { toDesktop } : {}),
 })
 

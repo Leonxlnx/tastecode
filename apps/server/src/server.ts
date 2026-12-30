@@ -329,6 +329,11 @@ export function startServer(
     /** Resolved by the entry point, which also removes it from the environment. */
     feedback?: FeedbackConfig
     /**
+     * The desktop started this server because the one before it ended by itself, never after a
+     * quit or an update: the chats that were cut off go on by themselves.
+     */
+    afterCrash?: boolean
+    /**
      * Sends to the desktop process over its private channel (the utility process's parent
      * port, or Node IPC); only a server the desktop app started has one.
      */
@@ -520,6 +525,7 @@ export function startServer(
   // Chats TasteCode ran a turn in that ended before the history service existed, a restart
   // first: their saved sessions may still show that turn as under way.
   const ownTurnsBeforeHistory = new Set<string>(store.recoverInterruptedThreads())
+  const cutOff = [...ownTurnsBeforeHistory]
   let ownTurnEnded = (threadId: string) => {
     ownTurnsBeforeHistory.add(threadId)
   }
@@ -807,6 +813,8 @@ export function startServer(
     attachmentPath: (file) => attachments.find(file),
   })
   reportStartupMilestone('server-orchestrator-ready')
+  // At once, not when background work begins: another crash can come before that.
+  orchestrator.noteStart?.({ crashed: options.afterCrash === true, cut: cutOff })
   // Limit-reset folders an earlier run could not remove (a process still held one): no reset
   // is open yet, so only the app's own left-overs go (limit-reset.ts `sweepResetFolders`).
   // Nothing may throw out of this timer (it would end the server); the sweep itself never does.
@@ -1313,6 +1321,14 @@ export function startServer(
   if (!options.deviceWorker) {
     startWork.add('starting schedules', () => schedules.start())
     startWork.add('going on with sub-agents', () => orchestrator.continueSubagents())
+    startWork.add('going on after a crash', () =>
+      orchestrator.goOnAfterCrash(async (threadId) => {
+        await loadProviderHistory(threadId)
+        // The person may have taken it up in the agent's own program meanwhile.
+        if (providerHistoryReady?.runningElsewhere(threadId))
+          throw new Error(`it runs in ${elsewhereName(threadId)}`)
+      }),
+    )
   }
   startWork.add('looking for agents', async () => (await providerService()).prewarmProviders())
   // A previous run killed mid-session leaves git believing in checkouts that
