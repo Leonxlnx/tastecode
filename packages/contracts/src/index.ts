@@ -19,6 +19,7 @@ export * from './voice-message.js'
 export * from './waits.js'
 export type {
   ProviderHistoryListOptions,
+  ProviderHistoryRead,
   ProviderHistorySession,
   ProviderLiveSession,
   ProviderHistorySource,
