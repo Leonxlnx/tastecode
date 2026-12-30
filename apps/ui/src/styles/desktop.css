@@ -6581,15 +6581,23 @@ html[data-away] .yl-working {
 }
 
 .yl-prd__repo {
+  display: flex;
   min-width: 0;
-  overflow: hidden;
   color: var(--nd-text-2);
   font: 400 13px / 16px var(--font-ui);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* A long name is cut, never the number after it. */
+.yl-prd__repo > b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: inherit;
+  text-overflow: ellipsis;
+}
+
 .yl-prd__repo > span {
+  flex: none;
   margin-left: 5px;
   color: var(--nd-text-3);
   font-variant-numeric: tabular-nums;

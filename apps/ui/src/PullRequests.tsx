@@ -580,7 +580,7 @@ function Opening({
         <div className="yl-prd__card">
           <div className="yl-prd__kicker">
             <span className="yl-prd__repo">
-              {asked.repo}
+              <b>{asked.repo}</b>
               <span>#{asked.number}</span>
             </span>
           </div>
@@ -746,7 +746,7 @@ function Detail({
               {STATE_NAME[pr.state]}
             </span>
             <span className="yl-prd__repo">
-              {pr.repo}
+              <b>{pr.repo}</b>
               <span>#{pr.number}</span>
             </span>
           </div>
