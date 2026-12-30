@@ -30,6 +30,7 @@ import { patience, type Patience } from '@harness/proc/patience'
 import { discoverAgentModels, findAgentSpec, type AcpAgentSpec } from './agents.js'
 import { askedFor, effectiveToolKind, optionFor, type PermissionOption } from './approvals.js'
 import { ACP_CAPABILITIES } from './capabilities.js'
+import { LeftRunningCommands } from './left-running.js'
 import { mapAcpCommands, skillMentionAsCommand, startsWithAcpCommand } from './commands.js'
 import {
   asRecord,
@@ -446,6 +447,16 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   #subagents: AcpSubagentTracker
   /** Running stoppable background commands/monitors reported by the agent. */
   #backgroundTaskMap = new Map<string, BackgroundRow>()
+  /** What an agent that reports no such task left running (a dev server). */
+  readonly #leftRunning = new LeftRunningCommands({
+    pid: () => this.#pid,
+    changed: (ended) => {
+      for (const id of ended) this.emit('backgroundTaskEnded', { id })
+      this.#emitBackgroundState()
+    },
+  })
+  /** The agent's process. */
+  #pid: number | undefined
   /** Running background subagents reported via `background_tasks` (`kind: 'subagent'`). */
   #reportedBackgroundAgents = new Map<string, BackgroundRow>()
   // A spawn stays active until its matching finish, even if a task list arrives in between.
@@ -839,7 +850,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
    */
   hasBackgroundWork(): boolean {
     return (
-      this.#backgroundTaskMap.size > 0 ||
+      this.#allBackgroundTasks().length > 0 ||
       this.#allBackgroundAgents().length > 0 ||
       this.#pendingWakes > 0 ||
       this.#activeTurn?.providerInitiated === true
@@ -853,7 +864,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   /** Running background shell commands/monitors the user can inspect and stop. */
   backgroundTasks(): ReadonlyArray<{ id: string; description: string }> {
-    return [...this.#backgroundTaskMap.values()]
+    return this.#allBackgroundTasks()
   }
 
   /** Running background subagents in this agent process. */
@@ -877,6 +888,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   /** Stops one running background task (`_x.ai/task/kill`); already ended is a no-op. */
   async stopBackgroundTask(taskId: string): Promise<void> {
+    if (this.#leftRunning.has(taskId)) return this.#leftRunning.stop(taskId)
     if (!this.#backgroundTaskMap.has(taskId) || !this.#rpc || !this.#sessionId) return
     await this.#rpc.request('_x.ai/task/kill', {
       sessionId: this.#sessionId,
@@ -1077,39 +1089,37 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       throw new Error(`${this.#spec.name} stopped while it was starting.`)
     }
     let stderr = ''
-    const rpc = new StdioJsonRpc(
-      this.#spawn(this.#spec.command, args, {
-        cwd: workspacePath,
-        ...(this.#spec.env || this.#env ? { env: { ...this.#spec.env, ...this.#env } } : {}),
-      }),
-      this.#spec.name,
-      {
-        onFailure: (error) => {
-          explainExit(error, stderr, {
-            starting: this.#rpc !== rpc || !this.#sessionId,
-            secrets: [...this.#mcpServers, ...this.#managedMcp].flatMap((server) =>
-              ('env' in server ? server.env : server.headers).map(({ value }) => value),
-            ),
+    const child = this.#spawn(this.#spec.command, args, {
+      cwd: workspacePath,
+      ...(this.#spec.env || this.#env ? { env: { ...this.#spec.env, ...this.#env } } : {}),
+    })
+    this.#pid = child.pid
+    const rpc = new StdioJsonRpc(child, this.#spec.name, {
+      onFailure: (error) => {
+        explainExit(error, stderr, {
+          starting: this.#rpc !== rpc || !this.#sessionId,
+          secrets: [...this.#mcpServers, ...this.#managedMcp].flatMap((server) =>
+            ('env' in server ? server.env : server.headers).map(({ value }) => value),
+          ),
+        })
+        if (this.#rpc !== rpc) return
+        this.#rpc = undefined
+        this.#sessionId = undefined
+        const turn = this.#activeTurn
+        this.#clearTurn()
+        this.#endBackgroundWork()
+        if (turn) {
+          this.emit('event', {
+            type: 'thread.error',
+            threadId: turn.threadId,
+            message: error.message,
           })
-          if (this.#rpc !== rpc) return
-          this.#rpc = undefined
-          this.#sessionId = undefined
-          const turn = this.#activeTurn
-          this.#clearTurn()
-          this.#endBackgroundWork()
-          if (turn) {
-            this.emit('event', {
-              type: 'thread.error',
-              threadId: turn.threadId,
-              message: error.message,
-            })
-            this.emit('event', { type: 'turn.completed', turnId: turn.turnId, status: 'failed' })
-          }
-          this.#processStop = Promise.resolve(rpc.dispose())
-          this.emit('disconnected')
-        },
+          this.emit('event', { type: 'turn.completed', turnId: turn.turnId, status: 'failed' })
+        }
+        this.#processStop = Promise.resolve(rpc.dispose())
+        this.emit('disconnected')
       },
-    )
+    })
     this.#rpc = rpc
     rpc.onStderr((text) => {
       stderr = (stderr + text).slice(-EXIT_STDERR_CHARS)
@@ -1367,6 +1377,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
     for (const event of streamer.translate(update)) {
       this.emit('event', this.#subagents.decorateEvent(event))
+      if ('item' in event && !this.#hasXaiExtensions) this.#leftRunning.note(event.item)
     }
     if (isTool) this.#emitBackgroundState()
   }
@@ -1556,6 +1567,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     return true
   }
 
+  #allBackgroundTasks(): BackgroundRow[] {
+    return [...this.#backgroundTaskMap.values(), ...this.#leftRunning.rows()]
+  }
+
   #allBackgroundAgents(): BackgroundRow[] {
     const merged = new Map(this.#reportedBackgroundAgents)
     for (const [id, row] of this.#spawnedBackgroundAgents) merged.set(id, row)
@@ -1564,7 +1579,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   #emitBackgroundState(): void {
-    const tasks = [...this.#backgroundTaskMap.values()]
+    const tasks = this.#allBackgroundTasks()
     const agents = this.#allBackgroundAgents()
     if (
       !sameBackgroundRows(tasks, this.#lastBackgroundTasks) ||
@@ -1583,7 +1598,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   /** Process ended or relaunched: clear running background work and report lost descriptions. */
   #endBackgroundWork(relaunched = false): void {
-    const seen = new Map(this.#backgroundTaskMap)
+    const seen = new Map(this.#allBackgroundTasks().map((row) => [row.id, row]))
+    this.#leftRunning.clear()
     for (const row of this.#allBackgroundAgents()) {
       if (!seen.has(row.id)) seen.set(row.id, row)
     }
@@ -1893,6 +1909,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       status === 'completed' ? 'completed' : 'failed',
       status === 'interrupted' ? 'all' : 'main',
     )
+    this.#leftRunning.turnEnded()
     if (usage) this.emit('event', { type: 'usage.updated', usage })
     // A refused or truncated turn must not look identical to a successful
     // one — the stop reason goes to the user, not into a log nobody reads.

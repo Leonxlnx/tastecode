@@ -1,0 +1,183 @@
+import type { Item } from '@harness/contracts'
+import { liveProcesses, type LiveProcessInfo } from '@harness/proc/kill'
+
+/** What a command starts and does not wait for is a moment old when its turn ends. */
+const LOOK_MS = 3_000
+const CHECK_MS = 5_000
+/** `ps` tells a start to the second, and an agent tells of its command shortly after or before. */
+const SLACK_MS = 1_500
+/** Every console program on Windows has one; it is no work of its own. */
+const CONSOLE_HOST = /^conhost\.exe$/i
+
+type Command = { command: string; from: number; to: number | undefined }
+type Started = Pick<LiveProcessInfo, 'pid' | 'startedAtMs'>
+type Row = { description: string; processes: Started[] }
+
+type Deps = {
+  /** The agent's own process. */
+  pid: () => number | undefined
+  /** A row came or went. `ended`: the ids of commands that ended by themselves or were stopped. */
+  changed: (ended: readonly string[]) => void
+  list?: () => Promise<LiveProcessInfo[] | undefined>
+  alive?: (pid: number) => boolean
+  end?: (pid: number) => void
+}
+
+/**
+ * Commands an agent left running after its turn, such as a dev server. The protocol has no word
+ * for them, so the app took the chat for idle, ended the agent two minutes later, and the server
+ * with it. They are told from the agent's own processes: one that was started while a command of
+ * the turn ran, and still runs once the turn is over. A tool server of the agent's own starts
+ * with the session or a prompt, not with a command.
+ */
+export class LeftRunningCommands {
+  readonly #deps: Required<Deps>
+  readonly #turn = new Map<string, Command>()
+  readonly #rows = new Map<string, Row>()
+  #check: ReturnType<typeof setInterval> | undefined
+  /** Counts the agent's processes, so an answer about one that is gone is not used. */
+  #run = 0
+
+  constructor(deps: Deps) {
+    this.#deps = {
+      list: liveProcesses,
+      alive: isAlive,
+      end: (pid) => process.kill(pid),
+      ...deps,
+    }
+  }
+
+  /** A command row of the running turn, as it starts, changes and ends. */
+  note(item: Item): void {
+    if (item.type !== 'command') return
+    const known = this.#turn.get(item.id)
+    const command = item.command ?? item.text ?? known?.command
+    if (!command) return
+    const over = item.status !== 'started'
+    this.#turn.set(item.id, {
+      command,
+      from: known?.from ?? item.createdAt,
+      to: over ? (known?.to ?? Date.now()) : undefined,
+    })
+  }
+
+  turnEnded(): void {
+    if (this.#turn.size === 0) return
+    const now = Date.now()
+    const commands = [...this.#turn].map(
+      ([id, one]) => [id, { ...one, to: one.to ?? now }] as const,
+    )
+    this.#turn.clear()
+    const run = this.#run
+    setTimeout(() => {
+      if (run === this.#run) void this.#find(commands, run).catch(() => undefined)
+    }, LOOK_MS).unref()
+  }
+
+  rows(): { id: string; description: string }[] {
+    return [...this.#rows].map(([id, { description }]) => ({ id, description }))
+  }
+
+  has(id: string): boolean {
+    return this.#rows.has(id)
+  }
+
+  /** Ends one, with whatever it has started since. */
+  async stop(id: string): Promise<void> {
+    const row = this.#rows.get(id)
+    if (!row) return
+    const live = (await this.#deps.list()) ?? []
+    // A number may have been given to another program since: only the same start is the same one.
+    const roots = row.processes.filter(({ pid, startedAtMs }) =>
+      live.some((one) => one.pid === pid && one.startedAtMs === startedAtMs),
+    )
+    const ends = new Set(roots.map(({ pid }) => pid))
+    for (const { pid } of descendants(live, ends)) ends.add(pid)
+    for (const pid of ends) {
+      try {
+        this.#deps.end(pid)
+      } catch {
+        // It ended first.
+      }
+    }
+    if (this.#rows.delete(id)) this.#deps.changed([id])
+  }
+
+  /** The agent's process ends, and with it all it started. */
+  clear(): void {
+    this.#run += 1
+    this.#turn.clear()
+    this.#rows.clear()
+    clearInterval(this.#check)
+    this.#check = undefined
+  }
+
+  async #find(commands: readonly (readonly [string, Command])[], run: number): Promise<void> {
+    const agent = this.#deps.pid()
+    if (agent === undefined) return
+    const live = await this.#deps.list()
+    if (!live || run !== this.#run) return
+    let found = false
+    const known = new Set(
+      [...this.#rows.values()].flatMap((row) => row.processes.map((p) => p.pid)),
+    )
+    for (const one of descendants(live, new Set([agent]))) {
+      if (known.has(one.pid) || CONSOLE_HOST.test(one.comm)) continue
+      const by = commands.findLast(
+        ([, { from, to }]) =>
+          one.startedAtMs >= from - SLACK_MS && one.startedAtMs <= (to ?? 0) + SLACK_MS,
+      )
+      if (!by) continue
+      const [id, { command }] = by
+      const row = this.#rows.get(id) ?? { description: command, processes: [] }
+      row.processes.push({ pid: one.pid, startedAtMs: one.startedAtMs })
+      this.#rows.set(id, row)
+      found = true
+    }
+    if (!found) return
+    this.#check ??= setInterval(() => this.#drop(), CHECK_MS)
+    this.#check.unref()
+    this.#deps.changed([])
+  }
+
+  /** Takes off what has ended. */
+  #drop(): void {
+    const ended: string[] = []
+    for (const [id, row] of this.#rows) {
+      if (row.processes.some(({ pid }) => this.#deps.alive(pid))) continue
+      this.#rows.delete(id)
+      ended.push(id)
+    }
+    if (this.#rows.size === 0) {
+      clearInterval(this.#check)
+      this.#check = undefined
+    }
+    if (ended.length > 0) this.#deps.changed(ended)
+  }
+}
+
+/** Everything started under these, and on macOS and Linux what is left of their group. */
+function descendants(live: readonly LiveProcessInfo[], roots: ReadonlySet<number>) {
+  const under = new Set(roots)
+  const found: LiveProcessInfo[] = []
+  for (let grown = true; grown;) {
+    grown = false
+    for (const one of live) {
+      if (under.has(one.pid) || one.stat?.startsWith('Z')) continue
+      if (!under.has(one.ppid) && !(one.pgid !== undefined && roots.has(one.pgid))) continue
+      under.add(one.pid)
+      found.push(one)
+      grown = true
+    }
+  }
+  return found
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
