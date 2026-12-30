@@ -1398,7 +1398,7 @@ export function ChatList({
     aim && `chat:${aim.id}`,
   ]
   const rowsOf = (key: string, all: Chat[], first: number) => {
-    const { rows, hidden } = foldChats(all, first, selected, view.sort === 'updated')
+    const { rows, hidden } = foldChats(all, first, selected, view.sort === 'updated', held)
     const more = view.more.includes(key)
     const words = key.startsWith('date:') ? ageInDay : age
     return (

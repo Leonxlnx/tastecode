@@ -1,6 +1,7 @@
 import type { ChatSummary, Place } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import {
+  foldChats,
   latestChats,
   listed,
   organize,
@@ -152,6 +153,25 @@ describe('while the pointer is at the list', () => {
     expect(ids(drawn(after, view('list')).sections[0]!.chats)).toEqual(['b', 'works', 'a'])
     expect(ids(projectsOf(after, false, null, [], 'updated', held))).toEqual(['/site', '/app'])
     expect(ids(projectsOf(after, false))).toEqual(['/app', '/site'])
+  })
+
+  it('folds none of the rows in sight away', () => {
+    const quiet = ['q1', 'q2', 'q3', 'q4', 'q5'].map((id, i) => chat(id, (i + 1) * M))
+    const list = [chat('works', H, { state: 'running' }), ...quiet]
+    const then = placesNow(list)
+    const inSight = (chats: Chat[], keep: typeof held | null) =>
+      foldChats(
+        drawn(chats, view('project'), keep).sections[0]!.chats,
+        4,
+        'works',
+        true,
+        keep,
+      ).rows.flatMap((row) => (Array.isArray(row) ? [] : row.id))
+    const rows = ['works', 'q1', 'q2', 'q3', 'q4']
+    expect(inSight(list, null)).toEqual(rows)
+    const ended = [chat('works', 0), ...quiet]
+    expect(inSight(ended, then)).toEqual(rows)
+    expect(inSight(ended, null)).toEqual(['works', 'q1', 'q2', 'q3'])
   })
 
   it('also in Activity, but your own mark acts at once', () => {

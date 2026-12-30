@@ -332,20 +332,28 @@ export const FIRST = { project: 4, group: 8 } as const
 /**
  * Fold consecutive quiet chats together so Show more preserves the chosen sort order. `lifted`:
  * what goes on now was put on top (`rankOf`). It then takes no room from the chats it came past:
- * the ones last used are in sight as they were.
+ * the ones last used are in sight as they were. `held`: while someone is at the list, what was in
+ * sight stays so; a row that folded away would pull up all below it.
  */
-export function foldChats(chats: Chat[], first: number, selected: string | null, lifted = false) {
+export function foldChats(
+  chats: Chat[],
+  first: number,
+  selected: string | null,
+  lifted = false,
+  held: Places | null = null,
+) {
   const rows: (Chat | Chat[])[] = []
-  const going: Chat[] = []
+  const going: Used[] = []
   let hidden = 0
   for (const [index, chat] of chats.entries()) {
-    const past = index < first + going.length ? going.filter((one) => cameLater(chat, one)) : []
-    const active = chat.status === 'running' || chat.status === 'waiting'
+    const rank = rankOf(chat, 'updated', held)
+    const used = { id: chat.id, at: rank % NOW }
+    const past = index < first + going.length ? going.filter((one) => cameLater(used, one)) : []
     if (
       index - past.length < first ||
       chat.id === selected ||
-      active ||
-      chat.status === 'ready' ||
+      IN_SIGHT.has(chat.status) ||
+      IN_SIGHT.has(held?.get(chat.id)?.status ?? chat.status) ||
       chat.unread
     ) {
       rows.push(chat)
@@ -355,14 +363,18 @@ export function foldChats(chats: Chat[], first: number, selected: string | null,
       else rows.push([chat])
       hidden++
     }
-    if (lifted && isGoing(chat)) going.push(chat)
+    if (lifted && rank >= NOW) going.push(used)
   }
   return { rows, hidden }
 }
 
+/** Never folded away, however old. */
+const IN_SIGHT: ReadonlySet<ChatStatus> = new Set(['running', 'waiting', 'ready'])
+
+type Used = { id: string; at: number }
 /** Whether `a` was used after `b`, by their times alone. */
-const cameLater = (a: Chat, b: Chat) =>
-  a.updated > b.updated || (a.updated === b.updated && a.id.localeCompare(b.id) < 0)
+const cameLater = (a: Used, b: Used) =>
+  a.at > b.at || (a.at === b.at && a.id.localeCompare(b.id) < 0)
 
 /** Its agent works, or stands still until you answer. A command left running after a turn (a
     local server) is no work to look for. */
