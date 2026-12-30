@@ -65,7 +65,9 @@ it('opens only what hides the step, scrolls to it and marks it for a moment', ()
   expect(open).toHaveBeenCalledWith('steps:a')
   run()
   expect(box.scrollTop).toBe(444)
-  expect(row.hasAttribute('data-found')).toBe(true)
+  expect(row.hasAttribute('data-step-found')).toBe(true)
+  // That name is Settings' search's, whose frame would stand around the row (desktop.css).
+  expect(row.hasAttribute('data-found')).toBe(false)
   // In sight already: nothing is opened for it.
   open.mockClear()
   go()
