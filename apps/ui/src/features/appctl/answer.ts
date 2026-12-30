@@ -50,6 +50,8 @@ export function applyAppSetting(change: AppSettingChange): { before: string | bo
       setBullets(change.value)
       return { before }
     }
+    case 'homeWords':
+      throw new Error("This window can't change the words over New chat yet.")
   }
 }
 
