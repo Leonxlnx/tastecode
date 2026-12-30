@@ -327,16 +327,22 @@ function ScheduleRow({
   const { opened } = useWorkspace()
   const project = allProjects(opened).find((one) => one.id === schedule.cwd)
   const { progress, steps } = schedule
+  /** Its one time is over: nothing more comes, and there is nothing to pause. */
+  const over = !schedule.paused && schedule.next === undefined && schedule.when.kind === 'once'
   const state =
     progress?.state === 'asking'
       ? 'Needs you'
-      : schedule.paused
-        ? 'Paused'
-        : schedule.next !== undefined
-          ? `Next ${runTime(schedule.next)}`
-          : schedule.when.kind === 'webhook'
-            ? 'Started by a program'
-            : 'Done'
+      : progress?.state === 'stopped'
+        ? 'Stopped'
+        : schedule.paused
+          ? 'Paused'
+          : schedule.next !== undefined
+            ? `Next ${runTime(schedule.next)}`
+            : schedule.when.kind === 'webhook'
+              ? 'Started by a program'
+              : schedule.last?.outcome === 'skipped'
+                ? 'Didn’t run'
+                : 'Done'
   return (
     <div className="yl-set__account" data-open={open || undefined}>
       <div className="yl-set__line">
@@ -350,7 +356,7 @@ function ScheduleRow({
         >
           <span
             className="yl-set__icon yl-set__status"
-            data-status={schedule.paused ? undefined : 'connected'}
+            data-status={schedule.paused || over ? undefined : 'connected'}
           >
             <span className="yl-set__dot" />
           </span>
@@ -436,13 +442,15 @@ function ScheduleRow({
                   {busy === 'run' && <RunningIcon kind="chase" />}
                   Run now
                 </button>
-                <button
-                  className="yl-set__btn"
-                  disabled={busy !== undefined}
-                  onClick={() => pauseSchedule(schedule.id, !schedule.paused)}
-                >
-                  {schedule.paused ? 'Resume' : 'Pause'}
-                </button>
+                {!over && (
+                  <button
+                    className="yl-set__btn"
+                    disabled={busy !== undefined}
+                    onClick={() => pauseSchedule(schedule.id, !schedule.paused)}
+                  >
+                    {schedule.paused ? 'Resume' : 'Pause'}
+                  </button>
+                )}
                 <button
                   className="yl-set__btn"
                   disabled={busy !== undefined}
@@ -569,11 +577,11 @@ function ScheduleForm({
   const modelButton = useRef<HTMLButtonElement>(null)
   // The form closes once a save it sent is through, and stays with the server's reason when
   // it was refused. Through: the engine has spoken since it was sent, and is no longer saving.
-  const [phase, setPhase] = useState<'idle' | 'sent'>('idle')
+  const [phase, setPhase] = useState<'idle' | 'sent' | 'refused'>('idle')
   const sentWith = useRef<SchedulesState | null>(null)
   useEffect(() => {
     if (phase !== 'sent' || stamp === sentWith.current || saving) return
-    if (failed) setPhase('idle')
+    if (failed) setPhase('refused')
     else onDone()
   }, [phase, stamp, saving, failed, onDone])
 
@@ -597,7 +605,7 @@ function ScheduleForm({
     steps.every((step) => step.prompt.trim() !== '') &&
     (mode !== 'full' || confirmFull) &&
     !saving &&
-    phase === 'idle'
+    phase !== 'sent'
   const picked = parseModelKey(model)
   const entry = modelById(model)
   const chosenModel = picked
@@ -795,7 +803,9 @@ function ScheduleForm({
         </button>
       )}
       <Fold>
-        {failed && phase === 'idle' && (
+        {/* Only what came of this form's own save: the engine keeps the reason of the last one, also
+            of a form that has been closed. */}
+        {failed && phase === 'refused' && (
           <p className="yl-set__note yl-set__note--error" role="alert">
             {failed}
           </p>

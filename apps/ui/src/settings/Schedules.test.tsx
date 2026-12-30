@@ -307,6 +307,30 @@ describe('Settings › Schedules', () => {
     })
   }
 
+  it('says in the form that was refused why, and not in the next one', async () => {
+    const refuse = async () => {
+      await act(async () => button('New schedule').click())
+      const form = el.querySelector('form')!
+      await typeInto(form.querySelector('textarea')!, 'Run the tests.')
+      await submit()
+      // The server's answer, which stays with the schedules until something else is saved.
+      fake.schedules = {
+        ...state([schedule()]),
+        failed: { action: 'save', error: 'That time is over.' },
+      }
+      await draw()
+    }
+    await draw()
+    await refuse()
+    expect(text()).toContain('That time is over.')
+    expect(el.querySelector('form [type="submit"]')!.hasAttribute('disabled')).toBe(false)
+    await act(async () => void closeInnermost())
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
+    await act(async () => button('New schedule').click())
+    expect(el.querySelector('form')).not.toBeNull()
+    expect(text()).not.toContain('That time is over.')
+  })
+
   it('adds, changes and removes the steps of a run', async () => {
     fake.schedules = state([
       schedule({
@@ -378,6 +402,30 @@ describe('Settings › Schedules', () => {
     await draw()
     expect(text()).toContain('Working on step 3 of 3')
     expect(button('Go on')).toBeUndefined()
+  })
+
+  it('says on a closed row that a run stopped, or that its one time was missed', async () => {
+    const once = { kind: 'once', date: '2026-12-20', time: '10:00' } as const
+    const ran = { outcome: 'started', due: 1, at: 1, chat: 'c1' } as const
+    const missed = { outcome: 'skipped', due: 1, at: 1, reason: 'late' } as const
+    const over = (extra: Partial<ScheduledChat>) => {
+      const { next: _, ...rest } = schedule({ when: once, ...extra })
+      return rest
+    }
+    fake.schedules = state([
+      schedule({ id: 'a', progress: { step: 2, of: 3, state: 'stopped', chat: 'c1' } }),
+      over({ id: 'b', last: missed }),
+      over({ id: 'c', last: ran }),
+    ])
+    await draw()
+    expect([...el.querySelectorAll('.yl-set__state')].map((one) => one.textContent)).toEqual([
+      'Stopped',
+      'Didn’t run',
+      'Done',
+    ])
+    // Nothing more comes of the two, so only the first can be paused.
+    const words = [...el.querySelectorAll('button')].map((one) => one.textContent)
+    expect(words.filter((one) => one === 'Pause')).toHaveLength(1)
   })
 
   it('shows a webhook’s address only when asked, and takes no time for one', async () => {
