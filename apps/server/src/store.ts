@@ -151,6 +151,7 @@ const BACKGROUND_WORK_SETTING = 'background-work'
 const TASK_ENDS_SETTING = 'background-task-ends'
 const GO_ON_SETTING = 'go-on-after-crash'
 const HELD_QUEUES_SETTING = 'held-queues'
+const REFUSED_PROMPTS_SETTING = 'refused-prompts'
 /** When the last server that ended in order began to. */
 const CLOSED_AT_SETTING = 'closed-at'
 const CLI_VERSIONS_SETTING = 'cli-versions'
@@ -4716,6 +4717,32 @@ export class Store {
 
   setHeldQueues(threadIds: Iterable<string>): void {
     this.#writeAppSetting.run(HELD_QUEUES_SETTING, JSON.stringify([...threadIds]))
+  }
+
+  /** The queued prompts, by chat, that their agent refused and only the user sends again. */
+  refusedPrompts(): Map<string, Set<string>> {
+    const refused = new Map<string, Set<string>>()
+    const value = sqliteRow<StringValueRow>(this.#readAppSetting, REFUSED_PROMPTS_SETTING)?.value
+    if (value === undefined) return refused
+    try {
+      for (const [threadId, ids] of z
+        .array(z.tuple([z.string(), z.array(z.string())]))
+        .parse(JSON.parse(value))) {
+        const queued = new Set(this.queuedTurns(threadId).map((turn) => turn.id))
+        const left = ids.filter((id) => queued.has(id))
+        if (left.length > 0) refused.set(threadId, new Set(left))
+      }
+    } catch {
+      // As unreadable as if none had been noted.
+    }
+    return refused
+  }
+
+  setRefusedPrompts(refused: ReadonlyMap<string, ReadonlySet<string>>): void {
+    this.#writeAppSetting.run(
+      REFUSED_PROMPTS_SETTING,
+      JSON.stringify([...refused].map(([threadId, ids]) => [threadId, [...ids]])),
+    )
   }
 
   savedPrompts(): string | undefined {

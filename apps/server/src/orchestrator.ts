@@ -1010,7 +1010,10 @@ export class Orchestrator {
    * tells the ones that did already, which a chat going on by itself must not let go.
    */
   #heldBefore = new Set<string>()
-  /** Never retry a refused prompt just because another message arrived. */
+  /**
+   * Never retry a refused prompt just because another message arrived, or the server started
+   * again: the chat goes on around it.
+   */
   #refusedPrompts = new Map<string, Set<string>>()
   #resumingThreads = new Map<string, Promise<void>>()
   /** The runtime generation each resume started in; a Stop moves the thread past it. */
@@ -4641,6 +4644,7 @@ export class Orchestrator {
   noteStart({ crashed, cut }: { crashed: boolean; cut: readonly string[] }): void {
     // A version that did not note it leaves them all in doubt: they wait.
     this.#heldBefore = new Set(this.#store.heldQueues() ?? this.#store.queuedThreadIds())
+    this.#refusedPrompts = this.#store.refusedPrompts()
     this.#saveHeldQueues()
     if (!crashed) return this.#afterCrash.started(undefined)
     const chats = new Set([...cut, ...this.#background.endedAtStart()])
@@ -6534,7 +6538,16 @@ export class Orchestrator {
     const refused = this.#refusedPrompts.get(threadId)
     if (!refused?.delete(id)) return
     if (!refused.size) this.#refusedPrompts.delete(threadId)
-    this.#saveHeldQueues()
+    this.#saveRefusedPrompts()
+  }
+
+  /** For the next server, which would take them for waiting ones like any other. */
+  #saveRefusedPrompts(): void {
+    try {
+      this.#store.setRefusedPrompts(this.#refusedPrompts)
+    } catch (error) {
+      this.#onLog(`the refused prompts could not be noted: ${errorMessage(error)}`)
+    }
   }
 
   #sendsHeldQueue(threadId: string): boolean {
@@ -6693,17 +6706,13 @@ export class Orchestrator {
     this.#pushQueue(threadId)
   }
 
-  /**
-   * Which queues wait for the user, for the next server: also one with a prompt the agent
-   * refused, which that server would take for a waiting one like any other. The chat itself
-   * never waits for this.
-   */
+  /** Which queues wait for the user, for the next server. The chat itself never waits for this. */
   #saveHeldQueues(): void {
     try {
       this.#store.setHeldQueues(
-        [
-          ...new Set([...this.#heldBefore, ...this.#heldQueues, ...this.#refusedPrompts.keys()]),
-        ].filter((threadId) => this.#hasQueuedTurns(threadId)),
+        [...new Set([...this.#heldBefore, ...this.#heldQueues])].filter((threadId) =>
+          this.#hasQueuedTurns(threadId),
+        ),
       )
     } catch (error) {
       this.#onLog(`the queues that wait could not be noted: ${errorMessage(error)}`)
@@ -8711,7 +8720,7 @@ export class Orchestrator {
             const ids = this.#refusedPrompts.get(threadId) ?? new Set<string>()
             ids.add(next.id)
             this.#refusedPrompts.set(threadId, ids)
-            this.#saveHeldQueues()
+            this.#saveRefusedPrompts()
           }
           this.#pushQueue(threadId)
           if (refused) {
