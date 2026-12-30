@@ -256,7 +256,7 @@
       <div class="topbar-inner">
         <h1>Feature Inventory</h1>
         <span class="total" id="total">0 checked</span>
-        <span class="meta">2026-12-28 dev 58588b5d8</span>
+        <span class="meta">2026-12-30 dev 58588b5d8</span>
       </div>
     </div>
 
@@ -278,7 +278,10 @@
         lines the night to 25 December changed were brought up to its branch night/1225 (on dev
         efec27b4f), with what waits for it on night/ahead and the start page of feat/home-line; what
         is new stands under <a href="#new-1225">New on 25 December 2026</a>. The changes dev took on
-        24 December are not gone through line by line.
+        24 December are not gone through line by line. On 2026-12-30 the lines that the work on a
+        tester's feedback changed were brought up; what is new stands under
+        <a href="#new-1230">New on 30 December 2026</a>. They come from reading the code, its tests
+        and pictures of demo builds, not from a packaged app.
       </p>
       <p class="intro">
         Every feature the app had with its classic client, as concrete as it gets. This is the
@@ -286,9 +289,9 @@
         keep. Ticks are saved in this browser only. Checklist entries describe implemented features;
         pending notes are explicitly marked and are not shipped. Providers marked dev builds only
         are in this source but left out of release builds: a release build offers Claude Code,
-        Codex, Grok and Cursor; a packaged developer build adds OpenCode and Antigravity; Pi and the
-        ACP agents show only where no edition is set, as under pnpm dev (see Provider management and
-        dashboard.html). main carries the public v0.5.1.
+        Codex, Grok and Cursor; a packaged developer build adds OpenCode, Antigravity and, since
+        2026-12-30, the ACP agents; Pi shows only where no edition is set, as under pnpm dev (see
+        Provider management and dashboard.html). main carries the public v0.5.1.
       </p>
       <p class="intro">
         Markers, 2026-12-10. Each line compares the classic feature with the designer's interface on
@@ -626,9 +629,11 @@
                 <span class="d"
                   >claude auth login runs in the expanded setup terminal card; SDK initialization
                   fills account details without sending a prompt; null email and subscription
-                  metadata preserve signed-in status without inventing account details; readable
-                  plan labels include Max x5 or Max x20 when the local CLI configuration provides
-                  that tier; the account check (claude auth status) allows 20 s</span
+                  metadata preserve signed-in status without inventing account details; a plan goes
+                  by the name Anthropic gives it since 30 October 2026, Ultra for the old Max 20x
+                  and Max for Max 5x, told apart by the tier in the local CLI configuration, and a
+                  label saved before is read by the new name; the account check (claude auth status)
+                  allows 20 s</span
                 ></span
               ></label
             >
@@ -1184,7 +1189,7 @@
           </li>
         </ul>
 
-        <h3>ACP agents (one shared adapter) <span class="pill-parked">pnpm dev only</span></h3>
+        <h3>ACP agents (one shared adapter) <span class="pill-parked">dev builds only</span></h3>
         <ul class="check">
           <li>
             <label
@@ -1192,7 +1197,7 @@
                 >Providers and ACP agents are added, never there by default
                 <span
                   class="ui ui-part"
-                  title="The + menu of Settings › Agents lists or unlists each agent the server can run, ACP agents included, kept in the server’s roster (#2723); until a roster is saved every provider shows (engine/agents/setup.ts)."
+                  title="The + menu of Settings › Agents lists or unlists each agent the server can run, ACP agents included, kept in the server’s roster (#2723); until a roster is saved every provider shows, and no ACP agent (engine/agents/setup.ts). One that isn’t installed waits in that menu, see New on 30 December 2026."
                   >new UI: partial, gap 54</span
                 >
                 <span class="d"
@@ -1201,15 +1206,16 @@
                   Add providers (its way back, ← Providers, sits in the content's top-left corner
                   where a chat's title sits in its header, and Escape there returns to Providers;
                   Added turns into Remove under the pointer), with the providers that have their own
-                  integration and the ACP library (Devin, GitHub Copilot, Droid, Cline, goose,
-                  Junie, Auggie, Mistral Vibe, Kilo, Qoder, CodeBuddy and Kimi CLI) in separate
-                  sections, each with its mark, maker and state; only added providers are checked
-                  for an account, listed in the model picker or chosen for a new chat, and a new
-                  chat with nothing added asks for a provider; the list is saved per profile
-                  (localStorage), starts empty on a first run, and for someone who used the app
-                  before starts from every installed provider and every source that already has
-                  chats; an added ACP agent installs with the vendor's own script or npm package and
-                  signs in with its own command</span
+                  integration and the ACP library (19 agents: Devin, GitHub Copilot, Droid, Cline,
+                  goose, Junie, Auggie, Mistral Vibe, Kilo, Qoder, CodeBuddy, Kimi Code and, since
+                  2026-12-30, Kiro, IBM Bob, Muse Code, MiniMax Code, GitLab Duo, Poolside and
+                  Stakpak) in separate sections, each with its mark, maker and state; only added
+                  providers are checked for an account, listed in the model picker or chosen for a
+                  new chat, and a new chat with nothing added asks for a provider; the list is saved
+                  per profile (localStorage), starts empty on a first run, and for someone who used
+                  the app before starts from every installed provider and every source that already
+                  has chats; an added ACP agent installs with the vendor's own script or npm package
+                  and signs in with its own command</span
                 ></span
               ></label
             >
@@ -1251,10 +1257,12 @@
                   >turns, reasoning, tool calls, approvals, usage and commands; a model switch in a
                   running chat is sent through the agent's session config option before the next
                   turn, and a rejected switch fails before the turn opens; an approval card always
-                  names what is asked; an edit counts and shows only the lines it changed; an agent
-                  that says nothing while a chat starts is ended, after 60 s for its first answer
-                  and 120 s for opening the chat; a chat closed during a restart for another model
-                  or effort is not started again</span
+                  names what is asked; an edit counts and shows only the lines it changed; the
+                  answers of 11 of the 19 agents were read while writing the adapter, while Cline,
+                  goose, Junie, Kiro, Muse Code, GitLab Duo, Poolside and Stakpak stand on their
+                  makers' documentation alone; an agent that says nothing while a chat starts is
+                  ended, after 60 s for its first answer and 120 s for opening the chat; a chat
+                  closed during a restart for another model or effort is not started again</span
                 ></span
               ></label
             >
@@ -1274,18 +1282,19 @@
                 >
                 <span class="d"
                   >a release build offers exactly Claude Code, Codex, Grok and Cursor; a packaged
-                  developer build adds OpenCode and Antigravity, the list for v1 (#3287); pnpm dev
-                  and other unpackaged runs set no edition and offer every provider, Pi and the ACP
-                  agents included. pnpm run dist and dist:dir write tastecodeEdition=dev into the
-                  packaged package.json; dist:release and every other packaging path write nothing,
-                  and a missing or unknown value means release. The desktop passes the edition to
-                  the server as HARNESS_EDITION, after its inherited environment so a machine
-                  variable cannot widen a release build. In a release build providers.list and
-                  acp.agents leave the other providers out; installing, launching, MCP changes and
-                  new or resumed chats on them are refused; custom harnesses on them stay in the
-                  shared file but are not listed; an old chat on one stays readable, and a new turn
-                  there is refused. The renderer shows ACP agents, custom harnesses and model rows
-                  only for providers that providers.list returns; agents.state names those providers
+                  developer build adds OpenCode and Antigravity, the list for v1 (#3287), and since
+                  2026-12-30 the ACP agents, none of them listed before somebody adds it; pnpm dev
+                  and other unpackaged runs set no edition and offer every provider, Pi included.
+                  pnpm run dist and dist:dir write tastecodeEdition=dev into the packaged
+                  package.json; dist:release and every other packaging path write nothing, and a
+                  missing or unknown value means release. The desktop passes the edition to the
+                  server as HARNESS_EDITION, after its inherited environment so a machine variable
+                  cannot widen a release build. In a release build providers.list and acp.agents
+                  leave the other providers out; installing, launching, MCP changes and new or
+                  resumed chats on them are refused; custom harnesses on them stay in the shared
+                  file but are not listed; an old chat on one stays readable, and a new turn there
+                  is refused. The renderer shows ACP agents, custom harnesses and model rows only
+                  for providers that providers.list returns; agents.state names those providers
                   (offered), and an old chat on another one says "&lt;Agent&gt; is not part of this
                   build. This chat stays readable." in the chat box's note, with its own agent and
                   model in the chips; a chat from the removed API key connections names OpenCode for
@@ -1328,7 +1337,7 @@
                   support keyboard dismissal; each provider is an entity row (13/500 name, 12
                   status), its New chat defaults are settings sub-rows in its card, and the updates
                   line uses quiet 12 px buttons; every provider's Sign out is the same danger button
-                  in the same column, Kimi CLI included; a provider that is not installed offers
+                  in the same column, Kimi Code included; a provider that is not installed offers
                   Check again beside its setup guide or Install button; when a background re-check
                   fails, the row keeps the known account and gets a problem dot (Could not refresh
                   this account); <a href="./screenshots/provider-roster-wired.png">desktop</a> and
@@ -1443,9 +1452,10 @@
                 >
                 <span class="d"
                   >Install runs the vendor's official installer for Codex, Claude Code (native
-                  installer, no Node or npm), Grok, Cursor and Antigravity; OpenCode and ACP agents
-                  install through npm; Pi links its setup guide; Cursor's setup guide links
-                  cursor.com/docs/cli/installation</span
+                  installer, no Node or npm), Grok, Cursor and Antigravity; OpenCode installs
+                  through npm; an ACP agent installs with its maker's script or npm package, and
+                  links its setup guide where there is none for the system; Pi links its setup
+                  guide; Cursor's setup guide links cursor.com/docs/cli/installation</span
                 ></span
               ></label
             >
@@ -1456,7 +1466,7 @@
                 >Custom protocol-compatible harness executables
                 <span
                   class="ui ui-part"
-                  title="Harnesses listed as sources; cannot be added or edited."
+                  title="Harnesses listed as sources; one that speaks ACP can be added by its command and removed (Add your own, 30 Dec); none can be edited."
                   >new UI: partial, gap 64</span
                 >
                 <span class="d"
@@ -1697,10 +1707,10 @@
                   the pool, its size in the provider's cheapest plan (Weekly · 16× Pro), how much of
                   it is left, how many accounts it counts and which account resets next, over a bar
                   with a segment per account, as long as its plan is big and the soonest reset
-                  first. Plan sizes: Claude Pro 1, Max 5, Ultra (Max x20) 10 a week and no session
-                  window, Team (Standard) 1.25 and Team Premium 6.25 per session; Codex Plus, Team
-                  and Business 1, Pro x5 5 and Pro x20 20 a week with no session window; an account
-                  on any other plan stays out of the sum. The account whose weekly window resets
+                  first. Plan sizes: Claude Pro 1, Max 5, Ultra 10 a week and no session window,
+                  Team (Standard) 1.25 and Team Premium 6.25 per session; Codex Plus, Team and
+                  Business 1, Pro x5 5 and Pro x20 20 a week with no session window; an account on
+                  any other plan stays out of the sum. The account whose weekly window resets
                   soonest and that is not at a limit is marked Recommended; that is only a hint: a
                   new chat starts on the account the user made active (model picker or Set active),
                   never on one the app chose by its room. Profile &gt; Accounts lists further
@@ -2093,8 +2103,9 @@
                 model's default, a hover ghost thumb named in the header, a press that focuses it
                 for arrow, Home and End keys, aligned pointer stops and a direction-aware 75% drag
                 threshold; groups keep one order (Claude Code, Codex, Grok, Cursor, OpenCode,
-                Antigravity, Pi, then ACP agents and custom harnesses) while models load, and a
-                first launch without a stored provider starts on Claude Code; the flat list is the
+                Antigravity, Pi, then ACP agents and custom harnesses; since 2026-12-30 those that
+                can take a chat before those that wait for a sign-in) while models load, and a first
+                launch without a stored provider starts on Claude Code; the flat list is the
                 first-run layout, while both layouts share full-catalog search, arrow-key entry into
                 filtered results, and selection preservation; the button and the checked row name
                 exactly the model a send will use, and while the preferred source is still listing
@@ -2174,7 +2185,8 @@
                   its saved setup once the server confirms the delete. Fast mode toggled from its
                   shortcut or the native menu is saved to the open chat, like a change in the
                   picker. New chats start on the model last picked in a chat box, not on one picked
-                  for a schedule or a commit message.</span
+                  for a schedule or a commit message, unless one is chosen for all of them in
+                  Settings › General › New chats.</span
                 ></span
               ></label
             >
@@ -3528,7 +3540,8 @@
                   >explicit local maintenance; active tasks and private checkouts remain; compact
                   folds streamed text fragments already represented by completed items while
                   preserving imported records; at a start, a database with more than 512 MB of
-                  unused space and at most 128 MB in use is written anew by itself (#3330)</span
+                  unused space and at most 128 MB in use is written anew by itself (#3330); the
+                  database's log file is cut back to 64 MB after a large write</span
                 ></span
               ></label
             >
@@ -3779,10 +3792,12 @@
                 >
                 <span class="d"
                   >each price row in apps/server/src/model-prices.ts names its official pricing page
-                  and check date (Anthropic, OpenAI, xAI and Google, checked 2026-10-17); ids match
-                  by normalized model name, an unlisted variant is priced approximately and an
-                  unlisted version stays unpriced; dated price changes (Gemini 3.6 and 3.8 Flash on
-                  2027-01-01) apply by record day</span
+                  and check date (Anthropic, OpenAI, xAI and Google; the oldest checked on
+                  2026-10-17, GPT-6.3 Astra, GPT-5.6 Sol and the Gemini 4 models on 2026-12-30); ids
+                  match by normalized model name, an unlisted variant is priced approximately and an
+                  unlisted version stays unpriced; dated price changes (GPT-5.6 Sol, Gemini 4 Carbon
+                  and Argon on 2026-12-01, Gemini 3.6 and 3.8 Flash on 2027-01-01) apply by record
+                  day</span
                 ></span
               ></label
             >
@@ -3798,7 +3813,10 @@
                 >
                 <span class="d"
                   >below 95% priced tokens the dollar value is muted and captioned Partial estimate
-                  · N% of tokens priced; estimated model prices are badged approximate</span
+                  · N% of tokens priced; estimated model prices are badged approximate; use without
+                  a known price is said and drawn in tokens, by model, account, day and agent, never
+                  as $0.00 (a free model still says $0.00), and where nothing in the period has a
+                  price the head figure is tokens with No price known</span
                 ></span
               ></label
             >
@@ -4019,19 +4037,20 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Subagents on other providers only with the user's word
+                >Subagents on other providers, unless the user switches it off
                 <span
                   class="ui ui-yes"
-                  title="Settings › Agents › Subagents sets whether sub-agents may run on other agents (#2723); the first start does not ask; the server’s rule applies."
+                  title="Settings › Agents › How they work › Hand work to your other agents (#2723), on by default since 30 Dec; the first start does not ask; the server’s rule applies."
                   >new UI</span
                 >
                 <span class="d"
-                  >the server refuses a subagent on a provider other than the chat's own unless
-                  Settings › Agents › Subagents allows other providers (off until the user turns it
-                  on), or the user's newest prompt names that provider or one of its models;
-                  ask-mode chats still ask before every start; only words the user typed count, and
-                  only for that turn: logs, quotes, pasted files, web addresses and file names do
-                  not</span
+                  >on until the user turns off Settings › Agents › How they work › Hand work to your
+                  other agents (whoever had turned it off keeps it off); then the server refuses a
+                  subagent on a provider other than the chat's own unless the user's newest prompt
+                  names that provider or one of its models; an agent last seen signed out, or whose
+                  CLI is not on this computer, is neither offered nor started; ask-mode chats still
+                  ask before every start; only words the user typed count, and only for that turn:
+                  logs, quotes, pasted files, web addresses and file names do not</span
                 ></span
               ></label
             >
@@ -4042,12 +4061,12 @@
                 >Subagents on other accounts
                 <span
                   class="ui ui-yes"
-                  title="The Subagents row ends with the account&#8217;s address when a subagent runs on the chat&#8217;s agent as another account, and on another agent with two or more accounts whichever it runs as; Settings &gt; Agents &gt; Subagents has a switch for it, off until turned on, shown when an agent has two or more accounts (#2729, #2757, feat/helpers-overview). Wording undecided."
+                  title="The Subagents row ends with the account&#8217;s address when a subagent runs on the chat&#8217;s agent as another account, and on another agent with two or more accounts whichever it runs as; Settings &gt; Agents &gt; How they work has a switch for it, Hand work to your other accounts, off until turned on, shown when an agent has two or more accounts (#2729, #2757, feat/helpers-overview)."
                   >new UI</span
                 >
                 <span class="d"
                   >a subagent TasteCode starts runs on the chat's own account; only when the user
-                  turned on Sub-agents on other accounts (off by default, since some providers'
+                  turned on Hand work to your other accounts (off by default, since some providers'
                   terms forbid it) it moves to another account of the same agent when the chat's is
                   near a limit or several subagents run at once; never on a full, nearly full or
                   signed-out account, and one that needs a project MCP sign-in stays on the chat's
@@ -4209,7 +4228,7 @@
                 >Subagents go on after a restart
                 <span
                   class="ui ui-yes"
-                  title="Settings &gt; Agents &gt; Subagents &gt; Go on after a restart. Wording undecided."
+                  title="Settings &gt; Agents &gt; How they work &gt; Continue after a restart."
                   >new UI</span
                 >
                 <span class="d"
@@ -4617,7 +4636,8 @@
                 >
                 <span class="d"
                   >520 px panel with a clear search field, guided empty state, aligned dates, and
-                  responsive filter controls; prefix ranking, highlighted snippets, keyboard
+                  responsive filter controls; prefix ranking in a thread of its own, so a word that
+                  most messages hold no longer stops the server, highlighted snippets, keyboard
                   navigation, and stable pagination over an immutable ranked server snapshot with
                   indexed range seeks; opaque result identities retain selection and DOM focus
                   across inserts, and closing search restores an available opener or composer; full
@@ -4856,8 +4876,9 @@
                   >on by default: every chat and Side chat is told to answer first, in one or two
                   short plain sentences, what it understood and what it will do, then work (not for
                   a one-line answer or a slash command; side work nobody writes to leaves it out);
-                  Settings › Agents › Replies turns it off for sessions that start afterwards
-                  (agentNotes.updateSettings, kept by the server)</span
+                  Settings › Agents › How they work › Say what they’ll do first turns it off for
+                  sessions that start afterwards (agentNotes.updateSettings, kept by the
+                  server)</span
                 ></span
               ></label
             >
@@ -4868,15 +4889,16 @@
                 >Agents read the app and change its look when asked (app_read, app_change)
                 <span class="ui ui-yes">new UI</span>
                 <span class="d"
-                  >two agent tools where a window is open: app_read gives four look and comfort
+                  >two agent tools where a window is open: app_read gives five look and comfort
                   settings with their values, allowed values and whether they may be changed, what
                   is in front and whether the chat is on screen, and the plan limits with reset
-                  times the server holds; app_change sets only theme or bullet lists (notifications
-                  and what sending does while an agent works are read only), never in a turn that
-                  only plans, only in the window that shows the chat, and nothing else (a closed
-                  list in contracts app-control.ts); it is not read-only, so Ask first asks for it
-                  in Claude Code; its step shows "The agent changed this setting" with Undo, which
-                  puts the value before back</span
+                  times the server holds; app_change sets only theme, bullet lists or the words over
+                  New chat (all of its phrases or none, by the editor's own rules; notifications and
+                  what sending does while an agent works are read only), never in a turn that only
+                  plans, only in the window that shows the chat, and nothing else (a closed list in
+                  contracts app-control.ts); it is not read-only, so Ask first asks for it in Claude
+                  Code; its step shows "The agent changed this setting" with Undo, which puts the
+                  value before back</span
                 ></span
               ></label
             >
@@ -5333,12 +5355,14 @@
                   touch: the style, eight colors, three blends or any hue of your own (one or two),
                   letters that fade out towards the box, their width and weight on one pad (drag or
                   arrow keys), size, the date and 24 hours for the clock, a chip for each phrase for
-                  the others (Enter adds one, up to 8; no bad words), and Reset. Done, Esc or a
-                  click elsewhere brings the box back with the caret in it. It gets smaller in a
-                  narrow or low window and is not shown where there is no room; the first start
-                  covers it or stands in for its window. It arrives in one movement the first time
-                  New chat shows in a window (at once with reduced motion). Kept on this computer,
-                  for all windows; shown in small in Settings › Appearance</span
+                  the others (Enter adds one, up to 8; no bad words; Suggest has an agent think of
+                  up to five, about anything or what you type, asked in a quiet chat, with Stop),
+                  and Reset. Every letter and the clock's colon stand whole in every width and
+                  weight. Done, Esc or a click elsewhere brings the box back with the caret in it.
+                  It gets smaller in a narrow or low window and is not shown where there is no room;
+                  the first start covers it or stands in for its window. It arrives in one movement
+                  the first time New chat shows in a window (at once with reduced motion). Kept on
+                  this computer, for all windows; shown in small in Settings › Appearance</span
                 ></span
               ></label
             >
@@ -5350,13 +5374,15 @@
                 <span class="ui ui-yes" title="apps/ui/src/features/home/MakeOne.tsx">new UI</span>
                 <span class="d"
                   >In that editor, "I want …" with ideas to press and up to three pictures to go by
-                  (chosen, pasted or dropped). The model used last draws it in a chat that stays out
-                  of the sidebar, without tools, with any provider; bad words are turned down before
-                  they are sent; the dots say so meanwhile and the drawing shows up by itself, also
-                  after a restart. It can move, show the time or count days, and follows the color,
-                  light and dark. A drawing that can't be shown goes back to the agent (twice at
-                  most), then it says why and offers Try again. "I want …" again changes it; Undo
-                  change, Stop, Delete. The last 12 are kept</span
+                  (chosen, pasted or dropped). The model new chats start on draws it, named in the
+                  box, where another can be chosen for this page alone, also for a change or after a
+                  drawing failed; one that can't look at pictures says so. It draws in a chat that
+                  stays out of the sidebar, without tools, with any provider; bad words are turned
+                  down before they are sent; the dots say so meanwhile and the drawing shows up by
+                  itself, also after a restart. It can move, show the time or count days, and
+                  follows the color, light and dark. A drawing that can't be shown goes back to the
+                  agent (twice at most), then it says why and offers Try again. "I want …" again
+                  changes it; Undo change, Stop, Delete. The last 12 are kept</span
                 ></span
               ></label
             >
@@ -5559,7 +5585,7 @@
                 declares more than one
                 <span
                   class="ui ui-part"
-                  title="The last effort and mode are remembered in the page; a window that has chosen nothing yet (the first start after an upgrade) starts new chats on the server’s composer defaults once (#2733); no per-provider defaults, context window, compaction or runtime."
+                  title="The last effort and mode are remembered in the page; a window that has chosen nothing yet (the first start after an upgrade) starts new chats on the server’s composer defaults once (#2733); Settings › General › New chats sets model, effort, permissions and place for every new chat (30 Dec); no per-provider defaults, context window, compaction or runtime."
                   >new UI: partial, gaps 20, 63</span
                 >
                 <span class="d"
@@ -5701,12 +5727,12 @@
                 >
                 <span class="d"
                   >each sheet's models table lists its top three models by value under Models,
-                  Tokens and At API prices headings, ≈ for a model priced from a sibling, not
-                  priced, and under $0.01, with N more models; the close says what caching saved,
-                  net of what cache writes cost extra, and what the tokens would have come to
-                  without it, then what the values mean, a partial-estimate note under 95% priced
-                  tokens, the warnings, and when the index was built from how many files in which
-                  histories</span
+                  Tokens and At API prices headings, ≈ for a model priced from a sibling, its tokens
+                  for one without a price, and under $0.01, with N more models; the close says what
+                  caching saved, net of what cache writes cost extra, and what the tokens would have
+                  come to without it, then what the values mean, a partial-estimate note under 95%
+                  priced tokens, the warnings, and when the index was built from how many files in
+                  which histories</span
                 ></span
               ></label
             >
@@ -5777,11 +5803,13 @@
                 <span class="d"
                   >crashes.log in the app's diagnostics folder says why the server, the window or
                   the app stopped, always on and only on this computer, without what was in a chat;
-                  the crash dialogs open it (Open log); a server that keeps stopping leaves its
-                  reason in the sidebar with Try again; after two crashes within ten minutes the
-                  window comes up on New chat and keeps the chat's tab, which is read again only
-                  when it is opened; when terminals, files and Git keep stopping, a message offers
-                  to restart them</span
+                  for the server also what came before its end (memory, longest pause, its own work,
+                  how many chats worked, when the computer slept), whether this app ended it, and
+                  the errors it went on after; the crash dialogs open it (Open log); a server that
+                  keeps stopping leaves its reason in the sidebar with Try again; after two crashes
+                  within ten minutes the window comes up on New chat and keeps the chat's tab, which
+                  is read again only when it is opened; when terminals, files and Git keep stopping,
+                  a message offers to restart them</span
                 ></span
               ></label
             >
@@ -6615,8 +6643,10 @@
                   clicking opens the chat; coming back to the window clears them. The badge counts
                   chats that started waiting while away: an amber dot with a thin dark ring on the
                   Windows taskbar button (the count in its tooltip), app.setBadgeCount on macOS and
-                  Linux. No sound of our own; the OS and its do-not-disturb decide. Reads the
-                  sidebar status, so it works for every provider</span
+                  Linux. The sound is the system's own on Windows and macOS and can be switched off
+                  (Settings › General › Play a sound); a Linux desktop gets none from Electron, so
+                  there the window plays two soft notes made in code once the notification shows.
+                  Reads the sidebar status, so it works for every provider</span
                 ></span
               ></label
             >
@@ -7347,16 +7377,26 @@
               ><input type="checkbox" /><span
                 >GitHub sign-in inside the app with the device code shown, and account switch
                 <span class="ui ui-new">new in his UI</span>
-                <span class="d"><code>GitHubSignIn.tsx</code>, Settings › GitHub</span></span
+                <span class="d"
+                  ><code>GitHubSignIn.tsx</code>, Settings › GitHub
+                  (<code>settings/GitHub.tsx</code>); the first read shows a running sign where the
+                  first account will stand; read again, the accounts stay as they were and only the
+                  sign at the top turns; a switch and a sign-in say so in their own row; after 6 s
+                  it says that it still waits, after 40 s that no answer came, and a read that
+                  failed keeps the accounts and says they are from before</span
+                ></span
               ></label
             >
           </li>
           <li>
             <label
               ><input type="checkbox" /><span
-                >Notification level with Send a test
+                >Notification level, a sound, and a notification to try
                 <span class="ui ui-new">new in his UI</span>
-                <span class="d">Settings › General</span></span
+                <span class="d"
+                  >Settings › General › Notifications: Every time, Only when it needs you or Never;
+                  Play a sound, on until switched off; Send shows one</span
+                ></span
               ></label
             >
           </li>
@@ -7852,6 +7892,236 @@
                   >Moved, deleted and empty files, the host of a network request, the access asked
                   for and the whole command stand on the card. “Always this session” on an edit of
                   Claude Code counts for that one file</span
+                ></span
+              ></label
+            >
+          </li>
+        </ul>
+        <h3 id="new-1230">New on 30 December 2026</h3>
+        <ul class="check">
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >What every new chat starts on
+                <span class="ui ui-yes" title="features/defaults/fixed.ts, settings/NewChats.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >Settings › General › New chats: Model, Effort and Permissions, each Last used
+                  until one is chosen, and Where they run, Local or Worktree, once a project with
+                  Git was found. What is chosen holds for the box of every new chat, a second
+                  window, after a restart, for the chats Pull requests starts and, but for the
+                  worktree, for a phone. A box that is open follows a change, a chat that has begun
+                  never does. A model that is gone, signed out or hidden gives way to the one used
+                  last, and the row says so; a folder without Git gives way to Local. Side chats,
+                  schedules, the Files editor and Ship keep rules of their own</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The agents that can work stand first
+                <span class="ui ui-yes" title="features/agentset/order.ts">new UI</span>
+                <span class="d"
+                  >In Settings, the model menu and wherever else agents are listed: those that can
+                  take a chat, then those that wait for a sign-in, then those that aren’t installed.
+                  While they are still read each one stands where it stood last, also over a
+                  restart, and the list moves once</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >An agent that isn’t installed waits behind the +
+                <span class="ui ui-yes" title="settings/AddAgents.tsx, Settings.tsx">new UI</span>
+                <span class="d"
+                  >The + of Settings › Agents lists every agent this build offers with half a line
+                  on what it is, a search and Set up at its end (How to install where there is only
+                  a guide). On the page such an agent stands only once it was asked for, and can be
+                  taken off again; with nothing installed at all they stand there under Set one up
+                  to begin. An install that could not even start says why</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >An agent of your own, by its command
+                <span class="pill-parked">dev builds only</span>
+                <span
+                  class="ui ui-yes"
+                  title="settings/OwnAgent.tsx; harnesses.verify, harnesses.upsert"
+                  >new UI</span
+                >
+                <span class="d"
+                  >Add your own in that menu takes a name and the command of any tool that speaks
+                  the Agent Client Protocol. The server starts it and asks a first question; one
+                  that doesn’t answer is not kept, and the form says why. Its models come from the
+                  agent itself; its page shows the command and Remove, after which its chats can’t
+                  go on</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Plan limits in short words
+                <span class="ui ui-yes" title="engine/agents/limit-words.ts">new UI</span>
+                <span class="d"
+                  >Session, 5h and Weekly in the same words everywhere, Spark 5h and Opus weekly for
+                  a limit of some models. Where a whole plan is split by family (Gemini, Claude and
+                  GPT) the family is said once over its limits, and the account’s one figure is the
+                  fullest of all of them. The whole name stays on hover and for screen readers. A
+                  date with a year has one comma: Tue, Dec 29 2026</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >One light for the rows of Settings, one look for its forms
+                <span class="ui ui-yes" title="styles/features/settings-sheet.css">new UI</span>
+                <span class="d"
+                  >The light of a row, the lines beside it and the box’s corners go together. What
+                  is typed stands in a box of its own with its name in it, and only what can be
+                  pressed lights up. A row that asks its question in place has no dots (Delete chat,
+                  Close pull request); the dots are left for what opens a window or a list</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >When a message was sent or an answer ended
+                <span class="ui ui-yes" title="chat/SaidAt.tsx">new UI</span>
+                <span class="d"
+                  >The time comes up with the pointer or the keyboard’s focus on it: under your
+                  message at its right end, after Copy and Fork under an answer, under the box of a
+                  failed turn. 10:12 AM, Yesterday 10:12 AM, Tue 10:12 AM, Dec 12, 10:12 AM, Dec 12
+                  2025, 10:12 AM, with 24 hours where the computer’s clock has them. Nothing moves
+                  for it; in a chat too narrow for it it stays away. A waiting message has none, and
+                  Find passes over it</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The server goes on after an error nobody handled
+                <span
+                  class="ui ui-na"
+                  title="server keep-serving.ts, terminal.ts; packages/proc kill.ts"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >A broken pipe, a program that could not start, an error of one terminal or of its
+                  port no longer ends the server and every running chat with it. The error is
+                  written to crashes.log; more than ten in a minute end the server for a fresh
+                  start. A saved chat that fills the memory ends only its own read. A chat whose
+                  agent isn’t on the computer says so by the agent’s name and points to Settings ›
+                  Agents</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Very long Codex sessions are read in parts
+                <span
+                  class="ui ui-na"
+                  title="adapter-codex history.ts, server provider-history.ts and store.ts"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >Codex can work in one session for weeks, and its file can reach many gigabytes. A
+                  session of 64 MB or more is read from its start in parts of whole turns, about 64
+                  million characters of steps in each, until all of it is in the chat; later reads
+                  take only what is new. Until the first reading is done the chat shows what it had.
+                  A message can be sent meanwhile, and a turn only pauses the reading. If the app
+                  closes before the end, a chat that had messages already starts it over. Measured
+                  on made-up sessions, in a process held to 1.5 GB: 4.1 GB took 53 s and at most 268
+                  MB of heap, 939 MB with more steps in it 70 s and 376 MB. A single turn of more
+                  than 256 million characters is still cut</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Chats go on by themselves after a crash or an update
+                <span
+                  class="ui ui-yes"
+                  title="Settings &gt; Agents &gt; How they work &gt; Continue after a restart; server go-on-after-crash.ts, desktop run-mark.ts"
+                  >new UI</span
+                >
+                <span class="d"
+                  >When the server ended by itself, the app or the computer went down, or Update or
+                  an installer ended the app, the chats whose turn that cut off, or whose agent lost
+                  work in the background, go on about 15 seconds after the server is back, one after
+                  the other, each at most twice an hour; the chat says Went on after the app
+                  restarted. When the whole app was gone it has to be open again within 12 hours.
+                  Nothing goes on after a quit, also one that installs a waiting update, or after a
+                  normal shutdown or sign-out of the computer. Left as it is: a chat that was
+                  stopped, also by Stop chats and update, one with a question open or messages
+                  waiting, one that was put away or written to meanwhile, and one whose account is
+                  signed out or at its limit. The app ended in the Task Manager counts as a crash.
+                  On unless the setting is off; its line there says Chats go on after a crash or an
+                  update, sub-agents after any restart</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Very long chats can be moved, continued and restored
+                <span
+                  class="ui ui-na"
+                  title="server orchestrator.ts, side-chat.ts, handover.ts, store.ts"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >A chat of more than 64 MB is not taken into memory whole. Another agent that
+                  takes it over, a chat that continues it and a Temporary chat beside it get its
+                  newest 64 MB, and of what the user said before that the first message and up to 4
+                  MB of the newest others; a note counts what is missing. Restore to before a
+                  message and its Undo read such a chat a few rows at a time, so other chats go on
+                  meanwhile: in a made-up chat of 700 MB the longest standstill was 0.13 s instead
+                  of 38 s, with 18 s for the restore and 11 s for the list before it. Not so in a
+                  chat with turns read from an agent’s own saved session, where a restore still
+                  stops the server for as long as it takes. A restore that takes out more than about
+                  512 million characters fails</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Programs the app starts don’t get its own variables
+                <span
+                  class="ui ui-na"
+                  title="packages/proc own-environment.ts; server terminal.ts; desktop host/terminals.ts, host/tools.ts"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >Agents, terminals, project scripts, git and the other tools the app starts no
+                  longer find its data folder, its port and the rest of its own HARNESS_ variables
+                  in their environment, so a copy of the app or its tests started from one is not
+                  sent to the user’s data that way. What is meant for a program still reaches it: a
+                  workspace path, a token, an agent’s own environment in Settings. A copy started
+                  without any of them still takes the usual data folder and port, as before</span
                 ></span
               ></label
             >
