@@ -259,7 +259,7 @@ export function PrActions({
       ? [
           {
             id: 'close',
-            label: 'Close pull request…',
+            label: 'Close pull request',
             icon: <PrClosedIcon />,
             confirm: {
               detail: 'It can be opened again later. Its branch stays as it is.',

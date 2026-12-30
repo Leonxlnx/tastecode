@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { EDGE, keepInside, placeSheet, unfoldedHeight } from './menuPlace'
 
 // A chat row's More button in a 711 px window (QA's default 1234 x 776 window), the row menu
-// 218 px tall, its confirm 101 px more once "Delete chat…" unfolds.
+// 218 px tall, its confirm 101 px more once "Delete chat" unfolds.
 const VIEW = 711
 const MENU = 218
 const CONFIRM = 101

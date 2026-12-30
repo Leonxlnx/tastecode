@@ -185,7 +185,7 @@ export function UpdateQuestion({
       actions={[
         {
           id: 'now',
-          label: `Stop ${chatCount(running)} and update…`,
+          label: `Stop ${chatCount(running)} and update`,
           icon: <StopIcon />,
           confirm: {
             detail: `${one ? 'Its turn ends' : 'Their turns end'} now and ${PRODUCT_NAME} restarts. Queued messages stay for after.`,

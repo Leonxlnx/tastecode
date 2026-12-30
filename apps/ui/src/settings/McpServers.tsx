@@ -36,6 +36,7 @@ import { Field, PageTop } from '../Settings'
 import { Nothing } from './parts'
 import { Tip } from '../Tip'
 import { useEscapeCloses } from './escape'
+import { whenCut } from './cut'
 import { Looking } from './Looking'
 import '../styles/features/mcp.css'
 import { possessive } from '../possessive'
@@ -150,7 +151,7 @@ function ServerRow({
               <span className="yl-set__dot" />
             )}
           </span>
-          <span className="yl-set__name" title={server.name}>
+          <span className="yl-set__name" {...whenCut(server.name)}>
             {server.name}
           </span>
           {server.detail && <span className="yl-set__plan">{server.detail}</span>}
@@ -405,7 +406,7 @@ function AddServer({
             <Field
               label="Name"
               value={form.name}
-              placeholder="github"
+              placeholder="For example: github"
               focus={adding}
               onChange={(value) => setForm({ ...form, name: value })}
             />
@@ -482,7 +483,7 @@ function TurnOffByName({
         <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
           <PlusIcon />
         </span>
-        Turn off one of {possessive(agentName)} own…
+        Turn off one of {possessive(agentName)} own
       </button>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
@@ -496,7 +497,7 @@ function TurnOffByName({
             <Field
               label={`Its name in ${possessive(agentName)} settings`}
               value={name}
-              placeholder="github"
+              placeholder="For example: github"
               focus={open}
               onChange={setName}
             />

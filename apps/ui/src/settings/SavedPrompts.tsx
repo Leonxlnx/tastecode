@@ -11,6 +11,7 @@ import { removePrompt, savePrompt, typedName, usePrompts } from '../features/pro
 import { PlusIcon, RunningIcon, SlashIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading } from '../Settings'
+import { whenCut } from './cut'
 import { useInSight, Words } from './parts'
 import '../styles/features/prompts.css'
 
@@ -102,7 +103,7 @@ function PromptRow({ prompt, onEdit }: { prompt: SavedPrompt; onEdit: () => void
           <span className="yl-set__icon">
             <SlashIcon />
           </span>
-          <span className="yl-set__name" title={prompt.name}>
+          <span className="yl-set__name" {...whenCut(prompt.name)}>
             {prompt.name}
           </span>
           <span className="yl-set__state">/{typedName(prompt.name)}</span>
@@ -177,11 +178,11 @@ function PromptForm({
         })
       }}
     >
-      <Field label="Name" value={name} placeholder="Review" focus onChange={setName} />
+      <Field label="Name" value={name} placeholder="For example: Review" focus onChange={setName} />
       <Words
         label="Prompt"
         value={text}
-        placeholder="Review the changes and list what needs a fix."
+        placeholder="For example: Review the changes and list what needs a fix."
         max={TEXT_MAX}
         onChange={setText}
       />

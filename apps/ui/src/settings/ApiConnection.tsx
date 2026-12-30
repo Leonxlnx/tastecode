@@ -19,6 +19,7 @@ import { Pick, SettingRow } from './parts'
 import { validUrl } from '../engine/agents/connections'
 import { dropConnection, saveConnection } from '../features/agentset/store'
 import { useEscapeCloses } from './escape'
+import { whenCut } from './cut'
 import '../styles/features/agentset.css'
 
 /** The services the server can reach, with the address and the way it speaks to each.
@@ -116,7 +117,7 @@ function ConnectionRow({ connection }: { connection: Connection }) {
           <span className="yl-set__icon">
             <ProviderLogo src={logoFor({ id: `api:${connection.id}`, logo: connection.service })} />
           </span>
-          <span className="yl-set__name" title={connection.name}>
+          <span className="yl-set__name" {...whenCut(connection.name)}>
             {connection.name}
           </span>
           <span className="yl-set__plan">{serviceOf(connection.service).label}</span>
@@ -275,7 +276,7 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
                 <Field
                   label="Name"
                   value={form.name}
-                  placeholder={service.id === 'custom' ? 'My models' : service.label}
+                  placeholder={`For example: ${service.id === 'custom' ? 'My models' : service.label}`}
                   focus={adding}
                   onChange={(name) => setForm({ ...form, name })}
                 />

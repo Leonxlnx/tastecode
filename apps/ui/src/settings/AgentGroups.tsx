@@ -22,6 +22,7 @@ import { logoFor, useAgents } from '../agents'
 import { ChatIcon, ProfileIcon, RunningIcon } from '../icons'
 import { AgainIcon, HandOnIcon } from './RowIcons'
 import { ProviderLogo } from '../ProviderLogo'
+import { PRODUCT_NAME } from '../product'
 import { Heading, Toggle } from '../Settings'
 import {
   adoptAccount,
@@ -34,6 +35,7 @@ import {
 } from '../features/agentset/store'
 import { ApiConnections } from './ApiConnection'
 import { ComputerUse } from './ComputerUse'
+import { whenCut } from './cut'
 import { Sign } from './parts'
 import '../styles/features/agentset.css'
 
@@ -61,7 +63,7 @@ function FoundRow({ found, agentName }: { found: FoundAccount; agentName: string
           <span className="yl-set__label">
             {agentName} · {found.name}
           </span>
-          <span className="yl-set__about" title={about}>
+          <span className="yl-set__about" {...whenCut(about)}>
             {about}
           </span>
         </span>
@@ -131,7 +133,7 @@ function HowTheyWork({
           <Toggle
             icon={<ChatIcon />}
             label="Say what they’ll do first"
-            info="They answer briefly, then start working"
+            info="A sentence or two before they start working"
             on={replyFirst}
             onChange={setReplyFirst}
           />
@@ -141,7 +143,7 @@ function HowTheyWork({
             <Toggle
               icon={<HandOnIcon />}
               label="Hand work to your other agents"
-              info="Claude Code may ask Codex for help"
+              info="An agent can give a part of its task to another one"
               on={helpers}
               onChange={allowHelpers}
             />
@@ -149,7 +151,7 @@ function HowTheyWork({
               <Toggle
                 icon={<ProfileIcon />}
                 label="Hand work to your other accounts"
-                info="Check that its terms allow it"
+                info="Check first that the agent’s terms allow it"
                 on={accounts}
                 onChange={allowHelperAccounts}
               />
@@ -157,7 +159,8 @@ function HowTheyWork({
             {goOn !== undefined && (
               <Toggle
                 icon={<AgainIcon />}
-                label="Finish that work after a restart"
+                label="Continue after a restart"
+                info={`Work handed to other agents goes on when ${PRODUCT_NAME} opens again`}
                 on={goOn}
                 onChange={letHelpersGoOn}
               />

@@ -112,8 +112,8 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       behind: 'Hand work to your other agents',
     },
     {
-      label: 'Finish that work after a restart',
-      words: 'sub-agents helpers continue resume closed go on',
+      label: 'Continue after a restart',
+      words: 'sub-agents helpers hand work finish resume closed go on',
     },
     { label: 'API connections', words: 'api key address endpoint service' },
     { label: 'Let agents use this computer', words: 'computer use screen mouse keyboard control' },

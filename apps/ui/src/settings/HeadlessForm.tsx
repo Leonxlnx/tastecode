@@ -95,7 +95,7 @@ export function HeadlessForm({
         <Field
           label="Name"
           value={form.name}
-          placeholder={form.kind === 'check' ? 'Unit tests' : 'Review'}
+          placeholder={`For example: ${form.kind === 'check' ? 'Unit tests' : 'Review'}`}
           focus
           onChange={(value) => change({ name: value })}
         />
@@ -116,7 +116,7 @@ export function HeadlessForm({
           <Field
             label="Program"
             value={form.executable}
-            placeholder="pnpm"
+            placeholder="For example: pnpm"
             mono
             onChange={(value) => change({ executable: value })}
           />

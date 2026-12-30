@@ -798,7 +798,7 @@ export function SimulatorPane({ active }: PaneProps) {
             },
             {
               id: 'erase',
-              label: 'Erase all content…',
+              label: 'Erase all content',
               icon: <TrashIcon />,
               confirm: {
                 detail: 'Its apps, data and settings go, as on a new device. This can’t be undone.',
