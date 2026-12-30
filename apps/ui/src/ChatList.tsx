@@ -72,7 +72,7 @@ import {
   UnreadIcon,
   WaitingIcon,
 } from './icons'
-import { reducedMotion } from './pages/motion'
+import { bezier, reducedMotion, tween } from './pages/motion'
 import { isCut, whenCut } from './settings/cut'
 import { allProjects, placeName, setProjectLook, useWorkspace } from './workspace'
 import { ChevronIcon, DotsIcon, FolderIcon, ProjectIcon, SortIcon } from './pages/NavIcons'
@@ -168,17 +168,41 @@ type Drag = {
 /** A project held to be put somewhere else: its header's box and how far it has moved. */
 type Lifted = { id: string; box: DOMRect; dx: number; dy: number }
 
-/** Scrolls the list until a row out of sight stands in its middle: over a screen's height it
-    glides, and what is further away than that it jumps first (a list of hundreds would rush by). */
-function bringIntoView(area: HTMLElement, row: HTMLElement, atOnce: boolean) {
-  const view = area.getBoundingClientRect()
-  const box = row.getBoundingClientRect()
-  const middle = box.top + box.height / 2
-  if (!view.height || (middle > view.top && middle < view.bottom)) return
-  const by = middle - (view.top + view.height / 2)
-  const glide = atOnce || reducedMotion() ? 0 : Math.sign(by) * Math.min(Math.abs(by), view.height)
-  area.scrollTop += by - glide
-  if (glide) area.scrollBy({ top: glide, behavior: 'smooth' })
+/** A little longer than a fold takes to open (.yl-acc: 220ms) and rows take to glide to a new place
+    (flip.ts: 340ms). */
+const REVEAL_MS = 360
+const REVEAL_EASE = bezier(0.25, 1, 0.5, 1)
+
+/** Brings a row out of sight to the list's middle: over a screen's height it glides, and what is
+    further away than that it jumps first (a list of hundreds would rush by). Where the row is, is
+    asked in every frame: Archived opens for the chat that's up, and until it has, the list is too
+    short to go to it. A press, a key or the wheel in the list ends it. Returns what stops it. */
+function bringIntoView(
+  area: HTMLElement,
+  rowNow: () => HTMLElement | null | undefined,
+  atOnce: boolean,
+): () => void {
+  let glide: number | null = null
+  const follow = (left: number) => {
+    const row = rowNow()
+    const view = area.getBoundingClientRect()
+    if (!row || !view.height) return
+    const box = row.getBoundingClientRect()
+    const middle = box.top + box.height / 2
+    if (glide === null && middle > view.top && middle < view.bottom) return
+    const by = middle - (view.top + view.height / 2)
+    glide ??= atOnce ? 0 : Math.sign(by) * Math.min(Math.abs(by), view.height)
+    area.scrollTop += by - glide * left
+  }
+  const taken = new AbortController()
+  const halt = tween(1, 0, REVEAL_MS, REVEAL_EASE, follow, () => taken.abort())
+  const stop = () => {
+    halt()
+    taken.abort()
+  }
+  for (const type of ['wheel', 'pointerdown', 'keydown'])
+    area.addEventListener(type, stop, { passive: true, signal: taken.signal })
+  return stop
 }
 
 const shownRow = (row: HTMLElement) =>
@@ -1290,27 +1314,26 @@ export function ChatList({
   // The row of its project or group stands for it while that is folded. A row you pressed is in
   // sight already.
   const revealed = useRef<string | null | undefined>(undefined)
+  const revealing = useRef<(() => void) | null>(null)
   useEffect(() => {
     // A chat just sent is listed a moment after it came up.
     if (!known || revealed.current === selected || (selected && !shownChat)) return
     const first = revealed.current === undefined
     revealed.current = selected
+    revealing.current?.()
+    revealing.current = null
     const area = scroller.current
     if (!selected || !area) return
     const rowOf = (flip: string) =>
       area.querySelector<HTMLElement>(`[data-flip="${CSS.escape(flip)}"]`)
     const section = sections.find((one) => one.chats.some(({ id }) => id === selected))
-    const own = rowOf(`chat:${selected}`)
-    const there = own && shownRow(own) ? own : section && rowOf(section.key)
-    if (!there) return
-    const go = () => {
-      if (revealed.current === selected && there.isConnected) bringIntoView(area, there, first)
+    const rowNow = () => {
+      const own = rowOf(`chat:${selected}`)
+      return own && shownRow(own) ? own : section && rowOf(section.key)
     }
-    // Archived and Snoozed open for the chat that's up: until they have, the list is too short to
-    // go to it.
-    const opening = there.closest('.yl-acc')?.getAnimations() ?? []
-    if (!opening.length) go()
-    else void Promise.allSettled(opening.map((one) => one.finished)).then(go)
+    // With the sidebar closed nobody sees it glide: it is there when the sidebar opens.
+    const atOnce = first || reducedMotion() || !!area.closest('[inert]')
+    revealing.current = bringIntoView(area, rowNow, atOnce)
   }, [known, selected, !shownChat])
 
   // The row the keys went to is made by now (WindowedRows keeps it): focus it, then bring it
