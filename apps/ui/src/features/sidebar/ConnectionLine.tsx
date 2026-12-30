@@ -12,9 +12,10 @@
  * it says why, with Try again.
  *
  * With the sidebar closed nobody would see any of it (the server gone, no editor found, an Undo), so
- * it floats over the page then (`float`), at the top in its middle: the foot is the chat box's.
+ * it stands at the page's top then (`float`), in its middle: the foot is the chat box's. The page
+ * makes room for it (--yl-said-h), so it never lies over a message or a control.
  */
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Gliding } from '../../Gliding'
 import { host } from '../../host'
@@ -145,12 +146,28 @@ export function ConnectionLine({ float = false }: { float?: boolean }) {
 
   // The window it floats over. In a window that comes up with the sidebar closed it isn't in the
   // document while this is first drawn.
-  const [page, setPage] = useState<Element | null>(null)
-  useLayoutEffect(() => setPage(document.querySelector('.nd') ?? document.body), [])
+  const [page, setPage] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => setPage(document.querySelector<HTMLElement>('.nd') ?? document.body), [])
+  // How much of it the page makes room for: what it says takes one line or more.
+  const box = useRef<HTMLDivElement>(null)
+  const stands = float && line !== null
+  useLayoutEffect(() => {
+    const at = box.current
+    if (!stands || !page || !at) return
+    const room = () => page.style.setProperty('--yl-said-h', `${at.offsetHeight}px`)
+    room()
+    const watch = new ResizeObserver(room)
+    watch.observe(at)
+    return () => {
+      watch.disconnect()
+      page.style.removeProperty('--yl-said-h')
+    }
+  }, [stands, page])
 
   const drawn = (
     <>
       <div
+        ref={box}
         className={float ? 'f-sidebar-float' : 'yl-acc f-sidebar-foot'}
         data-open={line ? '' : undefined}
         inert={!line}
