@@ -2319,6 +2319,12 @@ export class Store {
     this.#db
       .prepare('UPDATE threads SET closed_at = ?, last_active_at = ? WHERE id = ?')
       .run(closedAt ?? null, session.updatedAt, id)
+    // What a removed chat of this session had read is gone with it.
+    this.#db
+      .prepare(
+        'UPDATE provider_history SET loaded_revision = NULL, read_mark = NULL WHERE thread_id = ?',
+      )
+      .run(id)
     this.#cacheThread(id, { ...thread, closedAt, lastActiveAt: session.updatedAt })
   }
 
@@ -2722,13 +2728,38 @@ export class Store {
     )
   }
 
-  /** Where the last read of the chat's saved session ended, if its source reads on. */
-  providerHistoryMark(threadId: string): string | undefined {
-    const row = sqliteRow<{ read_mark: string | null }>(
-      this.#db.prepare('SELECT read_mark FROM provider_history WHERE thread_id = ?'),
+  /**
+   * Where the last read of the chat's saved session ended, if its source reads on. It counts
+   * for the merge that noted it: an older build merges without one and leaves this where it is.
+   */
+  providerHistoryProgress(threadId: string): ProviderHistoryProgress | undefined {
+    const row = sqliteRow<{ read_mark: string | null; loaded_revision: string | null }>(
+      this.#db.prepare(
+        'SELECT read_mark, loaded_revision FROM provider_history WHERE thread_id = ?',
+      ),
       threadId,
     )
-    return row?.read_mark ?? undefined
+    if (!row?.read_mark) return undefined
+    try {
+      const saved = JSON.parse(row.read_mark) as ProviderHistoryProgress & { revision?: string }
+      return saved.revision !== undefined && saved.revision === row.loaded_revision
+        ? saved
+        : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Whether the chat shows a turn of its saved session. */
+  showsImportedTurn(threadId: string, turnId: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM provider_history_events
+           WHERE thread_id = ? AND event_key = ? AND active = 1 LIMIT 1`,
+        )
+        .get(threadId, `start:${turnId}`) !== undefined
+    )
   }
 
   /** Whether turns of the chat's saved session were read into it. */
@@ -2903,34 +2934,36 @@ export class Store {
   }
 
   /**
-   * Only locally recorded events, used to identify provider echoes of our own turns. Reads
-   * in slices: an imported chat has none, which took a look at each of its 90,000 rows.
+   * The starts and ends of the chat's own turns and the user's messages in them, by which
+   * provider echoes of those are told. Their steps stay on disk: a chat can have 730 MB of
+   * them. Looks at a few hundred rows at a time, with other work in between.
    */
   async localHistory(threadId: string): Promise<Array<{ seq: number; event: DomainEvent }>> {
     const local: Array<{ seq: number; event: DomainEvent }> = []
-    let after = 0
-    const rows = this.#db.prepare(
-      `SELECT e.seq, CASE WHEN p.event_seq IS NULL THEN e.payload END AS payload FROM events e
-       LEFT JOIN provider_history_events p ON p.event_seq = e.seq
-       WHERE e.thread_id = ? AND e.seq > ? ORDER BY e.seq`,
+    const next = this.#db.prepare(
+      `SELECT MAX(seq) AS seq FROM
+         (SELECT seq FROM events WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT 500)`,
     )
-    for (let done = false; !done && !this.#closed && !this.#deleting(threadId);) {
-      const until = performance.now() + SLICE_MS
-      done = true
-      for (const row of rows.iterate(threadId, after) as Iterable<{
-        seq: SqliteInteger
-        payload: string | null
-      }>) {
-        after = Number(row.seq)
-        if (row.payload !== null) {
-          const event = parseDomainEvent(row.payload, `local history for thread ${threadId}`)
-          if (event !== undefined) local.push({ seq: after, event })
-        }
-        if (performance.now() < until) continue
-        done = false
-        break
+    const rows = this.#db.prepare(
+      `SELECT e.seq, e.payload FROM events e
+       WHERE e.thread_id = ? AND e.seq > ? AND e.seq <= ? AND json_valid(e.payload)
+         AND (json_extract(e.payload, '$.type') IN ('turn.started', 'turn.completed')
+           OR json_extract(e.payload, '$.item.role') = 'user')
+         AND NOT EXISTS (SELECT 1 FROM provider_history_events p WHERE p.event_seq = e.seq)
+       ORDER BY e.seq`,
+    )
+    let until = performance.now() + SLICE_MS
+    for (let after = 0; !this.#closed && !this.#deleting(threadId);) {
+      const last = sqliteRow<{ seq: SqliteInteger | null }>(next, threadId, after)?.seq
+      if (last == null) break
+      for (const row of sqliteRows<HistoryRow>(rows, threadId, after, last)) {
+        const event = parseDomainEvent(row.payload, `local history for thread ${threadId}`)
+        if (event !== undefined) local.push({ seq: Number(row.seq), event })
       }
-      if (!done) await nextTurn()
+      after = Number(last)
+      if (performance.now() < until) continue
+      await nextTurn()
+      until = performance.now() + SLICE_MS
     }
     return local
   }
@@ -2988,17 +3021,26 @@ export class Store {
    *
    * `words` takes off what older builds kept around a prompt. Returns whether this was such a
    * read. That is noted with it: a merge cut short leaves rows that tell nothing any more.
+   * `merged`: a session read in parts is merged up to its last one already, under these keys.
    */
   async keepEarlierImports(
     threadId: string,
     entries: readonly ProviderHistoryEntry[],
-    { words, proceed }: { words: (text: string) => string; proceed: () => boolean },
+    {
+      words,
+      merged,
+      proceed,
+    }: {
+      words: (text: string) => string
+      merged?: ReadonlySet<string> | undefined
+      proceed: () => boolean
+    },
   ): Promise<boolean> {
     const unread = this.#db.prepare(
       'SELECT 1 FROM provider_history WHERE thread_id = ? AND loaded_revision IS NULL',
     )
     if (!this.#hasMoved(threadId) || !unread.get(threadId)) return false
-    const keys = new Set<string>()
+    const keys = new Set(merged)
     const prompts: Array<{ key: string; texts: Set<string> }> = []
     let provider: ProviderId | undefined
     for (const { key, event } of entries) {
@@ -3013,7 +3055,7 @@ export class Store {
            THEN json_extract(payload, '$.item.text') END AS prompt
        FROM events WHERE seq = ? AND json_valid(payload)`,
     )
-    const earlier = await this.#shownImports(threadId)
+    const earlier = (await this.#shownImports(threadId)).filter(({ key }) => !merged?.has(key))
     let from: 'copied' | 'other session' | 'other provider' | undefined
     let next = 0
     for (let index = 0; index < earlier.length && !this.#closed;) {
@@ -3048,7 +3090,7 @@ export class Store {
             `DELETE FROM provider_history_events WHERE thread_id = ? AND active = 1
                AND event_key NOT IN (SELECT value FROM json_each(?))`,
           )
-          .run(threadId, JSON.stringify(from === 'other provider' ? [] : [...keys]))
+          .run(threadId, JSON.stringify(from === 'other provider' && !merged ? [] : [...keys]))
       this.#db
         .prepare(
           "UPDATE provider_history SET loaded_revision = '', read_mark = NULL WHERE thread_id = ?",
@@ -3104,10 +3146,8 @@ export class Store {
    * told the end its reader gave it; `reopened` turns out to run elsewhere, and they were.
    * Stops when `proceed` says no, and when the chat was restored between two of them: the
    * entries hold turns the restore dropped. The revision is only noted at the end, so the next
-   * read of the chat merges the rest; `mark`, where that one goes on, is noted with it.
-   *
-   * `part`: the entries are only the session's newest turns. What the chat has of the turns
-   * before them stays, and so does every row of a turn in `cut`, whose oldest steps are missing.
+   * read of the chat merges the rest; `progress`, where that one goes on, is noted with it.
+   * `part`: the entries are not all of the session.
    */
   async mergeProviderHistoryInSlices(
     threadId: string,
@@ -3116,8 +3156,8 @@ export class Store {
     options: {
       openTurn?: string | undefined
       reopened?: string | undefined
-      part?: { cut: ReadonlySet<string> } | undefined
-      mark?: string | undefined
+      part?: ProviderHistoryPart | undefined
+      progress?: ProviderHistoryProgress | undefined
       proceed: () => boolean
     },
   ): Promise<{ changed: boolean; finished: boolean }> {
@@ -3125,8 +3165,8 @@ export class Store {
       await this.returnHiddenImportsOf(threadId)
       if (!options.proceed()) return { changed: false, finished: false }
     }
-    const { openTurn, reopened, part, mark } = options
-    const merge = { changed: false, openTurn, reopened, part, mark }
+    const { openTurn, reopened, part, progress } = options
+    const merge = { changed: false, openTurn, reopened, part, progress }
     const steps = this.#mergeSteps(threadId, revision, entries, merge)
     const restores = this.#restores.get(threadId)
     return this.#checkpoints.during(async (written) => {
@@ -3169,8 +3209,8 @@ export class Store {
       changed: boolean
       openTurn?: string | undefined
       reopened?: string | undefined
-      part?: { cut: ReadonlySet<string> } | undefined
-      mark?: string | undefined
+      part?: ProviderHistoryPart | undefined
+      progress?: ProviderHistoryProgress | undefined
     },
   ): Generator<void, void> {
     // The chat's current entries by key, oldest first. Their payloads stay on disk
@@ -3238,12 +3278,12 @@ export class Store {
     }
 
     const kept = new Set(entries.map(({ key }) => key))
-    if (merge.part) {
-      for (const key of yield* this.#outsidePart(current, entries, kept, merge.part.cut))
-        current.delete(key)
-    }
+    /** Entries that a later part of the same reading can still hold. */
+    const awaited = merge.part && (yield* this.#keepToPart(threadId, current, kept, merge.part))
     yield* this.#followNewNames(threadId, current, entries)
-    const gone = [...current].flatMap(([key, seqs]) => (kept.has(key) ? [] : seqs))
+    const gone = [...current].flatMap(([key, seqs]) =>
+      kept.has(key) || awaited?.has(key) ? [] : seqs,
+    )
     for (const key of current.keys()) if (!kept.has(key)) current.delete(key)
     for (let index = 0; index < gone.length; index += 100) {
       const seqs = gone.slice(index, index + 100)
@@ -3296,7 +3336,12 @@ export class Store {
       if (event.type === 'turn.started') turnAt = event.turn.createdAt
       turn = orderedTurnId(event) ?? turn
       const back = current.has(key) ? undefined : hidden.get(key)
-      if (back) {
+      const restored = restoredAt != null && turnAt <= Number(restoredAt)
+      if (back && !restored && turn !== undefined && merge.part?.cut.has(turn)) {
+        // It came after everything the turn has, which can have been written anew since.
+        this.#deleteImportedEvents(threadId, back)
+        hidden.delete(key)
+      } else if (back) {
         const seq = back.pop()!
         touched()
         this.#showImportedEvent(threadId, seq)
@@ -3305,7 +3350,7 @@ export class Store {
         hidden.delete(key)
         current.set(key, [seq])
       }
-      if (restoredAt != null && turnAt <= Number(restoredAt)) continue
+      if (restored) continue
       const payload = JSON.stringify(event)
       const seqs = current.get(key)
       const seq = seqs?.at(-1)
@@ -3368,49 +3413,77 @@ export class Store {
         this.#deleteImportedEvents(threadId, seqs)
       }
     }
-    this.#db
-      .prepare('UPDATE provider_history SET loaded_revision = ?, read_mark = ? WHERE thread_id = ?')
-      .run(revision, merge.mark ?? null, threadId)
+    // A reading that went through the whole session begins again when it is cut short: only it
+    // knows what of the chat it did not find.
+    if (!merge.part?.reading || merge.part.reading.until === undefined)
+      this.#db
+        .prepare(
+          'UPDATE provider_history SET loaded_revision = ?, read_mark = ? WHERE thread_id = ?',
+        )
+        .run(
+          revision,
+          merge.progress ? JSON.stringify({ revision, ...merge.progress }) : null,
+          threadId,
+        )
     if (merge.changed) this.#rebuildLastSaid(threadId)
   }
 
   /**
-   * The chat's entries that a read of only the newest turns says nothing about, by their keys:
-   * those of turns before its first whole one, and of turns whose oldest steps it misses. The
-   * end or change of an earlier turn can stand anywhere in the log, so its turn tells.
+   * Leaves in `current` only what a part of the session says something about, so that the rest
+   * stays as it is: by the turns' names, for the log holds a turn found later after newer ones.
+   * Returns the entries that a later part of the same reading can still hold: they can have
+   * other names now, but none of them is gone yet.
    */
-  *#outsidePart(
-    current: ReadonlyMap<string, number[]>,
-    entries: readonly ProviderHistoryEntry[],
+  *#keepToPart(
+    threadId: string,
+    current: Map<string, number[]>,
     kept: ReadonlySet<string>,
-    cut: ReadonlySet<string>,
-  ): Generator<void, string[]> {
-    const startOf = (turn: string) => current.get(`start:${turn}`)?.[0]
+    { turns, cut, goneItems, reading }: ProviderHistoryPart,
+  ): Generator<void, ReadonlySet<string>> {
+    const awaited = new Set<string>()
+    /** No row of the turns stands before it. */
     let first = Infinity
-    for (const { event } of entries)
-      if (event.type === 'turn.started' && !cut.has(event.turn.id))
-        first = Math.min(first, startOf(event.turn.id) ?? Infinity)
-    const turnOf = this.#db.prepare(
-      `SELECT COALESCE(json_extract(payload, '$.item.turnId'), json_extract(payload, '$.turn.id'),
-         json_extract(payload, '$.turnId')) AS turn FROM events WHERE seq = ? AND json_valid(payload)`,
+    for (const [key, seqs] of current)
+      if (turns.has(turnOfKey(key) ?? '')) first = Math.min(first, seqs[0]!)
+    if (first !== Infinity) {
+      if (this.historyIndexed(threadId)) {
+        const names = [...turns].map((turn) => `t:${turn}`)
+        for (let index = 0; index < names.length; index += 500)
+          for (const seq of this.historyKeyFirstSeqs(
+            threadId,
+            names.slice(index, index + 500),
+          ).values())
+            first = Math.min(first, seq)
+      } else first = 0
+    }
+    const placed = this.#db.prepare('SELECT at FROM events WHERE seq = ?')
+    const named = this.#db.prepare(
+      `SELECT json_extract(payload, '$.item.turnId') AS turn FROM events
+       WHERE seq = ? AND json_valid(payload)`,
     )
-    const outside: string[] = []
     for (const [key, seqs] of current) {
       yield
-      if (kept.has(key)) continue
+      if (kept.has(key) || goneItems?.has(key)) continue
       const seq = seqs.at(-1)!
-      // A usage report names no turn; its key has the one it stood in.
-      const reported = /^usage:(.*):\d+$/.exec(key)?.[1]
+      const unread = reading !== undefined && !reading.kept.has(key)
+      const last = unread && reading.until === undefined
       const turn =
-        seq < first
-          ? undefined
-          : reported !== undefined
-            ? `import:${reported}`
-            : sqliteRow<{ turn: string | null }>(turnOf, seq)?.turn
-      const began = turn ? startOf(turn) : undefined
-      if (!turn || cut.has(turn) || (began !== undefined && began < first)) outside.push(key)
+        turnOfKey(key) ??
+        (key.startsWith('item:') && (seq >= first || last)
+          ? sqliteRow<{ turn: string | null }>(named, seq)?.turn
+          : undefined)
+      if (turn && turns.has(turn)) continue
+      if (last && !(turn && cut.has(turn))) continue
+      if (unread && !last) {
+        const at = Number(sqliteRow<{ at: SqliteInteger }>(placed, seq)?.at)
+        if (at >= reading.from && at < reading.until!) {
+          awaited.add(key)
+          continue
+        }
+      }
+      current.delete(key)
     }
-    return outside
+    return awaited
   }
 
   /**
@@ -8156,6 +8229,28 @@ export class Store {
 }
 
 export type ProviderHistoryEntry = { key: string; event: DomainEvent }
+/** How far a chat's saved session was read, for a source that reads on. */
+export type ProviderHistoryProgress = {
+  /** Where the next read goes on; the source's own. */
+  mark: string
+  /** The chat's own turns that the session holds too, and its prompts by the turn each is in. */
+  own: string[]
+  matched: Array<[item: string, turn: string]>
+}
+/** Of what the entries are when they are not all of a session; everything else stays as it is. */
+export type ProviderHistoryPart = {
+  /** Turns the entries hold whole, or the session no longer has. */
+  turns: ReadonlySet<string>
+  /** Turns whose earlier entries are missing: what the chat has of them stays. */
+  cut: ReadonlySet<string>
+  /** Single entries of those that are gone. */
+  goneItems?: ReadonlySet<string>
+  /**
+   * The parts so far go through the session from its beginning. After the last one, which has
+   * no `until`, what the chat has and none of them held is gone.
+   */
+  reading?: { kept: ReadonlySet<string>; from: number; until?: number | undefined }
+}
 
 type EarlierImportRow = {
   provider: string | null
@@ -8181,6 +8276,14 @@ function heldContent(event: DomainEvent, turnAt: number): string | undefined {
     held = [event.type, turnAt]
   else return undefined
   return createHash('sha256').update(JSON.stringify(held)).digest('base64')
+}
+
+/** The turn an imported entry belongs to, where its key says so: an item's does not. */
+function turnOfKey(key: string): string | undefined {
+  const [, kind, turn] =
+    /^(start|turn\.completed|diff\.updated|plan\.updated|usage):(.*)$/s.exec(key) ?? []
+  // A usage report names no turn; its key has the one it stood in, and its number there.
+  return kind === 'usage' ? `import:${turn!.replace(/:\d+$/, '')}` : turn
 }
 
 /** What the user wrote, of an event that holds a prompt. */

@@ -119,11 +119,11 @@ describe('a saved session that is read on', () => {
     }
     await history.refresh()
     await history.load(id)
-    expect(store.providerHistoryMark(id)).toBe('first')
+    expect(store.providerHistoryProgress(id)?.mark).toBe('first')
     revision = 2
     await history.refresh()
     await history.load(id)
-    expect(store.providerHistoryMark(id)).toBe('second')
+    expect(store.providerHistoryProgress(id)?.mark).toBe('second')
     expect(JSON.stringify(store.history(id))).toContain('More of it')
 
     revision = 3

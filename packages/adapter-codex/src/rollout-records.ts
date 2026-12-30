@@ -1,10 +1,13 @@
 import { createReadStream } from 'node:fs'
-import { innerRoot } from './history-transcript.js'
+import { innerRoot, type TurnPlace } from './history-transcript.js'
 import { object } from './history-values.js'
 import type { RolloutEnd } from './rollout-files.js'
 import { recordTrimmer } from './trimmed-record.js'
 
 type JsonObject = Record<string, unknown>
+/** Takes a record, its position among all and in the file. `false` ends the scan. */
+type Visit = (index: number, record: JsonObject, length: number, bytes: number) => boolean | void
+type Trim = ReturnType<typeof recordTrimmer>
 
 const LINE_FEED = 0x0a
 const PREFIX_BYTES = 256
@@ -38,12 +41,13 @@ const TURN_ENDS = new Set(['task_complete', 'turn_aborted', 'task_failed'])
  * after a turn parsed all of it again. Records the parser ignores, and
  * response items of turns already in the local log, are skipped by their
  * prefix without being decoded. Nothing from `end` on is read, and nothing before `from`.
+ * `trim` takes the place of the one that counts the changed files of the whole scan together.
  */
 export async function readTranscriptRecords(
   file: string,
   localTurnIds: ReadonlySet<string> | undefined,
-  visit: (index: number, record: JsonObject, length: number, bytes: number) => void,
-  { end, from }: { end?: RolloutEnd | undefined; from?: { index: number; bytes: number } } = {},
+  visit: Visit,
+  { end, from, trim }: { end?: RolloutEnd | undefined; from?: TurnPlace; trim?: Trim } = {},
 ): Promise<void> {
   if (end?.bytes === 0) return
   try {
@@ -54,10 +58,12 @@ export async function readTranscriptRecords(
       (index, record, length, bytes) => {
         const { ordinal } = record
         if (end?.ordinal === undefined || typeof ordinal !== 'number' || ordinal < end.ordinal)
-          visit(index, record, length, bytes)
+          return visit(index, record, length, bytes)
       },
       {
         start: from?.bytes ?? 0,
+        from,
+        trim,
         ...(end?.bytes === undefined ? {} : { end: end.bytes - 1 }),
       },
     )
@@ -66,18 +72,24 @@ export async function readTranscriptRecords(
   }
 }
 
-type ScanRange = { start: number; end?: number; observe?: (chunk: Buffer) => void }
+type ScanRange = {
+  start: number
+  end?: number
+  observe?: (chunk: Buffer) => void
+  from?: TurnPlace | undefined
+  trim?: Trim | undefined
+}
 
 /** Read a snapshot ending at an inclusive byte offset, starting at a complete record boundary. */
 export async function scanTranscriptRecords(
   file: string,
   localTurnIds: ReadonlySet<string> | undefined,
   index: number,
-  visit: (index: number, record: JsonObject, length: number, bytes: number) => void,
+  visit: Visit,
   range?: ScanRange,
 ): Promise<number> {
-  const turns = currentTurn(localTurnIds)
-  const trim = recordTrimmer()
+  const turns = currentTurn(localTurnIds, range?.from)
+  const trim = range?.trim ?? recordTrimmer()
   const wanted = (prefix: string): boolean => {
     const match = RECORD_PREFIX.exec(prefix)
     if (!match) return true
@@ -95,7 +107,7 @@ export async function scanTranscriptRecords(
     const record = parseRecord(line)
     if (!record) continue
     trim(record, line.length)
-    visit(index++, record, line.length, bytes)
+    if (visit(index++, record, line.length, bytes) === false) break
     turns.observe(record)
   }
   return index
@@ -104,13 +116,14 @@ export async function scanTranscriptRecords(
 /**
  * Follows `parseCodexHistory`'s current turn: response items join it, so they
  * belong to a local turn exactly when this reports one that has not ended.
+ * `from` names the turns before the first record, whose late items change nothing here either.
  */
-function currentTurn(localTurnIds: ReadonlySet<string> | undefined) {
+function currentTurn(localTurnIds: ReadonlySet<string> | undefined, from?: TurnPlace) {
   let current: string | undefined
-  const seen = new Set<string>()
-  const ended = new Set<string>()
+  const seen = new Set([...(from?.known.map(({ id }) => id) ?? []), ...(from?.withdrawn ?? [])])
+  const ended = new Set(from?.known.flatMap(({ id, end }) => (end ? [id] : [])))
   /** Turns that run inside another, by that root turn, as the parser joins them. */
-  const roots = new Map<string, string>()
+  const roots = new Map<string, string>(from?.inner)
   return {
     isLocal: () =>
       current !== undefined && localTurnIds?.has(current) === true && !ended.has(current),

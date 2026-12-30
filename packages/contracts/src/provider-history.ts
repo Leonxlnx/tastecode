@@ -53,16 +53,28 @@ export type ProviderLiveSession = {
   fingerprint: string
 }
 
-/** What one read of a saved session took from it. */
+/**
+ * What one read of a saved session took from it. Turns are named by the ids `events` give
+ * them. What it says nothing about is as the reads before it left it.
+ */
 export type ProviderHistoryRead = {
+  /** Whole turns as the session has them now, and the new work of those in `cut`. */
   events: DomainEvent[]
-  /**
-   * The session has more before the first of these turns: read before (`since`), or more than
-   * one read takes into memory. Absent when `events` are all of it.
-   */
+  /** The session has more before these turns, which earlier reads gave (`since`). */
   later?: true
-  /** Turns among them that miss some of their earlier items, for the same reason. */
+  /** Turns among them that miss earlier items: what earlier reads gave of those stays. */
   cut?: string[]
+  /** Those of `cut` that an earlier read gave already, so they are no new turns. */
+  known?: string[]
+  /** Turns an earlier read can have given that the session no longer has under that name. */
+  gone?: string[]
+  /** The same for single items of the turns in `cut`. */
+  goneItems?: string[]
+  /**
+   * The session goes on after these turns, with one that began at this time: one read holds
+   * only so much. Read on from `mark` for the rest.
+   */
+  until?: number
   /** Passed as `since`, the next read goes on from here. Opaque to the server. */
   mark?: string
 }
@@ -90,7 +102,7 @@ export type ProviderHistorySource = {
   /**
    * The same for a session of any length: saved sessions reach many gigabytes, and one held
    * whole ends the server. It reads on from `since`, the mark of a read whose events were all
-   * kept, and where there is none, takes the newest turns that one read may hold.
+   * kept. Without one, or where that no longer tells, it begins at the session's beginning.
    */
   readOn?(
     session: ProviderHistorySession,

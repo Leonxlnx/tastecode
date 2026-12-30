@@ -22,6 +22,8 @@ import {
   Store,
   type ProviderHistoryEntry,
   type ProviderHistoryListing,
+  type ProviderHistoryPart,
+  type ProviderHistoryProgress,
   type StoredThread,
 } from './store.js'
 import { projectHistoryItems, withoutContinuationContext } from './side-chat.js'
@@ -55,12 +57,30 @@ type Imported = {
   loadedRevision: string | null
 }
 
+/** A saved session that is read in more than one part, between two of them. */
+type Reading = {
+  mark: string
+  prompts: MatchedPrompts
+  /**
+   * It began at the session's beginning in a chat that has rows of it already: those that no
+   * part held are gone at its end. `said`: the prompts, by which an earlier session's are told.
+   */
+  whole?: { kept: Set<string>; cut: Set<string>; said: ProviderHistoryEntry[] }
+}
+/** How many of the newest turns and prompts of ours a chat remembers between two reads. */
+const REMEMBERED_PROMPTS = 256
+
 /** Metadata is refreshed in the background; transcripts are read only when opened. */
 export class ProviderHistory {
   #entries = new Map<string, Imported>()
   #byThread = new Map<string, Imported>()
   #refreshing: Promise<boolean> | undefined
   #reading = new Map<string, Promise<boolean>>()
+  /**
+   * Readings from a session's beginning, between two parts, by their chats. A turn that starts
+   * in the chat ends one; the next goes on from there, or a busy chat never got to its end.
+   */
+  #begun = new Map<string, { reading: Reading; session: string; loadedRevision: string }>()
   /** Internal sessions are never imported, so one absent copy stays absent. */
   #internalWithoutCopy = new Set<string>()
   /** Settles once each provider's first scan is done, whether it found anything or failed. */
@@ -831,12 +851,20 @@ export class ProviderHistory {
     const source = this.sources.find((source) => source.provider === provider)
     if (!source) return false
     const started = performance.now()
+    const begun = this.#begun.get(threadId)
+    // Not when the chat was removed and taken in anew, or runs on another session now.
+    const goesOn =
+      begun?.session === entry.session.id &&
+      begun.loadedRevision === (entry.loadedRevision ?? '') &&
+      this.store.hasImportedHistory(threadId)
+    if (!goesOn) this.#begun.delete(threadId)
     const reading = (async () => {
       let changed = false
       // Turns a move by an older build hid come back as the chat's own: before anything is
       // compared with the chat, and before a read changes the rows they are told apart by.
       await this.store.returnHiddenImportsOf(threadId)
-      while (entry && this.#needsRead(entry)) {
+      let reading = goesOn ? begun?.reading : undefined
+      while (entry && (reading || this.#needsRead(entry))) {
         const current: Imported = entry
         const request = this.#liveReads.get(threadId)
         const markLoaded = () => {
@@ -847,9 +875,13 @@ export class ProviderHistory {
         const seq = this.store.lastSeq(threadId)
         let local = (await this.store.localHistory(threadId)).map(({ event }) => event)
         const ours = { localTurnIds: startedTurnIds(local) }
-        // A mark counts for the read it came from. After a chat's rows were taken over or its
-        // session changed, there is none, and the session is read from its beginning again.
-        const since = current.loadedRevision ? this.store.providerHistoryMark(threadId) : undefined
+        // After a chat's rows were taken over or its session changed, there is nothing to go on
+        // from, and the session is read from its beginning again.
+        const progress =
+          reading || !current.loadedRevision
+            ? undefined
+            : this.store.providerHistoryProgress(threadId)
+        const since = reading?.mark ?? progress?.mark
         const read = await (
           source.history.readOn
             ? source.history.readOn(current.session, { ...ours, ...(since ? { since } : {}) })
@@ -879,6 +911,7 @@ export class ProviderHistory {
         if (linked.provider !== provider) return changed
         if (linked.session.id !== current.session.id) {
           entry = linked
+          reading = undefined
           continue
         }
         const duplicateId = `external:${provider}:${current.session.id}`
@@ -911,8 +944,10 @@ export class ProviderHistory {
           break
         }
         // A turn that finished during the read is local too; its echo must still be dropped.
-        if (this.store.lastSeq(threadId) !== seq)
+        if (this.store.lastSeq(threadId) !== seq) {
+          local = []
           local = (await this.store.localHistory(threadId)).map(({ event }) => event)
+        }
         // A chat that continues another starts as a copy of that chat's saved
         // session. The turns from before it existed are the earlier chat's.
         const estimated = async (id: string): Promise<EstimatedTimes | undefined> =>
@@ -929,18 +964,51 @@ export class ProviderHistory {
           withKeptPictures(rows, this.hooks.attachmentsDir, (message) =>
             this.hooks.log(`[history] ${message}`),
           )
+        if (!read?.later) {
+          reading = undefined
+          this.#begun.delete(threadId)
+        }
+        const { until } = read ?? {}
+        const own = source.history.readOn !== undefined
+        const prompts: MatchedPrompts = {
+          own: new Set(reading?.prompts.own ?? (read?.later ? progress?.own : [])),
+          matched: new Map(reading?.prompts.matched ?? (read?.later ? progress?.matched : [])),
+        }
         const omitsAttachments =
           'omitsAttachments' in source.history &&
           (source.history as { omitsAttachments?: unknown }).omitsAttachments === true
+        for (const id of read?.gone ?? []) prompts.own.delete(id)
+        for (const [item, turn] of prompts.matched)
+          if (read?.gone?.includes(turn)) prompts.matched.delete(item)
+        /** What came late for a turn is no news to a chat that leaves the turn out. */
+        const eventsFor = (id: string, saved: DomainEvent[]) => {
+          const left = new Set(
+            read?.known?.filter((turn) => !this.store.showsImportedTurn(id, `import:${turn}`)),
+          )
+          return left.size ? saved.filter((event) => !left.has(turnId(event) ?? '')) : saved
+        }
+        const matching = (id: string, found: MatchedPrompts): PromptMatching => ({
+          found,
+          until,
+          // Read in full before, so there is no telling it from a prompt of ours any more.
+          imported: (turn) =>
+            read?.later === true &&
+            !reading?.whole &&
+            this.store.showsImportedTurn(id, `import:${turn}`),
+        })
         const entries = await keepPictures(
           await importedEventsInSlices(
-            thread.continuedFrom === undefined || duplicateId === threadId
-              ? events
-              : turnsSince(events, thread.createdAt),
+            eventsFor(
+              threadId,
+              thread.continuedFrom === undefined || duplicateId === threadId
+                ? events
+                : turnsSince(events, thread.createdAt),
+            ),
             threadId,
             local,
             await estimated(threadId),
             omitsAttachments,
+            own ? matching(threadId, prompts) : undefined,
           ),
         )
         // Work went on while this one was sliced: a turn began here, or the chat went.
@@ -952,16 +1020,13 @@ export class ProviderHistory {
         if (!proceed()) return changed
         const openTurn = this.#openTurns.get(threadId)
         let reopened: string | undefined
-        if (this.#elsewhere.has(threadId)) {
+        if (this.#elsewhere.has(threadId) && until === undefined) {
           const open = lastOpenTurn(entries.map(({ event }) => event))
           if (open) this.#openTurns.set(threadId, open)
           else this.#openTurns.delete(threadId)
           if (open !== openTurn) reopened = open
         }
         if (duplicateId !== threadId) await this.store.returnHiddenImportsOf(duplicateId)
-        const part = read?.later
-          ? { cut: new Set((read.cut ?? []).map((id) => `import:${id}`)) }
-          : undefined
         const duplicate =
           duplicateId !== threadId &&
           this.store.thread(duplicateId) !== undefined &&
@@ -971,7 +1036,18 @@ export class ProviderHistory {
           ? (await this.store.localHistory(duplicateId)).map(({ event }) => event)
           : []
         const mirror =
-          duplicate && duplicateLocal.length === 0 && !this.store.thread(duplicateId)?.worktreePath
+          duplicate &&
+          !this.store.hasLocalHistory(duplicateId) &&
+          !this.store.thread(duplicateId)?.worktreePath
+        const incomplete =
+          read !== undefined && (read.later || read.cut !== undefined || until !== undefined)
+        // A chat that has nothing of the session yet can go on where a reading was cut short.
+        const whole =
+          reading?.whole ??
+          (incomplete && !read.later && (duplicate || this.store.hasImportedHistory(threadId))
+            ? { kept: new Set<string>(), cut: new Set<string>(), said: [] }
+            : undefined)
+        const part = incomplete ? partOf(read, whole) : undefined
         // The canonical merge records the loaded revision that stops later repairs,
         // so a duplicate holding real replies is repaired first.
         if (duplicate && !mirror) {
@@ -980,11 +1056,17 @@ export class ProviderHistory {
             current.session.revision,
             await keepPictures(
               await importedEventsInSlices(
-                events,
+                eventsFor(duplicateId, events),
                 duplicateId,
                 [...local, ...duplicateLocal],
                 await estimated(duplicateId),
                 omitsAttachments,
+                own
+                  ? matching(duplicateId, {
+                      own: new Set(prompts.own),
+                      matched: new Map(prompts.matched),
+                    })
+                  : undefined,
               ),
             ),
             { part, proceed: () => proceed() && !this.hooks.isBusy(duplicateId) },
@@ -992,22 +1074,56 @@ export class ProviderHistory {
           if (!repaired.finished) return changed
         }
         if (!proceed()) return changed
-        // Which session the chat's rows are from shows in its first prompts.
+        // Which session the chat's rows are from shows in its prompts.
+        const said = whole ? entries.filter(({ event }) => tellsSession(event)) : []
         if (
           current.loadedRevision === null &&
-          !part &&
-          (await this.store.keepEarlierImports(threadId, entries, { words: shownWords, proceed }))
+          until === undefined &&
+          (whole || !read?.later) &&
+          (await this.store.keepEarlierImports(
+            threadId,
+            whole ? [...whole.said, ...said] : entries,
+            {
+              words: shownWords,
+              ...(whole
+                ? { merged: new Set([...whole.kept, ...entries.map(({ key }) => key)]) }
+                : {}),
+              proceed,
+            },
+          ))
         )
           current.loadedRevision = ''
         if (!proceed()) return changed
-        const merged = await this.store.mergeProviderHistoryInSlices(
-          threadId,
-          current.session.revision,
-          entries,
-          { openTurn, reopened, part, mark: read?.mark, proceed },
-        )
+        // Not the listed revision before all of it was read.
+        const revision =
+          until === undefined ? current.session.revision : `part:${current.session.revision}`
+        const merged = await this.store.mergeProviderHistoryInSlices(threadId, revision, entries, {
+          openTurn: until === undefined ? openTurn : undefined,
+          reopened,
+          part,
+          progress: read?.mark === undefined ? undefined : progressOf(read.mark, prompts),
+          proceed,
+        })
         changed = merged.changed || changed
         if (!merged.finished) return changed
+        if (until !== undefined) {
+          if (read?.mark === undefined || read.mark === since) return changed
+          if (!whole) current.loadedRevision = revision
+          for (const { key } of entries) whole?.kept.add(key)
+          for (const turn of part?.cut ?? []) whole?.cut.add(turn)
+          whole?.said.push(...said)
+          reading = { mark: read.mark, prompts, ...(whole ? { whole } : {}) }
+          if (whole)
+            this.#begun.set(threadId, {
+              reading,
+              session: current.session.id,
+              loadedRevision: current.loadedRevision ?? '',
+            })
+          entry = this.#byThread.get(threadId)
+          continue
+        }
+        reading = undefined
+        this.#begun.delete(threadId)
         markLoaded()
         if (duplicate) {
           // Only remove a read-only mirror after its real outside turns have been
@@ -1265,6 +1381,45 @@ function turnsSince(events: DomainEvent[], since: number): DomainEvent[] {
   })
 }
 
+/** What a read that is not all of the session says something about, in the chat's names. */
+function partOf(read: ProviderHistoryRead, whole: Reading['whole']): ProviderHistoryPart {
+  const named = (ids: readonly string[] | undefined) => (ids ?? []).map((id) => `import:${id}`)
+  const cut = new Set(named(read.cut))
+  const starts = read.events.flatMap((event) => (event.type === 'turn.started' ? [event.turn] : []))
+  const turns = new Set(named(read.gone))
+  for (const id of named(starts.map(({ id }) => id))) if (!cut.has(id)) turns.add(id)
+  return {
+    turns,
+    cut: new Set([...cut, ...(whole?.cut ?? [])]),
+    goneItems: new Set(named(read.goneItems).map((id) => `item:${id}`)),
+    ...(whole
+      ? {
+          reading: {
+            kept: whole.kept,
+            from: starts.reduce((first, { createdAt }) => Math.min(first, createdAt), Infinity),
+            until: read.until,
+          },
+        }
+      : {}),
+  }
+}
+
+function progressOf(mark: string, { own, matched }: MatchedPrompts): ProviderHistoryProgress {
+  return {
+    mark,
+    own: [...own].slice(-REMEMBERED_PROMPTS),
+    matched: [...matched].slice(-REMEMBERED_PROMPTS),
+  }
+}
+
+/** Whether an entry can tell which session it is from. */
+function tellsSession(event: DomainEvent): boolean {
+  return (
+    event.type === 'thread.started' ||
+    (event.type === 'item.completed' && event.item.role === 'user')
+  )
+}
+
 function turnId(event: DomainEvent): string | undefined {
   if (event.type === 'turn.started') return event.turn.id
   if (event.type === 'item.started' || event.type === 'item.completed') return event.item.turnId
@@ -1280,6 +1435,24 @@ export type EstimatedTimes = {
   updatedAt: number
 }
 
+/** Turns the chat ran itself that its session was seen to hold, and which of them has a prompt. */
+type MatchedPrompts = {
+  own: Set<string>
+  /** By the prompt's id here, the saved turn. */
+  matched: Map<string, string>
+}
+/**
+ * For a session read in parts, whose others can hold what a prompt of ours belongs to. `found`
+ * is what the parts before told, and takes what this one tells.
+ */
+type PromptMatching = {
+  found: MatchedPrompts
+  /** Where the next part begins. */
+  until: number | undefined
+  /** Whether the chat shows a saved turn as one from elsewhere. */
+  imported(turn: string): boolean
+}
+
 /** A saved session's events as rows of the chat, without the turns the chat ran itself. */
 export function importedEvents(
   events: DomainEvent[],
@@ -1287,8 +1460,9 @@ export function importedEvents(
   local: DomainEvent[],
   estimated?: EstimatedTimes,
   omitsAttachments = false,
+  matching?: PromptMatching,
 ): ProviderHistoryEntry[] {
-  const steps = importSteps(events, threadId, local, estimated, omitsAttachments)
+  const steps = importSteps(events, threadId, local, estimated, omitsAttachments, matching)
   for (;;) {
     const step = steps.next()
     if (step.done) return step.value
@@ -1302,8 +1476,9 @@ export async function importedEventsInSlices(
   local: DomainEvent[],
   estimated?: EstimatedTimes,
   omitsAttachments = false,
+  matching?: PromptMatching,
 ): Promise<ProviderHistoryEntry[]> {
-  const steps = importSteps(events, threadId, local, estimated, omitsAttachments)
+  const steps = importSteps(events, threadId, local, estimated, omitsAttachments, matching)
   for (;;) {
     const until = performance.now() + 8
     do {
@@ -1320,6 +1495,7 @@ function* importSteps(
   local: DomainEvent[],
   estimated?: EstimatedTimes,
   omitsAttachments = false,
+  matching?: PromptMatching,
 ): Generator<void, ProviderHistoryEntry[]> {
   const finalItems = new Map(
     projectHistoryItems(events.map((event, seq) => ({ seq, event }))).map((item) => [
@@ -1370,7 +1546,10 @@ function* importSteps(
   for (const event of events) {
     const id = turnId(event)
     if (!id) continue
-    if (localTurns.has(id)) echoed.add(id)
+    if (localTurns.has(id)) {
+      echoed.add(id)
+      matching?.found.own.add(id)
+    }
     // A Design phase prompt is the app's own instruction, and the local log already
     // shows that phase as Design activity. A provider such as Claude saves each phase
     // as a turn whose id matches no local turn.
@@ -1433,10 +1612,29 @@ function* importSteps(
       for (const [, native] of again) echoed.add(native.turnId)
     }
   } else {
+    const { own: held, matched: before } = matching?.found ?? {}
+    const { until = Infinity } = matching ?? {}
+    /** The next part can hold its turn: then it goes by that one's id, not by its words here. */
+    const comesLater = (item: Item) => {
+      const started = localTurnStarts.get(item.turnId) ?? item.createdAt
+      return started >= until - 60_000 && (localTurnEnds.get(item.turnId) ?? Infinity) >= until
+    }
+    const offered = users.filter(
+      (item) =>
+        !echoed.has(item.turnId) &&
+        !held?.has(item.turnId) &&
+        (before?.has(item.id) || until === Infinity || !comesLater(item)),
+    )
     const candidates = saved
       .flatMap((native) =>
-        users.flatMap((item) => {
-          if (echoed.has(item.turnId) || !sameUserMessage(item, native, omitsAttachments)) return []
+        offered.flatMap((item) => {
+          const known = before?.get(item.id)
+          if (known !== undefined)
+            return known === native.turnId
+              ? [{ local: item.id, native: native.turnId, distance: -1 }]
+              : []
+          if (matching?.imported(native.turnId)) return []
+          if (!sameUserMessage(item, native, omitsAttachments)) return []
           const started = localTurnStarts.get(item.turnId)
           const distance = Math.min(
             Math.abs(item.createdAt - native.createdAt),
@@ -1460,6 +1658,7 @@ function* importSteps(
       if (matched.has(candidate.local) || echoed.has(candidate.native)) continue
       matched.add(candidate.local)
       echoed.add(candidate.native)
+      before?.set(candidate.local, candidate.native)
     }
   }
   const moments: SavedMoment[] = []
