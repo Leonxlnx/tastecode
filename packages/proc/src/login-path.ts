@@ -43,7 +43,7 @@ const SYSTEM_FILES = ['/etc/paths', '/etc/paths.d', '/etc/profile', '/etc/zprofi
 const runLoginShell: LoginShell = (shell, script, env) =>
   new Promise((resolve, reject) => {
     // csh takes -l alone only.
-    const flags = /csh$/.test(shell) ? '-ic' : '-ilc'
+    const flags = shell.endsWith('csh') ? '-ic' : '-ilc'
     const child = spawnOwned(shell, [flags, script], {
       cwd: os.homedir(),
       env: { ...env, TERM: env['TERM'] ?? 'dumb' },
