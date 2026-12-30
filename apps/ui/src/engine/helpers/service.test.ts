@@ -242,6 +242,7 @@ describe('chat.helpers', () => {
         tools: 5,
         agent: 'codex',
         model: 'gpt-6-luna',
+        modelName: 'gpt-6-luna',
         on: 'Codex · gpt-6-luna',
         at: 1000,
         ms: 41_000,
