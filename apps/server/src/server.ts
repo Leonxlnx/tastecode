@@ -2224,7 +2224,7 @@ export function startServer(
         return feedback.submit(parseParams(method, params))
 
       case 'search.sessions':
-        return store.searchSessions(parseParams(method, params))
+        return store.searchSessionsAside(parseParams(method, params))
 
       case 'pullRequests.list': {
         const p = parseParams(method, params)
@@ -4409,6 +4409,8 @@ export function startServer(
         // At most a moment: the desktop ends a server that needs longer than three seconds,
         // before its database is closed, and the next start does the rest of this anyway.
         Promise.race([checkpointProtection, sleep(1_000, undefined, { ref: false })]),
+        // The same for a search that still ranks: it only reads.
+        Promise.race([store.stopSearches(), sleep(500, undefined, { ref: false })]),
         startWorkClosed,
         windowsClosed,
         new Promise<void>((resolve) => {
