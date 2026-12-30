@@ -7762,6 +7762,16 @@ export class Orchestrator {
     await session.stopBackgroundTask(taskId)
   }
 
+  /** Ends one sub-agent the chat's engine runs, named by its row; one that ended is no error. */
+  async stopSubagent(threadId: string, itemId: string): Promise<void> {
+    const { subagent } = await this.historyItem(threadId, itemId)
+    if (subagent?.state !== 'running') return
+    if (subagent.threadId !== undefined) return this.interrupt(subagent.threadId)
+    const session = this.#threads.get(threadId)?.session
+    if (!session?.stopSubagent) throw new Error('This agent cannot stop a single subagent.')
+    await session.stopSubagent(subagent.id)
+  }
+
   /** What a chat goes on with outside its turn, for its row in the list. */
   background(threadId: string): ThreadBackground | undefined {
     return this.#background.running(threadId)

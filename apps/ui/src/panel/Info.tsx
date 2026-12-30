@@ -25,14 +25,8 @@ import {
   useCurrentChat,
   useSummary,
 } from '../chat/store'
-import {
-  ExternalIcon,
-  FailedIcon,
-  RunningIcon,
-  TaskDoneIcon,
-  TaskOpenIcon,
-  WaitingIcon,
-} from '../icons'
+import { TaskList } from '../chat/TaskList'
+import { ExternalIcon, FailedIcon, RunningIcon, WaitingIcon } from '../icons'
 import { effortName, modelById } from '../models'
 import { SwapText } from '../pages/SwapText'
 import { CLOCK, WORDS } from '../locale'
@@ -323,22 +317,7 @@ export function InfoPane({ open }: PaneProps) {
                 </span>
               }
             >
-              <ol className="yl-plan__list">
-                {info.tasks.map((task, i) => (
-                  <li key={i} className="yl-plan__task" data-state={task.state}>
-                    <span className="yl-plan__mark">
-                      {task.state === 'done' ? (
-                        <TaskDoneIcon />
-                      ) : task.state === 'running' && busy ? (
-                        <RunningIcon kind="chase" />
-                      ) : (
-                        <TaskOpenIcon />
-                      )}
-                    </span>
-                    <span className="yl-plan__text">{task.text}</span>
-                  </li>
-                ))}
-              </ol>
+              <TaskList key={chat.id} tasks={info.tasks} busy={busy} />
             </Part>
           )}
         </Fold>

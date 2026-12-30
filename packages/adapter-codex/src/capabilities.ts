@@ -14,6 +14,7 @@ export const CODEX_CAPABILITIES: Capabilities = {
   subagents: 'progress',
   // Each subagent's thread keeps a rollout of its own (subagent-transcript.ts).
   subagentTranscript: true,
+  subagentStop: true,
   // Every process can run in another CODEX_HOME, which holds that account's
   // sign-in, settings and sessions (account-home.ts).
   multipleAccounts: true,

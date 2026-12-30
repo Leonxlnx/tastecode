@@ -49,6 +49,14 @@ export type ChatHelper = {
   model?: string
   /** The provider, model and, when needed, account as displayed in Subagents. */
   on?: string
+  /** That model by its own name, when it is known, for a row with no room for all of `on`. */
+  modelName?: string
+  /** It can be stopped by itself (`chat.helperStop`), while the chat's agent goes on. */
+  stops?: true
+  /** Stop was pressed and it still runs. */
+  stopping?: true
+  /** Why the last Stop did nothing. */
+  problem?: string
   /**
    * Its conversation can be read (`chat.helper`). `live`: a chat of its own, followed as it
    * goes, whose asks can be answered and which can be stopped. `saved`: the agent's own saved
@@ -67,6 +75,9 @@ export type HelpersClientMessage =
       `chat.events` as it goes on. `asks`: the conversation that asks in its place
       (`ChatHelper.asking`), not its own. */
   | { type: 'chat.helper'; chat: string; item: string; as: string; open: boolean; asks?: true }
+  /** Stop these helpers and nothing else: the chat's agent goes on. Each says how it went
+      (`ChatHelper.stopping`, `problem`). */
+  | { type: 'chat.helperStop'; chat: string; items: string[] }
 
 /** Host → window. */
 export type HelpersHostMessage = { type: 'chat.helpers'; chat: string; helpers: ChatHelper[] }

@@ -374,6 +374,20 @@ export function describe(
         title: TOOL.agent,
         ...some(oneLine(str(fields['description']) || str(fields['prompt']), 120)),
       }
+    case 'Workflow':
+      // Its script says what it is for; the script itself is no line for a row.
+      return {
+        tool: 'agent',
+        title: TOOL.workflow,
+        ...some(
+          oneLine(
+            saidInScript(str(fields['script']), 'description') ||
+              str(fields['name']) ||
+              saidInScript(str(fields['script']), 'name'),
+            120,
+          ),
+        ),
+      }
     case 'Skill':
       return { tool: 'other', title: TOOL.skill, ...some(shownSkill(str(fields['skill']))) }
     case 'ToolSearch':
@@ -470,15 +484,23 @@ function appUndo(
 const stateOf = (item: Item): ToolRow['state'] =>
   item.status === 'started' ? 'running' : item.status === 'failed' ? 'failed' : 'done'
 
+/** What a workflow's script says of itself, in the plain words its first lines must begin with. */
+const saidInScript = (script: string, key: string) =>
+  new RegExp(`\\b${key}:\\s*(['"\`])((?:\\\\.|(?!\\1)[^\\\\\\n])+)\\1`)
+    .exec(script.slice(0, 4000))?.[2]
+    ?.replace(/\\(.)/g, '$1')
+    .trim() ?? ''
+
 function helper(id: string, item: Item, agent: Subagent): ToolRow {
   const about = agent.description || agent.name
   const output = clip(agent.summary)
+  const name = parseToolCall(item.text).name || 'agent'
   return {
     id,
     kind: 'tool',
     tool: 'agent',
-    name: parseToolCall(item.text).name || 'agent',
-    title: TOOL.agent,
+    name,
+    title: name === 'Workflow' ? TOOL.workflow : TOOL.agent,
     ...(about ? { detail: oneLine(about, 120) } : {}),
     state:
       agent.state === 'running'

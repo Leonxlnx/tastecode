@@ -1976,6 +1976,16 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     await query.stopTask(taskId)
   }
 
+  /** Ends one subagent (Claude's stop_task) while the chat's turn goes on; one that already
+      ended is no error. */
+  async stopSubagent(id: string): Promise<void> {
+    const taskId = this.#subagents.runningTask(id)
+    if (!taskId) return
+    const query = this.#requireQuery()
+    if (!query.stopTask) throw new Error('This Claude Code cannot stop a single subagent.')
+    await query.stopTask(taskId)
+  }
+
   /**
    * The background helpers and workflows of this process that still work, as Claude last
    * reported them. A workflow is one of `backgroundTaskList` too, where a user can stop it.

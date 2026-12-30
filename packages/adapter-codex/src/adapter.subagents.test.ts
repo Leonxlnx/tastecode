@@ -226,6 +226,28 @@ describe('Codex subagents', () => {
     })
   })
 
+  it('says nothing of the last answer once a finished subagent is sent on', async () => {
+    const { events, replay } = await parentTurn()
+    const turnOf = (id: string, more = {}) => ({ threadId: CHILD, turn: { id, ...more } })
+    replay([
+      { method: 'turn/started', params: turnOf('one') },
+      {
+        method: 'turn/completed',
+        params: turnOf('one', {
+          status: 'completed',
+          items: [
+            { type: 'agentMessage', id: 'm', phase: 'final_answer', text: 'Nothing is missing.' },
+          ],
+        }),
+      },
+    ])
+    expect(spawnItems(events).at(-1)?.subagent).toMatchObject({ summary: 'Nothing is missing.' })
+    replay([{ method: 'turn/started', params: turnOf('two') }])
+    const again = spawnItems(events).at(-1)?.subagent
+    expect(again).toMatchObject({ state: 'running' })
+    expect(again).not.toHaveProperty('summary')
+  })
+
   describe('Stop', () => {
     const interrupts = (rpc: FakeCodexRpc) =>
       rpc.calls.filter((call) => call.method === 'turn/interrupt').map((call) => call.params)
@@ -262,6 +284,16 @@ describe('Codex subagents', () => {
       expect(interrupts(rpc)).toEqual(
         expect.arrayContaining([child, { threadId: PARENT, turnId: PARENT_TURN }]),
       )
+    })
+
+    it('ends one subagent alone, and leaves one that has ended as it is', async () => {
+      const { adapter, rpc, replay } = await parentTurn()
+      replay([childStarted])
+      await adapter.stopSubagent(CHILD)
+      expect(interrupts(rpc)).toEqual([child])
+      replay([childEnded])
+      await adapter.stopSubagent(CHILD)
+      expect(interrupts(rpc)).toHaveLength(1)
     })
 
     it('says why a subagent at rest could not be stopped, unless it had just ended', async () => {

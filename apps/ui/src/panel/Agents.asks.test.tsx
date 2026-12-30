@@ -29,6 +29,7 @@ vi.mock('../features/subagents/store', async () => {
   const { talkId } = await import('../features/subagents/talk')
   return {
     useHelpers: () => at.helpers,
+    stopHelpers: () => {},
     useHelperTalk: (chat: string, item: string, _open: boolean, _kept: string, asking?: string) =>
       talkId(chat, item, asking),
   }

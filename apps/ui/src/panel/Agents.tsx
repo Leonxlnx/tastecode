@@ -1,14 +1,16 @@
 /**
  * Subagents: the agents the chat on the card has its agent start for part of the work.
- * Running ones first, then the rest, newest first in each: each a row with its mark, its name
- * and what it was asked to do, the logo, name and model of the agent it runs on, its work, and how it stands at the end (its time while it runs, "Needs you" while it waits
- * for you, "Waiting its turn" while others have to finish first, how it ended and when).
+ * Those at work stand on top, the newest first, and stay in sight: each with what it does now,
+ * its steps, its model and its time. Under them those that ended, by the message of yours they
+ * were started for, the newest message and the newest end first; only the newest message's are
+ * open. Many at work scroll in their own part, so what ended is never pushed out of reach.
  *
- * Pressing one opens it: what it was asked and its conversation, drawn as the side chat
- * draws one (its steps, what it wrote, what it asks, which can be answered here), kept
- * current while it runs. A helper TasteCode started runs in a chat of its own, which Stop
- * ends; an agent's own helper shows its saved conversation where the agent keeps one, and
- * otherwise what's known of it (its task, the tool it's on, what it reported).
+ * Each can be stopped by itself (Stop all: every one) where its agent can do that, and leads to
+ * its row in the chat. Pressing one opens it: what it was asked and its conversation, drawn as
+ * the side chat draws one (its steps, what it wrote, what it asks, which can be answered here),
+ * kept current while it runs; one that ended opens on its result. A helper TasteCode started runs
+ * in a chat of its own; an agent's own helper shows its saved conversation where the agent keeps
+ * one, and otherwise what's known of it (its task, the tool it's on, what it reported).
  *
  * The list and the conversations are the engine's (features/subagents/store.ts); a tab that
  * isn't up neither watches nor follows.
@@ -16,6 +18,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -27,42 +30,68 @@ import { Markdown } from '../chat/Markdown'
 import { Compacting } from '../chat/Compacting'
 import { followEnd, type Follower } from '../chat/follow'
 import { Notice, Question, Steps } from '../chat/items'
+import { askJump } from '../chat/navigator'
 import { rowsOf } from '../chat/rows'
-import { stopChat, took, useChat, useCurrentChat, wordsOf } from '../chat/store'
+import { took, useChat, useCurrentChat, wordsOf } from '../chat/store'
 import { useThoughtsShown } from '../chat/thoughts'
 import { nowWord } from '../chat/words'
-import { ArrowIcon, FailedIcon, RunningIcon, StopIcon, WaitingIcon } from '../icons'
-import { CheckIcon } from '../pages/NavIcons'
+import { ArrowIcon, ChatIcon, FailedIcon, RunningIcon, StopIcon, WaitingIcon } from '../icons'
+import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
 import { AgentMark } from '../WorkingMark'
 import type { PaneProps } from '../RightPanel'
 import { Flipping } from '../Flipping'
+import { Fold } from '../Fold'
 import { Empty, PaneHead, Tool } from './parts'
-import { useHelpers, useHelperTalk } from '../features/subagents/store'
+import { stopHelpers, useHelpers, useHelperTalk } from '../features/subagents/store'
 import { askedIn } from '../features/waiting/items'
 import {
-  ago,
+  clockOf,
+  endOf,
+  groupsOf,
+  useAsks,
+  whenAsked,
+  type AskGroup,
+} from '../features/subagents/asked'
+import {
   Clock,
+  doingNow,
   failureOf,
   Joined,
   nameOf,
   QUEUED,
   STATE_WORDS,
+  stepsOf,
+  titleOf,
   workOf,
 } from '../features/subagents/parts'
+
+/** Of a message's helpers that ended, how many show before Show more. */
+const FIRST = 10
+
+/** Those that wait for you first, then those at work, the newest first; last those that wait for
+    room, which do nothing yet. */
+const rank = (helper: ChatHelper) => (helper.needs ? 0 : helper.queued ? 2 : 1)
+const atWork = (helpers: readonly ChatHelper[]) =>
+  helpers
+    .filter((helper) => helper.state === 'running')
+    .sort((a, b) => rank(a) - rank(b) || b.at - a.at)
 
 export function HelpersPane({ active }: PaneProps) {
   const current = useCurrentChat()
   const helpers = useHelpers(current, active)
   const [opened, setOpened] = useState<{ chat: string; item: string } | null>(null)
-  const [now, setNow] = useState(() => Date.now())
-
-  // "3m ago" keeps up while it's up.
-  useEffect(() => {
-    if (!active) return
-    setNow(Date.now())
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [active])
+  // What was opened, closed or shown whole by hand; the rest goes by its place (`isOpen`).
+  const [hand, setHand] = useState<ReadonlyMap<string, boolean>>(new Map())
+  const asks = useAsks(current, helpers, active)
+  const working = useMemo(() => atWork(helpers ?? []), [helpers])
+  const groups = useMemo(
+    () =>
+      groupsOf(
+        (helpers ?? []).filter((helper) => helper.state !== 'running'),
+        asks,
+      ),
+    [helpers, asks],
+  )
 
   const shown =
     opened && opened.chat === current
@@ -73,59 +102,149 @@ export function HelpersPane({ active }: PaneProps) {
       <HelperView chat={current} helper={shown} active={active} onBack={() => setOpened(null)} />
     )
 
-  // The groups count themselves; a header that said it again would say nothing more.
-  const running = helpers?.filter((helper) => helper.state === 'running') ?? []
-  const ended = helpers?.filter((helper) => helper.state !== 'running') ?? []
   const open = (item: string) => {
     if (current) setOpened({ chat: current, item })
   }
+  const by = (key: string, on: boolean) => setHand((was) => new Map(was).set(key, on))
+  // Those of messages that aren't loaded have no id of their own: the chat's tells them apart.
+  const openKey = (group: AskGroup) => `${current} ${group.id}`
+  const wholeKey = (group: AskGroup) => `all ${openKey(group)}`
+  const isOpen = (group: AskGroup, at: number) => hand.get(openKey(group)) ?? at === 0
+  const rowsIn = (group: AskGroup) =>
+    hand.get(wholeKey(group)) || group.helpers.length <= FIRST + 2
+      ? group.helpers
+      : group.helpers.slice(0, FIRST)
+
+  const waiting = working.filter((helper) => helper.queued).length
+  const busy = working.length - waiting
+  const head = [busy > 0 && `${busy} working`, waiting > 0 && `${waiting} waiting`]
+    .filter(Boolean)
+    .join(' · ')
+  const canStop = working.filter((helper) => helper.stops)
+  const ending = canStop.every((helper) => helper.stopping)
+  const now = Date.now()
 
   return (
     <>
-      <div className="yl-pane__body">
-        {!current ? (
+      <Fold>
+        {working.length > 0 && (
+          <PaneHead title="Subagents" detail={head}>
+            {canStop.length > 1 && canStop.length === working.length && (
+              <button
+                className="yl-textbtn yl-arrive"
+                disabled={ending}
+                onClick={() => stopHelpers(current!, canStop)}
+              >
+                {ending ? 'Stopping…' : 'Stop all'}
+              </button>
+            )}
+          </PaneHead>
+        )}
+      </Fold>
+      {!current ? (
+        <div className="yl-pane__body">
           <Empty title="No chat open" detail="Open a chat to see its subagents." />
-        ) : helpers === null ? null : helpers.length === 0 ? (
+        </div>
+      ) : helpers === null ? (
+        <div className="yl-pane__body" />
+      ) : helpers.length === 0 ? (
+        <div className="yl-pane__body">
           <Empty
             title="No subagents yet"
             detail="When the agent starts a subagent, you can follow its work here."
           />
-        ) : (
-          <Flipping
-            className="f-subagents-list"
-            of={[...running, null, ...ended].map((helper) => helper?.item ?? '|').join(' ')}
-          >
-            <Group label="Running" helpers={running} now={now} onOpen={open} />
-            <Group label="Done" helpers={ended} now={now} onOpen={open} />
-          </Flipping>
-        )}
-      </div>
+        </div>
+      ) : (
+        <Flipping
+          key={current}
+          className="f-subagents-pane"
+          of={[
+            ...working.map((helper) => helper.item),
+            ...groups.flatMap((group, at) => [
+              `|${group.id}`,
+              ...(isOpen(group, at) ? rowsIn(group).map((helper) => helper.item) : []),
+            ]),
+          ].join(' ')}
+        >
+          {working.length > 0 && (
+            <div
+              className="yl-pane__body f-subagents-list f-subagents-now"
+              role="list"
+              aria-label="Working now"
+              data-alone={groups.length === 0 || undefined}
+            >
+              {working.map((helper) => (
+                <WorkingRow key={helper.item} chat={current} helper={helper} onOpen={open} />
+              ))}
+            </div>
+          )}
+          {groups.length > 0 && (
+            <div className="yl-pane__body f-subagents-list">
+              {groups.map((group, at) => (
+                <section key={group.id} className="f-subagents-ask" aria-label={askOf(group)}>
+                  <GroupHead
+                    group={group}
+                    now={now}
+                    open={isOpen(group, at)}
+                    onFlip={(on) => by(openKey(group), on)}
+                  />
+                  {isOpen(group, at) && (
+                    <div className="f-subagents-ask" role="list" aria-label="Finished">
+                      {rowsIn(group).map((helper) => (
+                        <EndedRow key={helper.item} chat={current} helper={helper} onOpen={open} />
+                      ))}
+                    </div>
+                  )}
+                  {isOpen(group, at) && rowsIn(group).length < group.helpers.length && (
+                    <button
+                      className="yl-textbtn f-subagents-more"
+                      onClick={() => by(wholeKey(group), true)}
+                    >
+                      Show {group.helpers.length - rowsIn(group).length} more
+                    </button>
+                  )}
+                </section>
+              ))}
+            </div>
+          )}
+        </Flipping>
+      )}
     </>
   )
 }
 
-function Group({
-  label,
-  helpers,
+const askOf = (group: AskGroup) => group.text || 'Earlier messages'
+
+/** One of your messages over the helpers it started: when, its first words, how many ended and
+    how many of those failed. */
+function GroupHead({
+  group,
   now,
-  onOpen,
+  open,
+  onFlip,
 }: {
-  label: string
-  helpers: ChatHelper[]
+  group: AskGroup
   now: number
-  onOpen: (item: string) => void
+  open: boolean
+  onFlip: (open: boolean) => void
 }) {
-  if (helpers.length === 0) return null
   return (
-    <>
-      <h3 className="f-subagents-group" data-flip={`group ${label}`}>
-        {label}
-        <span className="f-subagents-count">{helpers.length}</span>
-      </h3>
-      {helpers.map((helper) => (
-        <HelperRow key={helper.item} helper={helper} now={now} onOpen={onOpen} />
-      ))}
-    </>
+    <h3 className="f-subagents-group" data-flip={`group ${group.id}`}>
+      <button
+        className="f-subagents-fold yl-hov"
+        aria-expanded={open}
+        title={askOf(group)}
+        onClick={() => onFlip(!open)}
+      >
+        <span className="f-subagents-mark">
+          <ChevronIcon className="f-subagents-chev" size={14} />
+        </span>
+        <span className="f-subagents-at">{whenAsked(group.at, now)}</span>
+        <span className="f-subagents-asked">{askOf(group)}</span>
+        {group.failed > 0 && <span className="f-subagents-count">{group.failed} failed</span>}
+        <span className="f-subagents-count">{group.helpers.length}</span>
+      </button>
+    </h3>
   )
 }
 
@@ -141,80 +260,135 @@ function Mark({ helper }: { helper: ChatHelper }) {
   return <CheckIcon size={14} />
 }
 
-/** How it stands, at a row's end: its time while it runs, how it ended and when after. */
-function When({ helper, now }: { helper: ChatHelper; now: number }) {
-  if (helper.state === 'running')
-    return helper.needs ? (
-      <span className="f-subagents-when" data-high="">
-        Needs you
-      </span>
-    ) : helper.queued ? (
-      <span className="f-subagents-when">{QUEUED}</span>
-    ) : (
-      <span className="f-subagents-when">{took(now - helper.at)}</span>
-    )
-  const since = ago(now - (helper.at + (helper.ms ?? 0)))
-  const words =
-    helper.state === 'failed'
-      ? `Failed · ${since}`
-      : helper.state === 'stopped'
-        ? `Stopped · ${since}`
-        : helper.ms !== undefined && helper.ms >= 1000
-          ? `Took ${took(helper.ms)} · ${since}`
-          : since
-  return <span className="f-subagents-when">{words}</span>
+/** What can be done with a row, in the place of its time while it is pointed at. */
+function RowTools({ chat, helper }: { chat: string; helper: ChatHelper }) {
+  const what = titleOf(helper)
+  return (
+    <span className="f-subagents-tools">
+      {helper.stops && !helper.stopping && (
+        <button
+          className="f-subagents-tool yl-hov"
+          aria-label={`Stop ${what}`}
+          title="Stop"
+          onClick={() => stopHelpers(chat, [helper])}
+        >
+          <StopIcon size={14} />
+        </button>
+      )}
+      <button
+        className="f-subagents-tool yl-hov"
+        aria-label={`Show ${what} in the chat`}
+        title="Show in the chat"
+        onClick={() => askJump(chat, helper.item)}
+      >
+        <ChatIcon size={14} />
+      </button>
+    </span>
+  )
 }
 
-function HelperRow({
-  helper,
-  now,
-  onOpen,
-}: {
-  helper: ChatHelper
-  now: number
-  onOpen: (item: string) => void
-}) {
-  const about = [helper.on, ...workOf(helper)].filter(Boolean).join(' · ')
-  // A failed one's row says the first line of why under its task; the whole of it on hover.
-  const failure = failureOf(helper)
+type RowProps = { chat: string; helper: ChatHelper; onOpen: (item: string) => void }
+
+/** One at work: what it is for and its time, then what it does now, its steps and its model. */
+function WorkingRow({ chat, helper, onOpen }: RowProps) {
+  const waits = helper.stopping
+    ? 'Stopping…'
+    : helper.needs
+      ? 'Needs you'
+      : helper.queued
+        ? QUEUED
+        : undefined
+  const doing = waits ?? doingNow(helper)
+  const facts = [stepsOf(helper), helper.modelName].filter(Boolean).join(' · ')
   return (
-    <button
-      className="f-subagents-row yl-hov"
+    <div className="f-subagents-item" role="listitem" data-flip={helper.item} data-state="running">
+      <button
+        className="f-subagents-row yl-hov"
+        title={titleOf(helper)}
+        onClick={() => onOpen(helper.item)}
+      >
+        <span className="f-subagents-mark">
+          <Mark helper={helper} />
+        </span>
+        <span className="f-subagents-text">
+          <span className="f-subagents-head">
+            <span className="f-subagents-name">{titleOf(helper)}</span>
+            {!helper.queued && (
+              <span className="f-subagents-when">
+                <Clock since={helper.at} />
+              </span>
+            )}
+          </span>
+          <span className="f-subagents-line">
+            <span
+              key={doing}
+              className="f-subagents-doing"
+              data-high={(helper.needs && !helper.stopping) || undefined}
+            >
+              {doing}
+            </span>
+            {facts && <span className="f-subagents-facts">{facts}</span>}
+          </span>
+          {helper.problem && (
+            <span className="f-subagents-line f-subagents-why" role="alert" title={helper.problem}>
+              {helper.problem}
+            </span>
+          )}
+        </span>
+      </button>
+      <RowTools chat={chat} helper={helper} />
+    </div>
+  )
+}
+
+/** One that ended: what it was for, how long it took (or how it ended) and when. A failed one
+    says the first line of why under that; the whole of it on hover. */
+function EndedRow({ chat, helper, onOpen }: RowProps) {
+  const failure = failureOf(helper)
+  const how =
+    helper.state === 'done'
+      ? helper.ms !== undefined && helper.ms >= 1000 && took(helper.ms)
+      : STATE_WORDS[helper.state]
+  return (
+    <div
+      className="f-subagents-item"
+      role="listitem"
       data-flip={helper.item}
       data-state={helper.state}
-      {...(failure ? { title: failure.whole } : {})}
-      onClick={() => onOpen(helper.item)}
     >
-      <span className="f-subagents-mark">
-        <Mark helper={helper} />
-      </span>
-      <span className="f-subagents-text">
-        <span className="f-subagents-head">
-          <span className="f-subagents-name">{nameOf(helper)}</span>
-          <span className="f-subagents-task">{helper.task}</span>
-          <When helper={helper} now={now} />
+      <button
+        className="f-subagents-row yl-hov"
+        title={failure ? failure.whole : titleOf(helper)}
+        onClick={() => onOpen(helper.item)}
+      >
+        <span className="f-subagents-mark">
+          <Mark helper={helper} />
         </span>
-        {about && (
-          <span className="f-subagents-line f-subagents-source">
-            {helper.agent && <AgentMark agent={helper.agent} />}
-            <span className="f-subagents-about">{about}</span>
+        <span className="f-subagents-text">
+          <span className="f-subagents-head">
+            <span className="f-subagents-name">{titleOf(helper)}</span>
+            <span className="f-subagents-when">
+              {[how, clockOf(endOf(helper))].filter(Boolean).join(' · ')}
+            </span>
           </span>
-        )}
-        {failure && <span className="f-subagents-line f-subagents-why">{failure.line}</span>}
-      </span>
-    </button>
+          {failure && <span className="f-subagents-line f-subagents-why">{failure.line}</span>}
+        </span>
+      </button>
+      <RowTools chat={chat} helper={helper} />
+    </div>
   )
 }
 
 /* ---------- One helper ---------- */
 
-/** Its state and work in a line: "Running · 3 tools · 5.2k tokens · 41s". */
+/** Its state and work in a line: "Running · 3 steps · 5.2k tokens · 41s"; one that ended says
+    when it began and ended. */
 function Status({ helper }: { helper: ChatHelper }) {
   const running = helper.state === 'running'
   const time = helper.queued ? null : running ? (
     <Clock key="time" since={helper.at} />
   ) : helper.ms !== undefined && helper.ms >= 1000 ? (
-    `Took ${took(helper.ms)}`
+    `Took ${took(helper.ms)}, ${clockOf(helper.at)} to ${clockOf(endOf(helper))}`
   ) : null
   const state = helper.queued ? QUEUED : STATE_WORDS[helper.state]
   const branch = helper.branch && `On branch ${helper.branch}`
@@ -262,9 +436,17 @@ function HelperView({
       follower.current = null
     }
   }, [talk, as])
+  // Opened once it has ended, it stands on its result, from that one's first line: at its end a
+  // long result would show its last lines only.
+  const [ended] = useState(!running)
   useLayoutEffect(() => {
-    if (talk) follower.current?.toEnd(true)
-  }, [talk])
+    if (!talk) return
+    const box = body.current
+    const result = ended && [...(box?.querySelectorAll('.yl-side__say') ?? [])].at(-1)
+    if (!box || !result) return follower.current?.toEnd(true)
+    follower.current?.hold()
+    box.scrollTop += result.getBoundingClientRect().top - box.getBoundingClientRect().top - 12
+  }, [talk, ended])
 
   return (
     <>
@@ -279,15 +461,27 @@ function HelperView({
           </span>
         }
       >
-        {running && helper.transcript === 'live' && (
-          <Tool label="Stop" onClick={() => stopChat(as)}>
+        {helper.stops && (
+          <Tool
+            label={helper.stopping ? 'Stopping…' : 'Stop'}
+            disabled={helper.stopping}
+            onClick={() => stopHelpers(chat, [helper])}
+          >
             <StopIcon />
           </Tool>
         )}
+        <Tool label="Show in the chat" onClick={() => askJump(chat, helper.item)}>
+          <ChatIcon />
+        </Tool>
       </PaneHead>
       <div className="yl-pane__body" ref={body}>
         <div className="f-subagents-talk" ref={inner}>
           <Status helper={helper} />
+          {helper.problem && (
+            <p className="f-subagents-note" role="alert">
+              {helper.problem}
+            </p>
+          )}
           {talk ? (
             <Talk as={as} items={data.items} running={running} helper={helper}>
               {active && helper.asking && (
