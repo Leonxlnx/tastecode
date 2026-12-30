@@ -3296,6 +3296,17 @@ export class Store {
       'INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES (?, ?, ?)',
     )
     const samePayload = this.#db.prepare('SELECT 1 FROM events WHERE seq = ? AND payload = ?')
+    const sameButLimit = this.#db.prepare(
+      `SELECT 1 FROM events WHERE seq = ? AND json_valid(payload)
+         AND json_remove(payload, '$.item.timeoutMs') = json_remove(?, '$.item.timeoutMs')`,
+    )
+    /** The time limit of a command that ended says nothing any more: a reader that came to know
+        another one does not write every command of every chat anew. */
+    const unchanged = (seq: number, event: DomainEvent, payload: string) =>
+      samePayload.get(seq, payload) !== undefined ||
+      (event.type === 'item.completed' &&
+        event.item.type === 'command' &&
+        sameButLimit.get(seq, payload) !== undefined)
     const storedNames = this.#db.prepare(
       `SELECT json_extract(payload, '$.item.id') AS item,
          COALESCE(json_extract(payload, '$.item.turnId'), json_extract(payload, '$.turn.id'),
@@ -3425,7 +3436,7 @@ export class Store {
       const seqs = current.get(key)
       const seq = seqs?.at(-1)
       const growing = grew !== undefined && grew === turn
-      if (seq !== undefined && !growing && samePayload.get(seq, payload)) continue
+      if (seq !== undefined && !growing && unchanged(seq, event, payload)) continue
 
       const at =
         event.type === 'item.completed' || event.type === 'item.started'
