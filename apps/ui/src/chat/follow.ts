@@ -368,6 +368,14 @@ export function followEnd(
       place(end())
       return onFar?.(0)
     }
+    // The box is taller than when its size was last told (what was typed under it is gone, a card
+    // there went), and the browser pulled the view up to the end of that moment. Text that came in
+    // since is below it: heard before the observer, this read as the reader having scrolled away.
+    const taller = box.clientHeight - tall
+    if (stuck && tall > 0 && taller > 0 && box.scrollTop >= bottom - taller - 1) {
+      onward()
+      return onFar?.(end() - at)
+    }
     // The reader went further down on the way to the end (the wheel, to be sure to see the last
     // words): that is not away from it, however far ahead a fast answer is. It goes on from there.
     if (frame && stuck && box.scrollTop > put) {
