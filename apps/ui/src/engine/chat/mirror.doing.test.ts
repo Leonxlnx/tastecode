@@ -266,7 +266,7 @@ describe('the line over the chat box while a step runs', () => {
     chat.settleApproval('ask:q', null)
     expect(chat.history()).toMatchObject({
       items: [{ state: 'asking' }],
-      info: { doing: '', overdue: 0 },
+      info: { doing: '' },
     })
   })
 

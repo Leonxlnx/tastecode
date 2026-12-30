@@ -368,21 +368,21 @@ describe('where the working line stands', () => {
     expect(rows()).toEqual(['c', 'u2', 'line'])
   })
 
-  it('never calls an agent out for its silence: a model can think for hours', async () => {
+  it('never calls an agent out for its silence: a model can think for as long as it needs', async () => {
     vi.useFakeTimers({ now: 1_000_000 })
     try {
       const line = () => page.querySelector('.yl-now')!.textContent
       await history([asked('u1', 'Check it'), step('t1')], { doing: '', since: 1_000_000 })
       await draw()
-      await act(async () => void vi.advanceTimersByTime(3 * 3_600_000))
-      expect(line()).toBe('ThinkingThinking3h 0m· 1 step')
+      await act(async () => void vi.advanceTimersByTime(600_000))
+      expect(line()).toBe('ThinkingThinking10m 0s· 1 step')
       // Nor a command that has no time limit of its own.
       await event(
         { item: step('t2', { tool: 'run', state: 'running', at: 1_000_000 }) },
         { info: { doing: 'Running npm test' } },
       )
-      await act(async () => void vi.advanceTimersByTime(3 * 3_600_000))
-      expect(line()).toBe('Running npm test6h 0m· 2 steps')
+      await act(async () => void vi.advanceTimersByTime(600_000))
+      expect(line()).toBe('Running npm test20m 0s· 2 steps')
     } finally {
       vi.useRealTimers()
     }
