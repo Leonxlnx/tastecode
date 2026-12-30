@@ -1063,6 +1063,35 @@ describe('full T3 Code import', () => {
         await service({ t3, sessions: [native] })
         expect(store.thread('external:codex:native-1')).toBeUndefined()
       }
+      // A new name in Codex gives it a later date, and its chat stays removed.
+      await history.close()
+      await service({
+        t3,
+        sessions: [{ ...native, title: 'Renamed', updatedAt: Date.now() + 60_000 }],
+      })
+      expect(store.threads(site)).toEqual([])
+    })
+
+    it('stay out when the copy that stood for them is archived, also among sessions left out', async () => {
+      const site = folder('site')
+      const t3 = path.join(root, 't3')
+      t3Database(t3, [{ id: 'thread', folder: site, title: 'Named in T3', native: 'native-1' }])
+      const { service: importer, run } = await service({ t3 })
+      await importer.scan()
+      await run('t3-code')
+      const native = dated('native-1', site, '02T09:59', '02T10:00')
+      // One nobody chose spans the same time, so that rule covers the session as well.
+      history.holdBack('codex', dated('left', site, '02T09:00', '02T12:00'))
+      const listed = async (...sessions: ProviderHistorySession[]) => {
+        await history.close()
+        await service({ t3, sessions })
+        return store.threads(site).map(({ id }) => id)
+      }
+      expect(await listed(native)).toEqual(['imported:t3-code:thread'])
+      store.closeThread('imported:t3-code:thread')
+      expect(await listed({ ...native, updatedAt: Date.now() + 60_000 })).toEqual([
+        'imported:t3-code:thread',
+      ])
     })
 
     it('are all there in a project nobody imported', async () => {
