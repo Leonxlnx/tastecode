@@ -20,6 +20,11 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
+  // Answered, a card moves back into its row.
+  Element.prototype.animate ??= (() => ({
+    cancel() {},
+    finished: Promise.resolve(),
+  })) as unknown as typeof Element.prototype.animate
 })
 afterEach(() => {
   act(() => root.unmount())
