@@ -5,7 +5,7 @@
  * button for it, and is looked at again when you come back to the window.
  */
 import { useState } from 'react'
-import type { OwnBrowserWay } from '@yolren/contracts'
+import type { OwnBrowserWay } from '@harness/contracts'
 import { openLink } from '../chat/store'
 import { copyText } from '../clipboard'
 import { Fold } from '../Fold'
@@ -117,7 +117,7 @@ function WayRow({ way, words, failed }: { way: OwnBrowserWay; words: Words; fail
           ? `Connected. Agents see what you’re signed in to.${words.asks ? ` ${words.asks}` : ''}`
           : (todo?.state ?? 'Not connected')
   return (
-    <div className="yl-set__account">
+    <div className="yl-set__account f-own">
       <div className="yl-set__line" data-big="">
         <span className="yl-set__row yl-set__row--two">
           <span className="yl-set__icon">{words.extension ? <ToolIcon /> : <GlobeIcon />}</span>
