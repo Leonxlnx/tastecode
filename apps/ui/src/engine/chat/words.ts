@@ -59,6 +59,9 @@ export const TOOL = {
   event: 'Event',
 } as const
 
+/** What `app_change` names a setting whose key says nothing to a person. */
+export const HOME_WORDS = 'Words over New chat'
+
 /** What the line over the chat box says while a step runs, by the step's name: the verb in
     the designer's own demo words ("Reading src/sidebar.ts", "Editing src/sidebar.ts",
     "Running the typecheck", chat/demo.ts), followed by what it's on. New. */

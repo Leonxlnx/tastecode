@@ -19,7 +19,7 @@ import { globWords, grepWords } from './search-words'
 import { servedPage } from './served'
 import { withoutT3Marks } from './t3-text'
 import { fileMark } from './voice-messages'
-import { TOOL, turnSiteOf } from './words'
+import { HOME_WORDS, TOOL, turnSiteOf } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
 export type TextRow = Extract<ChatItem, { kind: 'text' }>
@@ -210,7 +210,7 @@ function ownToolWords(
       return words(
         'other',
         TOOL.appChange,
-        `${oneLine(str(fields['key']), 40)}: ${oneLine(String(fields['value'] ?? ''), 40)}`,
+        `${fields['key'] === 'homeWords' ? HOME_WORDS : oneLine(str(fields['key']), 40)}: ${oneLine(String(fields['value'] ?? ''), 40)}`,
       )
     case 'theme_list':
       return words('read', TOOL.themeRead)
