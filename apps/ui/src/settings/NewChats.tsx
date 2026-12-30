@@ -18,6 +18,7 @@ import { ModelPicker } from '../ModelPicker'
 import { carryEffort, effortName, levelsOf, modelById } from '../models'
 import { PERMISSIONS, WORKSPACES, type WorkspaceId } from '../places'
 import { projectFolders, useWorkspace } from '../workspace'
+import { whenCut } from './cut'
 import { Arrows, Heading, Pick, SettingRow } from './parts'
 import { ClockIcon, EffortIcon, ModelIcon } from './RowIcons'
 
@@ -75,7 +76,7 @@ export function NewChats() {
             ref={button}
             type="button"
             className="yl-set__btn yl-set__pick"
-            title={model}
+            {...whenCut(model)}
             aria-label={`Model: ${model}`}
             aria-haspopup="dialog"
             aria-expanded={!!picking}
