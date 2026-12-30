@@ -984,7 +984,7 @@ function startOwnedServer(): boolean {
           ...supervisorCallbacks,
         })
       : new ServerSupervisor({
-          launch: () => launchUtilityServer(serverEntry, serverEnv),
+          launch: (marks) => launchUtilityServer(serverEntry, { ...serverEnv, ...marks }),
           ...supervisorCallbacks,
         })
   serverSupervisor.start()

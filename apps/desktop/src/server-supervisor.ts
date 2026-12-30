@@ -60,6 +60,11 @@ export const TERMINALS_ENDED_MESSAGE = 'harness:terminalsEnded'
 
 /** How the server is doing, every few seconds; mirrored in apps/server/src/pulse.ts. */
 export const PULSE_MESSAGE = 'harness:pulse'
+/**
+ * Tells a server that the one before it ended by itself while it served, so that the chats it cut
+ * off go on; mirrored in apps/server/src/go-on-after-crash.ts.
+ */
+export const AFTER_CRASH_VARIABLE = 'HARNESS_AFTER_CRASH'
 /** An error the server went on after; mirrored in apps/server/src/keep-serving.ts. */
 export const SURVIVED_MESSAGE = 'harness:survivedError'
 
@@ -255,7 +260,8 @@ export type SupervisedServerProcess = {
 }
 
 type ProcessSupervisorOptions = {
-  launch: () => SupervisedServerProcess
+  /** `marks`: what this launch's server finds in its environment besides the usual. */
+  launch: (marks: NodeJS.ProcessEnv) => SupervisedServerProcess
 }
 
 export type SupervisorOptions = SupervisorCallbacks &
@@ -315,6 +321,11 @@ export class ServerSupervisor {
   #lastWords: { text: string; at: number } | undefined
   #orphanCleanup: Promise<void> | undefined
   #startingAfterCleanup = false
+  /**
+   * A server that served ended by itself. Every later launch follows from that, also when one in
+   * between never came to listen; a quit or an update never launches from here again.
+   */
+  #afterCrash = false
 
   constructor(options: SupervisorOptions) {
     this.#options = options
@@ -444,12 +455,13 @@ export class ServerSupervisor {
     this.#takenPort = undefined
     this.#pulse = undefined
     this.#startedAt = Date.now()
+    const marks = this.#afterCrash ? { [AFTER_CRASH_VARIABLE]: '1' } : {}
     const child =
       'launch' in this.#options
-        ? this.#options.launch()
+        ? this.#options.launch(marks)
         : supervisedChildProcess(
             (this.#options.spawnFn ?? spawn)(this.#options.command, this.#options.args, {
-              env: this.#options.env,
+              env: { ...this.#options.env, ...marks },
               ...(this.#options.cwd ? { cwd: this.#options.cwd } : {}),
               stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
               windowsHide: true,
@@ -689,6 +701,7 @@ export class ServerSupervisor {
     // This attempt is over: its waiters go and find out what holds the port.
     this.#releaseReadyWaiters()
     if (this.#stopped) return
+    if (!startFailed) this.#afterCrash = true
     // Reap detached agent groups of the dead server immediately, even if we back off or give up.
     const cleanup = this.#options.onReapOrphans ? this.#reapOrphans(deadPid) : undefined
     try {
