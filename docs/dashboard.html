@@ -300,19 +300,23 @@
           unless switched off; plan limits in short words, tokens where no price is known; the time
           of a message under the pointer; New chat names the model that draws and suggests words.
           The server goes on after an error nobody handled, and very long Codex sessions are read in
-          parts until all of it is in the chat; chats over 64 MB can be moved, continued and
-          restored without being held in memory whole. Chats that a crash or an update cut off go on
-          by themselves, not after a quit or a Stop, so Update now no longer stops them. Agents,
+          parts until all of it is in the chat, each part keeping what the next one needs, and also
+          the sessions Codex compressed; chats over 64 MB can be moved, continued and restored
+          without being held in memory whole. Chats that a crash or an update cut off go on by
+          themselves, not after a quit or a Stop, so Update now no longer stops them. Agents,
           terminals and tools no longer get the app's own variables. A thinking agent is no longer
           marked as quiet; steps say the command, not its shell; Subagents and Background tasks have
           what runs now on top and can be followed and stopped, and a task says how it ended in
           every chat, with no check mark where its agent didn't say; lists, menus and wide tables
           fade at their edges in built apps too; what works or waits stands first in the sidebar;
           Changes, Files and the side chat are there again as they were left; Ctrl+Alt+T brings a
-          closed tab back. Read on a copy of a real 12.3 GB Codex session by the built server alone.
-          Not proven yet: any of it in a packaged app, with a real agent or on a Mac, a real update,
-          shutdown or power cut, the sound on a real Mac or Linux desktop, setting up an ACP agent
-          in the app's own terminal.<br />
+          closed tab back. A copy of a very long real Codex chat was read by the built server alone,
+          in about a minute where it was here already, seven before. On a Mac the login shell is
+          asked for its PATH, so agents only the Terminal knew are found. Agents behind ACP go on
+          without a saved session, with their own commands, efforts and connections. Packaged test
+          builds were walked with stand-in agents on Windows and on hosted Macs. Not proven yet: a
+          real agent, a real sign-in, an update by the installer, a shutdown or power cut, the sound
+          on a real Mac or Linux desktop, the ACP repairs in a packaged build.<br />
           2026-12-29 dev #3400 to #3408, #3410 to #3412 · A build for a few testers. Prompts on a
           busy computer are kept and reach the agent once, and the window reconnects only when the
           line is really gone (#3403), also what was sent without a connection (#3410); Stop ends
