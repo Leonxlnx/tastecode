@@ -5,8 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { UsageAgent, UsageHistory, UsageModel } from '@yolren/contracts'
 
 const shown: { history?: UsageHistory } = {}
+const known: { agents: unknown[] } = { agents: [] }
 vi.mock('../agents', () => ({
-  useAgents: () => ({ complete: true, agents: [] }),
+  useAgents: () => ({ complete: true, agents: known.agents }),
   useNow: () => 0,
   nameOf: () => '',
   logoFor: () => null,
@@ -202,4 +203,12 @@ it('says $0.00 for a model that is free, and the cost an agent itself reported',
     ['a-paid-one', '$3.00'],
     ['a-free-one', '$0.00'],
   ])
+})
+
+it('names the models of agents counted together as their agents do', () => {
+  const models = [{ id: 'deep-2', name: 'Deep 2' }]
+  known.agents = [{ id: 'acp:kiro', name: 'Kiro', models, accounts: [] }]
+  show(history([agent('acp', 'Other agents', [model('deep-2', 900_000_000, 0, 'unpriced')])], 0))
+  expect(rows('Other agents').map((row) => row.name)).toEqual(['Deep 2 · Kiro'])
+  known.agents = []
 })

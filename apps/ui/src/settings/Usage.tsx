@@ -28,7 +28,7 @@ import type {
 } from '@yolren/contracts'
 import { logoFor, nameOf, planName, useAgents, useNow } from '../agents'
 import { limitGroups } from '../engine/agents/limit-words'
-import { sameSource } from '../engine/core/sources'
+import { parseSourceId, sameSource } from '../engine/core/sources'
 import antigravityLogo from '../assets/providers/antigravity-mono.png'
 import claudeLogo from '../assets/providers/claude-mono.png'
 import cursorLogo from '../assets/providers/cursor.png'
@@ -37,7 +37,7 @@ import openaiLogo from '../assets/providers/openai.png'
 import opencodeLogo from '../assets/providers/opencode.png'
 import { Fold } from '../Fold'
 import { RefreshIcon, RunningIcon } from '../icons'
-import { usedNames } from '../listed-as'
+import { usedNames, usedNamesOf } from '../listed-as'
 import { ProviderLogo } from '../ProviderLogo'
 import { Tip } from '../Tip'
 import { ago } from '../when'
@@ -542,8 +542,14 @@ function AgentUse({
   const [all, setAll] = useState(false)
   const { agents } = useAgents()
   // The histories know a model by its id: here it goes by the name the model menu gives it.
-  const listed = agents.find((one) => sameSource(one.id, agent.id))?.models ?? []
-  const names = usedNames(listed, agent.models)
+  const listed = agents.find((one) => sameSource(one.id, agent.id))
+  const names = listed
+    ? usedNames(listed.models ?? [], agent.models)
+    : // Agents that run through one provider are counted together (Kiro, Devin, …).
+      usedNamesOf(
+        agents.filter((one) => parseSourceId(one.id)?.provider === agent.id),
+        agent.models,
+      )
   const models = agent.models
     .map((model, at) => ({
       model,

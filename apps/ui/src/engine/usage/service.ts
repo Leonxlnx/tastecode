@@ -57,7 +57,8 @@ const NAMES: Record<string, string> = {
   cursor: 'Grok Build',
   opencode: 'OpenCode',
   antigravity: 'Antigravity',
-  acp: 'ACP agents',
+  // Kiro, Devin, Droid and others, which are counted together.
+  acp: 'Other agents',
   api: 'API connections',
 }
 

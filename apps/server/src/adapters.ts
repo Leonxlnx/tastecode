@@ -707,7 +707,7 @@ function grokRuntime(
             instructions: options.instructions,
           })
           return harness
-            ? await customHarnessOperation(harness, 'resume an ACP session', resuming)
+            ? await customHarnessOperation(harness, 'open its saved session', resuming)
             : await resuming
         },
         options.cancel,
@@ -756,7 +756,7 @@ function grokRuntime(
               instructions: options.instructions,
             })
             return harness
-              ? await customHarnessOperation(harness, 'start an MCP-enabled ACP session', starting)
+              ? await customHarnessOperation(harness, 'start a session', starting)
               : await starting
           },
           options.cancel,
@@ -878,9 +878,7 @@ function antigravityRuntime(
         return harness
           ? await customHarnessOperation(
               harness,
-              threadId === undefined
-                ? 'complete the Antigravity ACP handshake'
-                : 'resume the Antigravity ACP session',
+              threadId === undefined ? 'start a session' : 'open its saved session',
               opening,
             )
           : await opening
@@ -1168,9 +1166,7 @@ function acpRuntime(
         return harness
           ? await customHarnessOperation(
               harness,
-              threadId === undefined
-                ? 'complete the ACP session handshake'
-                : 'resume the ACP session',
+              threadId === undefined ? 'start a session' : 'open its saved session',
               opening,
             )
           : await opening

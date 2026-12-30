@@ -600,7 +600,7 @@ describe('resumable provider setup', () => {
     ['codex', 'session', undefined, undefined],
     ['opencode', 'initialize', 'start its server', 'start its server'],
     ['opencode', 'session', 'create a session', 'resume its session'],
-    ['acp', 'session', 'complete the ACP session handshake', 'resume the ACP session'],
+    ['acp', 'session', 'start a session', 'open its saved session'],
   ] as const)(
     'disposes %s on %s failure and keeps phase errors',
     async (provider, stage, startPhase, resumePhase) => {
@@ -876,7 +876,7 @@ describe('one-shot provider turn options', () => {
       agent: 'my-grok',
     }).catch((cause: unknown) => cause)
     expect(isProviderSessionMissing(error)).toBe(true)
-    expect(String(error)).toContain('My Grok could not resume an ACP session: no such session')
+    expect(String(error)).toContain('My Grok could not open its saved session: no such session')
   })
 
   it('starts Grok through ACP when the project has enabled MCP servers', async () => {
