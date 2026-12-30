@@ -5436,21 +5436,35 @@ export class Store {
         'diff_decisions',
         'design_runs',
       ] as const
+      // A deleted chat's rows still being removed are not history any more.
+      const notDeleted = this.#threadDeletes.available
+        ? ' WHERE thread_id NOT IN (SELECT thread_id FROM thread_deletions)'
+        : ''
       for (const table of tables) {
         const key = table === 'threads' ? 'id' : 'thread_id'
         if (ids) {
           const query = this.#db.prepare(`SELECT * FROM ${table} WHERE ${key} = ?`)
           for (const id of ids) for (const row of query.iterate(id)) write({ table, row })
         } else {
-          // A deleted chat's rows still being removed are not history any more.
-          // Its provider history row stays after the delete, as it always did.
-          const kept =
-            table === 'threads' || table === 'provider_history' || !this.#threadDeletes.available
-              ? ''
-              : ' WHERE thread_id NOT IN (SELECT thread_id FROM thread_deletions)'
+          // A deleted chat's provider history row stays after the delete, as it always did.
+          const kept = table === 'threads' || table === 'provider_history' ? '' : notDeleted
           for (const row of this.#db.prepare(`SELECT * FROM ${table}${kept}`).iterate())
             write({ table, row })
         }
+      }
+      // What a restore took out of its chat, under the restore's token instead of the chat's id.
+      const withdrawn = (restores: string) =>
+        this.#db.prepare(
+          `SELECT * FROM restore_undo_events
+           WHERE token IN (SELECT token FROM restore_undos${restores}) ORDER BY seq`,
+        )
+      if (ids) {
+        const query = withdrawn(' WHERE thread_id = ?')
+        for (const id of ids)
+          for (const row of query.iterate(id)) write({ table: 'restore_undo_events', row })
+      } else {
+        for (const row of withdrawn(notDeleted).iterate())
+          write({ table: 'restore_undo_events', row })
       }
       // A sub-agent run keeps its full task and result here, and the parent's transcript
       // only a shortened card. The rows a prune deletes with a chat, as subagents.deleteFor
