@@ -3,7 +3,7 @@ import { Flipping } from './Flipping'
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from 'react'
 import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
-import type { Agent, GitHubStatus } from '@yolren/contracts'
+import type { Agent } from '@yolren/contracts'
 import { logoFor, refreshAgents, signIn, useAgents, useNow } from './agents'
 import {
   useNotifyLevel,
@@ -18,17 +18,9 @@ import {
 } from './chat/store'
 import { setThoughtsShown, useThoughtsShown } from './chat/thoughts'
 import { setVoiceMessages, useVoiceMessages } from './features/voice/setting'
-import { Avatar } from './Avatar'
 import { OPEN_MENU } from './chat/escape'
 import { INDEX_KEYS, STEP_KEYS } from './chat/navigator'
 import { STEER_KEYS } from './chat/whileWorking'
-import {
-  githubStatus,
-  setGitHubPrefs,
-  switchGitHub,
-  useGitHubAccount,
-  useGitHubPrefs,
-} from './connect'
 import { MicIcon } from './features/composer/icons'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { WAITING_WORDS } from './features/waiting/items'
@@ -38,9 +30,8 @@ import type { Choices } from './features/shortcuts/keys'
 import { ShortcutsPage, type ShortcutRow } from './features/shortcuts/ShortcutsPage'
 
 import { useLimitDisplay } from './features/usage/limitDisplay'
-import { GitHubSignIn } from './GitHubSignIn'
 import { host } from './host'
-import { GitHubIcon, GlobeIcon, RefreshIcon, RunningIcon, ThoughtIcon, YouIcon } from './icons'
+import { GlobeIcon, RefreshIcon, ThoughtIcon, YouIcon } from './icons'
 import {
   AgainIcon,
   BellIcon,
@@ -50,10 +41,11 @@ import {
   TryIcon,
 } from './settings/RowIcons'
 import { settingsProjectOf, useWorkspace } from './workspace'
-import { CloseIcon, ProjectIcon, PullRequestIcon } from './pages/NavIcons'
+import { CloseIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Devices } from './settings/Devices'
+import { GitHub } from './settings/GitHub'
 import {
   GoRow,
   GoSign,
@@ -516,10 +508,7 @@ function Agents({
     <>
       <PageTop title="Agents">
         <AddAgentsTool onSetUp={onSetUp} onOwn={() => setAdding(true)} />
-        <button className="yl-tool" aria-label="Read limits again" onClick={refreshAgents}>
-          <RefreshIcon />
-          <Tip label="Read limits again" end />
-        </button>
+        <LimitsAgain />
       </PageTop>
       {host.demo && (
         <p className="yl-set__hint">These are examples. In the desktop app you connect your own.</p>
@@ -534,6 +523,26 @@ function Agents({
       <Fold>{adding && <OwnAgentForm onClose={() => setAdding(false)} />}</Fold>
       <AgentGroups />
     </>
+  )
+}
+
+/** The answers come in one by one where they stand, so the press itself is answered by one turn. */
+function LimitsAgain() {
+  const [turns, setTurns] = useState(0)
+  return (
+    <button
+      className="yl-tool"
+      aria-label="Read limits again"
+      onClick={() => {
+        setTurns(turns + 1)
+        refreshAgents()
+      }}
+    >
+      <span className="yl-spin" key={turns} data-run={turns > 0 || undefined}>
+        <RefreshIcon />
+      </span>
+      <Tip label="Read limits again" end />
+    </button>
   )
 }
 
@@ -578,10 +587,7 @@ function AgentPage({
   return (
     <>
       <PageTop title={agent.name}>
-        <button className="yl-tool" aria-label="Read limits again" onClick={refreshAgents}>
-          <RefreshIcon />
-          <Tip label="Read limits again" end />
-        </button>
+        <LimitsAgain />
       </PageTop>
       <AgentAccounts agent={agent} now={now} />
     </>
@@ -640,172 +646,6 @@ function useFolder() {
   const workspace = useWorkspace()
   const real = settingsProjectOf(workspace)
   return { cwd: real?.id ?? '', name: real?.name ?? null }
-}
-
-function GitHub() {
-  const prefs = useGitHubPrefs()
-  const account = useGitHubAccount()
-  const [status, setStatus] = useState<GitHubStatus | null>(null)
-  const [reading, setReading] = useState(false)
-  const [switching, setSwitching] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  const read = async () => {
-    setReading(true)
-    setStatus(await githubStatus())
-    setReading(false)
-  }
-
-  useEffect(() => {
-    void read()
-  }, [account])
-
-  const use = async (login: string) => {
-    setSwitching(login)
-    setError(null)
-    const done = await switchGitHub(login)
-    setSwitching(null)
-    if (!done.ok) setError(done.error ?? 'gh couldn’t switch.')
-  }
-
-  const signedOutAll = status?.state === 'signed-out' && status.accounts.length > 0
-  const canSignIn = status && status.state !== 'no-gh' && status.state !== 'failed'
-
-  return (
-    <>
-      <PageTop title="GitHub">
-        <button
-          className="yl-tool"
-          aria-label="Check again"
-          disabled={reading}
-          onClick={() => void read()}
-        >
-          <RefreshIcon />
-          <Tip label="Check again" end />
-        </button>
-      </PageTop>
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          {/* GitHub's own tool is only worth a line while it stands in the way. */}
-          {!status?.accounts.length && (
-            <div className="yl-set__agent">
-              <span className="yl-set__icon">
-                <GitHubIcon />
-              </span>
-              <span className="yl-set__agent-name">GitHub CLI</span>
-              <span className="yl-set__version">
-                {!status
-                  ? 'Looking for it'
-                  : status.state === 'no-gh'
-                    ? 'Not installed'
-                    : (status.version ?? '')}
-              </span>
-            </div>
-          )}
-          <Fold>
-            {!status ? null : status.state === 'no-gh' ? (
-              <p className="yl-set__install">
-                Install it in a terminal, then check again:{' '}
-                <code>{MAC ? 'brew install gh' : 'winget install GitHub.cli'}</code>
-              </p>
-            ) : status.state === 'failed' ? (
-              <p className="yl-set__install">{status.error || 'gh didn’t answer.'}</p>
-            ) : status.accounts.length === 0 ? (
-              <p className="yl-set__install">Not signed in yet.</p>
-            ) : (
-              status.accounts.map((one) => (
-                <div key={one.login} className="yl-set__account">
-                  <div className="yl-set__line" data-big="">
-                    <div className="yl-set__row" data-still="">
-                      <Sign>
-                        {one.active && status.avatar ? (
-                          <Avatar who={one.login} src={status.avatar} size={20} />
-                        ) : (
-                          <GitHubIcon />
-                        )}
-                      </Sign>
-                      <span className="yl-set__words">
-                        <span className="f-set__named">
-                          <span className="yl-set__name" title={one.login}>
-                            {one.login}
-                          </span>
-                          {one.active && one.ok && status.accounts.length > 1 && (
-                            <span className="yl-set__tag">In use</span>
-                          )}
-                        </span>
-                        {one.active && status.name && (
-                          <span className="yl-set__about">{status.name}</span>
-                        )}
-                      </span>
-                      <span className="yl-set__state" data-high={!one.ok || undefined}>
-                        {switching === one.login && <RunningIcon kind="chase" />}
-                        {one.ok ? 'Signed in' : 'Sign-in expired'}
-                      </span>
-                    </div>
-                    {!one.active && one.ok && (
-                      <button
-                        className="yl-set__btn"
-                        disabled={switching !== null}
-                        onClick={() => void use(one.login)}
-                      >
-                        Use
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </Fold>
-        </div>
-        <Fold>
-          {canSignIn && (
-            <GitHubSignIn
-              look="row"
-              more={!signedOutAll && status.accounts.length > 0}
-              label={
-                signedOutAll
-                  ? 'Sign in again'
-                  : status.accounts.length
-                    ? 'Add account'
-                    : 'Sign in with GitHub'
-              }
-              onDone={() => void read()}
-            />
-          )}
-        </Fold>
-      </div>
-      <Fold>
-        {error && <p className="yl-set__hint yl-set__hint--after yl-set__hint--high">{error}</p>}
-      </Fold>
-      <Fold>
-        {status && status.accounts.length > 0 && (
-          <p className="yl-set__hint yl-set__hint--after">
-            To sign out, run <code>gh auth logout</code>.
-          </p>
-        )}
-      </Fold>
-
-      <Heading title="Pull requests" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <Toggle
-            icon={<PullRequestIcon />}
-            label="Show drafts"
-            info="Pull requests that aren’t ready for review yet"
-            on={prefs.drafts}
-            onChange={(on) => setGitHubPrefs({ drafts: on })}
-          />
-          <Toggle
-            icon={<ProjectIcon />}
-            label="Only from your projects"
-            info="Hides the ones of repositories you haven’t opened here"
-            on={prefs.onlyOpened}
-            onChange={(on) => setGitHubPrefs({ onlyOpened: on })}
-          />
-        </div>
-      </div>
-    </>
-  )
 }
 
 const mod = (key: string) => (MAC ? `⌘${key}` : `Ctrl ${key}`)
