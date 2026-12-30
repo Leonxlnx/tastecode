@@ -35,12 +35,16 @@ const chats = {
   held: {} as Record<string, { state: string; items?: ChatItem[]; tasks?: ChatTask[] }>,
   asked: [] as string[],
 }
+let looked = 0
 const listed = (id: string | null) =>
   id === 'th1' || (id !== null && chats.held[id])
     ? { id, title: id === 'th1' ? 'Small game' : 'Other', state: chats.held[id!]?.state ?? 'idle' }
     : null
 vi.mock('./chat/store', () => ({
-  useSummary: listed,
+  useSummary: (id: string | null) => {
+    looked += 1
+    return listed(id)
+  },
   useCurrentChat: () => chats.open,
   currentChat: () => chats.open,
   useChatInfo: (id: string | null) => (id ? { tasks: chats.held[id]?.tasks ?? [] } : null),
@@ -249,6 +253,25 @@ describe('the Background tasks tool in the app', () => {
     expect(end.querySelector('[data-end="failed"]')!.textContent).toBe('Failed after 61s')
     expect(end.textContent).toContain('AssertionError: 2 is not 1')
     expect(box.querySelector('.yl-task__facts')!.textContent).toContain('Exit code 1')
+  })
+
+  it('draws only the row of the task that printed, however many the list holds', () => {
+    chats.open = 'th1'
+    const item = command('step30', { detail: 'pnpm watch', at: Date.now() - 60_000 })
+    chats.held = { th1: { state: 'running', items: [item] } }
+    const many = Array.from({ length: 10 }, (_, n) => ({ ...row, id: `kept${n}` }))
+    const box = pane()
+    tell({ type: 'tasks.list', tasks: many })
+    tell({ type: 'tasks.list', tasks: [] })
+    expect(box.querySelectorAll('.yl-task')).toHaveLength(11)
+    looked = 0
+    chats.held['th1']!.items = [{ ...item, output: 'built in 2s' } as ChatItem]
+    act(() => look())
+    expect(box.textContent).toContain('built in 2s')
+    // The tab itself asks once, and the one row.
+    expect(looked).toBe(2)
+    chats.held['th1']!.items = [{ ...item, state: 'done' } as ChatItem]
+    act(() => look())
   })
 
   it('goes on with a command its turn left running, as the same row', () => {
