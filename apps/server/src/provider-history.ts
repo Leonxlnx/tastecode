@@ -924,8 +924,14 @@ export class ProviderHistory {
       while (entry && (reading || this.#needsRead(entry))) {
         const current: Imported = entry
         const request = this.#liveReads.get(threadId)
+        const noteLoaded = (revision: string) => {
+          current.loadedRevision = revision
+          // A listing puts a new entry in the place of one whose session has grown meanwhile.
+          const listed = this.#byThread.get(threadId)
+          if (listed?.session.id === current.session.id) listed.loadedRevision = revision
+        }
         const markLoaded = () => {
-          current.loadedRevision = current.session.revision
+          noteLoaded(current.session.revision)
           // A poll may have requested a newer fingerprint while this read was in flight.
           if (request && this.#liveReads.get(threadId) === request) this.#liveReads.delete(threadId)
         }
@@ -1156,7 +1162,7 @@ export class ProviderHistory {
             },
           ))
         )
-          current.loadedRevision = ''
+          noteLoaded('')
         if (!proceed()) return changed
         // Not the listed revision before all of it was read.
         const revision =
@@ -1172,7 +1178,7 @@ export class ProviderHistory {
         if (!merged.finished) return changed
         if (until !== undefined) {
           if (read?.mark === undefined || read.mark === since) return changed
-          if (!whole) current.loadedRevision = revision
+          if (!whole) noteLoaded(revision)
           for (const { key } of entries) whole?.kept.add(key)
           for (const turn of part?.cut ?? []) whole?.cut.add(turn)
           whole?.said.push(...said)
