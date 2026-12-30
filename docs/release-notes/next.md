@@ -196,6 +196,12 @@ pasted into the release body of v0.6.0.
 - Going back to before a message in a very long chat holds up your other chats far less. Moving
   such a chat to another agent, or opening a side chat from it, no longer takes all of it into
   memory: the agent gets the newest part, and what you asked first.
+- While an answer comes in, Page Up, Home, the arrow keys and the middle mouse button scroll the
+  chat up, and it keeps to the end while you type a long message.
+- A new chat's name says what it is about, instead of repeating how the name was asked for.
+- A session you forked in the terminal shows in a project you imported before.
+- Stop also ends an agent that doesn't react to it and can't open its saved sessions; the chat
+  goes on with your next message.
 - On a Mac, agents are found in folders that only your terminal knew, such as those of MacPorts
   and Nix or one of your own.
 - Agents, terminals and scripts no longer get Syntax's own variables, such as its data folder and
