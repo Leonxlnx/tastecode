@@ -104,6 +104,17 @@ describe('a turn', () => {
     expect(replayed.cursor).toBe(events.length)
   })
 
+  it('says when it ended, by the clock where its end does not say', () => {
+    const untold: DomainEvent = { type: 'turn.completed', turnId: 't1', status: 'interrupted' }
+    const cases = [...events.slice(0, -1), untold]
+    expect(run(events).history().items.at(-1)).toMatchObject({ ended: 4000 })
+    expect(run(cases).history().items.at(-1)).toMatchObject({ state: 'stopped', ended: 5000 })
+    // Read back, the clock says nothing of it: the last that was heard of the turn does.
+    const replayed = mirror()
+    replayed.replay(log(cases))
+    expect(replayed.history().items.at(-1)).toMatchObject({ state: 'stopped', ended: 1000 })
+  })
+
   it('tells the window what, applied in order, gives the same chat', () => {
     const chat = mirror()
     let shown: ChatItem[] = []
@@ -1540,7 +1551,7 @@ describe('a failure', () => {
     expect(chat.info.turns).toBe(1)
   })
 
-  it('says how long the turn ran when it is read back from the log', () => {
+  it('says how long the turn ran, and when it ended, when it is read back from the log', () => {
     const chat = mirror()
     chat.replay(
       log([
@@ -1554,6 +1565,7 @@ describe('a failure', () => {
       id: 'turn:t1',
       state: 'failed',
       ms: 44_000,
+      ended: 45_000,
     })
     expect(chat.info.worked).toBe(44_000)
   })
