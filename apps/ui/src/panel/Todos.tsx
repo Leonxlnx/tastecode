@@ -22,14 +22,7 @@ export function Todos({ tasks, busy }: { tasks: ChatTask[]; busy: boolean }) {
           {done} of {tasks.length}
         </span>
         <ChevronIcon size={12} className="yl-todos__chevron" />
-        <span
-          className="yl-limit__track yl-todos__bar"
-          role="progressbar"
-          aria-label="Done"
-          aria-valuenow={done}
-          aria-valuemin={0}
-          aria-valuemax={tasks.length}
-        >
+        <span className="yl-limit__track yl-todos__bar" aria-hidden="true">
           <span
             className="yl-limit__fill"
             style={{ width: `${(done / Math.max(1, tasks.length)) * 100}%` }}
