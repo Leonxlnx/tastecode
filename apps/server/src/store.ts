@@ -1240,6 +1240,7 @@ export class Store {
   #nextSnoozedThread: StatementSync
   #oldestActiveThread: StatementSync
   #inactiveThreadCandidates: StatementSync
+  #replaySnapshotSize: StatementSync
   #readReplaySnapshotBase: StatementSync
   #readTailReplaySnapshot: StatementSync
   #writeReplaySnapshot: StatementSync
@@ -1871,6 +1872,9 @@ export class Store {
        WHERE closed_at IS NULL AND lifecycle_state = 'active'
          AND ephemeral = 0 AND keep_active = 0 AND last_active_at <= ?
        ORDER BY last_active_at`,
+    )
+    this.#replaySnapshotSize = this.#db.prepare(
+      `SELECT seq, octet_length(payload) AS size FROM thread_replay_snapshots WHERE thread_id = ?`,
     )
     this.#readReplaySnapshotBase = this.#db.prepare(
       `SELECT seq, payload FROM thread_replay_snapshots WHERE thread_id = ?`,
@@ -6453,14 +6457,22 @@ export class Store {
     ).map(({ id }) => id)
   }
 
-  /** Read the latest saved replay as an immutable base, even when a small tail is newer. */
-  replaySnapshotBase(threadId: string): { seq: number; entries: ReplayEntry[] } | undefined {
+  /**
+   * Read the latest saved replay as an immutable base, even when a small tail is newer. `fits`
+   * is asked before one is read, with its last row and its size: a saved one can be very long.
+   */
+  replaySnapshotBase(
+    threadId: string,
+    fits: (seq: number, bytes: number) => boolean = () => true,
+  ): { seq: number; entries: ReplayEntry[] } | undefined {
     const cached = this.#replaySnapshotCache.get(threadId)
     if (cached) {
+      if (!fits(cached.seq, cached.characters)) return undefined
       this.#promoteCachedReplaySnapshot(threadId, cached)
       return { seq: cached.seq, entries: cached.entries }
     }
     this.#writeUnsavedReplaySnapshot(threadId)
+    if (!this.#savedReplayFits(threadId, fits)) return undefined
     const row = sqliteRow<ReplaySnapshotRow>(this.#readReplaySnapshotBase, threadId)
     if (!row) return undefined
     const seq = Number(row.seq)
@@ -6473,9 +6485,21 @@ export class Store {
     return entries ? { seq, entries } : undefined
   }
 
-  /** Preserve SQLite's JSON for the first response after a process restart. */
+  #savedReplayFits(threadId: string, fits: (seq: number, bytes: number) => boolean): boolean {
+    const saved = sqliteRow<{ seq: SqliteInteger; size: SqliteInteger }>(
+      this.#replaySnapshotSize,
+      threadId,
+    )
+    return saved !== undefined && fits(Number(saved.seq), Number(saved.size))
+  }
+
+  /**
+   * Preserve SQLite's JSON for the first response after a process restart. One of more than
+   * `bytes` is left unread.
+   */
   tailReplaySnapshotForResponse(
     threadId: string,
+    bytes = Number.MAX_SAFE_INTEGER,
   ): { entries: ReplayEntry[]; serializedEntries?: string | undefined } | undefined {
     const cached = this.#replaySnapshotCache.get(threadId)
     // The saved row holds the same replay, so it is no tail either.
@@ -6485,6 +6509,7 @@ export class Store {
       return { entries: cached.entries }
     }
     this.#writeUnsavedReplaySnapshot(threadId)
+    if (!this.#savedReplayFits(threadId, (_seq, size) => size <= bytes)) return undefined
     const row = sqliteRow<ReplaySnapshotRow>(this.#readTailReplaySnapshot, threadId)
     if (!row) return undefined
     const entries = this.#cacheReplaySnapshot(threadId, Number(row.seq), row.payload, true)
@@ -6615,15 +6640,16 @@ export class Store {
    * Cache only renderer-ready derived data; the event log remains authoritative.
    * `readToEnd` marks a replay built from every stored row: it stays the latest
    * even when `seq` names an older event because the newest rows are unreadable
-   * or retired.
+   * or retired. One of more than `most` characters is only given back, not kept.
    */
   saveReplaySnapshot(
     threadId: string,
     seq: number,
     entries: ReadonlyArray<{ seq: number; event: DomainEvent }>,
-    options: { readToEnd?: boolean } = {},
+    options: { readToEnd?: boolean; most?: number } = {},
   ): string {
     const payload = JSON.stringify(entries)
+    if (options.most !== undefined && payload.length > options.most) return payload
     // Written after the reply this replay serves; the saved row stays in write order.
     this.#takeUnsavedReplaySnapshot(threadId)
     if (

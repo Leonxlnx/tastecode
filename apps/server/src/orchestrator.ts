@@ -7290,7 +7290,8 @@ export class Orchestrator {
 
   /** All of a chat, as it is shown; undefined when that is more than this process may hold. */
   #wholeHistory(threadId: string): HistoryRead | undefined {
-    const snapshot = this.#store.tailReplaySnapshotForResponse(threadId)
+    const most = this.#wholeHistoryBytes
+    const snapshot = this.#store.tailReplaySnapshotForResponse(threadId, most)
     if (snapshot) {
       return {
         events: snapshot.entries,
@@ -7300,9 +7301,14 @@ export class Orchestrator {
     // A thread deleted meanwhile, for example under an older-page cursor, has no
     // replay to build; saving it used to fail on the missing thread, and so does this.
     if (!this.#store.thread(threadId)) throw new Error('Thread not found')
-    const base = this.#store.replaySnapshotBase(threadId)
+    // A saved replay counts as well: a chat with one never reached the bound by its newer rows.
+    const base = this.#store.replaySnapshotBase(
+      threadId,
+      (seq, bytes) =>
+        bytes <= most && this.#store.historyWithin(threadId, seq, most - bytes) === seq,
+    )
     const from = base?.seq ?? 0
-    if (this.#store.historyWithin(threadId, from, this.#wholeHistoryBytes) > from) return undefined
+    if (!base && this.#store.historyWithin(threadId, 0, most) > 0) return undefined
     const tail = this.#store.history(threadId, from)
     const compacted = compactHistoryReplay(base ? [...base.entries, ...tail] : tail)
     const seq = tail.at(-1)?.seq ?? base?.seq ?? 0
@@ -7310,6 +7316,7 @@ export class Orchestrator {
     // event than the thread's newest row; this replay still read to the end.
     const serializedEvents = this.#store.saveReplaySnapshot(threadId, seq, compacted, {
       readToEnd: true,
+      most,
     })
     return { events: compacted, serializedEvents }
   }

@@ -257,6 +257,29 @@ describe('a chat too long to read whole', () => {
     expect(whole[0]?.event.type).toBe('turn.started')
   })
 
+  it('counts a saved replay, and reads none that is too long', async () => {
+    const { orchestrator, store, chat } = setup(20_000)
+    chat('long')
+    append(store, 'long', turn('t0', 'long', 'Request 0', 8))
+    const all = () => store.history('long')
+    // Short enough: the replay is kept, and the next read goes on from it.
+    expect(await orchestrator.history('long')).toEqual(compactHistoryReplay(all()))
+    expect(store.replaySnapshotBase('long')?.seq).toBe(store.lastSeq('long'))
+    append(store, 'long', turn('t1', 'long', 'Request 1', 4))
+    expect(started(await orchestrator.history('long'))).toEqual(['t0', 't1'])
+    // What is newer than the replay would fit by itself, but not with it.
+    append(store, 'long', turn('t2', 'long', 'Request 2', 8))
+    expect(started(await orchestrator.history('long'))).toEqual(['t1', 't2'])
+
+    // One an earlier build saved, at the chat's end.
+    store.saveReplaySnapshot('long', store.lastSeq('long'), compactHistoryReplay(all()))
+    expect(store.tailReplaySnapshotForResponse('long')).toBeDefined()
+    expect(started(await orchestrator.history('long'))).toEqual(['t1', 't2'])
+    // And one some rows behind it.
+    append(store, 'long', turn('t3', 'long', 'Request 3', 1))
+    expect(started(await orchestrator.history('long'))).toEqual(['t1', 't2', 't3'])
+  })
+
   it('has what was written while it was read', async () => {
     const { store, chat } = setup()
     chat('long')
@@ -291,7 +314,11 @@ describe('a chat short enough to read whole', () => {
       const some = (id: string): DomainEvent[] => {
         const events = turn(id, 'one', `Request ${id}`, next(4))
         if (next(3) === 0)
-          events.splice(next(events.length), 0, { type: 'thread.error', message: `e${next(3)}` })
+          events.splice(next(events.length), 0, {
+            type: 'thread.error',
+            threadId: 'one',
+            message: `e${next(3)}`,
+          })
         if (next(4) === 0) events.pop()
         // A row that names no turn, one still open, and text that streams.
         if (next(3) === 0) events.push(said(`${id}-loose`, '', 'assistant', 'No turn'))
