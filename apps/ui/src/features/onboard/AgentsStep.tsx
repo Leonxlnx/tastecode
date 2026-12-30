@@ -1,7 +1,8 @@
 /** The agents of this computer: one press sets one up, from its install to its sign-in. */
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Agent, AgentChoice, AgentRun } from '@yolren/contracts'
-import { cancelSignIn, signIn, useAgents } from '../../agents'
+import { cancelSignIn, useAgents } from '../../agents'
+import { CopyCode } from '../../CopyCode'
 import { RunningIcon } from '../../icons'
 import { CheckIcon } from '../../pages/NavIcons'
 import { ProviderLogo } from '../../ProviderLogo'
@@ -99,14 +100,7 @@ function AgentEnd({
   return (
     <span className="f-onboard__do" data-tone={state.tone}>
       {code ? (
-        <button
-          className="f-onboard__code"
-          title="Copy the code"
-          aria-label={`Copy the code ${code}`}
-          onClick={() => void navigator.clipboard?.writeText(code)}
-        >
-          {code}
-        </button>
+        <CopyCode code={code} className="f-onboard__code" />
       ) : (
         state.text && (
           <span className="yl-dd__end" title={state.hint}>

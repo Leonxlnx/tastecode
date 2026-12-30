@@ -6183,6 +6183,20 @@ html[data-away] .yl-working {
   font-variant-numeric: tabular-nums;
 }
 
+/* A sign-in's code, and in its place for a moment that it is copied (CopyCode.tsx). */
+.yl-copycode {
+  display: inline-grid;
+  place-items: center;
+}
+
+.yl-copycode > span {
+  grid-area: 1 / 1;
+}
+
+.yl-copycode[data-said] > :first-child {
+  visibility: hidden;
+}
+
 /* A long repository name is cut before its number, and leaves the title its room. */
 .yl-pr__repo--pr {
   display: flex;
