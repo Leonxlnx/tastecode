@@ -39,6 +39,8 @@ const GIT_TIMEOUT_MS = 6000
 /** For what the window waits on: a large repository, or a busy computer, may take its time. */
 const SLOW_GIT_TIMEOUT_MS = 60_000
 const LIST_TIMEOUT_MS = 6000
+/** tasklist alone takes seconds, and many on a busy computer. */
+const TASKLIST_TIMEOUT_MS = 30_000
 const HIDDEN = new Set(['.git', '.DS_Store', 'Thumbs.db', 'desktop.ini'])
 const TEXT_CAP = 400_000
 const IMAGE_CAP = 8_000_000
@@ -56,14 +58,24 @@ const IMAGES: Record<string, string> = {
   '.ico': 'image/x-icon',
 }
 
-async function output(program: string, args: string[]): Promise<string> {
+/** What a program printed; not `whole` when it was ended before it was done. */
+type Printed = { out: string; whole: boolean }
+
+async function printed(
+  program: string,
+  args: string[],
+  timeout = LIST_TIMEOUT_MS,
+): Promise<Printed> {
   try {
-    return (await run(program, args, { timeout: LIST_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 }))
-      .stdout
+    const { stdout } = await run(program, args, { timeout, maxBuffer: 32 * 1024 * 1024 })
+    return { out: stdout, whole: true }
   } catch (error) {
-    return (error as { stdout?: string }).stdout ?? ''
+    const { stdout, killed } = error as { stdout?: string; killed?: boolean }
+    return { out: stdout ?? '', whole: !killed }
   }
 }
+
+const output = async (program: string, args: string[]) => (await printed(program, args)).out
 
 /** git's output in a folder, even when it exits with an error; empty without git. */
 async function gitOutput(args: string[], cwd: string, input?: string): Promise<string> {
@@ -700,23 +712,46 @@ const PROCESS_NAMES_MAX_AGE_MS = 60_000
  * Listening TCP sockets with their process names, from netstat. tasklist takes seconds on a
  * machine with many processes (2.5 s for ~1,000 here, against ~50 ms for netstat) and the
  * Browser's start page asks every few seconds, so its names are kept and tasklist runs again
- * only for a listening PID it has not named yet, or once they are a minute old.
+ * only for a listening PID it has not named yet, or once they are a minute old. On a busy
+ * computer either can be ended before it is done: what is missing then has not gone.
  */
 export function createListeningNetstat(
-  read: (file: string, args: string[]) => Promise<string> = output,
+  read: (file: string, args: string[], timeout?: number) => Promise<Printed> = printed,
   now: () => number = Date.now,
 ): () => Promise<Listening[]> {
   let names = new Map<string, string>()
   let namedAt = -Infinity
   /** PIDs the last tasklist could not name (gone meanwhile): not a reason to run it again. */
   let unnamed = new Set<string>()
+  /** The tasklist that runs; the page asks again before a slow one is done. */
+  let naming: Promise<void> | undefined
+  let last: Listening[] | undefined
+
+  const nameAll = async (pids: string[]) => {
+    const tasks = await read('tasklist', ['/fo', 'csv', '/nh'], TASKLIST_TIMEOUT_MS)
+    const next = new Map<string, string>()
+    for (const line of tasks.out.split(/\r?\n/)) {
+      const [image, pid] = line.split('","').map((cell) => cell.replaceAll('"', ''))
+      if (image && pid) next.set(pid, image.replace(/\.exe$/i, ''))
+    }
+    if (!tasks.whole) {
+      // The names known before stay, and the next ask looks again.
+      names = new Map([...names, ...next])
+      return
+    }
+    names = next
+    namedAt = now()
+    unnamed = new Set(pids.filter((pid) => !names.has(pid)))
+  }
+
   return async () => {
     const [v4, v6] = await Promise.all([
       read('netstat', ['-a', '-n', '-o', '-p', 'TCP']),
       read('netstat', ['-a', '-n', '-o', '-p', 'TCPv6']),
     ])
+    if (last && !(v4.whole && v6.whole)) return last
     const sockets: { address: string; pid: string }[] = []
-    for (const line of `${v4}\n${v6}`.split(/\r?\n/)) {
+    for (const line of `${v4.out}\n${v6.out}`.split(/\r?\n/)) {
       const [proto, address, foreign, , pid] = line.trim().split(/\s+/)
       if (!proto?.startsWith('TCP') || !address || !pid) continue
       if (foreign !== '0.0.0.0:0' && foreign !== '[::]:0') continue
@@ -726,17 +761,11 @@ export function createListeningNetstat(
       now() - namedAt > PROCESS_NAMES_MAX_AGE_MS ||
       sockets.some(({ pid }) => !names.has(pid) && !unnamed.has(pid))
     if (stale) {
-      const tasks = await read('tasklist', ['/fo', 'csv', '/nh'])
-      const next = new Map<string, string>()
-      for (const line of tasks.split(/\r?\n/)) {
-        const [image, pid] = line.split('","').map((cell) => cell.replaceAll('"', ''))
-        if (image && pid) next.set(pid, image.replace(/\.exe$/i, ''))
-      }
-      names = next
-      namedAt = now()
-      unnamed = new Set(sockets.map(({ pid }) => pid).filter((pid) => !names.has(pid)))
+      naming ??= nameAll(sockets.map(({ pid }) => pid)).finally(() => (naming = undefined))
+      await naming
     }
-    return sockets.map(({ address, pid }) => ({ address, command: names.get(pid) ?? '' }))
+    last = sockets.map(({ address, pid }) => ({ address, command: names.get(pid) ?? '' }))
+    return last
   }
 }
 
