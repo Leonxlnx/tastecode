@@ -1335,6 +1335,7 @@ export class Store {
   #historyDeltaRuns = new Map<string, Set<string>>()
   /** How often each chat was restored or that undone in this run, so a merge under way notices. */
   #restores = new Map<string, number>()
+  #undone = new Map<string, number>()
   #historyOrder: HistoryOrder
   #checkpoints: BackgroundCheckpoints
   #searchThread: SearchThread
@@ -8315,6 +8316,11 @@ export class Store {
     return row?.token
   }
 
+  /** How many restores of the chat were undone since this server began. */
+  undoneRestores(threadId: string): number {
+    return this.#undone.get(threadId) ?? 0
+  }
+
   #countRestore(threadId: string): void {
     this.#restores.set(threadId, (this.#restores.get(threadId) ?? 0) + 1)
   }
@@ -8582,8 +8588,16 @@ export class Store {
              restored_at = NULLIF(COALESCE(?, restored_at), 0) WHERE id = ?`,
         )
         .run(row.restored_before, threadId)
+      // Also where the reads since went past it: a read that goes on from there never sees it.
+      this.#db
+        .prepare(
+          `UPDATE provider_history SET loaded_revision = '', read_mark = NULL
+           WHERE thread_id = ? AND loaded_revision IS NOT NULL`,
+        )
+        .run(threadId)
       this.#db.exec('COMMIT')
       this.#countRestore(threadId)
+      this.#undone.set(threadId, this.undoneRestores(threadId) + 1)
       return this.latestRestoreUndoToken(threadId)
     } catch (error) {
       this.#db.exec('ROLLBACK')

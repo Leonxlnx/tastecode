@@ -81,6 +81,8 @@ export class ProviderHistory {
    * in the chat ends one; the next goes on from there, or a busy chat never got to its end.
    */
   #begun = new Map<string, { reading: Reading; session: string; loadedRevision: string }>()
+  /** How many undone restores of a chat its reads know of. */
+  #undone = new Map<string, number>()
   /** Internal sessions are never imported, so one absent copy stays absent. */
   #internalWithoutCopy = new Set<string>()
   /** Settles once each provider's first scan is done, whether it found anything or failed. */
@@ -836,6 +838,13 @@ export class ProviderHistory {
     const pending = this.#reading.get(threadId)
     if (pending) return pending
     let entry = this.#byThread.get(threadId)
+    // Reads since a restore left out what it withdrew. Undone, all of the session is read again.
+    const undone = this.store.undoneRestores(threadId)
+    if (entry && undone !== (this.#undone.get(threadId) ?? 0)) {
+      this.#undone.set(threadId, undone)
+      this.#begun.delete(threadId)
+      if (entry.loadedRevision !== null) entry.loadedRevision = ''
+    }
     const thread = this.store.thread(threadId)
     // A session the chat has left since: its turns are already the chat's own.
     if (entry && thread && entry.provider !== thread.provider) {
@@ -1015,6 +1024,7 @@ export class ProviderHistory {
         const proceed = () =>
           !this.#closed &&
           !this.hooks.isBusy(threadId) &&
+          this.store.undoneRestores(threadId) === undone &&
           this.store.thread(threadId) !== undefined &&
           this.#byThread.get(threadId)?.session.id === current.session.id
         if (!proceed()) return changed
