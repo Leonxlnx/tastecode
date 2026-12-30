@@ -94,7 +94,8 @@ const programName = (path: string) =>
 /** What stands after a shell's `-c`: one quoted text, or all the rest as it is. */
 function toldAt(line: string, at: number): string | undefined {
   const rest = line.slice(at).trim()
-  if (!rest) return undefined
+  // `-`: what is typed into it, which is not told here.
+  if (!rest || rest === '-') return undefined
   if (!/^['"]/.test(rest)) return rest
   const word = wordAt(rest, 0)!
   const after = rest.slice(word.end).trim()
@@ -217,18 +218,23 @@ function finderOf(cwd: string): RegExp | undefined {
   const root = drive ? `(?:${drive}:|(?:/mnt|/cygdrive)?/${drive})` : escaped(parts[0]!)
   const folder = [root, ...parts.slice(1).map(escaped)].join(String.raw`[\\/]+`)
   const find = new RegExp(
-    String.raw`(?<![\w.\\/:-])(["']?)${folder}(?:[\\/]+([\w./\\@+~-]*)|(?![\w.-]))\1`,
-    drive ? 'gi' : 'g',
+    String.raw`(?<![\p{L}\p{N}_.\\/:\-])(["']?)${folder}(?:[\\/]+([^\s"'\x60;|&<>,)]*)|(?![\p{L}\p{N}_.\-]))\1`,
+    drive ? 'giu' : 'gu',
   )
   finder = { cwd, find }
   return find
 }
 
+/** A path that reads the same without quotes around it. */
+const NEEDS_NO_QUOTES = /^[\p{L}\p{N}_./\\@+~-]*$/u
+
 /** The files of the project by their place in it, and the project itself as `.`. */
 export function withoutProject(text: string, cwd: string): string {
   const find = cwd ? finderOf(cwd) : undefined
   if (!find) return text
-  return text.replace(find, (_all, _quote, inside: string | undefined) => inside || '.')
+  return text.replace(find, (_all, quote: string, inside = '') =>
+    NEEDS_NO_QUOTES.test(inside) ? inside || '.' : `${quote}${inside}${quote}`,
+  )
 }
 
 /** Lines that only set a shell up, for the ones that need no reading to tell them. */
@@ -252,6 +258,23 @@ const GOES_TO =
 const WENT =
   /^\s*(?:\|\s*Out-Null|>\s*\/dev\/null)?\s*(?:\|\|\s*(?:exit|return)(?:\s+\d+)?\s*)?(?:&&|;|\r?\n)\s*/i
 
+/** What stands in the brackets a script starts with, where they are around all of it; undefined
+    for one that only starts and ends with some (`(cd a && ls) && (cd b && ls)`). */
+function inBrackets(script: string, open: string, close: string): string | undefined {
+  const from = script.indexOf(open)
+  let deep = 0
+  let quote = ''
+  for (let i = from; i < script.length; i += 1) {
+    const char = script[i]!
+    if (quote) quote = char === quote ? '' : quote
+    else if (char === '"' || char === "'") quote = char
+    else if (char === open) deep += 1
+    else if (char === close && (deep -= 1) === 0)
+      return i === script.length - 1 ? script.slice(from + 1, i).trim() : undefined
+  }
+  return undefined
+}
+
 /** Without one step of its preparation, the first; the same text when it starts with none. */
 function withoutSetup(script: string, cwd: string): string {
   for (const one of SETS_UP) {
@@ -259,10 +282,9 @@ function withoutSetup(script: string, cwd: string): string {
     if (found) return script.slice(found.length)
   }
   // `& { git status }`, as PowerShell is often told it.
-  if (/^&\s*\{/.test(script) && script.endsWith('}'))
-    return script.slice(script.indexOf('{') + 1, -1).trim()
+  if (/^&\s*\{/.test(script)) return inBrackets(script, '{', '}') || script
   // `(cd apps/ui && npm test)`
-  if (/^\(\s*cd\s/.test(script) && script.endsWith(')')) return script.slice(1, -1).trim()
+  if (/^\(\s*cd\s/.test(script)) return inBrackets(script, '(', ')') || script
   const goes = GOES_TO.exec(script)?.[0]
   if (goes) {
     const folder = wordAt(script, goes.length)
@@ -270,7 +292,9 @@ function withoutSetup(script: string, cwd: string): string {
     return went && inProject(folder.text, cwd) ? script.slice(folder.end + went.length) : script
   }
   // `NAME=value` before a command, `export NAME=value`, `$env:NAME = 'value';`, `$name = 'value'`.
-  const env = /^(?:(?:\/usr\/bin\/)?env|cross-env)\s+(?:-u\s+\w+\s+|-i\s+)*(?=\S)/.exec(script)?.[0]
+  const env = /^(?:(?:\/usr\/bin\/)?env|cross-env)\s+(?:-u\s+\w+\s+|-i\s+)*(?=[\w"'./~$\\])/.exec(
+    script,
+  )?.[0]
   if (env) return script.slice(env.length)
   const posix = /^(export\s+)?[A-Za-z_]\w*=/.exec(script)
   const own = posix ?? /^\$(?:(?:env|global|script):)?\w+\s*\+?=\s*(?=\S)/i.exec(script)
@@ -311,6 +335,8 @@ function byName(script: string): string {
   return name && !/\s/.test(name) ? name + script.slice(word.end) : script
 }
 
+const TYPED_TEXT = /"\$\(cat\s+<<-?\s*(['"]?)(\w+)\1\r?\n([\s\S]*?)\r?\n\s*\2\s*\)"/
+
 const kept = new Map<string, string>()
 const KEPT = 300
 
@@ -333,6 +359,8 @@ export function shownCommand(command: string, cwd = ''): string {
     .replace(/^git -C \.(?=\s)/, 'git')
     // PowerShell's sign for a program that was in quotes.
     .replace(/^&\s*(?=[\w.])/, '')
+    // A text written as one (`git commit -m "$(cat <<'EOF' …)"`) is that text.
+    .replace(TYPED_TEXT, (_all, _quote, _mark, text: string) => `"${text.trim()}"`)
     // A text typed in (`node - <<'EOF'`): its mark says nothing.
     .replace(/^([^\n]*?)\s*<<-?\s*(['"]?)\w+\2/, '$1')
     .trim()

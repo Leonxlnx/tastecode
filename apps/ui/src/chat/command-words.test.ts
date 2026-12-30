@@ -118,6 +118,9 @@ describe('a command without the shell it is run through', () => {
     ],
     ['a shell in another place', "docker exec web bash -lc 'ls'", "docker exec web bash -lc 'ls'"],
     ['no shell', 'git commit -m "bash -lc is gone"', 'git commit -m "bash -lc is gone"'],
+    ['a shell that is typed into', 'pwsh -NoProfile -Command -', 'pwsh -NoProfile -Command -'],
+    ['two blocks', '& { git status }; & { git log }', '& { git status }; & { git log }'],
+    ['a block with one in it', '& { if ($a) { ls } }', 'if ($a) { ls }'],
   ]
   for (const [name, command, shown] of table)
     it(name, () => expect(shownCommand(command)).toBe(shown))
@@ -178,7 +181,14 @@ describe('the useful part of a command', () => {
     ],
     ['a text handed to one', "@'\nconsole.log(1)\n'@ | node -", 'node -'],
     ['in brackets', '(cd apps/ui && npm test)', 'npm test'],
+    ['two in brackets', '(cd a && ls) && (cd b && ls)', '(cd a && ls) && (cd b && ls)'],
     ['git told where it is', `git -C ${MAC} status`, 'git status'],
+    ['the variables themselves', 'env | grep CI', 'env | grep CI'],
+    [
+      'a message written as a text of its own',
+      `cd ${MAC} && git commit -m "$(cat <<'EOF'\nfix: say it once\nEOF\n)" && git push`,
+      'git commit -m "fix: say it once" && git push',
+    ],
   ]
   for (const [name, command, shown, cwd = MAC] of table)
     it(name, () => expect(shownCommand(command, cwd)).toBe(shown))
@@ -195,6 +205,12 @@ describe('the useful part of a command', () => {
       shownCommand("Get-Content 'E:\\work\\my-app\\src\\a.ts'; type e:/work/my-app/b.ts", WINDOWS),
     ).toBe('Get-Content src\\a.ts; type b.ts')
     expect(shownCommand('cat /mnt/e/work/my-app/b.ts', WINDOWS)).toBe('cat b.ts')
+    // However a name in it begins: a letter of any language, a pattern, a route's folder.
+    expect(shownCommand('cat E:\\work\\my-app\\Über\\ä.ts', WINDOWS)).toBe('cat Über\\ä.ts')
+    expect(shownCommand('ls E:\\work\\my-app\\*.ts', WINDOWS)).toBe('ls *.ts')
+    expect(shownCommand(`cat ${MAC}/(app)/[id]/$name.tsx`, MAC)).toBe('cat (app)/[id]/$name.tsx')
+    expect(shownCommand(`rg x "${MAC}/src/*.ts"`, MAC)).toBe('rg x "src/*.ts"')
+    expect(shownCommand(`cat ${MAC}ä/a.ts`, MAC)).toBe(`cat ${MAC}ä/a.ts`)
     // Another folder than the last one asked about.
     expect(shownCommand(`cat ${MAC}/b.ts`, MAC)).toBe('cat b.ts')
   })
