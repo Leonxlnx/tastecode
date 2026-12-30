@@ -170,6 +170,51 @@ describe('S090: usage history retains cleaned-up sessions and deduplicates moved
     expect((await service.history('all')).totals.processedTokens).toBe(6_000)
   })
 
+  it('unpacks a damaged rollout once, and again after it changed', async () => {
+    const root = makeTempDir()
+    const sessions = path.join(root, 'sessions')
+    mkdirSync(sessions, { recursive: true })
+    const plain = codexRollout('one', '2026-08-01T10:00:00.000Z', 1_000, 0)
+    const packed = zstdCompressSync(`${plain}\n`)
+    const file = path.join(sessions, 'rollout-2026-08-01T10-00-00-one.jsonl.zst')
+    const write = (content: Buffer, day: number) => {
+      writeFileSync(file, content)
+      const at = new Date(Date.UTC(2026, 7, day))
+      utimesSync(file, at, at)
+    }
+    let now = new Date('2026-08-08T12:00:00.000Z').getTime()
+    let toRead = 0
+    const service = new UsageHistoryService({
+      cacheFile: path.join(root, 'cache', 'usage.json'),
+      sourceRoots: {
+        'claude-code': path.join(root, 'missing-claude'),
+        codex: sessions,
+        grok: path.join(root, 'missing-grok'),
+        opencode: path.join(root, 'missing-opencode'),
+      },
+      now: () => new Date(now),
+      scanRunner: (request, onProgress) => {
+        let first = true
+        return runUsageHistoryScan(request, (progress) => {
+          if (first) toRead = progress.filesTotal - progress.filesProcessed
+          first = false
+          onProgress(progress)
+        })
+      },
+    })
+    const scan = async () => {
+      now += 60_000
+      const { totals, warnings } = await settled(service, 'all', true)
+      return { toRead, tokens: totals.processedTokens, warned: warnings.length }
+    }
+    write(packed.subarray(0, -4), 1)
+    expect(await scan()).toEqual({ toRead: 1, tokens: 0, warned: 1 })
+    expect(await scan()).toEqual({ toRead: 0, tokens: 0, warned: 1 })
+    expect(await scan()).toEqual({ toRead: 0, tokens: 0, warned: 1 })
+    write(packed, 2)
+    expect(await scan()).toEqual({ toRead: 1, tokens: 1_000, warned: 0 })
+  })
+
   it('retains indexed Claude usage after old transcripts are deleted, until resetAndRefresh()', async () => {
     const root = makeTempDir()
     const claudeRoot = path.join(root, 'claude')
