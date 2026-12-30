@@ -116,6 +116,7 @@ it('says where a project’s chats are when none of them is listed in it', async
 
 it('hints the whole of a name that is cut off, and the project where the list doesn’t say it', async () => {
   const hint = (at: HTMLElement, cut: boolean) => {
+    at.style.overflowX = 'hidden'
     Object.defineProperty(at, 'scrollWidth', { configurable: true, value: cut ? 300 : 100 })
     Object.defineProperty(at, 'clientWidth', { configurable: true, value: 100 })
     act(() => {

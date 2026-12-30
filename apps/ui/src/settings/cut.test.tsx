@@ -6,8 +6,10 @@ import { Pick } from './parts'
 
 afterEach(cleanup)
 
-/** Nothing is laid out here: how wide the words are, and the room they have. */
-const lay = (at: Element, words: number, room: number) => {
+/** Nothing is laid out here: how wide the words are, the room they have, and whether the rest is
+    hidden, as the style sheet has it for a name. */
+const lay = (at: HTMLElement, words: number, room: number, hides = true) => {
+  at.style.overflowX = hides ? 'hidden' : 'visible'
   Object.defineProperty(at, 'scrollWidth', { configurable: true, value: words })
   Object.defineProperty(at, 'clientWidth', { configurable: true, value: room })
 }
@@ -37,4 +39,20 @@ it('gives a choice no hint that only repeats it', () => {
   lay(button.querySelector('span')!, 300, 120)
   fireEvent.pointerEnter(button)
   expect(button.title).toBe('hi')
+})
+
+it('gives a choice no hint because its arrow reaches a little over the button', () => {
+  render(
+    <Pick
+      label="Project"
+      value="website"
+      options={[{ id: 'website', label: 'website' }]}
+      onChange={() => {}}
+    />,
+  )
+  const button = screen.getByRole('button', { name: 'Project: website' })
+  lay(button, 80, 77, false)
+  lay(button.querySelector('span')!, 59, 59)
+  fireEvent.pointerEnter(button)
+  expect(button.hasAttribute('title')).toBe(false)
 })
