@@ -9,7 +9,7 @@ import type { DomainEvent, Item, MethodName, ResultOf, Subagent } from '../core/
 import { createEmitter } from '../core/emitter'
 import { createProjectsStore } from '../core/projects'
 import type { Kept, RosterStore, Source } from '../core/types'
-import { createHelpersService, SAVED_POLL_MS } from './service'
+import { createHelpersService, SAVED_POLL_MS, STOP_WAIT_MS } from './service'
 
 type Projects = ResultOf<'projects.list'>['projects']
 
@@ -477,6 +477,22 @@ describe('chat.helperStop', () => {
     await wait(60)
     expect(now()).toMatchObject({ stops: true, problem: 'Not stopped: no such task' })
     expect(now()).not.toHaveProperty('stopping')
+  })
+
+  it('lets one be stopped again that still runs long after its Stop was taken', async () => {
+    const { send, now, asked } = await watched('th-2', {
+      ...running('th-2', agent()),
+      'thread.stopSubagent': () => ({}),
+    })
+    send({ type: 'chat.helperStop', chat: 'th-2', items: ['c1'] })
+    await wait(STOP_WAIT_MS - 100)
+    expect(now()).toMatchObject({ stopping: true })
+    await wait(200)
+    expect(now()).toMatchObject({ stops: true, problem: 'Not stopped: it still runs.' })
+    expect(now()).not.toHaveProperty('stopping')
+    send({ type: 'chat.helperStop', chat: 'th-2', items: ['c1'] })
+    await wait(30)
+    expect(asked('thread.stopSubagent')).toHaveLength(2)
   })
 
   it('offers none where the agent cannot end one alone', async () => {

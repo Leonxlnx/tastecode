@@ -10,3 +10,6 @@ export const omitted = (count: number) =>
 
 /** Stop on one helper that did nothing, under its row. The server's words follow. */
 export const helperNotStopped = (why: string) => `Not stopped: ${why}`
+
+/** Why, where Stop was taken and it still runs a while later. */
+export const STILL_RUNS = 'it still runs.'

@@ -37,10 +37,12 @@ import { answerWait } from '../chat/questions'
 import { FLUSH_MS, picks } from '../chat/service'
 import { NO_REASON, notAnswered, notRead, notStopped, SECRET_ANSWER } from '../chat/words'
 import { talkId } from '../../features/subagents/talk'
-import { helperNotStopped, omitted } from './words'
+import { helperNotStopped, omitted, STILL_RUNS } from './words'
 
 /** A saved conversation is read again this often while its helper runs and it's open. */
 export const SAVED_POLL_MS = 5_000
+/** A helper whose Stop was taken has this long to end; then it can be stopped again (ms). */
+export const STOP_WAIT_MS = 20_000
 
 const SETUP: ChatSetup = { agent: '', model: '', effort: '', mode: 'ask' }
 
@@ -232,7 +234,14 @@ export function createHelpersService(deps: {
       // Its conversation, where it is open, ends at the press too, as a chat's does.
       const talk = talks.get(talkId(ui, item))
       if (talk?.kind === 'live' && talk.mirror.cutTurn()) flush(talk)
-      stop().catch(async (error: unknown) => {
+      const overdue = () => {
+        // Its end is told by itself. One that never tells it must not be "Stopping…" for good.
+        if (watch.stops.get(item) !== true) return
+        watch.stops.set(item, helperNotStopped(STILL_RUNS))
+        later(watch)
+      }
+      const taken = () => void setTimeout(overdue, STOP_WAIT_MS)
+      stop().then(taken, async (error: unknown) => {
         if (watch.stops.get(item) === true) watch.stops.set(item, helperNotStopped(why(error)))
         later(watch)
         if (talk?.kind !== 'live' || talk.closed) return
