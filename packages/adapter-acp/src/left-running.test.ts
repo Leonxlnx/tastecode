@@ -225,6 +225,7 @@ it('keeps the chat at work for a server its agent started, until it is stopped',
     await seen
     const [task] = adapter.backgroundTasks()
     expect(task?.description).toBe('serve')
+    expect(adapter.reportsBackgroundWork()).toBe(false)
     await adapter.stopBackgroundTask(task!.id)
     expect(adapter.hasBackgroundWork()).toBe(false)
   } finally {

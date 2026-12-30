@@ -189,6 +189,11 @@ export interface AgentSession {
    * both. Absent: the agent runs nothing between turns.
    */
   hasBackgroundWork?(): boolean
+  /**
+   * False while the agent starts no such turn when that work ends, since it knows nothing of it:
+   * the app found a server the agent left running. Absent: it always starts one.
+   */
+  reportsBackgroundWork?(): boolean
   /** The answer of `hasBackgroundWork` may have changed. */
   onBackgroundWorkChanged?(listener: () => void): (() => void) | void
   /** Final task descriptions from a process that ended, including during dispose or reconfiguration. */

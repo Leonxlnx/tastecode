@@ -1421,7 +1421,7 @@ export class Orchestrator {
           )
         },
         steerChild: (threadId, text) => this.#steerSubagent(threadId, text),
-        hasBackgroundWork: (threadId) => this.hasBackgroundWork(threadId),
+        hasBackgroundWork: (threadId) => this.#reportsBackgroundWork(threadId),
         parentWakeMode: (threadId) => this.#parentWakeMode(threadId),
         saveRunOptions: (itemId, options) => this.#store.subagents.setOptions(itemId, options),
         wakeParent: (threadId, options) => this.#wakeWithResults(threadId, options),
@@ -7848,6 +7848,14 @@ export class Orchestrator {
     return this.#backgroundWorkThreads.has(threadId)
   }
 
+  /** Whether the agent starts a turn of its own once that work is done. */
+  #reportsBackgroundWork(threadId: string): boolean {
+    return (
+      this.hasBackgroundWork(threadId) &&
+      this.#threads.get(threadId)?.session.reportsBackgroundWork?.() !== false
+    )
+  }
+
   /**
    * Whether the chat has native background agents still running or awaiting their follow-up turn
    * (excluding long-lived background shell commands, dev servers, and monitors).
@@ -11676,7 +11684,8 @@ export class Orchestrator {
       if (this.#threads.get(thread.id)?.session !== session) return
       if (session.hasBackgroundWork?.() === true) {
         this.#backgroundWorkThreads.add(thread.id)
-        this.#subagents.childBackgroundWorkChanged(thread.id, true)
+        if (this.#reportsBackgroundWork(thread.id))
+          this.#subagents.childBackgroundWorkChanged(thread.id, true)
         return
       }
       if (!this.#backgroundWorkThreads.delete(thread.id)) return
