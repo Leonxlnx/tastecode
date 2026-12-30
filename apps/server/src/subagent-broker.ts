@@ -2546,12 +2546,29 @@ function sourceKey(source: Source): string {
   return source.agent === undefined ? source.provider : `${source.provider}/${source.agent}`
 }
 
+/** The one source a single name stands for, given as the provider or as the agent. */
+function named(
+  choices: readonly AgentModelChoice[],
+  { provider, agent }: Pick<StartAgentArgs, 'provider' | 'agent'>,
+): AgentModelChoice | undefined {
+  const name = agent ?? provider
+  if (name === undefined) return undefined
+  const fits = choices.filter(
+    (choice) =>
+      (sourceKey(choice) === name || choice.agent === name) &&
+      // Both given: they have to say the same.
+      (agent === undefined || provider === undefined || [choice.provider, name].includes(provider)),
+  )
+  return fits.length === 1 ? fits[0] : undefined
+}
+
 const sameSource = (a: Source, b: Source) => a.provider === b.provider && a.agent === b.agent
 
 /**
  * The source a start asks for. Without a provider, the chat's own, its agent too. A
  * provider named without an agent is that provider's own source; when it has none and
- * it is the chat's provider, it is the chat's agent.
+ * it is the chat's provider, it is the chat's agent. A source asked for by one name, the
+ * way the list of them gives it ("acp/kimi") or by its agent's id alone, is that source.
  */
 export function resolveAgentChoice(
   choices: readonly AgentModelChoice[],
@@ -2565,7 +2582,8 @@ export function resolveAgentChoice(
   const own = args.agent === undefined && provider === parent.provider
   const choice =
     find(args.agent ?? (args.provider === undefined ? parent.agent : undefined)) ??
-    (own && parent.agent !== undefined ? find(parent.agent) : undefined)
+    (own && parent.agent !== undefined ? find(parent.agent) : undefined) ??
+    named(choices, args)
   if (!choice) {
     const known = choices.map(sourceKey).join(', ')
     const asked = sourceKey({ provider, agent: args.agent })
