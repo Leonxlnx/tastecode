@@ -1372,7 +1372,7 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 /* A step asked for from elsewhere (chat/to-step.ts): marked for a moment where it stands. */
-.yl-tl[data-found] > .yl-tl__paper > .yl-tl__row {
+.yl-tl[data-led-to] > .yl-tl__paper > .yl-tl__row {
   animation: yl-step-found 1600ms ease-out;
 }
 

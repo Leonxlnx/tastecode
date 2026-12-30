@@ -374,6 +374,20 @@ describe('a page chosen while the chat is hidden behind the right panel', () => 
     expect(onLabel()).toBe('Fix the login loop')
     expect(hidden()).toBe(false)
   })
+
+  it('comes into view when the panel itself asks for the chat, which gets no second tab', async () => {
+    const panel = { open: true, tabs: [], pane: null, wide: true }
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({ tabs: [{ page: 'chat:c1', panel }, { page: 'new-chat' }], on: 0 }),
+    )
+    await start()
+    expect(hidden()).toBe(true)
+    const before = labels()
+    await act(async () => void askTab({ page: 'chat:c1' }))
+    expect(labels()).toEqual(before)
+    expect(hidden()).toBe(false)
+  })
 })
 
 describe('Open folder in the palette', () => {

@@ -28,7 +28,7 @@ async function shownTasks({ useTasks }: typeof inApp) {
   }
   const root = createRoot(document.createElement('div'))
   await act(async () => root.render(<Probe />))
-  return { count, unmount: () => act(() => root.unmount()) }
+  return { count, now: () => count, unmount: () => act(() => root.unmount()) }
 }
 
 describe('background tasks', () => {
@@ -43,8 +43,11 @@ describe('background tasks', () => {
   it('starts empty in the app and with the engine, and nothing starts printing', async () => {
     const shown = await shownTasks(inApp)
     expect(shown.count).toBe(0)
-    expect(vi.getTimerCount()).toBe(0)
+    // It looks at the chat's steps once a second, for as long as anything shows the list.
+    await act(async () => vi.advanceTimersByTime(20_000))
+    expect(shown.now()).toBe(0)
     shown.unmount()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('shows the examples only in the designer’s demo', async () => {

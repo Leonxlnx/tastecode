@@ -414,6 +414,7 @@ export const useChats = () => useSyncExternalStore(subscribe, () => state.main)
 export const useSideChats = () => useSyncExternalStore(subscribe, () => state.side)
 export const useChatsKnown = () => useSyncExternalStore(subscribe, () => state.known)
 export const useCurrentChat = () => useSyncExternalStore(subscribe, () => state.current)
+export const currentChat = () => state.current
 
 export async function searchMessages(query: string): Promise<ChatHit[]> {
   if (!host.available && !host.engine) {

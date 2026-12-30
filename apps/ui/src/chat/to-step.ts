@@ -90,8 +90,8 @@ export function bringStep({
       if (now - still > STILL_MS) {
         stop()
         // Marked for a moment: among forty rows like it, which one was meant (chat.css).
-        el.setAttribute('data-found', '')
-        setTimeout(() => el.removeAttribute('data-found'), 1600)
+        el.setAttribute('data-led-to', '')
+        setTimeout(() => el.removeAttribute('data-led-to'), 1600)
         return
       }
     } else {

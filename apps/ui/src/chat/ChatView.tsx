@@ -1129,7 +1129,7 @@ export function ChatView({
   const jumpTo = (item: string) => {
     const { order, turnOf } = yours()
     if (order.includes(item)) return land(item, turnOf.get(item)!)
-    // A step of the agent's: the row of a helper, asked for from the panel.
+    // A step of the agent's: a helper's row or a task's command, asked for from the panel.
     const place = stepAt(nav.current.rows, item)
     if (place)
       return nav.current.show?.(place.turn, () => {
@@ -1168,7 +1168,8 @@ export function ChatView({
       for (let i = 0; i < p.steps; i++) navRef.current.step(-1)
     })
   }, [first, more])
-  const jumpAsk = useJumpAsk(id)
+  // Asked for from outside, a chat may only be opening: it is gone to once its rows are here.
+  const jumpAsk = useJumpAsk(data.loaded ? id : '')
   useEffect(() => {
     if (!jumpAsk) return
     doneJump(jumpAsk.run)
