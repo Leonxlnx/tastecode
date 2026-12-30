@@ -126,6 +126,27 @@ describe('the row as it is measured', () => {
     expect(measureRow(row)!.effort).toBe(before.effort + 130)
   })
 
+  it('says where the model and then its effort have no room beside a recording', () => {
+    rects()
+    const row = rowOf(true)
+    const { tight, name, level } = measureRow(row)!
+    // Both arrows are gone by then, and four letters of the model's name are enough.
+    const least = tight - 56 - 2 * 17
+    expect(name).toBe(least + 40)
+    // The effort has the room of the model's button and of the hairline too, for all of its word.
+    expect(level).toBe(least - 17 - 9)
+  })
+
+  it('is the same once these have given up their own room, so neither comes and goes', () => {
+    rects()
+    const row = rowOf(true)
+    const before = measureRow(row)
+    const [model, effort] = row.querySelectorAll<HTMLElement>('.yl-chat__model > button')
+    model!.style.cssText = '--yl-sides: 17px; padding: 0'
+    effort!.style.cssText = '--yl-sides: 16px; padding: 0'
+    expect(measureRow(row)).toEqual(before)
+  })
+
   it('does not count the room a second button beside Send glides into', () => {
     rects()
     const row = rowOf(true)

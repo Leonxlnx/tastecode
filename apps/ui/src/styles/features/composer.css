@@ -40,9 +40,39 @@
   min-width: 60px;
 }
 
-/* Beside it the model and its effort give way altogether in the narrowest box: Stop stays. */
+/* Beside it the model and its effort give way altogether in the narrowest box: Stop stays. Each is
+   there to be read or not at all, with its room and the hairline: the model first (`--yl-fit-name`),
+   then the effort (`--yl-fit-level`, both of row-fit.ts, which reads `--yl-sides`). */
+.f-composer-voice[data-state] ~ .yl-chat__model {
+  --yl-named: calc((var(--yl-row) - var(--yl-fit-name, 0px)) * 1000);
+  --yl-leveled: calc((var(--yl-row) - var(--yl-fit-level, 0px)) * 1000);
+  gap: clamp(0px, var(--yl-named), 4px);
+}
+
 .f-composer-voice[data-state] ~ .yl-chat__model > button {
   min-width: 0;
+}
+
+.f-composer-voice[data-state] ~ .yl-chat__model > .yl-chat__part--model {
+  --yl-sides: 17px;
+  padding: 0 clamp(0px, var(--yl-named), 7px) 0 clamp(0px, var(--yl-named), 10px);
+}
+
+.f-composer-voice[data-state] ~ .yl-chat__model > .yl-chat__part--model > .nd-swap {
+  max-width: clamp(0px, var(--yl-named), 100cqi);
+}
+
+.f-composer-voice[data-state] ~ .yl-chat__model > .yl-chat__sep {
+  width: clamp(0px, var(--yl-named), 1px);
+}
+
+.f-composer-voice[data-state] ~ .yl-chat__model > .nd-effort-trigger {
+  --yl-sides: 16px;
+  padding: 0 clamp(0px, var(--yl-leveled), 7px) 0 clamp(0px, var(--yl-leveled), 9px);
+}
+
+.f-composer-voice[data-state] ~ .yl-chat__model > .nd-effort-trigger > .nd-swap {
+  max-width: clamp(0px, var(--yl-leveled), var(--yl-w-effort, 100cqi));
 }
 
 @keyframes f-composer-in {
