@@ -28,6 +28,17 @@ afterEach(async () => {
 const theirs: ChatCommand[] = [
   { name: 'compact', description: 'Shorten the conversation' },
   { name: 'release', description: 'Cut a release', own: true },
+  {
+    name: 'review',
+    description: 'Look over the changes',
+    hint: '[what to look at first, and what to leave out]',
+    own: true,
+  },
+  {
+    name: 'aim',
+    description: 'Work until it is met',
+    hint: '<what it is done with, in a sentence> | pause now | clear',
+  },
 ]
 const commands = commandsFor(theirs, true, {
   models: ['Opus 5.5', 'Sonnet 5.5'],
@@ -76,4 +87,12 @@ it('names the agent in use for its built-in commands, not one agent for all', as
 it('breaks what a command takes between its choices, never inside a name', async () => {
   expect((await card('model')).hint).toBe('Opus\u00a05.5\u00a0| Sonnet\u00a05.5')
   expect((await card('rename')).hint).toBe('<name>')
+})
+
+it('breaks a sentence between its words, not inside one of them', async () => {
+  const sentence = '[what to look at first, and what to leave out]'
+  expect((await card('review')).hint).toBe(sentence)
+  expect((await card('aim')).hint).toBe(
+    '<what it is done with, in a sentence>\u00a0| pause\u00a0now\u00a0| clear',
+  )
 })

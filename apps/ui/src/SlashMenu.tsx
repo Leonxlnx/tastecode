@@ -65,12 +65,18 @@ const whose = (command: ChatCommand, agent = '') =>
         ? 'Yours'
         : agent
 
-/** What a command takes, to be broken between its choices and not inside one ("Opus 5.5"). */
-const unbroken = (hint: string) =>
-  hint
-    .split(' | ')
-    .map((one) => one.replaceAll(' ', '\u00a0'))
+/** Letters of a choice that surely stand on one line of the card. */
+const CHOICE_LINE = 24
+
+/** What a command takes, to be broken between its choices and not inside one ("Opus 5.5"). A
+    sentence, as other agents and your own commands have it, breaks between its words. */
+const unbroken = (hint: string) => {
+  const choices = hint.split(' | ')
+  if (choices.length < 2) return hint
+  return choices
+    .map((one) => (one.length > CHOICE_LINE ? one : one.replaceAll(' ', '\u00a0')))
     .join('\u00a0| ')
+}
 
 /** What the sheet lists, when it isn't the slash commands: the skills under `$` and the MCP
     servers under `@` (ResourceMenu.tsx), each row named with its marker. */
