@@ -86,7 +86,9 @@ it('leaves the rows where they are while it is open, whatever ends or begins mea
   })
   const render = (...labels: string[]) =>
     act(() =>
-      root.render(<Palette itemsOf={() => labels.map(item)} closing={false} onClose={onClose} />),
+      root.render(
+        <Palette key="opened" itemsOf={() => labels.map(item)} closing={false} onClose={onClose} />,
+      ),
     )
   const shown = () => [...host.querySelectorAll('.yl-pal__label')].map((one) => one.textContent)
   render('One', 'Two', 'Three')
