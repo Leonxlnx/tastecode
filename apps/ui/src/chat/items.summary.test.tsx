@@ -43,6 +43,16 @@ describe("a group of steps' closed header", () => {
     ).toBe('Read 1 file, edited 2')
   })
 
+  it('says how many of the subagents failed, and calls a workflow a workflow', () => {
+    const agent = (over: Partial<Tool> = {}) => row({ tool: 'agent', title: 'Subagent', ...over })
+    expect(summary([agent(), agent(), agent({ state: 'failed' })])).toBe(
+      'Started 3 subagents (1 failed)',
+    )
+    const flow = agent({ name: 'Workflow', title: 'Workflow' })
+    expect(summary([flow])).toBe('Started 1 workflow')
+    expect(summary([agent(), flow])).toBe('Started 1 subagent, started 1 workflow')
+  })
+
   it("counts Claude Code's own plan file as the plan, not as an edit or another tool", () => {
     const tools = [
       row({ tool: 'read', title: 'Read', detail: 'todo.txt' }),
