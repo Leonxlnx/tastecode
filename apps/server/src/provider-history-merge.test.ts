@@ -223,11 +223,14 @@ describe('reading a saved session again', () => {
       const turns = [1, 2, 3].map((at) => newTurn(at * 1000, true))
       const store = newStore()
       const window = new Window(store)
+      // The oldest turn was found last, so its rows come after those of the others.
+      store.mergeProviderHistory(THREAD, 'newer', entriesOf(turns.slice(1)))
       store.mergeProviderHistory(THREAD, 'first', entriesOf(turns))
       await window.read()
       for (let revision = 0; revision < 40; revision += 1) {
         // The next read goes on from one of the newest turns, and nothing before it changes.
         const from = Math.max(0, turns.length - 1 - pick(2))
+        const named = new Set(turns.slice(from).map(({ id }) => `import:${id}`))
         for (let changes = pick(4); changes >= 0; changes -= 1) {
           const last = turns.at(-1)!
           const any = turns[from + pick(turns.length - from)]!
@@ -246,7 +249,9 @@ describe('reading a saved session again', () => {
               if (any.steps.length > 2) any.steps.splice(1 + pick(any.steps.length - 1), 1)
               break
             case 4:
-              if (turns.length > from + 1) turns.pop()
+              // Also the one it goes on from, and then every turn it has is a new one.
+              turns.pop()
+              if (turns.length <= from) turns.push(newTurn((from + 1) * 1000 + revision, false))
               break
             case 5:
               any.steps.push(usage(1 + pick(50), random() < 0.5))
@@ -255,11 +260,12 @@ describe('reading a saved session again', () => {
               any.steps.push(step(`step-${++made}`, any.id, `output ${made}`))
           }
         }
+        for (const { id } of turns.slice(from)) named.add(`import:${id}`)
         const merged = await store.mergeProviderHistoryInSlices(
           THREAD,
           `r${revision}`,
           entriesOf(turns.slice(from)),
-          { part: { cut: new Set() }, proceed: () => true },
+          { part: { turns: named, cut: new Set() }, proceed: () => true },
         )
         expect(merged.finished).toBe(true)
         await window.read()
@@ -286,7 +292,7 @@ describe('reading a saved session again', () => {
     })
     store.mergeProviderHistory(THREAD, 'whole', entriesOf([turn(steps.slice(0, 5))]))
     await store.mergeProviderHistoryInSlices(THREAD, 'part', entriesOf([turn(steps.slice(3))]), {
-      part: { cut: new Set(['import:long']) },
+      part: { turns: new Set(), cut: new Set(['import:long']) },
       proceed: () => true,
     })
     expect(show((await page(store)).events).items.map(([, text]) => text)).toEqual(

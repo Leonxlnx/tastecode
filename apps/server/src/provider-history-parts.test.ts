@@ -460,7 +460,7 @@ describe('a session read in parts', () => {
   )
 
   it('was read on, in parts and again in all these ways', () => {
-    if (process.env.PARTS_SEEDS) console.info(JSON.stringify(met))
+    if (process.env.PARTS_SEEDS) return console.info(JSON.stringify(met))
     expect(Object.entries(met).filter(([, times]) => times === 0)).toEqual([])
   })
 })
