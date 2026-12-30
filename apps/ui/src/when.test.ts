@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import {
   age,
+  ageInDay,
   ago,
   clockWords,
   dateWords,
   dayAndTime,
   dayHead,
   daysSince,
-  newestFirst,
   spanOf,
 } from './when'
 
@@ -64,6 +64,12 @@ describe('age', () => {
     expect(dateWords(at(2027, 1, 4), now)).toBe('Jan 4')
   })
 
+  it('says the hour under a heading that names the day', () => {
+    expect(ageInDay(at(2026, 12, 29, 23, 10), now)).toBe(clockWords(at(2026, 12, 29, 23, 10)))
+    expect(ageInDay(now - 3 * H, now)).toBe('3h')
+    expect(ageInDay(at(2026, 12, 12), now)).toBe('Dec 12')
+  })
+
   it('never says a time below nothing: one ahead is now, one days ahead its date', () => {
     expect(age(now + H, now)).toBe('now')
     expect(age(now + 23 * H, now)).toBe('now')
@@ -109,19 +115,4 @@ it('heads a day’s rows, and the parts of a long list', () => {
   expect(spanOf(at(2026, 12, 24, 23, 59), now)).toBe('Earlier')
   // Set back since: still today's.
   expect(spanOf(now + 3 * D, now)).toBe('Today')
-})
-
-it('sorts the newest first, two of one moment always the same way', () => {
-  const list = [
-    { id: 'b', updated: 5 },
-    { id: 'c', updated: 9 },
-    { id: 'a', updated: 5 },
-  ]
-  expect(list.toSorted(newestFirst).map((one) => one.id)).toEqual(['c', 'a', 'b'])
-  expect(
-    list
-      .toReversed()
-      .toSorted(newestFirst)
-      .map((one) => one.id),
-  ).toEqual(['c', 'a', 'b'])
 })

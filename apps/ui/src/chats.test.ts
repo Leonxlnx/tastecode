@@ -11,6 +11,7 @@ import {
   type ChatStatus,
   type View,
 } from './chats'
+import { ageInDay, clockWords } from './when'
 
 const M = 60_000
 const H = 60 * M
@@ -77,6 +78,10 @@ describe('what goes on now', () => {
     expect(rowAge(asks, 'updated', NOW)).toBe('4m')
     expect(rowAge(chats[0]!, 'updated', NOW)).toBe('Sun')
     expect(rowAge(long, 'created', NOW)).toBe('11h')
+    // The Timeline has its days as headings.
+    const late = chat('late', 20 * H)
+    expect(rowAge(late, 'updated', NOW)).toBe('Yesterday')
+    expect(rowAge(late, 'updated', NOW, ageInDay)).toBe(clockWords(late.updated))
   })
 
   it('moves nothing in a list by creation', () => {

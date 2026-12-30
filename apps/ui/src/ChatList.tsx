@@ -115,6 +115,7 @@ import {
   useWishes,
 } from './features/sidebar/store'
 import { copyText } from './clipboard'
+import { age, ageInDay } from './when'
 
 const ORGANIZE: (Choice & { id: Organize })[] = [
   { id: 'project', label: 'Projects', detail: 'Each project’s chats', icon: <FolderIcon /> },
@@ -1274,10 +1275,10 @@ export function ChatList({
     main.scrollIntoView({ block: 'nearest' })
   }, [aim])
 
-  const row = (chat: Chat, pinAt?: number): ReactNode => {
+  const row = (chat: Chat, pinAt?: number, words = age): ReactNode => {
     const isPinned = pinAt !== undefined
     const current = chat.id === selected
-    const meta = rowAge(chat, view.sort, now)
+    const meta = rowAge(chat, view.sort, now, words)
     const menuOpen = menu === 'chat' && menuChat === chat.id
     const isRenaming = renaming === chat.id
     return (
@@ -1399,6 +1400,7 @@ export function ChatList({
   const rowsOf = (key: string, all: Chat[], first: number) => {
     const { rows, hidden } = foldChats(all, first, selected, view.sort === 'updated')
     const more = view.more.includes(key)
+    const words = key.startsWith('date:') ? ageInDay : age
     return (
       <>
         {rows.map((entry) =>
@@ -1421,14 +1423,14 @@ export function ChatList({
                       scroller={scroller}
                       keep={madeAlways}
                     >
-                      {(chat) => row(chat)}
+                      {(chat) => row(chat, undefined, words)}
                     </WindowedRows>
                   )}
                 </FoldedRows>
               </div>
             </div>
           ) : (
-            row(entry)
+            row(entry, undefined, words)
           ),
         )}
         {hidden > 0 && (

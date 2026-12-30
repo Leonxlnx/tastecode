@@ -399,11 +399,11 @@ export const placesNow = (chats: readonly Chat[]): Places =>
   new Map(chats.map((chat) => [chat.id, { rank: rankOf(chat, 'updated'), status: chat.status }]))
 
 /** The words at the end of its row: how long it waits for you, "now" while it works, else its
-    time by the sort. */
-export function rowAge(chat: Chat, sort: Sort, now: number): string {
-  if (sort === 'created') return age(chat.created, now)
-  if (chat.status === 'waiting' && chat.waits !== undefined) return age(chat.waits, now)
-  return isGoing(chat) ? 'now' : age(chat.updated, now)
+    time by the sort. `words`: ageInDay under a day's heading. */
+export function rowAge(chat: Chat, sort: Sort, now: number, words = age): string {
+  if (sort === 'created') return words(chat.created, now)
+  if (chat.status === 'waiting' && chat.waits !== undefined) return words(chat.waits, now)
+  return isGoing(chat) ? 'now' : words(chat.updated, now)
 }
 
 const ACTIVITY: { key: string; label: string; holds: ChatStatus[] }[] = [

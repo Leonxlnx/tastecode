@@ -54,6 +54,12 @@ export function age(at: number, now: number): string {
   return days < 7 ? weekday.format(at) : dateWords(at, now)
 }
 
+/** The same under a heading that names the day already: "23:10" in place of "Yesterday". */
+export function ageInDay(at: number, now: number): string {
+  const words = age(at, now)
+  return words === 'Yesterday' ? clockWords(at) : words
+}
+
 /** The same in a sentence: "just now", "2m ago", "yesterday", "on Tue", "on Dec 12". */
 export function ago(at: number, now: number): string {
   const words = age(at, now)
@@ -88,9 +94,3 @@ export function spanOf(at: number, now: number): (typeof SPANS)[number] {
   if (days === 1) return 'Yesterday'
   return days <= 7 ? 'Previous 7 days' : 'Earlier'
 }
-
-/** Newest first; two of the same moment always the same way round. */
-export const newestFirst = (
-  a: { updated: number; id: string },
-  b: { updated: number; id: string },
-) => b.updated - a.updated || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)

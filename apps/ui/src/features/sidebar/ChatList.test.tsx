@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ChatList } from '../../ChatList'
 import * as store from '../../chat/store'
 import { saveView } from '../../chats'
+import { clockWords } from '../../when'
 
 vi.mock('../../host', () => ({ host: { available: true, on: vi.fn(), send: vi.fn() } }))
 vi.mock('../../running', () => ({ drawRunning: () => {} }))
@@ -89,3 +90,20 @@ it.each(['activity', 'date'] as const)(
     expect(screen.queryByText(/Show .* more/)).toBeNull()
   },
 )
+
+it('says the hour under Yesterday, and the day where no heading does', () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 30, 14, 20), toFake: ['Date'] })
+  const at = new Date(2026, 11, 29, 9, 5).getTime()
+  vi.spyOn(store, 'useChats').mockReturnValue([{ ...chat('a'), created: at, updated: at }])
+  const words = () => {
+    render(list())
+    const row = document.querySelector('.yl-crow')!.textContent
+    cleanup()
+    return row
+  }
+  saveView({ organize: 'date', sort: 'updated', collapsed: [], more: [] })
+  expect(words()).toContain(clockWords(at))
+  saveView({ organize: 'list', sort: 'updated', collapsed: [], more: [] })
+  expect(words()).toContain('Yesterday')
+  vi.useRealTimers()
+})

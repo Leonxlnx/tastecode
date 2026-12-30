@@ -90,7 +90,7 @@ import type { PaneProps } from '../RightPanel'
 import { Empty, PaneHead, Tool, useFolder } from './parts'
 import { placeName } from '../workspace'
 import { latestChats } from '../chats'
-import { age, spanOf } from '../when'
+import { ageInDay, spanOf } from '../when'
 
 const NONE: string[] = []
 /** --dur-page-out. */
@@ -715,7 +715,7 @@ export function SideChatPane({
                         </span>
                       </button>
                       <span className="yl-hist__time">
-                        {busy(one) ? 'now' : age(one.updated, now)}
+                        {busy(one) ? 'now' : ageInDay(one.updated, now)}
                       </span>
                       <button
                         className="yl-hist__delete"
