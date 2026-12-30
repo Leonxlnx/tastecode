@@ -61,7 +61,7 @@ import {
   ChatShell,
   ranBehind,
   RECOVERY_CHECKPOINT_LABEL,
-  writtenPaths,
+  WrittenPaths,
 } from './restore-scope.js'
 import { canonicalCheckoutRoot, CheckoutAccess } from './checkout-access.js'
 import { checkoutOwner, inCheckoutBeingRemoved } from './checkout-owner.js'
@@ -5202,9 +5202,10 @@ export class Orchestrator {
             ])
           : undefined
       const commits = counted?.code === 0 ? Number(counted.stdout.trim()) : undefined
-      const reportedPaths = [threadId, ...this.#store.ownedThreadIds(threadId)].flatMap((id) =>
-        this.#writtenAfter(id, 0).filter((file) => !file.endsWith('/')),
-      )
+      const reportedPaths: string[] = []
+      for (const id of [threadId, ...this.#store.ownedThreadIds(threadId)])
+        for (const file of await this.#writtenAfter(id, 0))
+          if (!file.endsWith('/')) reportedPaths.push(file)
       // The project's own local files are no work of the sub-agent's.
       const local = { ...worktree, repoPath: ownerFolder }
       await dropLocalCopies(local).catch(() => undefined)
@@ -7820,15 +7821,18 @@ export class Orchestrator {
   }
 
   /** The files a chat's agent said it wrote after `seq`, as it named them. */
-  #writtenAfter(threadId: string, seq: number): string[] {
+  async #writtenAfter(threadId: string, seq: number): Promise<string[]> {
     const shell = this.#shellOf(threadId)
-    for (const ran of this.#store.commandsUpTo(threadId, seq)) {
-      const failed = ran.status !== 'completed' || Number(ran.exitCode ?? 0) !== 0
-      const told = ran.background === null ? undefined : Boolean(ran.background)
-      const stays = failed || ranBehind(told, ran.answered)
-      shell.ran(ran.id, ran.command, ran.cwd ?? undefined, stays)
-    }
-    return writtenPaths(this.#store.writesAfter(threadId, seq), shell)
+    // What ran before only tells where a shell stands that goes on from command to command.
+    if (shell.keepsFolder)
+      await this.#store.readCommands(threadId, seq, (ran) => {
+        const failed = ran.status !== 'completed' || (ran.exitCode ?? 0) !== 0
+        const stays = failed || ranBehind(ran.background ?? undefined, ran.answered)
+        shell.ran(ran.id, ran.command, ran.cwd ?? undefined, stays)
+      })
+    const written = new WrittenPaths(shell)
+    await this.#store.readWrites(threadId, seq, (event) => written.add(event))
+    return written.paths()
   }
 
   /** The shell of a chat that has run no command yet. */
@@ -8778,6 +8782,8 @@ export class Orchestrator {
 
       // What a move hid in the chat is told by rows the restore can take out.
       await this.#store.returnHiddenImportsOf(threadId)
+      // With its index complete, the chat is not read whole for what the restore takes out.
+      await this.#store.indexHistory(threadId)
       const removedSubagents = this.#store.subagentRunsAfter(threadId, checkpoint.seq)
       const dismissedSubagents = await this.#subagents.dismissForRestore(
         threadId,
@@ -8791,16 +8797,17 @@ export class Orchestrator {
         this.#subagents.showDismissed(dismissedSubagents.map(({ itemId }) => itemId))
       }
       const repoPath = this.#repoPath(threadId)
-      const replaced = await this.#restoreSnapshotWithRecovery(
-        threadId,
-        repoPath,
-        checkpoint.commit,
-        this.#restoredFiles(threadId, checkpoint),
-        { guardUnpairedMoves: true, expectedVersion: version?.slice(String(seq).length + 1) },
-      ).catch((error: unknown) => {
-        keepSubagents()
-        throw error
-      })
+      const replaced = await this.#restoredFiles(threadId, checkpoint)
+        .then((files) =>
+          this.#restoreSnapshotWithRecovery(threadId, repoPath, checkpoint.commit, files, {
+            guardUnpairedMoves: true,
+            expectedVersion: version?.slice(String(seq).length + 1),
+          }),
+        )
+        .catch((error: unknown) => {
+          keepSubagents()
+          throw error
+        })
 
       // Rolling the files back without this would leave the transcript
       // describing work that no longer exists on disk.
@@ -8842,7 +8849,10 @@ export class Orchestrator {
    * Undefined (the whole folder) for the checkpoint a failed restore leaves:
    * it holds the folder as it was before, and is there to bring all of it back.
    */
-  #restoredFiles(threadId: string, checkpoint: StoredCheckpoint): string[] | undefined {
+  async #restoredFiles(
+    threadId: string,
+    checkpoint: StoredCheckpoint,
+  ): Promise<string[] | undefined> {
     if (checkpoint.label === RECOVERY_CHECKPOINT_LABEL) return undefined
     const folder = this.#repoPath(threadId)
     const root = canonicalCheckoutRoot(folder)
@@ -8852,7 +8862,9 @@ export class Orchestrator {
       const own = this.#repoPath(id)
       return existsSync(own) && canonicalCheckoutRoot(own) === root
     })
-    const written = [threadId, ...beside].flatMap((id) => this.#writtenAfter(id, checkpoint.seq))
+    const written: string[] = []
+    for (const id of [threadId, ...beside])
+      for (const file of await this.#writtenAfter(id, checkpoint.seq)) written.push(file)
     return checkoutFiles(folder, written)
   }
 
@@ -9095,8 +9107,9 @@ export class Orchestrator {
     if (!stored || !checkpoint || checkpoint.threadId !== threadId) {
       throw new Error('no such checkpoint')
     }
-    const own = this.#restoredFiles(threadId, checkpoint)
+    // Before the list: what comes while it is made has to make its version an old one.
     const seq = this.#store.lastSeq(threadId)
+    const own = await this.#restoredFiles(threadId, checkpoint)
     const preview = await restorePreview(this.#repoPath(threadId), checkpoint.commit, own)
     return { files: preview.files, version: seq + ':' + preview.version }
   }
