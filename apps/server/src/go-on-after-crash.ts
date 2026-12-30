@@ -1,8 +1,8 @@
 import { z } from 'zod'
 
 /**
- * Set by the desktop for a server it starts after the one before it ended without a quit: by
- * itself while it served, or with the whole app or the computer; mirrored in
+ * Set by the desktop for a server it starts after one the person did not end: it ended by itself
+ * while it served, with the whole app or the computer, or for an update; mirrored in
  * apps/desktop/src/server-supervisor.ts.
  */
 export const AFTER_CRASH_VARIABLE = 'HARNESS_AFTER_CRASH'
@@ -65,8 +65,8 @@ const SavedSchema = z.object({
 })
 
 /**
- * After the server ended by itself, the chats it cut off, or whose background work it took along,
- * go on without the person. One after the other, after a short wait, and each at most
+ * After the server ended by itself or for an update, the chats it cut off, or whose background
+ * work it took along, go on without the person. One after the other, after a short wait, and each at most
  * `GO_ON_LIMITS.most` times an hour: a chat that brings the server down itself would otherwise do
  * it for ever. That count is saved before a chat starts, so it holds however the start ends.
  */
@@ -177,7 +177,7 @@ export class GoOnAfterCrash {
   }
 
   #say(threadId: string, what: string): void {
-    this.#deps.log(`[after a crash] ${threadId} ${what}`)
+    this.#deps.log(`[after a restart] ${threadId} ${what}`)
   }
 
   /** A clock that was set back counts too: better one start too few. */
@@ -208,7 +208,7 @@ export class GoOnAfterCrash {
     try {
       this.#deps.write(value)
     } catch (error) {
-      this.#deps.log(`[after a crash] could not be saved: ${String(error)}`)
+      this.#deps.log(`[after a restart] could not be saved: ${String(error)}`)
       return false
     }
     this.#saved = value

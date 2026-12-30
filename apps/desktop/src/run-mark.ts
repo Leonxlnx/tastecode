@@ -1,9 +1,9 @@
 /**
- * Whether the app's last run came to a proper end: a mark on disk that every quit takes away
- * before anything else ends. Found at the next start, the app crashed, was ended by force, or
- * the computer lost its power, and the chats it cut off go on (server-supervisor.ts,
- * `afterCrash`). Kept by the shell, because a server that hangs can be asked to quit and then
- * has to be ended by force without having written a word.
+ * Whether the person ended the app's last run: a mark on disk that every quit takes away before
+ * anything else ends, but for the one that installs an update. Found at the next start, the app
+ * was updated, crashed, was ended by force, or the computer lost its power, and the chats it cut
+ * off go on (server-supervisor.ts, `afterCrash`). Kept by the shell, because a server that hangs
+ * can be asked to quit and then has to be ended by force without having written a word.
  */
 import {
   closeSync,
@@ -27,7 +27,7 @@ export class RunMark {
   readonly #build: string
   readonly #now: () => number
 
-  /** `build`: tells one build of the app from another, also of the same version. */
+  /** `build`: which one runs, for whoever reads the file. */
   constructor(file: string, build: string, now: () => number = Date.now) {
     this.#file = file
     this.#build = build
@@ -35,9 +35,9 @@ export class RunMark {
   }
 
   /**
-   * The app begins to work. True when the run before it had no proper end, not long ago. Not
-   * when another build left the mark: an installer that is started by hand ends the running app
-   * by force, and that is an update. Nor when the mark cannot be read: then nothing is known.
+   * The app begins to work. True when the person did not end the run before it, not long ago.
+   * Whichever build left the mark: an installer that is started by hand ends the running app by
+   * force. Not when the mark cannot be read: then nothing is known.
    */
   begin(): boolean {
     let left = false
@@ -47,7 +47,7 @@ export class RunMark {
         typeof saved === 'object' &&
         saved !== null &&
         'build' in saved &&
-        saved.build === this.#build &&
+        typeof saved.build === 'string' &&
         Math.abs(this.#now() - statSync(this.#file).mtimeMs) < LAST_RUN_LIMIT_MS
     } catch {
       // None is there, as after every quit, or a damaged one.
@@ -79,7 +79,7 @@ export class RunMark {
     }
   }
 
-  /** The app quits, for whatever reason, or ends with the computer's session. */
+  /** The person quits the app, or it ends with the computer's session. */
   quit(): void {
     try {
       rmSync(this.#file, { force: true })

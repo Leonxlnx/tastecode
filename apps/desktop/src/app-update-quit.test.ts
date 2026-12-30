@@ -42,7 +42,7 @@ function fixture(
     serverSupervisor,
     luneriHost,
     appIsQuitting: false,
-    runMark: { quit: vi.fn() },
+    runMark: { quit: vi.fn(), alive: vi.fn() },
     previewCaptures: { cancelAll: vi.fn() },
     browserPopups: { closeAll: vi.fn() },
     closeSideChat: vi.fn(),
@@ -133,6 +133,34 @@ describe('quit during an app update', () => {
     app.quit()
     await flush()
     expect(order).toEqual(['mark gone', 'server stop'])
+  })
+
+  it('lets chats go on in the new build only when the person pressed Update', async () => {
+    const stop = () => Promise.resolve()
+    const updating = fixture(
+      () => {},
+      'ready',
+      { stop },
+      1,
+      undefined,
+      'win32',
+      undefined,
+      undefined,
+      {
+        installingUpdate: true,
+      },
+    )
+    updating.app.quit()
+    await flush()
+    expect(updating.runMark.quit).not.toHaveBeenCalled()
+    // Fresh, however long the last sign of life was ago.
+    expect(updating.runMark.alive).toHaveBeenCalledOnce()
+
+    // A ready update that installs unseen while the person quits: they wanted an end.
+    const quitting = fixture(() => {}, 'ready', { stop })
+    quitting.app.quit()
+    await flush()
+    expect(quitting.runMark.quit).toHaveBeenCalledOnce()
   })
 
   it('destroys every pop-up window first, on every quit request, before the server stops', async () => {

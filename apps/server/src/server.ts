@@ -329,8 +329,8 @@ export function startServer(
     /** Resolved by the entry point, which also removes it from the environment. */
     feedback?: FeedbackConfig
     /**
-     * The desktop started this server because the one before it ended by itself, never after a
-     * quit or an update: the chats that were cut off go on by themselves.
+     * The person did not end the server before this one: it ended by itself, with the computer or
+     * for an update, never by a quit. The chats that were cut off go on by themselves.
      */
     afterCrash?: boolean
     /**

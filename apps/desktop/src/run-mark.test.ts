@@ -29,10 +29,12 @@ it('finds a run that never quit, and only that', () => {
   expect(run().begin()).toBe(false)
 })
 
-it('takes a mark of another build for an update', () => {
-  run('1.0.0 7').begin()
-  expect(run('1.0.0 8').begin()).toBe(false)
-  expect(run('1.0.0 8').begin()).toBe(true)
+it('finds the run of another build: an installer ended it, or it quit for its update', () => {
+  run('1.0.0').begin()
+  expect(run('1.0.1').begin()).toBe(true)
+  // Written for a version that kept no mark, by what installs over it.
+  writeFileSync(file, '{"build":"before the update"}')
+  expect(run('1.0.1').begin()).toBe(true)
 })
 
 it('forgets a run that ended long ago, counted from its last sign of life', () => {
@@ -57,7 +59,7 @@ it('stays away once the app quits', () => {
 })
 
 it('claims nothing from a damaged mark, and gets over a folder that is not there', () => {
-  for (const damaged of ['', '\0\0\0', 'null', '[]', '{}', '"1.0.0 7"']) {
+  for (const damaged of ['', '\0\0\0', 'null', '[]', '{}', '"1.0.0 7"', '{"build":7}']) {
     writeFileSync(file, damaged)
     expect(run().begin()).toBe(false)
   }

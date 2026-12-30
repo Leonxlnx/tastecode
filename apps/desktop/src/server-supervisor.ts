@@ -61,8 +61,9 @@ export const TERMINALS_ENDED_MESSAGE = 'harness:terminalsEnded'
 /** How the server is doing, every few seconds; mirrored in apps/server/src/pulse.ts. */
 export const PULSE_MESSAGE = 'harness:pulse'
 /**
- * Tells a server that the one before it ended without a quit, by itself or with the whole app, so
- * that the chats it cut off go on; mirrored in apps/server/src/go-on-after-crash.ts.
+ * Tells a server that the person did not end the one before it: it ended by itself, with the
+ * whole app or for an update. The chats it cut off go on; mirrored in
+ * apps/server/src/go-on-after-crash.ts.
  */
 export const AFTER_CRASH_VARIABLE = 'HARNESS_AFTER_CRASH'
 /** An error the server went on after; mirrored in apps/server/src/keep-serving.ts. */
@@ -193,7 +194,7 @@ function plainReason(line: string): string {
 }
 
 type SupervisorCallbacks = {
-  /** The app's last run had no proper end (run-mark.ts), and its server went with it. */
+  /** The app's last run was not ended by the person (run-mark.ts), and its server went with it. */
   afterCrash?: boolean | undefined
   onLog: (line: string) => void
   /**
