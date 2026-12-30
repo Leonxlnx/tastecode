@@ -339,6 +339,8 @@ type SideChatView = {
 type HistoryEntry = { seq: number; event: DomainEvent }
 type HistoryRead = { events: HistoryEntry[]; serializedEvents?: string | undefined }
 
+/** The most of a chat that is taken into memory at once, as it is stored: it takes about four times that. */
+const WHOLE_HISTORY_BYTES = 64_000_000
 /** How far back a continued chat's first prompt follows chats that continued one another. */
 const MAX_CONTINUED_CHATS = 8
 /**
@@ -1863,7 +1865,7 @@ export class Orchestrator {
   async #untilAnswering(threadId: string): Promise<void> {
     if (!this.#incomingSubmissions.has(threadId) && !this.isTurnRunning(threadId)) return
     // It may have begun before anything waited here; its next word can be a long command away.
-    if (this.#store.history(threadId).some(({ event }) => saysSomething(event))) return
+    if (this.#store.someEvent(threadId, saysSomething)) return
     const answered = untilEnded()
     const waiting = this.#untilAnswered.get(threadId) ?? new Set()
     this.#untilAnswered.set(threadId, waiting.add(answered.end))
@@ -4519,7 +4521,7 @@ export class Orchestrator {
       throw new Error('This chat is closed.')
     if (this.#activeTurnIds.get(threadId) === check.turnId)
       throw new Error('This turn is still running.')
-    const items = projectHistoryItems(this.#store.history(threadId)).filter(
+    const items = projectHistoryItems(this.#store.turnHistory(threadId, check.turnId)).filter(
       (item) => item.turnId === check.turnId && !item.subagent?.check,
     )
     const task = turnCheckTask(items, this.#store.turnDiff(threadId, check.turnId))
@@ -5415,7 +5417,7 @@ export class Orchestrator {
 
   /** What a sub-agent's turn left, read once when it ends, never per delta. */
   #subagentOutcome(threadId: string, turnId: string): SubagentOutcome {
-    const items = projectHistoryItems(this.#store.history(threadId)).filter(
+    const items = projectHistoryItems(this.#store.turnHistory(threadId, turnId)).filter(
       (item) => item.turnId === turnId,
     )
     const message = items.findLastIndex(
@@ -7279,7 +7281,12 @@ export class Orchestrator {
       // replay to build; saving it used to fail on the missing thread, and so does this.
       if (!this.#store.thread(threadId)) throw new Error('Thread not found')
       const base = this.#store.replaySnapshotBase(threadId)
-      const tail = this.#store.history(threadId, base?.seq ?? 0)
+      const from = base?.seq ?? 0
+      // More than that at once is more than this process may hold: then the newest turns.
+      const after = this.#store.historyWithin(threadId, from, WHOLE_HISTORY_BYTES)
+      if (after > from)
+        return { events: compactHistoryReplay(this.#store.history(threadId, after)) }
+      const tail = this.#store.history(threadId, from)
       const compacted = compactHistoryReplay(base ? [...base.entries, ...tail] : tail)
       const seq = tail.at(-1)?.seq ?? base?.seq ?? 0
       // History skips unreadable and retired rows, so `seq` can name an older
@@ -7682,15 +7689,9 @@ export class Orchestrator {
     }
     let projection = this.#inboxProjections.get(threadId)
     if (this.#staleInboxProjectionThreads.delete(threadId)) {
-      projection = emptyInboxProjection()
-      for (const { event } of this.#store.history(threadId))
-        applyInboxProjectionEvent(projection, event)
-      if (isEmptyInboxProjection(projection)) {
-        this.#inboxProjections.delete(threadId)
-        projection = undefined
-      } else {
-        this.#inboxProjections.set(threadId, projection)
-      }
+      projection = this.#store.inboxProjection(threadId)
+      if (projection) this.#inboxProjections.set(threadId, projection)
+      else this.#inboxProjections.delete(threadId)
     }
     return projection
   }

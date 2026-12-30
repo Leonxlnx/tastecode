@@ -8,6 +8,7 @@ import type {
   DomainEvent,
   Item,
   ProviderHistoryListOptions,
+  ProviderHistoryRead,
   ProviderHistorySession,
   ProviderHistorySource,
   ProviderId,
@@ -843,17 +844,26 @@ export class ProviderHistory {
         }
         const seq = this.store.lastSeq(threadId)
         let local = (await this.store.localHistory(threadId)).map(({ event }) => event)
-        const events = await source.history
-          .read(current.session, { localTurnIds: startedTurnIds(local) })
-          .catch((error: unknown) => {
-            if (
-              error instanceof Error &&
-              'code' in error &&
-              error.code === 'INCOMPLETE_PROVIDER_HISTORY'
-            )
-              return undefined
-            throw error
-          })
+        const ours = { localTurnIds: startedTurnIds(local) }
+        // A mark counts for the read it came from. After a chat's rows were taken over or its
+        // session changed, there is none, and the session is read from its beginning again.
+        const since = current.loadedRevision ? this.store.providerHistoryMark(threadId) : undefined
+        const read = await (
+          source.history.readOn
+            ? source.history.readOn(current.session, { ...ours, ...(since ? { since } : {}) })
+            : source.history
+                .read(current.session, ours)
+                .then((events): ProviderHistoryRead => ({ events }))
+        ).catch((error: unknown) => {
+          if (
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'INCOMPLETE_PROVIDER_HISTORY'
+          )
+            return undefined
+          throw error
+        })
+        const events = read?.events
         if (
           this.#closed ||
           this.hooks.isBusy(threadId) ||
@@ -947,6 +957,9 @@ export class ProviderHistory {
           if (open !== openTurn) reopened = open
         }
         if (duplicateId !== threadId) await this.store.returnHiddenImportsOf(duplicateId)
+        const part = read?.later
+          ? { cut: new Set((read.cut ?? []).map((id) => `import:${id}`)) }
+          : undefined
         const duplicate =
           duplicateId !== threadId &&
           this.store.thread(duplicateId) !== undefined &&
@@ -972,13 +985,15 @@ export class ProviderHistory {
                 omitsAttachments,
               ),
             ),
-            { proceed: () => proceed() && !this.hooks.isBusy(duplicateId) },
+            { part, proceed: () => proceed() && !this.hooks.isBusy(duplicateId) },
           )
           if (!repaired.finished) return changed
         }
         if (!proceed()) return changed
+        // Which session the chat's rows are from shows in its first prompts.
         if (
           current.loadedRevision === null &&
+          !part &&
           (await this.store.keepEarlierImports(threadId, entries, { words: shownWords, proceed }))
         )
           current.loadedRevision = ''
@@ -987,7 +1002,7 @@ export class ProviderHistory {
           threadId,
           current.session.revision,
           entries,
-          { openTurn, reopened, proceed },
+          { openTurn, reopened, part, mark: read?.mark, proceed },
         )
         changed = merged.changed || changed
         if (!merged.finished) return changed
