@@ -7845,6 +7845,12 @@ html[data-away] .yl-working {
   color: var(--nd-text-3);
 }
 
+/* A family of models, said once before its limits. */
+.yl-top__family {
+  margin-right: -6px;
+  color: var(--nd-text-3);
+}
+
 .yl-top__value {
   color: var(--nd-text-2);
 }

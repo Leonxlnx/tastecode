@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useSyncExternalStore } from 'react'
 import type { AgentId, ChatInfo } from '@yolren/contracts'
 import {
   accountOf,
@@ -11,7 +11,7 @@ import {
   useNow,
 } from './agents'
 import { toneOf } from './logo-tones'
-import { shortLimit } from './engine/agents/limit-words'
+import { limitGroups } from './engine/agents/limit-words'
 import { accountCanReadLimits, isElapsed, lastReset } from './engine/agents/limits'
 import { sameSource } from './engine/core/sources'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
@@ -100,45 +100,55 @@ export function StatusBand({
         <span className="yl-top__name">{on && agent ? shortNameOf(agent, on) : 'No account'}</span>
         {on?.plan && <span className="yl-top__plan">{planName(on.plan)}</span>}
       </span>
-      {on?.limits.map((limit) => {
-        // The share it had before its reset says nothing any more (LimitBar.tsx).
-        if (isElapsed(limit, now))
-          return (
-            <span key={limit.id} className="yl-top__item" title={`${limit.label}: reset passed`}>
-              <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
-                <circle cx="8" cy="8" r="6" pathLength={100} />
-              </svg>
-              <span className="yl-top__quiet">{shortLimit(limit.label)}</span>
-              <span className="yl-top__value">Unknown</span>
-            </span>
-          )
-        const { percent, text, high } = showLimit(limit, display)
-        return (
-          <span
-            key={limit.id}
-            className="yl-top__item"
-            data-high={high || undefined}
-            title={`${limit.label}: ${text}. ${resets(limit.resetsAt, now)}`.trim()}
-          >
-            <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
-              <circle cx="8" cy="8" r="6" pathLength={100} />
-              {percent > 0 && (
-                <circle
-                  cx="8"
-                  cy="8"
-                  r="6"
-                  pathLength={100}
-                  style={{ strokeDasharray: `${percent} 100` }}
-                />
-              )}
-            </svg>
-            <span className="yl-top__quiet">{shortLimit(limit.label)}</span>
-            <span className="yl-top__value">
-              {percent}%<span className="yl-sr"> {display}</span>
-            </span>
-          </span>
-        )
-      })}
+      {on &&
+        limitGroups(on.limits).map(({ family, limits }) => (
+          <Fragment key={family}>
+            {family && <span className="yl-top__item yl-top__family">{family}</span>}
+            {limits.map(({ limit, word }) => {
+              // The share it had before its reset says nothing any more (LimitBar.tsx).
+              if (isElapsed(limit, now))
+                return (
+                  <span
+                    key={limit.id}
+                    className="yl-top__item"
+                    title={`${limit.label}: reset passed`}
+                  >
+                    <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
+                      <circle cx="8" cy="8" r="6" pathLength={100} />
+                    </svg>
+                    <span className="yl-top__quiet">{word}</span>
+                    <span className="yl-top__value">Unknown</span>
+                  </span>
+                )
+              const { percent, text, high } = showLimit(limit, display)
+              return (
+                <span
+                  key={limit.id}
+                  className="yl-top__item"
+                  data-high={high || undefined}
+                  title={`${limit.label}: ${text}. ${resets(limit.resetsAt, now)}`.trim()}
+                >
+                  <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
+                    <circle cx="8" cy="8" r="6" pathLength={100} />
+                    {percent > 0 && (
+                      <circle
+                        cx="8"
+                        cy="8"
+                        r="6"
+                        pathLength={100}
+                        style={{ strokeDasharray: `${percent} 100` }}
+                      />
+                    )}
+                  </svg>
+                  <span className="yl-top__quiet">{word}</span>
+                  <span className="yl-top__value">
+                    {percent}%<span className="yl-sr"> {display}</span>
+                  </span>
+                </span>
+              )
+            })}
+          </Fragment>
+        ))}
       {on && on.limits.length === 0 && (
         <span className="yl-top__item yl-top__quiet">
           {on.metered ? 'Billed by use' : 'Limits not read yet'}

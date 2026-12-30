@@ -95,6 +95,21 @@ describe('limits not read yet', () => {
     expect(page.innerHTML).not.toContain('Resets in')
   })
 
+  it('say a family of models once, before its limits', () => {
+    const split = ['Gemini 5 hours', 'Gemini weekly', 'Claude and GPT weekly'].map((label) => ({
+      id: label,
+      label,
+      kind: 'week' as const,
+      percent: 20,
+    }))
+    agents = [agent([account('default', { limits: split })])]
+    status()
+    expect(
+      [...page.querySelectorAll('.yl-top__item')].slice(1).map((item) => item.textContent),
+    ).toEqual(['Gemini', '5h20% used', 'Weekly20% used', 'Claude and GPT', 'Weekly20% used'])
+    expect(page.querySelector('[title^="Claude and GPT weekly: 20% used"]')).not.toBeNull()
+  })
+
   it('are read for the account whose row is opened in the profile menu', () => {
     agents = [agent([account('default', { limits }), account('second')])]
     const anchor = createRef<HTMLButtonElement>()
