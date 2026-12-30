@@ -5645,7 +5645,7 @@ html[data-render='soft'] .yl-thread__scroll {
    Not found by :has(.yl-tl__chev): each step that came in with one then had the browser work
    out the styles of the whole page again. */
 .yl-work[data-state] > .yl-work__head:not(:disabled) {
-  margin-left: -22px;
+  margin-left: -24px;
 }
 
 /* TasteCode's: a step reads as the quiet working part of a turn (after Sable): its name in the
