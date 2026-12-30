@@ -482,12 +482,14 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const working = state === 'running' || state === 'waiting'
   /** Counts the looks at the folder while a turn is at work. */
   const [looks, setLooks] = useState(0)
+  /** The open folders as they are read at this look. */
+  const listing = useRef<Promise<unknown>>(Promise.resolve())
   // Nothing watches the disk: it is read as the tool comes up, again and again while a turn is at
   // work (its agent makes files any moment, and can go on for hours), as the turn ends, and as the
   // window comes back from where something may have been made.
   useEffect(() => {
     if (!active || !root) return
-    void reread([root, ...openNow.current])
+    listing.current = reread([root, ...openNow.current]).catch(() => undefined)
     preloadFiles(root)
   }, [active, root, spins, working, looks])
   const look = useRef(() => {})
@@ -539,7 +541,9 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
         setChanges({ top: data.root, files, dirs, mine })
       })
       .catch(() => alive && setChanges(null))
-      .finally(() => {
+      .finally(async () => {
+        // Each open folder is read, too: the next look waits for them, and longer where they are slow.
+        await listing.current
         if (alive && working) lookLater(lookPause(performance.now() - from))
       })
     return () => {

@@ -36,21 +36,30 @@ const desktop = vi.hoisted(() => ({
   on: () => () => {},
   send: () => {},
 }))
+/** A disk that takes its time, and how often it was asked for a folder. */
+const slow = { ms: 0, asked: 0 }
 vi.mock('../host', () => ({
   host: desktop,
   // The code editors on this computer: none.
   request: async () => ({ editors: [] }),
-  listFolder: async (dir: string) => ({
-    ...(shut.has(dir) ? { error: 'EACCES' } : {}),
-    entries: [
-      ...new Map(
-        [...disk.keys()]
-          .filter((path) => path.startsWith(`${dir}/`))
-          .map((path) => path.slice(dir.length + 1).split('/'))
-          .map(([name, ...more]) => [name!, { name: name!, dir: more.length > 0, ignored: false }]),
-      ).values(),
-    ],
-  }),
+  listFolder: async (dir: string) => {
+    slow.asked++
+    if (slow.ms) await new Promise((done) => setTimeout(done, slow.ms))
+    return {
+      ...(shut.has(dir) ? { error: 'EACCES' } : {}),
+      entries: [
+        ...new Map(
+          [...disk.keys()]
+            .filter((path) => path.startsWith(`${dir}/`))
+            .map((path) => path.slice(dir.length + 1).split('/'))
+            .map(([name, ...more]) => [
+              name!,
+              { name: name!, dir: more.length > 0, ignored: false },
+            ]),
+        ).values(),
+      ],
+    }
+  },
   listAllFiles: async (dir: string) => ({
     files: [...disk.keys()]
       .filter((path) => path.startsWith(`${dir}/`))
@@ -524,6 +533,26 @@ it('shows what the agent makes while its turn is still at work', async () => {
     await pass(20_000)
     expect(row(`${A}/later.ts`)).toBeNull()
   } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('waits longer between two looks where the open folders are slow to read', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const pass = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms))
+  try {
+    put(`${A}/plan.md`, 'plan')
+    chat.state = 'running'
+    slow.ms = 6000
+    slow.asked = 0
+    await act(async () => root.render(<Panel />))
+    await pass(20_000)
+    // The next look comes four times as long after the first as that one took.
+    expect(slow.asked).toBe(1)
+    await pass(11_000)
+    expect(slow.asked).toBe(2)
+  } finally {
+    slow.ms = 0
     vi.useRealTimers()
   }
 })
