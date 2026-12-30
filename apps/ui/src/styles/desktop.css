@@ -3990,6 +3990,11 @@ html[data-away] .yl-working {
     animation-timeline: scroll(self x);
     animation-range: calc(100% - 18px) 100%;
   }
+
+  /* The picture of a row that leaves has no animation to follow. */
+  .yl-still .yl-crow__title {
+    --yl-fade-end: 18px;
+  }
 }
 
 .yl-crow__text {

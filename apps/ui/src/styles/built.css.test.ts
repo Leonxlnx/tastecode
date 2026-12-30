@@ -62,4 +62,6 @@ it('fades a chat’s name only where it is cut', () => {
   expect(cut![1]).toMatch(/--yl-fade-end:0px;/)
   expect(cut![1]).toMatch(/mask-image:linear-gradient\([^;]*var\(--yl-fade-end\)\)/)
   expect(cut![1]).toMatch(/animation-timeline:scroll\(self x\)/)
+  // A row that leaves the list is a picture without animations (flip.ts): there it always fades.
+  expect(built).toMatch(/\.yl-still \.yl-crow__title\{--yl-fade-end:18px;?\}/)
 })
