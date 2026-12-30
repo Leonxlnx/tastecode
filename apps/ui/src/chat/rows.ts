@@ -229,11 +229,13 @@ export const stepsOfTurn = (rows: ChatRowOf[], start: number) =>
 const IN_SIGHT = 2
 
 /** Where the part of a turn begins that may fold while it goes on: after your message and the
-    agent's reply to it. -1: a turn with no message of yours keeps every row. */
+    agent's reply to it. One with no message of yours (it went on by itself after a restart)
+    folds from its first row: nothing in it is a reply. */
 function earlierFrom(rows: ChatRowOf[], start: number) {
   const from = afterMessage(rows, start)
-  if (from === start) return -1
-  const at = Math.max(from, replyAt(rows, from) + 1)
+  let at = from === start ? start : Math.max(from, replyAt(rows, from) + 1)
+  // What stands over such a turn (that it went on, say) stays there.
+  while (from === start && at < rows.length && isAside(rows[at] as Row)) at++
   // Under the line of a turn that ended early.
   const line = rows[at]
   return line?.kind === 'work' && line.open ? at + 1 : at
@@ -247,7 +249,7 @@ function earlierFrom(rows: ChatRowOf[], start: number) {
 export function sightOf(rows: ChatRowOf[], start: number) {
   const first = earlierFrom(rows, start)
   let stretches = 0
-  for (let at = rows.length - 1; first >= 0 && at > first; at--) {
+  for (let at = rows.length - 1; at > first; at--) {
     const row = rows[at] as Row
     if (row.kind !== 'item' || !isAnswer(row) || isAnswer(rows[at - 1] as Row)) continue
     if (++stretches === IN_SIGHT) return row.item.id
@@ -272,9 +274,10 @@ const underWay = (row: Row) =>
  * steps: a run of those has its own line already.
  */
 function earlierOf(rows: ChatRowOf[], start: number, sight = sightOf(rows, start)) {
-  const at = sight === undefined ? -1 : earlierFrom(rows, start)
+  if (sight === undefined) return undefined
+  const at = earlierFrom(rows, start)
   // A turn that has only its message yet has no row there (`sight` is then the last turn's).
-  if (at < 0 || at >= rows.length || rows[at]!.kind === 'work') return undefined
+  if (at >= rows.length || rows[at]!.kind === 'work') return undefined
   const begins = (row: ChatRowOf) => row.kind === 'item' && row.item.id === sight
   let to = at + 1
   while (to < rows.length && !begins(rows[to]!)) to++
