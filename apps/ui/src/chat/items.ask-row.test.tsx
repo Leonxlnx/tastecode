@@ -84,19 +84,29 @@ describe('what an ask wants to be allowed', () => {
 
   it('says a command once on its card, and why the agent wants it in plain words', () => {
     const why = 'These folders are older than a month.\nNobody uses them.'
-    act(() => root.render(<Steps chat="c1" items={[{ ...run('asking'), output: why }]} live />))
+    const own = { ...run('asking'), id: 'ask:1', output: why }
+    act(() => root.render(<Steps chat="c1" items={[own]} live />))
     expect(host.querySelector('.yl-tl .yl-tl__row .yl-tl__detail')).toBeNull()
     expect(host.querySelector('.yl-tl .yl-tl__title')?.textContent).toBe('Run')
     expect(host.querySelector('.yl-tl__why')?.textContent).toBe(why)
     expect(host.querySelector('.yl-tl__out')).toBeNull()
     // Answered, the row says it again, and what it prints is an output.
-    act(() => root.render(<Steps chat="c1" items={[{ ...run('done'), output: 'ok' }]} live />))
+    act(() =>
+      root.render(<Steps chat="c1" items={[{ ...own, state: 'done', output: 'ok' }]} live />),
+    )
     expect(host.querySelector('.yl-tl .yl-tl__row .yl-tl__detail')?.textContent).toContain(
       'cd build',
     )
     act(() => host.querySelector<HTMLButtonElement>('.yl-tl .yl-tl__row')!.click())
     expect(host.querySelector('.yl-tl__why')).toBeNull()
     expect(host.querySelector('.yl-tl__out')?.textContent).toContain('ok')
+  })
+
+  it('shows what a step printed before it asked as what it printed', () => {
+    const printed = { ...run('asking'), output: 'EACCES: permission denied' }
+    act(() => root.render(<Steps chat="c1" items={[printed]} live />))
+    expect(host.querySelector('.yl-tl__why')).toBeNull()
+    expect(host.querySelector('.yl-tl__out')?.textContent).toContain('EACCES')
   })
 
   it('keeps a short command in its row', () => {

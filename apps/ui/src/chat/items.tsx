@@ -426,8 +426,9 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   // The card of a command that asks says it once, all of it, under the row: its start stood in
   // the row as well, three lines of the same.
   const short = asking && showWhole && item.tool === 'run' ? undefined : said
-  // What a step that asks says beside it is why the agent wants it, not something it printed.
-  const why = asking ? item.output : undefined
+  // What an ask's own row (engine/chat/mirror.ts) says beside it is why the agent wants it. A step
+  // that asks later on may have printed something by then.
+  const why = asking && item.id.startsWith('ask:') ? item.output : undefined
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
   const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
   const open = asking ? body : opened && body
