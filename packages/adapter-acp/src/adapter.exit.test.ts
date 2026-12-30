@@ -46,6 +46,17 @@ describe('an agent that ends by itself', () => {
     })
   })
 
+  it('says what a Rust program panicked at, not how to get its backtrace', async () => {
+    const words = `
+thread 'main' (4242) panicked at src/main.rs:12:34:
+called \`Result::unwrap()\` on an \`Err\` value: no config found
+note: run with \`RUST_BACKTRACE=1\` environment variable to display a backtrace
+`
+    await expect(
+      adapterFor(agentEndingAt('session/new', words)).startThread(process.cwd()),
+    ).rejects.toThrow(/value: no config found$/)
+  })
+
   it('is broken and not signed out when those words hold the letters "auth"', async () => {
     const script = agentEndingAt('session/new', "Cannot find module '@mine/author-tools'\n")
     const why = "Mine exited (code 101): Cannot find module '@mine/author-tools'"
