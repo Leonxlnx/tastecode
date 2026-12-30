@@ -303,6 +303,31 @@ describe('the run of a schedule without steps', () => {
     expect(last()).toHaveProperty('over', true)
   })
 
+  it('is over soon after what it left running ended without another turn', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const h = makeHarness()
+      h.book.start(0)
+      const { id } = h.book.save({ setup: { ...ALONE, rule: { kind: 'webhook' } } })
+      const chat = await h.book.runNow(id)
+      const over = () => 'over' in h.book.list()[0]!.lastRun!
+      h.busyThreads.delete(chat)
+      h.startByThemselves.add(chat)
+      h.book.chatEnded(chat, { status: 'completed' })
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(over()).toBe(false)
+      // The turn that follows its end may be a moment away, so the first look does not count.
+      h.startByThemselves.delete(chat)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(over()).toBe(false)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(over()).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not keep the next run back for a server it left running', async () => {
     const h = makeHarness()
     const { id } = h.book.save({ setup: ALONE })
@@ -330,7 +355,8 @@ describe('the run of a schedule without steps', () => {
       await vi.advanceTimersByTimeAsync(20)
       expect('over' in book.list()[0]!.lastRun!).toBe(!goesOn)
       expect(book.follows(chat)).toBe(goesOn)
-      expect(vi.getTimerCount()).toBe(0)
+      // One that may yet be refused to go on is looked at again.
+      expect(vi.getTimerCount()).toBe(goesOn ? 1 : 0)
       h.startByThemselves.delete(chat)
       book.chatEnded(chat, { status: 'completed' })
       expect(book.list()[0]!.lastRun).toMatchObject({ threadId: chat, over: true })
