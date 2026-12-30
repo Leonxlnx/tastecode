@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest'
 import type { ChatHelper, ChatItem } from '@yolren/contracts'
-import { asksOf, endOf, groupsOf } from './asked'
+import { asksOf, endKnown, endOf, groupsOf } from './asked'
 
 it('ends a subagent that was sent on after a rest when it ended, not after the time it worked', () => {
   const helper: ChatHelper = { item: 'a', state: 'done', at: 1_000, ms: 10_000 }
@@ -20,4 +20,10 @@ it('lists a subagent under the message it was started for, whatever row it stand
     said('second', 20),
   ] as ChatItem[]
   expect(groupsOf([helper], asksOf(items)).map((group) => group.id)).toEqual(['first'])
+})
+
+it('knows when one ended only where somebody said so', () => {
+  expect(endKnown({ item: 'a', state: 'stopped', at: 1_000 })).toBe(false)
+  expect(endKnown({ item: 'a', state: 'stopped', at: 1_000, ended: 9_000 })).toBe(true)
+  expect(endKnown({ item: 'a', state: 'done', at: 1_000, ms: 10 })).toBe(true)
 })

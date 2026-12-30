@@ -1223,7 +1223,9 @@ export class ChatMirror {
     this.rebuildDirty()
     const state = status === 'completed' ? 'done' : status === 'interrupted' ? 'stopped' : 'failed'
 
-    this.closeOpen(state)
+    const from = turn.startedAt ?? turn.firstAt
+    const to = completedAt ?? (this.quiet ? turn.lastAt : this.now())
+    this.closeOpen(state, to)
     // A step a Stop cut off did not fail: it ends with no note, and the turn's line says it
     // was stopped. A row has no stopped state of its own (host-contracts ChatItem).
     if (state === 'stopped') {
@@ -1231,7 +1233,7 @@ export class ChatMirror {
         if (turn.failedBeforeStop?.includes(row)) continue
         const item = this.rowAt(row)
         if (item?.kind !== 'tool' || item.state !== 'failed') continue
-        const helper = item.helper ? { helper: endedWithTurn(item.helper, 'stopped') } : {}
+        const helper = item.helper ? { helper: endedWithTurn(item.helper, 'stopped', to) } : {}
         this.put({ ...item, state: 'done', ...helper })
       }
     }
@@ -1244,8 +1246,6 @@ export class ChatMirror {
         this.put({ ...said, plan: turn.plan === 'instructed' ? 'plain' : 'native' })
     }
 
-    const from = turn.startedAt ?? turn.firstAt
-    const to = completedAt ?? (this.quiet ? turn.lastAt : this.now())
     const ms = from !== undefined && to !== undefined ? Math.max(0, to - from) : 0
     const files = turn.diff?.diff ? this.shownFiles(filesOfTurn(turn.diff)) : written(turn)
     if (!turn.diff?.diff) this.countedBySteps.add(id)
@@ -1308,7 +1308,7 @@ export class ChatMirror {
   }
 
   /** What a turn left open is closed: nothing is written, thought or run any more. */
-  private closeOpen(state: TurnRow['state']): void {
+  private closeOpen(state: TurnRow['state'], at?: number): void {
     for (const [row, itemId] of this.open) {
       const targets = (itemId !== undefined ? this.devs.get(itemId)?.rows : undefined) ?? [row]
       for (const target of targets) {
@@ -1320,7 +1320,7 @@ export class ChatMirror {
         } else if (item.kind === 'tool' && item.state === 'running') {
           // A helper whose call was still open doesn't run on either.
           const how = state === 'stopped' ? 'stopped' : 'failed'
-          const helper = item.helper ? { helper: endedWithTurn(item.helper, how) } : {}
+          const helper = item.helper ? { helper: endedWithTurn(item.helper, how, at) } : {}
           this.put({ ...item, state: state === 'stopped' ? 'done' : 'failed', ...helper })
         }
       }
@@ -1964,7 +1964,7 @@ export class ChatMirror {
     if (begun && begun.id === this.inside) {
       const end = this.rowAt(`turn:${begun.id}`)
       if (end?.kind === 'turn') {
-        older.closeOpen(end.state)
+        older.closeOpen(end.state, end.ended)
         const files = this.countedBySteps.has(begun.id) ? written(begun) : []
         if (files.length > 0) {
           this.put({ ...end, files: mergeFiles(files, end.files) })

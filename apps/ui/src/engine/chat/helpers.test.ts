@@ -192,6 +192,27 @@ describe('endedWithTurn', () => {
     const done = helper({ item: 'c', state: 'done', ms: 5 })
     expect(endedWithTurn(done, 'failed')).toBe(done)
   })
+
+  it('says that one its turn cut off ended with that, not as it began', () => {
+    const chat = new ChatMirror({
+      cwd: '',
+      setup: { agent: 'x', model: '', effort: '', mode: 'ask' },
+      now: () => 900_000,
+    })
+    const events: DomainEvent[] = [
+      {
+        type: 'turn.started',
+        turn: { id: 't1', threadId: 'c', status: 'running', createdAt: 1000 },
+      },
+      { type: 'item.started', item: call('c1', agent()) },
+      { type: 'turn.completed', turnId: 't1', status: 'interrupted', completedAt: 700_000 },
+    ]
+    events.forEach((event, at) => chat.apply(event, at + 1))
+    expect(chat.history().items.find((item) => item.id === 'c1')).toMatchObject({
+      state: 'done',
+      helper: { state: 'stopped', at: 1000, ended: 700_000 },
+    })
+  })
 })
 
 const row = (id: string, over: Partial<ChatHelper> = {}, output?: string): ChatItem => ({
