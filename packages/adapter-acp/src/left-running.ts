@@ -169,15 +169,22 @@ export class LeftRunningCommands {
 const asTold = (moment: number, { startedAtMs }: Started) =>
   startedAtMs % 1000 === 0 ? moment - (moment % 1000) : moment
 
-/** Everything started under these, and on macOS and Linux what is left of their group. */
+/**
+ * Everything started under these, and on macOS and Linux what is left of their group. Windows
+ * gives a number out again while the children of the program that had it still name it as their
+ * parent: one that is older than its parent was started by somebody else.
+ */
 function descendants(live: readonly LiveProcessInfo[], roots: ReadonlySet<number>) {
+  const startedAt = new Map(live.map((one) => [one.pid, one.startedAtMs]))
   const under = new Set(roots)
+  const isChild = ({ ppid, startedAtMs }: LiveProcessInfo) =>
+    under.has(ppid) && startedAtMs >= (startedAt.get(ppid) ?? 0) - SLACK_MS
   const found: LiveProcessInfo[] = []
   for (let grown = true; grown;) {
     grown = false
     for (const one of live) {
       if (under.has(one.pid) || one.stat?.startsWith('Z')) continue
-      if (!under.has(one.ppid) && !(one.pgid !== undefined && roots.has(one.pgid))) continue
+      if (!isChild(one) && !(one.pgid !== undefined && roots.has(one.pgid))) continue
       under.add(one.pid)
       found.push(one)
       grown = true

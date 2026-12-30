@@ -122,6 +122,17 @@ describe('commands an agent leaves running', () => {
     expect(ended).toEqual(['c1'])
   })
 
+  // Windows gives a number out again, and a child keeps the one of its dead parent.
+  it('never stops what an earlier owner of its number had started', async () => {
+    const { left, killed, now } = setUp()
+    const live = [row(12, 10, 1_000_200), row(500, 12, 4_000), row(501, 500, 5_000)]
+    now(live)
+    await turn(left)
+    now([...live, row(20, 12, 1_050_000)])
+    await left.stop('c1')
+    expect(killed).toEqual([12, 20])
+  })
+
   it('forgets them with the agent’s process', async () => {
     const { left, now } = setUp()
     now([row(12, 10, 1_000_200)])
