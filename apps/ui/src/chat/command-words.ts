@@ -283,6 +283,28 @@ function withoutSetup(script: string, cwd: string): string {
   return next === undefined ? script : after.slice(next.length)
 }
 
+/** What some agents write around a command: a word for it before ("Shell: npm test"), marks for
+    code, the folder it runs in and why after it. */
+const LABEL = /^(?:shell|bash|terminal|run(?: command)?|command):\s+(?=\S)/i
+const FOLDER_AFTER = /\s\[(?:in|current working directory) [^\]\n]*\](?: \([^\n]*\))?$/
+
+function withoutLabel(command: string): string {
+  const said = command.trim().replace(LABEL, '').replace(FOLDER_AFTER, '')
+  return /^`([^`\n]+)`$/.exec(said)?.[1] ?? said
+}
+
+/** A program named by its whole path (`& 'C:\Program Files\Git\bin\git.exe' status`) by its name:
+    a person types "git status". One of the project's own keeps its place in it. */
+function byName(script: string): string {
+  const at = /^&?\s*/.exec(script)![0].length
+  const word = wordAt(script, at)
+  if (!word || !/^(?:[a-z]:[\\/]|\/\w)/i.test(word.text)) return script
+  const name = word.text
+    .slice(Math.max(word.text.lastIndexOf('/'), word.text.lastIndexOf('\\')) + 1)
+    .replace(/\.exe$/i, '')
+  return name && !/\s/.test(name) ? name + script.slice(word.end) : script
+}
+
 const kept = new Map<string, string>()
 const KEPT = 300
 
@@ -295,13 +317,13 @@ export function shownCommand(command: string, cwd = ''): string {
   const key = `${cwd}\n${command}`
   const known = kept.get(key)
   if (known !== undefined) return known
-  let script = scriptOf(command)
+  let script = scriptOf(withoutLabel(command))
   for (let step = 0; step < MOST_SETUP; step += 1) {
     const less = withoutSetup(script, cwd)
     if (less === script || !less.trim()) break
     script = scriptOf(less)
   }
-  const shown = withoutProject(script, cwd)
+  const shown = byName(withoutProject(script, cwd))
     .replace(/^git -C \.(?=\s)/, 'git')
     // A text typed in (`node - <<'EOF'`): its mark says nothing.
     .replace(/^([^\n]*?)\s*<<-?\s*(['"]?)\w+\2/, '$1')
