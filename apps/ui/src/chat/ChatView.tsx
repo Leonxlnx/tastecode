@@ -303,7 +303,8 @@ function Late({ limit, steps, onStop }: { limit: number; steps: ChatItem[]; onSt
     if (late) return
     const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, from - Date.now()) + 20)
     return () => clearTimeout(timer)
-  }, [late, from])
+    // `now`: looked at too early (the computer's clock was set back), it looks again.
+  }, [late, from, now])
   // `changed`: it has just been heard from (a tab that comes back in front, say).
   if (!late || changed) return null
   return (
