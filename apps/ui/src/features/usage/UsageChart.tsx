@@ -82,7 +82,7 @@ export function UsageChart({
   const used = axis.slots.map((_, slot) =>
     parts.some((part) => (part.slots[slot]?.tokens ?? 0) > 0),
   )
-  const top = niceTop(Math.max(0, ...totals))
+  const top = niceTop(Math.max(0, ...totals), figure === 'value' ? 0.01 : 1)
   const heightOf = (amount: number) => (top > 0 ? (amount / top) * 100 : 0)
 
   const slotAt = (e: PointerEvent<HTMLDivElement>) => {
