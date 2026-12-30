@@ -223,6 +223,7 @@ describe('reading a saved session again', () => {
       const turns = [1, 2, 3].map((at) => newTurn(at * 1000, true))
       const store = newStore()
       const window = new Window(store)
+      const rows = {}
       // The oldest turn was found last, so its rows come after those of the others.
       store.mergeProviderHistory(THREAD, 'newer', entriesOf(turns.slice(1)))
       store.mergeProviderHistory(THREAD, 'first', entriesOf(turns))
@@ -265,7 +266,7 @@ describe('reading a saved session again', () => {
           THREAD,
           `r${revision}`,
           entriesOf(turns.slice(from)),
-          { part: { turns: named, cut: new Set() }, proceed: () => true },
+          { part: { turns: named, cut: new Set(), rows }, proceed: () => true },
         )
         expect(merged.finished).toBe(true)
         await window.read()
@@ -298,6 +299,37 @@ describe('reading a saved session again', () => {
     expect(show((await page(store)).events).items.map(([, text]) => text)).toEqual(
       steps.map((_, at) => `output ${at}`),
     )
+  })
+
+  it('looks its rows up again when something else changed them between two parts', async () => {
+    const store = newStore()
+    const turns = ['one', 'two', 'three'].map((id, at): Turn => ({
+      id,
+      at: (at + 1) * 1000,
+      steps: [step(`${id}-prompt`, id, `Do ${id}`, 'user'), step(`${id}-step`, id, id)],
+      ended: true,
+    }))
+    store.mergeProviderHistory(THREAD, 'whole', entriesOf(turns))
+    const all = show((await page(store)).events)
+    const kept = new Set<string>()
+    const rows = {}
+    for (const [at, turn] of turns.entries()) {
+      const entries = entriesOf([turn])
+      const until = turns[at + 1]?.at
+      await store.mergeProviderHistoryInSlices(THREAD, 'again', entries, {
+        part: {
+          turns: new Set([`import:${turn.id}`]),
+          cut: new Set(),
+          reading: { kept, from: turn.at, until },
+          rows,
+        },
+        proceed: () => true,
+      })
+      for (const { key } of entries) kept.add(key)
+      // Takes the last turn out of the chat, which the last part has again.
+      if (at === 0) store.mergeProviderHistory(THREAD, 'other', entriesOf(turns.slice(0, 2)))
+    }
+    expect(show((await page(store)).events)).toEqual(all)
   })
 
   it('counts the tokens a report says now, not those it said before', () => {

@@ -71,8 +71,9 @@ type Reading = {
     kept: Set<string>
     cut: Set<string>
     said: ProviderHistoryEntry[]
-    places: NonNullable<ProviderHistoryPart['reading']>['places']
   }
+  /** What the merge of one part leaves for the next one. */
+  rows: NonNullable<ProviderHistoryPart['rows']>
 }
 /** Before the revision a chat notes when only the first parts of its session were read. */
 const PART_READ = 'part:'
@@ -1135,9 +1136,10 @@ export class ProviderHistory {
         const whole: Reading['whole'] =
           reading?.whole ??
           (incomplete && !read.later && (duplicate || this.store.hasImportedHistory(threadId))
-            ? { kept: new Set<string>(), cut: new Set<string>(), said: [], places: new Map() }
+            ? { kept: new Set<string>(), cut: new Set<string>(), said: [] }
             : undefined)
-        const part = incomplete ? partOf(read, whole) : undefined
+        const rows = reading?.rows ?? {}
+        const part = incomplete ? { ...partOf(read, whole), rows } : undefined
         // The canonical merge records the loaded revision that stops later repairs,
         // so a duplicate holding real replies is repaired first.
         if (duplicate && !mirror) {
@@ -1159,7 +1161,10 @@ export class ProviderHistory {
                   : undefined,
               ),
             ),
-            { part, proceed: () => proceed() && !this.hooks.isBusy(duplicateId) },
+            {
+              part: part && { ...part, rows: undefined },
+              proceed: () => proceed() && !this.hooks.isBusy(duplicateId),
+            },
           )
           if (!repaired.finished) return changed
         }
@@ -1202,7 +1207,7 @@ export class ProviderHistory {
           for (const { key } of entries) whole?.kept.add(key)
           for (const turn of part?.cut ?? []) whole?.cut.add(turn)
           whole?.said.push(...said)
-          reading = { mark: read.mark, prompts, ...(whole ? { whole } : {}) }
+          reading = { mark: read.mark, prompts, rows, ...(whole ? { whole } : {}) }
           if (whole)
             this.#begun.set(threadId, {
               reading,
@@ -1519,7 +1524,6 @@ function partOf(read: ProviderHistoryRead, whole: Reading['whole']): ProviderHis
       ? {
           reading: {
             kept: whole.kept,
-            places: whole.places,
             from: starts.reduce((first, { createdAt }) => Math.min(first, createdAt), Infinity),
             until: read.until,
           },

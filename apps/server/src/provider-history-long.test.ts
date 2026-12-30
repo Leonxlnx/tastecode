@@ -11,7 +11,7 @@ import { orderProviderHistory } from './provider-history-order.js'
 import { noLocalHistory, Store } from './store.js'
 
 // Vite does not know the module, so it is loaded the way Node does.
-const { DatabaseSync } = createRequire(import.meta.url)(
+const { DatabaseSync, StatementSync } = createRequire(import.meta.url)(
   'node:sqlite',
 ) as typeof import('node:sqlite')
 
@@ -164,10 +164,19 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
 
 /**
  * Counts how often the stores made from now on look into a row, whose whole text is read and
- * taken apart for that.
+ * taken apart for that, and how many rows statements return.
  */
 function countLooks() {
   let looks = 0
+  let rows = 0
+  const all = StatementSync.prototype.all
+  const returned = vi.spyOn(StatementSync.prototype, 'all')
+  cleanUps.push(() => returned.mockRestore())
+  returned.mockImplementation(function (this: InstanceType<typeof StatementSync>, ...asked) {
+    const found = all.apply(this, asked as never)
+    rows += found.length
+    return found
+  } as typeof all)
   const exec = DatabaseSync.prototype.exec
   const spy = vi.spyOn(DatabaseSync.prototype, 'exec')
   cleanUps.push(() => spy.mockRestore())
@@ -186,9 +195,10 @@ function countLooks() {
       )
     return exec.call(this, sql)
   })
-  return (during: () => Promise<unknown>) => {
-    looks = 0
-    return during().then(() => looks)
+  return async (during: () => Promise<unknown>) => {
+    looks = rows = 0
+    await during()
+    return { looks, rows }
   }
 }
 
@@ -391,13 +401,13 @@ describe('a chat whose saved session is too long to be read whole', () => {
       expect(rows).toEqual(await store.localHistory(CHAT))
       return rows.length
     }
-    expect(await during(() => store.localHistory(CHAT, seen))).toBeLessThan(10)
-    expect(await during(() => store.localHistory(CHAT, seen))).toBe(0)
+    expect((await during(() => store.localHistory(CHAT, seen))).looks).toBeLessThan(10)
+    expect((await during(() => store.localHistory(CHAT, seen))).looks).toBe(0)
     expect(await found()).toBe(3)
 
     const before = store.lastSeq(CHAT)
     runHere(store, 'mine-2', 'Two')
-    expect(await during(() => store.localHistory(CHAT, seen))).toBeLessThan(10)
+    expect((await during(() => store.localHistory(CHAT, seen))).looks).toBeLessThan(10)
     expect(await found()).toBe(6)
     // What a restore takes out is not remembered, and what its Undo brings back is found.
     const undo = store.saveRestoreUndo(CHAT, before, 'commit')
@@ -416,9 +426,11 @@ describe('a chat whose saved session is too long to be read whole', () => {
       db.exec("UPDATE provider_history SET loaded_revision = 'older', read_mark = NULL")
     })
     const before = chat.parts
-    const looks = await during(() => chat.read())
+    const { looks, rows } = await during(() => chat.read())
+    const stored = chat.store.history(CHAT).length
     expect(chat.parts - before).toBeGreaterThan(20)
-    expect(looks).toBeLessThan(2 * chat.store.history(CHAT).length)
+    expect(looks).toBeLessThan(2 * stored)
+    expect(rows).toBeLessThan(6 * stored)
     expect(chat.shown()).toEqual(all)
   })
 
