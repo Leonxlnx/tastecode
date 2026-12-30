@@ -499,7 +499,13 @@ function watchLive() {
   host.send({ type: 'tasks.watch' })
   // When the app was last here: what still ran then ended about then.
   window.addEventListener('pagehide', keep)
+  // Whether anything shows the list or not: it is what ran today, also of a turn that nobody
+  // looked in on.
+  window.setInterval(look, S)
 }
+
+/** From the app's start on, so the list has no gaps for the time the panel was closed. */
+export const startTasks = watchLive
 
 /** Chats that were deleted: what ended of theirs goes with them, and what still runs as it ends. */
 const deleted = new Set<string>()
@@ -554,10 +560,7 @@ function startFeeds() {
 function subscribe(listener: () => void) {
   watchLive()
   listeners.add(listener)
-  if (listeners.size === 1) {
-    startFeeds()
-    if (!host.demo) feeds.push(window.setInterval(look, S))
-  }
+  if (listeners.size === 1) startFeeds()
   return () => {
     listeners.delete(listener)
     if (listeners.size === 0) {
