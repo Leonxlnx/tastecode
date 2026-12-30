@@ -185,6 +185,33 @@ describe('a very long Codex session', () => {
     expect(next.events).toEqual(only(await source.read(await list()), 'new'))
   })
 
+  it('names a turn that an edited chat left before the record that named it', async () => {
+    const { file, source, list, add } = await saved([
+      say('Old words'),
+      event({ type: 'agent_message', message: 'Old answer' }),
+    ])
+    const end_byte_offset = (await readFile(file)).length
+    await add(run('review', 'look'))
+    const first = await source.readOn!(await list())
+    expect(steps(only(first.events, 'review'))).toHaveLength(3)
+
+    await writeFile(
+      file.replace('T10-00-00-long', 'T10-30-00-long_edited'),
+      lines([
+        record('session_meta', {
+          id: 'long',
+          cwd: '/project',
+          timestamp: clock,
+          history_base: { thread_id: 'long', end_byte_offset },
+        }),
+        ...turn('other', 1),
+      ]),
+    )
+    const next = await source.readOn!(await list(), { since: first.mark! })
+    expect(next).toMatchObject({ later: true, gone: ['review'] })
+    expect(next.events).toEqual(await source.read(await list()))
+  })
+
   it('keeps a review that no record starts', async () => {
     const saves = await readFile(
       new URL('./fixtures/review-rollout-codex-0.166.jsonl', import.meta.url),

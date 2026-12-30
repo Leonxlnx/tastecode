@@ -39,6 +39,8 @@ export type KnownTurn = {
 export type TurnPlace = {
   index: number
   bytes: number
+  /** What the turn that begins here was called in the end: its first record may not name it. */
+  name?: string
   /** How many turns had been opened before it. */
   opened: number
   lifecycle: boolean
@@ -166,7 +168,7 @@ export function codexHistoryParser(
   let openings: Opening[] = []
   let reachesBack = false
   /** Names no turn has any more: those of turns taken back, and what a turn was called first. */
-  const gone = new Set<string>()
+  const gone = new Set<string>(from?.name === undefined ? [] : [from.name])
   const withdrawn = new Set<string>(from?.withdrawn)
   const unnamed = (saved: SavedTurn) => saved.id.startsWith(`${turnPrefix}:turn:`)
   const nativeTurns = new Map(
@@ -361,7 +363,7 @@ export function codexHistoryParser(
 
   /** What was known where a turn began: what came after it is read again from there. */
   function placeOf(
-    { turn: _, createdAt: _at, before, ...opening }: Opening,
+    { turn: { id: name }, createdAt: _at, before, ...opening }: Opening,
     last: boolean,
   ): TurnPlace {
     let calls = last ? KNOWN_CALLS : Infinity
@@ -399,6 +401,7 @@ export function codexHistoryParser(
     })
     return {
       ...opening,
+      name,
       known: known.toReversed(),
       older:
         (from?.older ?? '') +
