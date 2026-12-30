@@ -56,6 +56,21 @@ describe('the Mac menu bar', () => {
     expect(early.menu('Chat')).toEqual([{ label: 'Not ready yet', enabled: false }])
   })
 
+  it('has one row for full screen, whatever macOS makes of its own', () => {
+    const { menu, row } = menus()
+    // macOS shows its own item twice, and adds one where there is none.
+    expect(menu('View').find((one) => one.role === 'togglefullscreen')?.visible).toBe(false)
+    const own = row('View', 'Toggle Full Screen')
+    expect(own).toMatchObject({ accelerator: 'Control+Command+F' })
+    const setFullScreen = vi.fn()
+    const window = { fullScreenable: true, isFullScreen: () => true, setFullScreen }
+    own?.click?.({} as never, window as never, {} as never)
+    expect(setFullScreen).toHaveBeenCalledWith(false)
+    own?.click?.({} as never, { ...window, fullScreenable: false } as never, {} as never)
+    own?.click?.({} as never, undefined, {} as never)
+    expect(setFullScreen).toHaveBeenCalledTimes(1)
+  })
+
   it('draws the page’s rows with their keys, marks and titles', () => {
     const { row, menu, onPick } = menus()
     expect(row('View', 'Hide Sidebar')?.accelerator).toBe('Command+B')
