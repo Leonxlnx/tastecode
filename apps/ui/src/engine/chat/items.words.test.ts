@@ -1,0 +1,222 @@
+import { describe, expect, it } from 'vitest'
+import type { DomainEvent, Item } from '../core/dev'
+import { toolRow } from './items'
+import { ChatMirror } from './mirror'
+import { doingOf, rowTitle } from './words'
+
+const CWD = 'C:\\work\\hello'
+const step = (over: Partial<Item>, cwd = CWD) =>
+  toolRow(
+    's',
+    { id: 's', turnId: 't', type: 'tool_call', status: 'completed', createdAt: 0, ...over },
+    cwd,
+  )
+/** What a row says: its name and what it is on. */
+const says = (over: Partial<Item>, cwd = CWD) => {
+  const row = step(over, cwd)
+  return [rowTitle(row), row.detail].filter(Boolean).join(' ')
+}
+const call = (name: string, args?: unknown, output?: string) => ({
+  text: [name, args && JSON.stringify(args), output].filter(Boolean).join('\n'),
+})
+
+describe("a command's row", () => {
+  it('says what is run, and keeps the whole of it to open and to copy', () => {
+    const command =
+      '"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command \'Set-Location C:\\work\\hello; npm test\''
+    const row = step({ type: 'command', command })
+    expect(row).toMatchObject({ title: 'Run', detail: 'npm test', full: command })
+    expect(doingOf(step({ type: 'command', command, status: 'started' }))).toBe('Running npm test')
+    expect(says(call('Bash', { command: 'cd "C:/work/hello" && cat README.md' }))).toBe(
+      'Run cat README.md',
+    )
+    // One that is all of it needs nothing more.
+    expect(step({ type: 'command', command: 'npm test' }).full).toBeUndefined()
+  })
+
+  it('never shows the name of a tool as a command', () => {
+    expect(says({ type: 'command', command: 'command' })).toBe('Run a command')
+    expect(says({ type: 'command', command: 'run_terminal_command' })).toBe('Run a command')
+  })
+})
+
+describe('the tools agents name in their own ways', () => {
+  // The first ones as the adapters' fixtures have them (Grok 1.0.106, Codex 0.163 and 0.166).
+  const table: [says: string, item: Partial<Item>][] = [
+    ['Read notes.txt', call('read_file', { target_file: 'C:\\work\\hello\\notes.txt', limit: 5 })],
+    ['List files', call('list_dir', { target_directory: '.' })],
+    ['List files src', call('list_dir', { target_directory: 'C:\\work\\hello\\src' })],
+    [
+      'Check on work in the background',
+      call('get_command_or_subagent_output', {
+        task_ids: ['01a14ad8-8b75-7fe0-a37c-339fe7cab3dc'],
+        timeout_ms: 60000,
+      }),
+    ],
+    ['Look at a picture shot.png', { text: 'image view\nshot.png' }],
+    ['Search the web tide tables', call('web search', { query: 'tide tables' })],
+    ['Read a hook’s message', { text: 'hook prompt' }],
+    // As a saved session of Codex has them.
+    [
+      'Wait for a running command',
+      call('write_stdin', { session_id: 41, chars: '' }, 'still at it'),
+    ],
+    ['Type into a running command yes', call('write_stdin', { session_id: 41, chars: 'yes\n' })],
+    ['Stop a running command', call('write_stdin', { session_id: 41, chars: '\u0003' })],
+    ['Wait for a running command', call('wait', { cell_id: '3', yield_time_ms: 10000 })],
+    [
+      'Search the web node lts',
+      { text: 'Web search\n{\n  "type": "search",\n  "query": "node lts"\n}' },
+    ],
+    [
+      'Fetch nodejs.org/en',
+      { text: 'Web search\n{\n  "type": "open_page",\n  "url": "https://nodejs.org/en/"\n}' },
+    ],
+    [
+      'Search LTS on nodejs.org',
+      call('Web search', { type: 'find_in_page', url: 'https://nodejs.org', pattern: 'LTS' }),
+    ],
+    ['Make a picture', { text: 'Image generated' }],
+    ['Look at a picture shot.png', call('view_image', { path: 'C:\\tmp\\shot.png' })],
+    // Claude Code's.
+    ['Wait for a running command', call('BashOutput', { bash_id: 'bash_1' })],
+    ['Stop a running command', call('KillShell', { shell_id: 'bash_1' })],
+    ['Check on work in the background', call('TaskOutput', { task_id: 'b7f3', block: true })],
+    ['Update the task list Fix the login', call('TaskCreate', { subject: 'Fix the login' })],
+    ['Update the task list', call('TaskUpdate', { taskId: '3', status: 'completed' })],
+    ['Write to a subagent Go on', call('SendMessage', { to: 'a1', message: 'Go on' })],
+    // MCP servers' tools, as the agents name them.
+    ['List issues github', call('mcp__github__list_issues', { state: 'open' })],
+    ['List issues github', call('github.list_issues', { state: 'open' })],
+    ['Search files Google Drive', call('mcp__claude_ai_Google_Drive__search_files', { q: 'x' })],
+    ['Get page', call('mcp__5d1f0c3a-8d0e-4b5e-9d0f-3a5b6c7d8e9f__get_page', { id: '1' })],
+    // Words an ACP agent chose for its step.
+    ['Reading src/App.tsx', { text: 'Reading src/App.tsx' }],
+    ['Reading src\\App.tsx', { text: 'reading `C:\\work\\hello\\src\\App.tsx`' }],
+    // Unknown ones: their name, and no id or data after it.
+    ['Fetch URL list', call('fetch_url_list', { request_id: 'req_011CNha8iCJc', ids: '[1,2]' })],
+    ['Do things two words', call('doThings', { id: 'x1', note: 'two words' })],
+  ]
+  for (const [said, item] of table) it(said, () => expect(says(item)).toBe(said))
+
+  it('has words for the line of a running turn as well', () => {
+    const doing = (item: Partial<Item>) => doingOf(step({ ...item, status: 'started' }))
+    expect(doing(call('write_stdin', { chars: '' }))).toBe('Waiting for a running command')
+    expect(doing(call('list_dir', { path: 'src' }))).toBe('Listing files in src')
+    expect(doing(call('view_image', { path: '/a/b.png' }))).toBe('Looking at b.png')
+    expect(doing(call('TaskCreate', { subject: 'x' }))).toBe('Updating the task list')
+  })
+})
+
+describe('a script that runs the tools', () => {
+  const script = (text: string, output = 'Script completed\nOutput:\nok') => ({
+    text: `exec\n\n${text}\n\n${output}`,
+  })
+
+  it('says the command it runs, however that is quoted', () => {
+    const row = step(
+      script(
+        'const r = await tools.exec_command({cmd: "git status --short", yield_time_ms: 1000});\ntext(r.output);',
+      ),
+    )
+    expect(row).toMatchObject({ tool: 'run', title: 'Run', detail: 'git status --short' })
+    expect(says(script("await tools.exec_command({ 'cmd': 'rg \\'a b\\' src' })"))).toBe(
+      "Run rg 'a b' src",
+    )
+    expect(says(script('await tools.exec_command({cmd: `npm run ${name}\nls`})'))).toBe(
+      'Run npm run ${name} …',
+    )
+    expect(
+      says(
+        script(
+          'await Promise.all([tools.exec_command({cmd:"ls"}), tools.exec_command({cmd:"pwd"})])',
+        ),
+      ),
+    ).toBe('Run ls and 1 more')
+  })
+
+  it('says what else it does, in words', () => {
+    expect(says(script('await tools.write_stdin({session_id: 3, chars: ""})'))).toBe(
+      'Wait for a running command',
+    )
+    expect(
+      says(
+        script('await tools.apply_patch("*** Begin Patch\\n*** Update File: src/a.ts\\n@@\\n")'),
+      ),
+    ).toBe('Edit src/a.ts')
+    expect(says(script('await tools.mcp__github__list_issues({})'))).toBe('List issues github')
+    expect(says(script('text(1 + 1)'))).toBe('Run a script')
+    // A command kept elsewhere: still no "Run a command" with nothing after it.
+    expect(says(script('for (const cmd of all) await tools.exec_command({cmd})'))).toBe(
+      'Run a script',
+    )
+  })
+
+  const events = (items: Partial<Item>[]): DomainEvent[] => [
+    { type: 'turn.started', turn: { id: 't', threadId: 'th', status: 'running', createdAt: 0 } },
+    ...items.map((item, at): DomainEvent => ({
+      type: 'item.completed',
+      item: {
+        id: `i${at}`,
+        turnId: 't',
+        type: 'tool_call',
+        status: 'completed',
+        createdAt: at,
+        ...item,
+      },
+    })),
+  ]
+  const rows = (items: Partial<Item>[]) => {
+    const mirror = new ChatMirror({
+      cwd: CWD,
+      setup: { agent: 'codex', model: '', effort: '', mode: 'ask' },
+    })
+    mirror.replay(events(items).map((event, at) => ({ seq: at + 1, event })))
+    return mirror
+      .history()
+      .items.flatMap((row) =>
+        row.kind === 'tool' ? [`${rowTitle(row)} ${row.detail ?? ''}`.trim()] : [],
+      )
+  }
+  const RUNS = script('const r = await tools.exec_command({cmd: "git status"});')
+
+  it('leaves the row to the command it started, once that is told of', () => {
+    expect(rows([RUNS])).toEqual(['Run git status'])
+    expect(rows([RUNS, { type: 'command', command: 'git status' }])).toEqual(['Run git status'])
+    // The way to it is looked at in between.
+    expect(
+      rows([RUNS, call('wait', { cell_id: '1' }), { type: 'command', command: 'npm test' }]),
+    ).toEqual(['Wait for a running command', 'Run npm test'])
+  })
+
+  it('stays where what follows is not its own', () => {
+    expect(
+      rows([RUNS, call('Read', { file_path: 'a.ts' }), { type: 'command', command: 'ls' }]),
+    ).toEqual(['Run git status', 'Read a.ts', 'Run ls'])
+    expect(rows([script('text(1)'), { type: 'command', command: 'ls' }])).toEqual([
+      'Run a script',
+      'Run ls',
+    ])
+  })
+
+  it('makes one row of looks at a running command one after the other that saw nothing', () => {
+    const look = (output: string) => call('write_stdin', { session_id: 1, chars: '' }, output)
+    const nothing =
+      'Chunk ID: 1\nWall time: 10.0 seconds\nProcess running with session ID 1\nOutput:'
+    expect(rows([look(nothing), look(nothing), look('done')])).toEqual([
+      'Wait for a running command',
+    ])
+    expect(rows([look('half of it'), look('done')])).toHaveLength(2)
+  })
+
+  it('keeps the command of a step whose end does not name it again', () => {
+    const mirror = new ChatMirror({
+      cwd: CWD,
+      setup: { agent: 'codex', model: '', effort: '', mode: 'ask' },
+    })
+    const base = { id: 'c', turnId: 't', type: 'command' as const, createdAt: 0 }
+    mirror.apply({ type: 'item.started', item: { ...base, status: 'started', command: 'ls' } }, 1)
+    mirror.apply({ type: 'item.completed', item: { ...base, status: 'completed' } }, 2)
+    expect(mirror.history().items[0]).toMatchObject({ detail: 'ls', state: 'done' })
+  })
+})
