@@ -20,7 +20,8 @@ export function asksOf(items: readonly ChatItem[]): Asks {
     if (item.kind === 'user' && !item.queued) said.push(item)
     else if (item.kind === 'tool' && item.helper) {
       const last = said.at(-1)
-      if (last) of.set(item.id, last)
+      // Not the row's id: that can be the script's that started it, or its question's.
+      if (last) of.set(item.helper.item, last)
     }
   }
   return { said, of }

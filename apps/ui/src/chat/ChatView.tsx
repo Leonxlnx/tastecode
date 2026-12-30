@@ -1148,7 +1148,7 @@ export function ChatView({
         if (!box || !col) return
         follower.current?.hold()
         const open = (fold: string) => folds.set(fold, true)
-        bringStep({ box, column: col, step: item, place, open, line: () => lineOf(box, col) })
+        bringStep({ box, column: col, place, open, line: () => lineOf(box, col) })
       })
     if (!nav.current.more) return
     pending.current = { item, steps: 0, at: Date.now() }
