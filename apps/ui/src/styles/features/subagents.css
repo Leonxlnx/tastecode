@@ -58,11 +58,13 @@
 }
 
 /* Those at work: as tall as they are, and with many of them a part that scrolls by itself, so the
-   ones that ended keep their place under it. */
+   ones that ended keep their place under it. The rows that go on below fade out into the gap,
+   which is all that fades once it is scrolled to its end. */
 .f-subagents-list.f-subagents-now {
   flex: 0 1 auto;
   max-height: 58%;
-  padding-bottom: 10px;
+  padding-bottom: 14px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
 }
 
 .f-subagents-now[data-alone] {
@@ -102,12 +104,14 @@
   color: inherit;
 }
 
+/* The drawing points down: to the row's words while it is closed. */
 .f-subagents-chev {
+  rotate: -90deg;
   transition: rotate 160ms var(--nd-glide);
 }
 
 .f-subagents-fold[aria-expanded='true'] .f-subagents-chev {
-  rotate: 90deg;
+  rotate: none;
 }
 
 .f-subagents-asked {
@@ -299,6 +303,12 @@
   font: 400 12px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+
+/* Its words break beside the logo, not under it. */
+.f-subagents-status > span:last-child {
+  flex: 1 1 0;
+  min-width: min(100%, 180px);
 }
 
 .f-subagents-section {
