@@ -210,7 +210,7 @@ function HeadlessRow({
                     rows={3}
                     maxLength={PROMPT_LENGTH}
                     value={prompt}
-                    placeholder="Fix the failing tests and say what was wrong."
+                    placeholder="For example: Fix the failing tests and say what was wrong."
                     onChange={(e) => {
                       setPrompt(e.target.value)
                       setStarted(false)

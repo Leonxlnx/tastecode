@@ -1325,6 +1325,15 @@
   background: none;
 }
 
+/* One in an open row is as wide as that row's words, less the button beside it. */
+.f-set__body .yl-set__detail .yl-np__field {
+  flex: 1;
+
+  &::before {
+    inset-inline: 0;
+  }
+}
+
 /* Words are typed into a box, their name before them in it, as in the search. */
 .f-set__body .yl-np__field:has(> :is(textarea, input:not([type='date'], [type='time']))) {
   align-items: flex-start;

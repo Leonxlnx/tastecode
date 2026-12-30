@@ -61,4 +61,10 @@ describe('an unfolded form in Settings', () => {
       /:is\(\.yl-np__field, \.yl-set__option, \.yl-set__toggle, \.yl-set__add\) \{[^}]*margin-right: var\(--f-set-pad\);\s*margin-left: var\(--f-set-lead\);\s*&::before \{\s*inset-inline: 0;/,
     )
   })
+
+  it('has the same box in an open row, as wide as its words', () => {
+    expect(rule('.f-set__body .yl-set__detail .yl-np__field')).toMatch(
+      /flex: 1;[^}]*inset-inline: 0;/,
+    )
+  })
 })
