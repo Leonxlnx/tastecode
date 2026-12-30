@@ -160,6 +160,81 @@ describe('Claude subagents', () => {
     expect(CLAUDE_CAPABILITIES.subagentTranscript).toBe(true)
   })
 
+  it('ends one agent alone by its task, and leaves one that has ended as it is', async () => {
+    const { adapter, replay, query } = await session()
+    const stopped: string[] = []
+    Object.assign(query(), { stopTask: async (id: string) => void stopped.push(id) })
+    const started = index((m) => m.subtype === 'task_started' && m['tool_use_id'] === FOREGROUND)
+    await replay(captured.slice(0, started + 1))
+    await adapter.stopSubagent(FOREGROUND)
+    expect(stopped).toEqual(['a07e72187d97f2b90'])
+    await replay(captured.slice(started + 1))
+    await adapter.stopSubagent(FOREGROUND)
+    expect(stopped).toHaveLength(1)
+  })
+
+  // Not captured: the shapes follow the SDK's types (task_type 'local_workflow').
+  describe('a workflow', () => {
+    const WORKFLOW = 'toolu_workflow'
+    const launched = [
+      {
+        type: 'assistant',
+        message: {
+          id: 'msg_w',
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool_use',
+              id: WORKFLOW,
+              name: 'Workflow',
+              input: {
+                script:
+                  "export const meta = {\n  name: 'check-pages',\n  description: 'Check every page',\n}\n",
+              },
+            },
+          ],
+        },
+        parent_tool_use_id: null,
+      },
+      {
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: WORKFLOW, content: 'Launched.' }],
+        },
+        parent_tool_use_id: null,
+      },
+    ] as unknown as SDKMessage[]
+    const task = (subtype: string, more: object) =>
+      ({ type: 'system', subtype, task_id: 'w1', ...more }) as unknown as SDKMessage
+
+    it('stays a plain call until Claude says that it runs, then tells its progress and end', async () => {
+      const { events, replay } = await session()
+      await replay(launched)
+      expect(itemsFor(events, WORKFLOW).at(-1)).not.toHaveProperty('subagent')
+      await replay([
+        task('task_started', { tool_use_id: WORKFLOW, task_type: 'local_workflow' }),
+        task('task_notification', {
+          status: 'completed',
+          summary: 'All pages are fine',
+          usage: { total_tokens: 9000, tool_uses: 31, duration_ms: 60_000 },
+        }),
+      ])
+      const sent = itemsFor(events, WORKFLOW).flatMap((item) => item.subagent ?? [])
+      expect(sent[0]).toMatchObject({
+        name: 'Workflow',
+        description: 'Check every page',
+        state: 'running',
+        background: true,
+      })
+      expect(sent.at(-1)).toMatchObject({
+        state: 'completed',
+        toolUses: 31,
+        summary: 'All pages are fine',
+      })
+    })
+  })
+
   it('reports both captured agents with identity, progress and result', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const { events, replaySlowly } = await session()
