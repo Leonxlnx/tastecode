@@ -154,7 +154,7 @@ app.result attachments.saveVoice browser.result chatImport.scan chatImport.start
 computerUse.setEnabled computerUse.status computerUse.stop connections.list connections.models
 connections.remove connections.setCredential connections.upsert feedback.preview
 feedback.status feedback.submit fleet.act fleet.status harnesses.list harnesses.remove
-harnesses.upsert harnesses.verify phone.cancelPairing phone.removeDevice phone.setEnabled
+harnesses.upsert harnesses.verify ownBrowser.set ownBrowser.status phone.cancelPairing phone.removeDevice phone.setEnabled
 phone.startPairing phone.status preview.captureResult providers.executablePaths
 providers.updateExecutablePath providers.watch pullRequests.setup
 schedules.webhook simulator.action simulator.close simulator.configure simulator.create
