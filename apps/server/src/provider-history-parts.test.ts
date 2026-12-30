@@ -1,6 +1,17 @@
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { zstdCompressSync } from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createCodexHistorySource, type CodexHistoryOptions } from '@harness/adapter-codex'
 import type { DomainEvent } from '@harness/contracts'
@@ -428,6 +439,38 @@ function shown(store: Store) {
   return [...turns]
 }
 
+/**
+ * Codex packs some of the files, in one frame or several, and keeps their times: which file a
+ * fork goes on from depends on them. Resolves what puts the plain ones back.
+ */
+async function packSome(folder: string, random: () => number) {
+  const plain = new Map<string, { bytes: Buffer; time: Date }>()
+  for (const name of await readdir(folder)) {
+    const file = path.join(folder, name)
+    // As exact as it can be set again.
+    const time = new Date(Math.floor((await stat(file)).mtimeMs))
+    await utimes(file, time, time)
+    if (random() < 0.5) continue
+    const bytes = await readFile(file)
+    plain.set(file, { bytes, time })
+    const length = Math.max(1, Math.ceil(bytes.length / (1 + Math.floor(random() * 4))))
+    const frames: Buffer[] = []
+    for (let at = 0; at < bytes.length || frames.length === 0; at += length)
+      frames.push(zstdCompressSync(bytes.subarray(at, at + length)))
+    await writeFile(`${file}.zst`, Buffer.concat(frames))
+    await utimes(`${file}.zst`, time, time)
+    // Beside the plain one it counts for nothing.
+    if (random() < 0.9) await rm(file)
+  }
+  return async () => {
+    for (const [file, { bytes, time }] of plain) {
+      await writeFile(file, bytes)
+      await utimes(file, time, time)
+      await rm(`${file}.zst`)
+    }
+  }
+}
+
 async function play(seed: number) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'history-parts-'))
   roots.push(home)
@@ -435,6 +478,8 @@ async function play(seed: number) {
   await mkdir(folder, { recursive: true })
   const session = new Session(seed, folder)
   const { pick } = session
+  // Drawn apart from the session's own, which stays what the seed makes it.
+  const packing = mulberry32(seed + 7_000_000)
   const store = newChat()
   let known = 0
   for (let reads = 0; reads < 10; reads += 1) {
@@ -448,6 +493,7 @@ async function play(seed: number) {
       [400, 1_500, 6_000, 64_000_000][pick(4)]!,
     )
     const options = { heldCharacters, longSessionBytes: pick(6) === 0 ? 1e12 : 0 }
+    const unpack = await packSome(folder, packing)
     if (pick(4) === 0) {
       // The app ends, or a turn begins here, while the session is read.
       let checks = 3 + pick(40)
@@ -456,6 +502,7 @@ async function play(seed: number) {
       if (checks < 0) met.cutShort += 1
       if (!again) await read(store, home, options, [])
     } else await read(store, home, options, local)
+    await unpack()
 
     const once = newChat()
     await read(once, home, { longSessionBytes: 1e12 }, session.local)
