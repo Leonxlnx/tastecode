@@ -45,13 +45,22 @@
   border: 0.5px solid var(--yl-menu-edge);
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
-  background: var(--yl-menu-tray);
+  background: var(--yl-paper);
   background-clip: padding-box;
   box-shadow: var(--yl-menu-shadow);
 }
 
 .f-sidebar-float[data-open] > .f-sidebar-float__inner {
   pointer-events: auto;
+}
+
+.f-sidebar-float .f-sidebar-line {
+  margin: 3px 0;
+}
+
+/* No column of marks to keep here: words without one start at the edge. */
+.f-sidebar-float .f-sidebar-line__mark:empty {
+  display: none;
 }
 
 /* Nothing was ever said: no empty surface either. */
