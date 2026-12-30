@@ -28,7 +28,13 @@ import {
 import { createHttpMcpBridgeLaunch } from '@harness/proc/mcp-stdio-bridge'
 import { patience, type Patience } from '@harness/proc/patience'
 import { discoverAgentModels, findAgentSpec, type AcpAgentSpec } from './agents.js'
-import { askedFor, effectiveToolKind, optionFor, type PermissionOption } from './approvals.js'
+import {
+  askedFor,
+  effectiveToolKind,
+  grantOf,
+  optionFor,
+  type PermissionOption,
+} from './approvals.js'
 import { ACP_CAPABILITIES } from './capabilities.js'
 import { LeftRunningCommands } from './left-running.js'
 import { mapAcpCommands, skillMentionAsCommand, startsWithAcpCommand } from './commands.js'
@@ -438,6 +444,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   #stoppedTurns = new Set<string>()
   /** `_x.ai/exit_plan_mode` requests waiting on the user to approve or revise the plan. */
   #pendingPlanExits = new Map<string, (result: JsonRpcValue) => void>()
+  /** What was allowed for the session where the agent itself keeps no such answer (`grantOf`). */
+  readonly #grants = new Set<string>()
   /** `_x.ai/ask_user_question` requests waiting on the user's answers. */
   #pendingUserInputs = new Map<
     string,
@@ -788,6 +796,13 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     if (!pending) return
     this.#pendingApprovals.delete(approvalId)
 
+    if (
+      decision === 'approve-session' &&
+      !pending.options.some((option) => option.kind === 'allow_always' && option.optionId)
+    ) {
+      const grant = grantOf(pending.call)
+      if (grant) this.#grants.add(grant)
+    }
     const optionId = optionFor(pending.options, decision)
     pending.respond(
       optionId
@@ -1304,6 +1319,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       throw new Error('ACP agents do not support automatic approval review')
     }
     this.#approval = approval ?? 'ask'
+    this.#grants.clear()
   }
 
   #onNotification(method: string, params: JsonRpcValue | undefined): void {
@@ -1684,7 +1700,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
 
     const plan = child?.plan === true
-    const auto = this.#autoDecision(call, plan)
+    const auto = this.#autoDecision(call, plan) ?? (this.#granted(call, plan) ? 'allow_once' : null)
     if (auto) {
       const optionId = options.find((option) => option.kind === auto)?.optionId
       if (optionId) {
@@ -1846,6 +1862,13 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
         createdAt: Date.now(),
       },
     })
+  }
+
+  /** Allowed for this session before, by an agent that has no answer for that. */
+  #granted(call: ToolCallFields, plan: boolean): boolean {
+    if (this.#grants.size === 0 || this.#planTurn || plan) return false
+    const grant = grantOf(call)
+    return grant !== undefined && this.#grants.has(grant)
   }
 
   /**

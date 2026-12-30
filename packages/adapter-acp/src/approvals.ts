@@ -56,6 +56,22 @@ export function effectiveToolKind(
   return undefined
 }
 
+/**
+ * What "Always this session" allows where the agent offers no such answer itself, and would ask
+ * the same again: exactly this once more. A change of a file is one more change of that file;
+ * anything else has to be given the same input. Undefined where the call does not say enough.
+ */
+export function grantOf(call: ToolCallFields): string | undefined {
+  const kind = effectiveToolKind(call)
+  const paths = [...new Set(pathsOfToolCall(call))].sort()
+  if (kind === 'edit' || kind === 'delete' || kind === 'move')
+    return paths.length > 0 ? JSON.stringify([kind, paths]) : undefined
+  // A title alone may be cut ("npm run bui...h --all"), and then stands for many commands.
+  if (call.rawInput === undefined && (!call.title?.trim() || /\.{3}|…/.test(call.title)))
+    return undefined
+  return JSON.stringify([kind ?? '', askedFor(call), call.rawInput ?? null])
+}
+
 const SENSITIVE_KEY =
   /(?:password|passwd|secret|token|api[-_]?key|authorization|credential|private[-_]?key|cookie|access[-_]?key|bearer)/i
 const EXACT_SENSITIVE_KEY = /^auth$/i

@@ -140,6 +140,7 @@ class FakeAcpRpc implements AcpRpc {
   requestPermission(
     kind: ToolKind,
     toolCall: { [key: string]: JsonRpcValue } = {},
+    { always = true } = {},
   ): Promise<JsonRpcValue> {
     return new Promise((resolve) => {
       this.#onServerRequest(
@@ -149,7 +150,7 @@ class FakeAcpRpc implements AcpRpc {
           toolCall: { toolCallId: 'tc-1', title: 'do something', kind, ...toolCall },
           options: [
             { optionId: 'allow', kind: 'allow_once', name: 'Allow' },
-            { optionId: 'always', kind: 'allow_always', name: 'Always' },
+            ...(always ? [{ optionId: 'always', kind: 'allow_always', name: 'Always' }] : []),
             { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
           ],
         },
@@ -209,6 +210,38 @@ describe('ACP approval lifecycle', () => {
     expect(events).toContainEqual({ type: 'approval.resolved', id: 'tc-1' })
     expect(events).toContainEqual({ type: 'turn.completed', turnId, status: 'failed' })
     await expect(adapter.sendTurn('acp-grok-sess-1', 'retry')).resolves.toBeTypeOf('string')
+    await adapter.dispose()
+  })
+
+  it('keeps “Always this session” itself where the agent has no such answer', async () => {
+    const { adapter, events } = await startedAdapter('ask')
+    const ask = (command: string, id: string) =>
+      activeRpc().requestPermission(
+        'execute',
+        { toolCallId: id, title: command, rawInput: { command } },
+        { always: false },
+      )
+    const allowed = { outcome: { outcome: 'selected', optionId: 'allow' } }
+    const asked = () => events.filter(({ type }) => type === 'approval.requested').length
+
+    const first = ask('npm test', 'one')
+    adapter.respondToApproval('one', 'approve-session')
+    await expect(first).resolves.toEqual(allowed)
+    await expect(ask('npm test', 'two')).resolves.toEqual(allowed)
+    expect(asked()).toBe(1)
+
+    // Another command is another question, and one allowed once is asked again.
+    const other = ask('npm test -- --force', 'three')
+    expect(asked()).toBe(2)
+    adapter.respondToApproval('three', 'approve')
+    await other
+    void ask('npm test -- --force', 'four')
+    expect(asked()).toBe(3)
+
+    // A more careful level starts over.
+    void adapter.setApproval('ask')
+    void ask('npm test', 'five')
+    expect(asked()).toBe(4)
     await adapter.dispose()
   })
 
