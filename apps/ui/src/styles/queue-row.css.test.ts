@@ -15,7 +15,7 @@ describe('a waiting message over the chat box', () => {
   it('has the whole row for its words until its controls show', () => {
     expect(
       rule(
-        '.yl-queue__row:not(:hover, :has(:focus-visible)) > :is(.yl-queue__one, .yl-queue__acts)',
+        '.yl-queue__row:not(:is(:hover, :has(:focus-visible))) > :is(.yl-queue__one, .yl-queue__acts)',
       ),
     ).toContain('position: absolute')
     expect(rule('.yl-queue__row')).toContain('position: relative')
@@ -24,7 +24,7 @@ describe('a waiting message over the chat box', () => {
   it('lets the controls go at once, not in a fade over the words that have the row back', () => {
     expect(
       rule(
-        '.yl-queue__row:not(:hover, :has(:focus-visible)) :is(.yl-queue__one, .yl-queue__acts .yl-act)',
+        '.yl-queue__row:not(:is(:hover, :has(:focus-visible))) :is(.yl-queue__one, .yl-queue__acts .yl-act)',
       ),
     ).toContain('transition: none')
   })

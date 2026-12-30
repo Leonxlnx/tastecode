@@ -5497,13 +5497,13 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* Until they show they take no room: the words of a waiting message have the whole row (in a
    narrow chat the unseen controls left room for two words). */
-.yl-queue__row:not(:hover, :has(:focus-visible)) > :is(.yl-queue__one, .yl-queue__acts) {
+.yl-queue__row:not(:is(:hover, :has(:focus-visible))) > :is(.yl-queue__one, .yl-queue__acts) {
   position: absolute;
   right: 6px;
 }
 
 /* Gone at once: fading out they would lie over the words, which have the row back already. */
-.yl-queue__row:not(:hover, :has(:focus-visible)) :is(.yl-queue__one, .yl-queue__acts .yl-act) {
+.yl-queue__row:not(:is(:hover, :has(:focus-visible))) :is(.yl-queue__one, .yl-queue__acts .yl-act) {
   transition: none;
 }
 

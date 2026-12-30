@@ -273,6 +273,8 @@ describe('a window with no room for a chat beside the panel', () => {
     await act(async () => askJump('a', 'step-2'))
     expect(shell().getAttribute('data-panel')).toBe('closed')
     expect(shell().hasAttribute('data-chat')).toBe(false)
+    // The chat is a stand-in here and never goes there: the ask would wait for the next test.
+    await act(async () => askJump('', ''))
   })
 
   it('shows a chat chosen in the sidebar, not the panel its tab has open', async () => {
