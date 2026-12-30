@@ -190,6 +190,25 @@ describe('going back in a long chat', () => {
     })
   })
 
+  it('takes back more sub-agents than a call takes arguments', async () => {
+    const store = new Store(':memory:')
+    try {
+      store.addProject(root)
+      store.addThread({ id: 'long', projectPath: root, provider: 'codex', title: 'Long' })
+      store.append('long', item('item.completed', 'step', 'turn', { command: 'x' }))
+      await store.indexHistory('long')
+      const seq = store.lastSeq('long')
+      const subagent = { id: 'helper', state: 'completed' as const }
+      store.append('long', item('item.completed', 'agent', 'turn', { type: 'tool_call', subagent }))
+      // Writing that many rows would take the test half a minute.
+      const began = Array.from({ length: 200_000 }, (_, at) => [`i:${at}`, seq + 1 + at] as const)
+      vi.spyOn(store, 'historyKeyFirstSeqs').mockReturnValue(new Map(began))
+      expect(store.subagentRunsAfter('long', seq).itemIds).toEqual(new Set(['agent']))
+    } finally {
+      store.close()
+    }
+  })
+
   it('reads what the agent ran and wrote a few rows at a time', async () => {
     const store = new Store(':memory:')
     try {

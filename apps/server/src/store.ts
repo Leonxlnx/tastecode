@@ -8192,7 +8192,8 @@ export class Store {
           [...afterItemIds].map((id) => `i:${id}`),
         )
       : undefined
-    const from = began ? Math.min(Infinity, ...began.values()) : 0
+    let from = began ? Infinity : 0
+    for (const first of began?.values() ?? []) from = Math.min(from, first)
     if (afterItemIds.size > 0 && from <= seq) {
       const keptRows = this.#db.prepare(
         `${SHOWN_ROWS} AND e.seq <= ? AND instr(e.payload, '"subagent"') > 0
