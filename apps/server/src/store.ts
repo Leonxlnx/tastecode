@@ -5146,6 +5146,25 @@ export class Store {
   }
 
   /**
+   * Takes away chats that hold nothing but what a listing said of their saved sessions, with what
+   * links them to those: as if they had never been listed. All in one transaction, and without
+   * the read of the whole search table that `deleteThread` takes for each: no chat without events
+   * is in it.
+   */
+  unlistThreads(ids: readonly string[]): void {
+    this.batchLifecycleUpdates(() => {
+      const statements = [
+        'DELETE FROM provider_history WHERE thread_id = ?',
+        'DELETE FROM history_keys WHERE thread_id = ?',
+        'DELETE FROM threads WHERE id = ?',
+      ].map((sql) => this.#db.prepare(sql))
+      for (const id of ids) for (const statement of statements) statement.run(id)
+    })
+    for (const id of ids) this.#cacheThread(id, undefined)
+    this.#invalidateSidebarThreads()
+  }
+
+  /**
    * The search rows of every chat in `ids`, in one scan of the search table:
    * its chat column has no index, so each statement reads every row. Rows no
    * event names any more go too.
