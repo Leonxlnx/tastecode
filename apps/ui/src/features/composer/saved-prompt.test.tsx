@@ -171,8 +171,11 @@ describe('a saved prompt', () => {
       getSelection()!.setBaseAndExtent(words, words.length, words, words.length)
       field().dispatchEvent(new InputEvent('input', { bubbles: true }))
     })
+    Object.defineProperty(field(), 'scrollHeight', { value: 4000 })
     await press('Enter')
     expect(field().textContent).toBe(`First ${long}`)
+    // You go on typing behind it: that is what the box shows.
+    expect(field().scrollTop).toBe(4000)
     // Line by line took Chromium 5 seconds for 200 lines, with the window frozen.
     expect(commands).toEqual(['insertHTML'])
   })

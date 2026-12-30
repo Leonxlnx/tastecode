@@ -125,6 +125,20 @@ export function insertInField(field: HTMLElement, text: string, mode: InsertMode
   field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
 }
 
+/** Scrolls the field's own text to the caret: only typing makes the browser do that. */
+function toCaret(field: HTMLElement) {
+  const selection = getSelection()
+  if (!selection?.rangeCount) return
+  const caret = selection.getRangeAt(0)
+  const after = endOf(field)
+  after.setStart(caret.endContainer, caret.endOffset)
+  if (!after.toString().trim()) field.scrollTop = field.scrollHeight
+  else {
+    const below = caret.getBoundingClientRect().bottom - field.getBoundingClientRect().bottom
+    if (below > 0) field.scrollTop += below + 4
+  }
+}
+
 /**
  * Inserts `text` where the caret is, over what is selected there, in one step that Undo takes
  * back as one, and notifies the box once.
@@ -147,5 +161,6 @@ export function insertHere(field: HTMLElement, text: string) {
   } finally {
     inserting.delete(field)
   }
+  toCaret(field)
   field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
 }
