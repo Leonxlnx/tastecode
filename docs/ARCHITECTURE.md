@@ -675,8 +675,8 @@ never belong in this file. Provider CLIs, terminals, and custom commands resolve
 desktop-safe PATH. GUI-launched Electron apps do not inherit a login shell, so the server
 adds conventional user locations such as `~/.local/bin`, Homebrew's prefix, and
 `%LOCALAPPDATA%/Programs/OpenAI/Codex/bin`. On macOS and Linux it also asks the login shell for
-its PATH, once in the background and again after one of that shell's start files changed; only
-PATH is taken, behind the known locations. A list alone left agents out that the app's own
+its PATH, once in the background and again after one of that shell's start files changed, or a
+minute and more after it was too slow to answer; only PATH is taken, behind the known locations. A list alone left agents out that the app's own
 Terminal found (MacPorts, nix, a folder of one's own). Settings can also
 name one executable per built-in CLI provider or ACP agent. The server validates it, stores it
 with the app settings and applies it through one override table in `@harness/proc`, so
@@ -713,9 +713,11 @@ recoverable new-chat instruction rather than passing a synthetic TasteCode id to
 
 **What an agent behind ACP lacks, the app does for it.** One without `session/load` is told to the
 server as a saved session that is gone, so the chat goes on in a new session that gets the
-conversation, and says so. The protocol has no word for a command left running after a turn: it is
-told from the agent's own processes (`left-running.ts`), is a background task like any other, and
-keeps the runtime from being let go as idle. Where an agent offers no lasting permission, the app
+conversation, and says so; one that ignores a Stop is ended for the same reason. The protocol has
+no word for a command left running after a turn: it is told from the agent's own processes
+(`left-running.ts`), is a background task like any other, and keeps the runtime from being let go
+as idle. No turn follows its end (`reportsBackgroundWork`), so a sub-agent's result never waits
+for one. A program an agent starts for itself while a command runs looks the same. Where an agent offers no lasting permission, the app
 keeps "Always this session" itself, for exactly that command or file, until the session ends or
 the access level changes. A model is chosen through the session's config option, or with
 `session/set_model` where an agent lists its models the older way.
