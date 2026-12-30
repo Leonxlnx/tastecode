@@ -19,12 +19,21 @@
 .f-subagents-meta {
   display: inline-flex;
   flex: none;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
+  height: 20px;
   color: var(--nd-text-3);
   font: 400 12px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* On the base line of the words before them, as a step's note and time are (chat.css). */
+.f-subagents-meta::before {
+  content: '\200b';
+  margin-right: -6px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 /* An agent can be called anything: a long name gives way, not the row's title or its time. */

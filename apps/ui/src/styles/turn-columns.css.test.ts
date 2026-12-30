@@ -39,4 +39,12 @@ describe('the rows of a turn under way', () => {
     expect(rule(after)).toContain('height: 20px;')
     expect(rule(`${after}::before`)).toContain('font-size: 13px;')
   })
+
+  it("have a subagent's name, work and time on that base line too", () => {
+    const own = read('features/subagents.css')
+    const rule = (name: string) => own.split(`\n${name} {`)[1]?.split('}')[0] ?? ''
+    expect(rule('.f-subagents-meta')).toContain('align-items: baseline;')
+    expect(rule('.f-subagents-meta')).toContain('height: 20px;')
+    expect(rule('.f-subagents-meta::before')).toMatch(/font-size: 13px;\s*line-height: 20px;/)
+  })
 })
