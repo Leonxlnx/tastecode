@@ -852,14 +852,14 @@
     transition: border-radius 160ms ease;
   }
 
-  /* Nothing is over it in its box, or nothing under it: an empty list and a fold that is shut are nothing. */
+  /* Nothing is over it in its box, or nothing under it: an empty list and a fold that is shut are nothing.
+     The last that is no shut fold is counted, not looked for with :has(): every fold of a long chat would
+     be asked for it as it comes in (chat/LongRows.test.tsx). */
   &:is(:first-child, .yl-set__card:empty:first-child + *):not(.yl-set__sheet :not(:first-child) *) {
     --f-set-top: var(--f-set-corner);
   }
 
-  &:is(:last-child, :has(+ .yl-acc:not([data-open]):last-child)):not(
-      .yl-set__sheet :not(:last-child) *
-    ) {
+  &:nth-last-child(1 of :not(.yl-acc:not([data-open]))):not(.yl-set__sheet :not(:last-child) *) {
     --f-set-low: var(--f-set-corner);
   }
 }
