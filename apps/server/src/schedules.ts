@@ -742,8 +742,11 @@ export class ScheduleBook {
    */
   chatGone(threadId: string, reason: 'closed' | 'deleted' = 'deleted'): void {
     if (this.#disposed) return
-    this.#ended.delete(threadId)
-    for (const [id, { run }] of this.#entries) {
+    // Its turn had ended and only what it left running held the run open: nobody looks again.
+    const ended = this.#ended.delete(threadId)
+    this.#startsByItself.delete(threadId)
+    for (const [id, { run, schedule }] of this.#entries) {
+      if (ended && !run && underWay(schedule) === threadId) this.#setRun(id, undefined)
       if (!run || run.state === 'stopped' || run.threadId !== threadId) continue
       this.#leftRuns.delete(id)
       this.#takeBackAsk(id)

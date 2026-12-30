@@ -328,6 +328,29 @@ describe('the run of a schedule without steps', () => {
     }
   })
 
+  it('is over when its chat is archived while what it left still runs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const h = makeHarness()
+      h.book.start(0)
+      const { id } = h.book.save({ setup: { ...ALONE, rule: { kind: 'webhook' } } })
+      const over = () => 'over' in h.book.list()[0]!.lastRun!
+      const chat = await h.book.runNow(id)
+      // Archived in the middle of its turn: the end of that turn is still to come.
+      h.book.chatGone(chat, 'closed')
+      expect(over()).toBe(false)
+      h.busyThreads.delete(chat)
+      h.startByThemselves.add(chat)
+      h.book.chatEnded(chat, { status: 'completed' })
+      expect(over()).toBe(false)
+      h.book.chatGone(chat, 'closed')
+      expect(over()).toBe(true)
+      expect(h.book.follows(chat)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not keep the next run back for a server it left running', async () => {
     const h = makeHarness()
     const { id } = h.book.save({ setup: ALONE })
