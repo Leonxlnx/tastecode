@@ -173,16 +173,21 @@ function Mark({ task }: { task: Task }) {
   if (task.status === 'running') return <RunningIcon {...runningLook(`task:${task.id}`)} />
   if (task.status === 'failed') return <FailedIcon />
   if (task.status === 'stopped') return <StopIcon size={14} />
+  // Nobody said how it went, so the row has no mark either: only its place, which the arrow
+  // takes under the pointer.
+  if (task.status === 'ended') return <span />
   return <CheckIcon size={14} />
 }
 
-/** How it ended and how long it took: "Took 48s", "Failed after 1m 12s". */
+/** How it ended and how long it took: "Took 48s", "Failed after 1m 12s"; "Ended after 48s" where
+    only that is known. */
 function endWords(task: Task): string {
   if (task.unseen) return 'Ended while the app was closed'
   const ms = (task.ended ?? task.started) - task.started
   const long = ms >= 1000 ? took(ms) : ''
   if (task.status === 'failed') return long ? `Failed after ${long}` : 'Failed'
   if (task.status === 'stopped') return long ? `Stopped after ${long}` : 'Stopped'
+  if (task.status === 'ended') return long ? `Ended after ${long}` : 'Ended'
   return long ? `Took ${long}` : 'Done'
 }
 

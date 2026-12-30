@@ -1,7 +1,7 @@
 /**
  * What a chat's own steps know of its tasks (tasks.ts): the commands its turn runs now, and, for
- * a task an agent left running, the step that started it, which holds what it printed and how it
- * ended. The server's list has neither (`backgroundTasks.list`: a name and a start).
+ * a task an agent left running, the step that started it, which may hold what it prints. How such
+ * a task ended the server says, where its agent told (`backgroundTasks.list`, `ended`).
  */
 import type { ChatItem } from '@yolren/contracts'
 

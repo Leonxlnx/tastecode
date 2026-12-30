@@ -38,7 +38,7 @@ export type AskGroup = {
   failed: number
 }
 
-export const endOf = (helper: ChatHelper) => helper.at + (helper.ms ?? 0)
+export const endOf = (helper: ChatHelper) => helper.ended ?? helper.at + (helper.ms ?? 0)
 
 /** As much of a message as a row or its hint can show: a pasted log is one line of thousands. */
 const LONGEST = 240

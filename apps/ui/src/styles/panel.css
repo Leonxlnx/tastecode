@@ -2832,6 +2832,7 @@
 }
 
 .yl-task[data-status='done'] .yl-task__command,
+.yl-task[data-status='ended'] .yl-task__command,
 .yl-task[data-status='stopped'] .yl-task__command {
   color: var(--nd-text-2);
 }

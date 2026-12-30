@@ -290,7 +290,7 @@ describe('the Background tasks tool in the app', () => {
     expect(read(box)).toEqual(['Running now 1', 'pnpm dev'])
     expect(box.querySelector('.yl-task__stop')).not.toBeNull()
     tell({ type: 'tasks.list', tasks: [] })
-    expect(box.querySelector('.yl-task__meta')!.textContent).toBe('Took 60s')
+    expect(box.querySelector('.yl-task__meta')!.textContent).toBe('Ended after 60s')
     // Listed again after all: it runs.
     tell({ type: 'tasks.list', tasks: [left] })
     expect(read(box)).toEqual(['Running now 1', 'pnpm dev'])
@@ -479,7 +479,52 @@ describe('the Background tasks tool in the app', () => {
     expect(read(box)).toEqual(['Today', 'pnpm build'])
   })
 
-  it('takes one that ended on its own off as finished', () => {
+  it('says how a task of any chat ended, and shows no mark where nobody said', () => {
+    const at = Date.now()
+    const other = { threadId: 'th9', chat: 'Other', startedAt: at - 48_000 }
+    const run = (id: string) => ({ ...other, id, description: `run ${id}` })
+    const all = ['good', 'bad', 'cut', 'open'].map(run)
+    const end = (id: string, more: object) => ({ threadId: 'th9', id, endedAt: at, ...more })
+    const box = pane()
+    tell({ type: 'tasks.list', tasks: all })
+    const output = 'FAIL a.test.ts\n2 failed'
+    const bad = end('bad', { how: 'failed', code: 1, why: '2 failed', output })
+    tell({
+      type: 'tasks.list',
+      tasks: [],
+      ended: [end('good', { how: 'done', code: 0 }), bad, end('cut', { how: 'stopped' })],
+    })
+    const rowOf = (name: string) =>
+      [...box.querySelectorAll<HTMLElement>('.yl-task')].find(
+        (one) => one.querySelector('.yl-task__command')!.textContent === `run ${name}`,
+      )!
+    const marks = (name: string) =>
+      rowOf(name).querySelectorAll('.yl-task__mark svg:not(.yl-row__chevron)').length
+    const says = (name: string) => rowOf(name).querySelector('[data-end]')!.textContent
+    expect(says('good')).toBe('Took 48s')
+    expect(says('bad')).toBe('Failed after 48s')
+    expect(rowOf('bad').querySelector('[title="2 failed"]')).not.toBeNull()
+    expect(says('cut')).toBe('Stopped after 48s')
+    expect(says('open')).toBe('Ended after 48s')
+    expect(['good', 'bad', 'cut', 'open'].map(marks)).toEqual([1, 1, 1, 0])
+    // Pointed at, a row's first mark goes and the arrow comes (panel.css): it is never the first.
+    expect(rowOf('open').querySelector('.yl-task__mark > .yl-row__chevron:first-child')).toBeNull()
+    // Its last lines are there without its chat.
+    act(() => rowOf('bad').querySelector<HTMLElement>('.yl-task__main')!.click())
+    expect(rowOf('bad').querySelector('.yl-task__out')!.textContent).toContain('FAIL a.test.ts')
+    expect(rowOf('bad').querySelector('.yl-task__facts')!.textContent).toContain('Exit code 1')
+
+    // The agent said it a moment late, and then took it back.
+    tell({ type: 'tasks.list', tasks: [], ended: [end('open', { how: 'done' })] })
+    expect([says('open'), marks('open')]).toEqual(['Took 48s', 1])
+    tell({ type: 'tasks.list', tasks: [], ended: [end('open', {})] })
+    expect([says('open'), marks('open')]).toEqual(['Ended after 48s', 0])
+    // An end from before this one started, under the same name, says nothing of it.
+    tell({ type: 'tasks.list', tasks: [], ended: [{ ...bad, id: 'good', endedAt: at - 90_000 }] })
+    expect(says('good')).toBe('Took 48s')
+  })
+
+  it('takes one that ended on its own off, without saying that it went well', () => {
     tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b2', description: 'npm run dev' }] })
     tell({ type: 'tasks.list', tasks: [] })
     const seen: ReturnType<typeof useTasks>[] = []
@@ -491,7 +536,7 @@ describe('the Background tasks tool in the app', () => {
     root = createRoot(box)
     act(() => root!.render(<Probe />))
     expect(seen.at(-1)!.find((task) => task.command === 'npm run dev')).toMatchObject({
-      status: 'done',
+      status: 'ended',
     })
     // A stop for a task that is not running asks nothing.
     const before = sent.length

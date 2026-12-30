@@ -7,7 +7,7 @@ const task = { threadId: 'th1', id: 'b1', description: 'python -m http.server 87
 
 function tasks(listed: (typeof task)[], stop?: () => Promise<unknown>, made?: string) {
   const told: HostMessage[] = []
-  const server = { listed, down: false }
+  const server = { listed, down: false, ended: undefined as object[] | undefined }
   const resyncs = new Set<() => void>()
   const pushes = new Map<string, (data: never) => void>()
   const asked: { method: string; params: unknown }[] = []
@@ -15,7 +15,7 @@ function tasks(listed: (typeof task)[], stop?: () => Promise<unknown>, made?: st
     asked.push({ method, params })
     if (method === 'backgroundTasks.list') {
       if (server.down) throw new Error('Not connected.')
-      return { tasks: server.listed }
+      return { tasks: server.listed, ...(server.ended ? { ended: server.ended } : {}) }
     }
     if (method === 'backgroundTasks.stop') return stop ? stop() : {}
     throw new Error(`No answer for ${method}`)
@@ -47,7 +47,7 @@ function tasks(listed: (typeof task)[], stop?: () => Promise<unknown>, made?: st
     },
     emit: (message) => told.push(message),
   })
-  const push = (data: { tasks: (typeof task)[] }) =>
+  const push = (data: { tasks: (typeof task)[]; ended?: object[] }) =>
     (pushes.get('backgroundTasks.changed') as (data: unknown) => void)(data)
   const rename = (next: string) => {
     title = next
@@ -85,6 +85,32 @@ describe('background tasks for the Tasks tool', () => {
     const count = told.length
     push({ tasks: [task] })
     expect(told).toHaveLength(count)
+  })
+
+  it('passes on how tasks ended, with why one failed and no more than is known', async () => {
+    const { told, service, push, server } = tasks([task], undefined, 'made-here')
+    const end = { ...task, endedAt: 9 }
+    server.ended = [{ ...end, id: 'b0' }]
+    service.handle({ type: 'tasks.watch' })
+    await flush()
+    expect(told.at(-1)).toMatchObject({
+      ended: [{ threadId: 'made-here', id: 'b0', endedAt: 9 }],
+    })
+    const output = '\u001b[31mError: no such file\u001b[0m\nbye'
+    push({ tasks: [], ended: [{ ...end, how: 'failed', exitCode: 2, output }] })
+    const failed = {
+      threadId: 'made-here',
+      id: 'b1',
+      endedAt: 9,
+      how: 'failed',
+      code: 2,
+      why: 'Error: no such file',
+      output: 'Error: no such file\nbye',
+    }
+    expect(told.at(-1)).toEqual({ type: 'tasks.list', tasks: [], ended: [failed] })
+    // More of one that is off the list already is told too, though the list is the same.
+    push({ tasks: [], ended: [{ ...end, how: 'stopped' }] })
+    expect(told.at(-1)).toMatchObject({ ended: [{ id: 'b1', how: 'stopped' }] })
   })
 
   it('reads the list again after a reconnect, and keeps it when that read fails', async () => {

@@ -242,11 +242,35 @@ describe('Codex subagents', () => {
         }),
       },
     ])
-    expect(spawnItems(events).at(-1)?.subagent).toMatchObject({ summary: 'Nothing is missing.' })
+    expect(spawnItems(events).at(-1)?.subagent).toMatchObject({
+      summary: 'Nothing is missing.',
+      endedAt: expect.any(Number),
+    })
     replay([{ method: 'turn/started', params: turnOf('two') }])
     const again = spawnItems(events).at(-1)?.subagent
     expect(again).toMatchObject({ state: 'running' })
     expect(again).not.toHaveProperty('summary')
+    expect(again).not.toHaveProperty('endedAt')
+  })
+
+  it('ends a subagent that was sent on when that work ends, not after the time it worked', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: 1_000_000 })
+    const { events, replay } = await parentTurn()
+    const turnOf = (id: string, more = {}) => ({ threadId: CHILD, turn: { id, ...more } })
+    const work = (id: string, ms: number) => {
+      replay([{ method: 'turn/started', params: turnOf(id) }])
+      vi.advanceTimersByTime(ms)
+      const params = turnOf(id, { status: 'completed', durationMs: ms, items: [] })
+      replay([{ method: 'turn/completed', params }])
+    }
+    replay(frames.slice(0, spawned + 1))
+    work('one', 5_000)
+    vi.advanceTimersByTime(600_000)
+    work('two', 5_000)
+    expect(spawnItems(events).at(-1)?.subagent).toMatchObject({
+      durationMs: 10_000,
+      endedAt: 1_610_000,
+    })
   })
 
   describe('Stop', () => {

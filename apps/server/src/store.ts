@@ -147,6 +147,7 @@ const COMPUTER_USE_SETTING = 'computer-use'
 const REPLY_FIRST_SETTING = 'agent-note-reply-first'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const BACKGROUND_WORK_SETTING = 'background-work'
+const TASK_ENDS_SETTING = 'background-task-ends'
 const GO_ON_SETTING = 'go-on-after-crash'
 const HELD_QUEUES_SETTING = 'held-queues'
 const CLI_VERSIONS_SETTING = 'cli-versions'
@@ -4531,6 +4532,15 @@ export class Store {
 
   setBackgroundWorkSnapshot(value: string): void {
     this.#writeAppSetting.run(BACKGROUND_WORK_SETTING, value)
+  }
+
+  /** The last background tasks that ended, as `TaskEnds` serialized them. */
+  taskEndsSnapshot(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, TASK_ENDS_SETTING)?.value
+  }
+
+  setTaskEndsSnapshot(value: string): void {
+    this.#writeAppSetting.run(TASK_ENDS_SETTING, value)
   }
 
   /** The chats that go on by themselves after a crash, as `GoOnAfterCrash` serialized them. */

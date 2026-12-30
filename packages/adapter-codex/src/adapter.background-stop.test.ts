@@ -462,3 +462,36 @@ describe('Codex background servers and subagents keep the runtime alive (S092)',
     expect(lostReports).toEqual([['Scan logs']])
   })
 })
+
+describe('how a background command ended', () => {
+  it('is told from its completed item, before the list loses it or after', async () => {
+    const live = [{ itemId: 'exec-a', processId: '1', command: 'npm test' }]
+    const { adapter, rpc } = await setupAdapter((method) =>
+      method === 'thread/backgroundTerminals/list' ? { data: live, nextCursor: null } : {},
+    )
+    const ends: unknown[] = []
+    adapter.on('backgroundTaskEnded', (end) => ends.push([end, adapter.backgroundTasks().length]))
+    const turn = await adapter.sendTurn(THREAD, 'go')
+    for (const id of ['exec-a', 'exec-b', 'exec-c'])
+      emitStarted(rpc, turn, commandItem(id, 'npm test', { processId: '1' }))
+    emitCompleted(rpc, turn, commandItem('exec-c', 'npm test', { exitCode: 0 }))
+    emitTurnCompleted(rpc, turn, 'completed')
+    // Codex' own list has only the first: the second is over, and its item comes later.
+    await vi.waitFor(() => expect(adapter.backgroundTasks()).toHaveLength(1))
+    const failed = commandItem('exec-b', 'npm test', { status: 'failed', exitCode: 1 })
+    emitCompleted(rpc, turn, {
+      ...(failed as object),
+      aggregatedOutput: '2 failed',
+    } as JsonRpcValue)
+    emitCompleted(
+      rpc,
+      turn,
+      commandItem('exec-a', 'npm test', { status: 'completed', exitCode: 0 }),
+    )
+    expect(ends).toEqual([
+      [{ id: 'exec-b', how: 'failed', exitCode: 1, output: '2 failed' }, 1],
+      [{ id: 'exec-a', how: 'done', exitCode: 0 }, 1],
+    ])
+    expect(adapter.backgroundTasks()).toEqual([])
+  })
+})

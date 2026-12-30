@@ -61,6 +61,7 @@ afterEach(async () => {
   state.historyCopies.clear()
   state.idleCheckouts.length = 0
   state.handled.length = 0
+  state.endedTasks = []
   state.origins.length = 0
   state.deletesFinished.length = 0
   state.finishDeletesError = undefined
@@ -794,7 +795,11 @@ describe('provider accounts', () => {
       expect(refused.error?.message).toBe(BACKGROUND_TASK_STOP_WINDOW_ONLY)
       expect(state.handled.some((one) => one.includes('stopBackgroundTask'))).toBe(false)
       // Reading the list changes nothing: any local client may.
-      expect(await ask('backgroundTasks.list', {})).toMatchObject({ result: { tasks: [] } })
+      const task = { threadId: 'own-chat', id: 'b1', description: 'pnpm test', startedAt: 5 }
+      state.endedTasks = [{ ...task, endedAt: 9, how: 'failed', exitCode: 1 }]
+      expect(await ask('backgroundTasks.list', {})).toMatchObject({
+        result: { tasks: [], ended: state.endedTasks },
+      })
     } finally {
       client.terminate()
     }

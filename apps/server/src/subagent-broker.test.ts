@@ -1146,6 +1146,8 @@ describe('a sub-agent the user prompts from its own chat', () => {
     f.tick(3_000)
     completeChild(f, 'child-turn-2')
     expect(f.lastRow().subagent.durationMs).toBe(7_000)
+    // It ended now, a minute later than the time it worked says.
+    expect(f.lastRow().subagent.endedAt).toBe(f.lastRow().createdAt + 67_000)
     await expect(waitOnce(f)).resolves.toMatchObject({ agents: [{ duration_seconds: 7 }] })
 
     // A follow-up after a restart starts from the time the row kept.

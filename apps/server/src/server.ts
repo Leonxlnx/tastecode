@@ -723,7 +723,8 @@ export function startServer(
     },
     onQueue: (threadId, state) => push.broadcast('thread.queue', { threadId, ...state }),
     onUntil: (threadId, until) => push.broadcast('thread.untilChanged', { threadId, until }),
-    onBackgroundTasks: (tasks) => push.broadcast('backgroundTasks.changed', { tasks }),
+    onBackgroundTasks: (tasks, ended) =>
+      push.broadcast('backgroundTasks.changed', { tasks, ...(ended.length ? { ended } : {}) }),
     onChatRow: () => announceListChange(),
     onDiskFull: () => push.broadcast('storage.full', {}),
     onLog: (line) => console.log('[agent] ' + redactUserText(line, { home: '', max: 8192 }).text),
@@ -3886,7 +3887,10 @@ export function startServer(
       }
 
       case 'backgroundTasks.list':
-        return { tasks: orchestrator.backgroundTasks() }
+        return {
+          tasks: orchestrator.backgroundTasks(),
+          ended: orchestrator.endedBackgroundTasks(),
+        }
 
       case 'backgroundTasks.stop': {
         const p = parseParams(method, params)
