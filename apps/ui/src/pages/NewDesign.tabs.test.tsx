@@ -452,6 +452,12 @@ describe('the key that reopens a closed tab', () => {
     expect(onLabel()).toBe('Fix the login loop')
     await press('t', { altKey: true })
     expect(labels()).toHaveLength(2)
+    // Held down, it brings back no second one.
+    await press('w')
+    await press('t', { altKey: true, repeat: true })
+    expect(labels()).toEqual(['New chat'])
+    await press('t', { altKey: true })
+    expect(labels()).toHaveLength(2)
     // AltGr and T is a letter in some languages.
     await press('w')
     if (!MAC) await press('ŧ', { code: 'KeyT', altKey: true })

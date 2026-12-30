@@ -1446,8 +1446,9 @@ export function NewDesign() {
           e.preventDefault()
           setWide(!panel.wide)
         } else if (e.code === 'KeyT') {
+          // Held down, it brings back one tab, as the key that closes one closes one.
           e.preventDefault()
-          reopen()
+          if (!e.repeat) reopen()
         }
         return
       }
