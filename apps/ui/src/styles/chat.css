@@ -335,7 +335,8 @@ html[data-render='soft'] .yl-thread__scroll {
   height: 32px;
   padding: 0 4px 4px 6px;
   color: var(--nd-text-2);
-  font: 400 13px / 1 var(--font-ui);
+  /* As high as .yl-now__doing: on lines of 13 px the time and the steps stood one pixel lower. */
+  font: 400 13px / 18px var(--font-ui);
 }
 
 .yl-now__mark {

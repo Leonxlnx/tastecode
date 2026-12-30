@@ -19,4 +19,12 @@ describe('the rows of a turn under way', () => {
     expect(earlier).toContain('<div className="yl-work" data-open={opened || undefined}>')
     expect(earlier).not.toContain('data-state')
   })
+
+  it('have what the line does now, its time and its steps on one base line', () => {
+    // On lines of different heights one of them stood a pixel lower.
+    const line = /\n\.yl-now \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    const doing = /\n\.yl-now__doing \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(line).toMatch(/font: 400 13px \/ 18px /)
+    expect(doing).toMatch(/line-height: 18px;/)
+  })
 })
