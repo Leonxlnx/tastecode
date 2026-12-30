@@ -81,7 +81,9 @@ pasted into the release body of v0.6.0.
   chat, or stop one or all where the agent can do that (Claude Code and Codex). They can run on
   another account of the same agent, with a switch in Settings. The Background tasks panel (Ctrl
   Shift T, ⇧⌘T on Mac) is ordered by time: what runs now, the chat's to-do list, then what ended
-  by day, also after a restart. Open a task to see what it printed last.
+  by day, also after a restart. A task that failed says so, with the reason where there is one,
+  whichever chat it belongs to; where an agent doesn't say how a task ended, it has no check mark.
+  Open a task to see what it printed last.
 - **Projects, Git and pull requests.** Switch a folder's branch from the chat box, start a chat
   in a private checkout, and commit, push and open a pull request from Changes. Changes says
   when Git isn't installed, and offers Start a repository here in a folder without one. A new
@@ -151,9 +153,10 @@ pasted into the release body of v0.6.0.
 - **Faster start.** The chat box is ready sooner when Syntax starts.
 - **Many small things.** Long names and long prompts have room in the chat box. In a small window
   a waiting message can be read, and notices show while the sidebar is closed. Settings says what
-  went wrong next to where it did, and Escape closes the form you are in, not all of Settings.
-  Times read the same everywhere. The next schedule stands first, and Search says while it is
-  still looking.
+  went wrong next to where it did, and Escape leaves the form you are in before it closes
+  Settings. Lists, menus and wide tables fade out softly where there is more to see. Times read
+  the same in the sidebar, the right panel and the lists. The next schedule stands first, and
+  Search says while it is still looking.
 
 ## Fixes
 
@@ -187,9 +190,9 @@ pasted into the release body of v0.6.0.
 - A Codex session that ran for weeks, with a file of many gigabytes, no longer fills the memory
   until everything stops. Syntax reads it in parts until all of it is in the chat, and a message
   you send meanwhile doesn't wait for that.
-- Going back to before a message in a very long chat no longer holds up every other chat while it
-  runs. Moving such a chat to another agent, or opening a side chat from it, no longer takes all
-  of it into memory: the agent gets the newest part, and what you asked first.
+- Going back to before a message in a very long chat holds up your other chats far less. Moving
+  such a chat to another agent, or opening a side chat from it, no longer takes all of it into
+  memory: the agent gets the newest part, and what you asked first.
 - Agents, terminals and scripts no longer get Syntax's own variables, such as its data folder and
   its port.
 - Searching a very large history for a common word no longer holds up everything else.
@@ -207,10 +210,10 @@ chats notify you, and the order you dragged projects and chats into in the sideb
 Different: an agent may now hand a part of its work to your other agents by itself, also if you
 never chose. If you had switched that off, it stays off, and in Ask first it still asks each time.
 
-Not there yet: settings for font
-size, code font, accent colour, window background and your display name and picture. Not
-taken over: the effort you picked per model, the
-permission you picked per agent, terminal height and panel widths.
+Not there yet: settings for the fonts, an accent colour for the whole app and the window
+background. The size of the text in chats is under Settings › Appearance. Not taken over: your
+theme, your display name and picture, the effort you picked per model, the permission you picked
+per agent, terminal height and panel widths.
 
 After the update, a card at the foot of the sidebar says once that the app has a new look,
 with a link to these notes.
@@ -220,8 +223,6 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
 
 ## Known problems
 
-- A Browser tab left open on a page that writes to its console in a loop that never ends makes
-  every start freeze for 10 to 15 seconds. Close that tab once the window answers.
 - A waiting message with a picture may offer no Edit when the chat's agent takes no pictures.
   Remove it and send it again.
 - Rarely, a program an agent started keeps running after Syntax quits.
@@ -232,7 +233,7 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
   seconds.
 - Turning computer use on reaches chats started after that, not a chat whose agent is already
   running.
-- Grok can't ask first. With Ask first chosen, the chat box says so: Grok runs without asking.
+- Cursor can't ask first. With Ask first chosen, the chat box says so: Cursor runs without asking.
 - Uninstalling Syntax keeps your chats, projects and settings on the computer.
 - Computer use is for Windows only. There is no Linux build.
 
@@ -413,6 +414,20 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   turn that runs its tools from a script and a command past its limit are stand-ins. A real
   sign-in, a real merge and a real loss of the network were not tried, and macOS was not looked
   at.
+- How a background task ended (2026-12-30) was seen in tests and demo builds with made-up tasks,
+  for Claude Code, Codex and Grok; Cursor reports no background tasks. No end of a command that a
+  real Claude Code left running was recorded, and no live message of Grok's with one. If the real
+  words differ, the exit code is missing, not that the task failed.
+- The soft edges (2026-12-30) were seen in a built demo in Edge on Windows, dark and light. The
+  lists of the start page and the side chats, macOS and the app itself were not looked at.
+- Known problems and settings read again on 2026-12-30 against the code. Removed: the start that
+  froze on a Browser tab whose page floods its console, as such a tab waits for Enter since
+  December 17 (`apps/desktop/src/browser-page-state.ts`, `apps/ui/src/panel/Browser.tsx`).
+  Changed: Grok asks first since December 23 (`packages/adapter-grok/src/capabilities.ts`), Cursor
+  still can't (`askFirst: false` in `packages/adapter-cursor/src/capabilities.ts`). Your name,
+  your picture and the text size in chats have their settings now; the name, picture and theme of
+  0.5.1 are not read (`apps/ui/src/features/upgrade/classic-settings.ts`). None of the three was
+  tried in a running app for these notes.
 - Left out of the notes on purpose, as they are in the developer edition only: the 19 agents
   through ACP and "Add your own" in Settings › Agents. Installing one of them and signing in to
   it through the app's own terminal was not seen in a packaged app, and eight of them (Cline,
@@ -431,16 +446,16 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 - Added after #2856 merged (dev `49cf5ba88`): pop-up windows. Electron runs of the PR only; no
   real sign-in through a pop-up, no installed app, no macOS or Linux.
 
-- Not seen in any packaged app: Helpers on another account and its switch (#2729, #2757; fake
-  server only), carry on as another account (#2756; fake server only, 5 of 6 flow checks),
-  the agent reading its plan limits (#2750), Copy as Markdown (#2753), keeping the computer
-  awake (#2561), the lost background-task note (#2591), the MCP bridge rewrite (#2710), the
+- Not seen in any packaged app: subagents on another account and its switch (#2729, #2757; fake
+  server only), carry on as another account (#2756; fake server only, 5 of 6 flow checks), the
+  agent reading its plan limits (#2750), Copy as Markdown (#2753), keeping the computer awake
+  (#2561), the lost background-task note (#2591), the MCP bridge rewrite (#2710), the
   temporary-folder project (#2468), Grok's model list fix in its new path (#2771: symptom gone,
   the new code path not reached).
 - No real Claude Code or Codex turn in QA (Claude at its weekly limit, Codex not signed in):
-  everything about those two agents in the new interface (models, approvals, questions,
-  helpers, Fast, restore) is unverified with a live agent. Grok, Cursor and OpenCode had real
-  turns; OpenCode is not in release builds.
+  everything about those two agents in the new interface (models, approvals, questions, subagents,
+  Fast, restore) is unverified with a live agent. Grok, Cursor and OpenCode had real turns;
+  OpenCode is not in release builds.
 - Agent browser (#2725): passed with Grok and Cursor only; with Claude Code or Codex not run.
 - Dictation, the usage page, feedback (needs the inbox key in the build), branch switch with a
   real repository's PRs, commit/push/PR from Changes, PR merge and review: built and covered by
@@ -491,11 +506,10 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | Even streaming                                                          | #2841                                                                                      |
 | Continue a cut-off turn                                                 | #2797 (in #2805)                                                                           |
 | `/status`, `/goal`; account on the chat box                             | #2795, #2799 (in #2805)                                                                    |
-| Helpers on any agent                                                    | #2831, #2830                                                                               |
+| Subagents on any agent                                                  | #2831, #2830                                                                               |
 | Usage-limit card and notice                                             | #2800, #2782 (in #2805)                                                                    |
 | PR checks and review, Fix CI                                            | #2844                                                                                      |
 | Line comments in Changes                                                | #2827                                                                                      |
-| Animated background                                                     | #2839                                                                                      |
 | Browser sign-ins, extensions, permissions, downloads, find, zoom        | #2834                                                                                      |
 | The agent's pages in a session of their own                             | #2855                                                                                      |
 | Pop-up windows                                                          | #2856                                                                                      |
@@ -518,12 +532,11 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | Git isn't installed; Start a repository here                            | #2919                                                                                      |
 | Connections and Skills per agent; what is not there yet                 | #2921                                                                                      |
 | Diagnostics log in About                                                | #2915                                                                                      |
-| Background on by default (Quiet)                                        | #2928                                                                                      |
 | Skills that come with Syntax                                            | #2905, #2910; `packages/default-skills/skills.json`                                        |
 | "Agent" in the address bar                                              | #2922                                                                                      |
 | Computer use: asking rule, stop key held by another app                 | #2913; #2914                                                                               |
 | Moved project folder named; cut-off chat reads Stopped                  | #2911; #2935, #2932                                                                        |
-| Not there yet / not taken over                                          | `apps/ui/src/features/backdrop/Appearance.tsx` (Appearance = background only); qa.md bug 3 |
+| Not there yet / not taken over                                          | `apps/ui/src/settings/Appearance.tsx`; `features/upgrade/classic-settings.ts`; qa.md bug 3 |
 | One-time card after the update                                          | #2926                                                                                      |
 | Known problems (2026-12-14, second pass)                                | w9-inventory S01-01, S06-03; #2940; `apps/desktop/package.json:161`                        |
 | Known problems from QA round 10                                         | w10-qa10a.md BUG 1, 2; w10-qa10b.md BUG 1, 2, 4                                            |
@@ -550,6 +563,9 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | Subagents and background tasks                                          | tester feedback, 2026-12-30; `apps/ui/src/panel/Agents.tsx`, `Tasks.tsx`                   |
 | Changes, Files and the side chat as they were left                      | tester feedback, 2026-12-30; `apps/ui/src/panel`                                           |
 | What works on top; the open chat in sight; a closed tab back            | tester feedback, 2026-12-30; `apps/ui/src/chats.ts`, `appKeys.ts`                          |
+| How a background task ended                                             | tester feedback, 2026-12-30; `apps/server/src/task-ends.ts`                                |
+| Soft edges                                                              | tester feedback, 2026-12-30; `apps/ui/vite.config.ts` (`cssTarget`)                        |
+| Known problems read again; Cursor and Ask first                         | `packages/adapter-cursor/src/capabilities.ts`; `apps/ui/src/panel/Browser.tsx`             |
 | Many small things                                                       | tester feedback, 2026-12-30; `apps/ui/src/features/composer`, `settings`, `when.ts`        |
 
 ## Wording choices left to you
