@@ -4427,7 +4427,9 @@ export function startServer(
       void orchestrator.closeAllTerminals().catch(() => undefined)
       chatImport.close()
       await fleet?.close()
-      await providerHistory?.then((history) => history.close()).catch(() => undefined)
+      const historyClosed = providerHistory
+        ?.then((history) => history.close())
+        .catch(() => undefined)
       lifecycleScheduler.dispose()
       projectFolders.stop()
       usageHistoryClosing = true
@@ -4453,6 +4455,8 @@ export function startServer(
         Promise.race([checkpointProtection, sleep(1_000, undefined, { ref: false })]),
         // The same for a search that still ranks: it only reads.
         Promise.race([store.stopSearches(), sleep(500, undefined, { ref: false })]),
+        // And for a reader that cannot be ended: nothing it finds is kept any more.
+        Promise.race([historyClosed, sleep(1_000, undefined, { ref: false })]),
         startWorkClosed,
         windowsClosed,
         new Promise<void>((resolve) => {

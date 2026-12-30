@@ -198,9 +198,9 @@ it('reads a long chat that keeps growing elsewhere a fifth of the time, however 
   }
 }, 60_000)
 
-it('shows a chat it never read with the first part of its session, not after the last', async () => {
+it('shows a chat with the first part of its session, and closes before the last', async () => {
   const workspacePath = (folder = await mkdtemp(path.join(os.tmpdir(), 'history-rest-')))
-  const closed = new AbortController()
+  let asked = false
   state.source = {
     list: async () => [
       {
@@ -215,11 +215,10 @@ it('shows a chat it never read with the first part of its session, not after the
     read: () => Promise.reject(new Error('Too long to be read at once')),
     readOn: async (_, options) => {
       if (!options?.since) return { events: transcript(workspacePath, 2), mark: 'one', until: 6000 }
-      // The rest takes minutes.
-      await once(closed.signal, 'abort')
-      throw closed.signal.reason
+      asked = true
+      // The rest takes minutes, and nothing ends it.
+      return new Promise(() => undefined)
     },
-    dispose: () => closed.abort(),
   } satisfies ProviderHistorySource
   running = startServer({ port: 0 })
   const listener = state.servers.at(-1)!
@@ -250,6 +249,12 @@ it('shows a chat it never read with the first part of its session, not after the
       },
       { timeout: 20_000, interval: 250 },
     )
+    expect(asked).toBe(true)
+    // The desktop ends a server by force that needs more than three seconds.
+    const closing = performance.now()
+    await running.close()
+    running = undefined
+    expect(performance.now() - closing).toBeLessThan(2_500)
   } finally {
     client.terminate()
   }
