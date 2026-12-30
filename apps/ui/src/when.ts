@@ -23,9 +23,11 @@ const dayOfYear = new Intl.DateTimeFormat(WORDS, {
   year: 'numeric',
 })
 
+/** The last moment a date can be; one counted in nanoseconds is far past it. */
+const LAST = 8.64e15
 /** Some agents leave a time out: no words then, and no error that takes the page with it. */
 const said = (format: Intl.DateTimeFormat, at: number) =>
-  Number.isFinite(at) ? format.format(at) : ''
+  Math.abs(at) <= LAST ? format.format(at) : ''
 
 const dayNumber = (time: number) => {
   const date = new Date(time)
