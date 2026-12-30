@@ -124,9 +124,13 @@ export function OwnAgentPage({
           </code>
         }
       >
-        {null}
+        {!asking && (
+          <button className="yl-set__btn" onClick={() => setAsking(true)}>
+            Remove
+          </button>
+        )}
       </SettingRow>
-      {asking ? (
+      {asking && (
         <Acts at="asks">
           <span>Remove {own.name}? Chats on it can’t go on.</span>
           <button className="yl-set__btn" disabled={busy} onClick={() => setAsking(false)}>
@@ -134,12 +138,6 @@ export function OwnAgentPage({
           </button>
           <button className="yl-set__btn" data-ink="" disabled={busy} onClick={() => void remove()}>
             {busy && <RunningIcon kind="chase" />}
-            Remove
-          </button>
-        </Acts>
-      ) : (
-        <Acts at="acts">
-          <button className="yl-set__btn" onClick={() => setAsking(true)}>
             Remove
           </button>
         </Acts>

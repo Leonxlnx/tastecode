@@ -8,6 +8,11 @@
   margin-left: auto;
 }
 
+/* Its menu opens where its name would stand. */
+.f-agentset-tool[aria-expanded='true'] > .nd-tip {
+  visibility: hidden;
+}
+
 /* A button at work: the spinner stands before the words. In a plain button it is an inline box
    without a width, and was drawn over the first letter. */
 .yl-set__btn:has(> .yl-run) {
