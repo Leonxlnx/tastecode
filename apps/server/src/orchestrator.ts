@@ -10635,6 +10635,7 @@ export class Orchestrator {
   }
 
   async disposeAll(): Promise<void> {
+    this.#store.noteClosing()
     this.#disposeGeneration += 1
     this.#afterCrash.close()
     for (const timer of this.#queueTimers.values()) clearTimeout(timer)

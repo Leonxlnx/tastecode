@@ -956,6 +956,9 @@ describe('recovering interrupted turns', () => {
         request: { id: 'ask', kind: 'command', createdAt: 11_000 },
       })
       vi.setSystemTime(2_000_000)
+      first.noteClosing()
+      // Its agents took a while to end.
+      vi.setSystemTime(2_003_000)
       first.close()
 
       vi.setSystemTime(3_000_000)

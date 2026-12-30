@@ -150,7 +150,7 @@ const BACKGROUND_WORK_SETTING = 'background-work'
 const TASK_ENDS_SETTING = 'background-task-ends'
 const GO_ON_SETTING = 'go-on-after-crash'
 const HELD_QUEUES_SETTING = 'held-queues'
-/** When the last server closed this store in order. */
+/** When the last server that ended in order began to. */
 const CLOSED_AT_SETTING = 'closed-at'
 const CLI_VERSIONS_SETTING = 'cli-versions'
 /**
@@ -1356,6 +1356,7 @@ export class Store {
   #dropPassedRestoreUndo: StatementSync
   #moveRestoreUndo: StatementSync
   #closed = false
+  #closingNoted = false
   /**
    * The turn and item pairs of each thread's recently indexed deltas, oldest
    * first. A run of deltas names the same keys, so the history index is
@@ -2126,8 +2127,20 @@ export class Store {
     })
   }
 
+  /** The server ends in order from now on, which may take too long to get to `close`. */
+  noteClosing(): void {
+    if (this.#closingNoted) return
+    this.#closingNoted = true
+    try {
+      this.#writeAppSetting.run(CLOSED_AT_SETTING, String(Date.now()))
+    } catch {
+      // A turn it cuts off ends with its last event then.
+    }
+  }
+
   close(): void {
     this.#closed = true
+    this.noteClosing()
     this.#threadRunFlags.started.clear()
     this.#threadRunFlags.fallbackTitled.clear()
     this.#searchSnapshots.clear()
@@ -2143,7 +2156,6 @@ export class Store {
       // the next start a rebuild of recently written threads.
       const last = String(this.#lastEventSeq())
       for (const [setting] of HISTORY_INDEX_MARKS) this.#writeAppSetting.run(setting, last)
-      this.#writeAppSetting.run(CLOSED_AT_SETTING, String(Date.now()))
     } catch {}
     this.#db.close()
   }
