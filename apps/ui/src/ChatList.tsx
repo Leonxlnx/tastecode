@@ -1285,18 +1285,6 @@ export function ChatList({
     next?.scrollIntoView({ block: 'nearest' })
   }
 
-  // The row the keys went to is made by now (WindowedRows keeps it): focus it, then bring it
-  // into view.
-  useLayoutEffect(() => {
-    if (!aim) return
-    const main = scroller.current?.querySelector<HTMLElement>(
-      `[data-flip="chat:${CSS.escape(aim.id)}"] .yl-crow__main`,
-    )
-    if (!main) return
-    main.focus({ preventScroll: true })
-    main.scrollIntoView({ block: 'nearest' })
-  }, [aim])
-
   // The chat that's up is in sight in the list: one opened elsewhere (Search, a tab, a
   // notification) could be hundreds of rows away, with nothing in the list that said where it is.
   // Its project's row stands for it while that is folded. A row you pressed is in sight already.
@@ -1314,6 +1302,18 @@ export function ChatList({
       at && shownRow(at) ? at : area.querySelector<HTMLElement>(`[data-flip="${place}"]`)
     if (there) bringIntoView(area, there, first)
   }, [known, selected, !shownChat])
+
+  // The row the keys went to is made by now (WindowedRows keeps it): focus it, then bring it
+  // into view.
+  useLayoutEffect(() => {
+    if (!aim) return
+    const main = scroller.current?.querySelector<HTMLElement>(
+      `[data-flip="chat:${CSS.escape(aim.id)}"] .yl-crow__main`,
+    )
+    if (!main) return
+    main.focus({ preventScroll: true })
+    main.scrollIntoView({ block: 'nearest' })
+  }, [aim])
 
   const row = (chat: Chat, pinAt?: number): ReactNode => {
     const isPinned = pinAt !== undefined
