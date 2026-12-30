@@ -69,7 +69,7 @@ import { WAITING_WORDS } from '../features/waiting/items'
 import { Palette, type PaletteItem } from '../Palette'
 import { canStop } from '../chat/background-words'
 import { MessageIndexHost } from '../chat/MessageIndex'
-import { INDEX_KEYS, openIndex } from '../chat/navigator'
+import { INDEX_KEYS, openIndex, useJumpAsk } from '../chat/navigator'
 import { shellBridge } from '../shell'
 import { shownLook, toggleLook } from '../theme'
 import { NO_FOLDER } from '../places'
@@ -1008,6 +1008,13 @@ export function NewDesign() {
   }
 
   const toggleRightPanel = () => setPanelOpen(!panel.open)
+
+  // Something in the panel leads to its place in the chat (a subagent's row): where the panel lies
+  // over the chat, it makes way, or the chat would go there unseen.
+  const jumpAsk = useJumpAsk(chat ?? '')
+  useEffect(() => {
+    if (jumpAsk) setWide(false)
+  }, [jumpAsk])
 
   // A new tab: New chat (its key, the strip's +), or another kind the palette offers.
   const newTab = (page = 'new-chat') => {
