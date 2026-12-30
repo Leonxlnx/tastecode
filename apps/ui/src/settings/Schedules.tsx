@@ -849,7 +849,8 @@ function StepFields({
         </button>
       </div>
       <Words
-        label={`Step ${number}`}
+        label="Prompt"
+        name={`Step ${number}`}
         value={step.prompt}
         placeholder="Then what?"
         focus={step.prompt === ''}

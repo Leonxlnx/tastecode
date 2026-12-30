@@ -315,7 +315,7 @@ export function ShareForm({
         <Field
           label="Name"
           value={form.name}
-          placeholder={form.kind === 'check' ? 'Unit tests' : 'Review'}
+          placeholder={`For example: ${form.kind === 'check' ? 'Unit tests' : 'Review'}`}
           focus
           onChange={(value) => change({ name: value })}
         />

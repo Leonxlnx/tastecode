@@ -286,10 +286,10 @@ export function useInSight(form: RefObject<HTMLElement | null>) {
   }, [form])
 }
 
-/** Words that run on (a prompt), in a form: a field as wide as the box, with what goes into it said in
-    it. */
+/** Words that run on (a prompt), in a form: a field like the others, longer with every line. */
 export function Words({
   label,
+  name = label,
   value,
   placeholder,
   max,
@@ -297,6 +297,8 @@ export function Words({
   onChange,
 }: {
   label: string
+  /** What it is called for screen readers, where its label alone doesn't say it. */
+  name?: string
   value: string
   placeholder: string
   max?: number
@@ -310,15 +312,18 @@ export function Words({
     return () => clearTimeout(timer)
   }, [])
   return (
-    <textarea
-      ref={field}
-      className="f-set__words"
-      aria-label={label}
-      rows={1}
-      maxLength={max}
-      value={value}
-      placeholder={placeholder}
-      onChange={(e) => onChange(e.target.value)}
-    />
+    <label className="yl-np__field">
+      <span className="yl-np__label">{label}</span>
+      <textarea
+        ref={field}
+        className="yl-np__input"
+        aria-label={name}
+        rows={1}
+        maxLength={max}
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </label>
   )
 }

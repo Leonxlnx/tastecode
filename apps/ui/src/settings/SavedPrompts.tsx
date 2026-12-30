@@ -178,11 +178,11 @@ function PromptForm({
         })
       }}
     >
-      <Field label="Name" value={name} placeholder="Review" focus onChange={setName} />
+      <Field label="Name" value={name} placeholder="For example: Review" focus onChange={setName} />
       <Words
         label="Prompt"
         value={text}
-        placeholder="Review the changes and list what needs a fix."
+        placeholder="For example: Review the changes and list what needs a fix."
         max={TEXT_MAX}
         onChange={setText}
       />

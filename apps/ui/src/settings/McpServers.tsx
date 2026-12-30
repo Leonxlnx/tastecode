@@ -406,7 +406,7 @@ function AddServer({
             <Field
               label="Name"
               value={form.name}
-              placeholder="github"
+              placeholder="For example: github"
               focus={adding}
               onChange={(value) => setForm({ ...form, name: value })}
             />
@@ -483,7 +483,7 @@ function TurnOffByName({
         <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
           <PlusIcon />
         </span>
-        Turn off one of {possessive(agentName)} own…
+        Turn off one of {possessive(agentName)} own
       </button>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
@@ -497,7 +497,7 @@ function TurnOffByName({
             <Field
               label={`Its name in ${possessive(agentName)} settings`}
               value={name}
-              placeholder="github"
+              placeholder="For example: github"
               focus={open}
               onChange={setName}
             />

@@ -276,7 +276,7 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
                 <Field
                   label="Name"
                   value={form.name}
-                  placeholder={service.id === 'custom' ? 'My models' : service.label}
+                  placeholder={`For example: ${service.id === 'custom' ? 'My models' : service.label}`}
                   focus={adding}
                   onChange={(name) => setForm({ ...form, name })}
                 />
