@@ -39,7 +39,8 @@ export function runningCommands(items: readonly ChatItem[], now: number): Step[]
 export function stepOf(items: readonly ChatItem[], task: string, from = 0): Step | undefined {
   for (let at = items.length - 1; at >= 0; at--) {
     const item = items[at]!
-    if (item.id === task && isCommand(item)) return item
+    // One that was asked first, or started by a script, stands in a row with an id of its own.
+    if (isCommand(item) && (item.id === task || item.step === task)) return item
   }
   for (let at = items.length - 1; at >= from; at--) {
     const item = items[at]!

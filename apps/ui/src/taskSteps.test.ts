@@ -64,6 +64,8 @@ describe('what a chat’s steps know of its tasks', () => {
     })
     const items = [left, run('b12', { output: 'b1' }), run('own')]
     expect(stepOf(items, 'own')?.id).toBe('own')
+    // One that was asked first keeps the ask's row and names its own step beside it.
+    expect(stepOf([run('ask:1', { step: 'own' })], 'own')?.id).toBe('ask:1')
     expect(stepOf(items, 'b1')?.id).toBe('call1')
     expect(stepOf(items, 'b')).toBeUndefined()
     // What was read for that name before is not read again; the step itself is always found.
