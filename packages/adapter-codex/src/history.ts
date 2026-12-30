@@ -9,7 +9,7 @@ import type {
   ProviderHistorySession,
   ProviderHistorySource,
 } from '@harness/contracts'
-import { codexHistoryParser, type TurnPlace } from './history-transcript.js'
+import { codexHistoryParser, type Opening, type TurnPlace } from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
 import {
   allowedFile,
@@ -19,6 +19,7 @@ import {
   type RolloutEnd,
 } from './rollout-files.js'
 import { readTranscriptRecords } from './rollout-records.js'
+import { recordTrimmer } from './trimmed-record.js'
 import { liveCodexSessions, type CodexLiveCache } from './live-sessions.js'
 import { readCodexSubagentTranscript } from './subagent-transcript.js'
 import {
@@ -56,9 +57,13 @@ const READER = 3
 /**
  * How many characters of a session one read holds. Codex was seen to work in one session for
  * weeks: its rollout had 12 GB, of which 730 MB were steps the chat shows, and held at once
- * they took more memory than the server's process has.
+ * they took more memory than the server's process has. The next read goes on where one ends.
  */
 const HELD_CHARACTERS = 64_000_000
+/** A read is over twice of that before it leaves out the turn it is in, which then comes alone. */
+const TURN_AMONG_OTHERS = 2
+/** A turn alone may hold this many times as much, and lets its oldest work go above that. */
+const TURN_ALONE = 4
 /** Sessions of up to this size are read whole each time, which also finds every late change. */
 const LONG_SESSION_BYTES = 64 * 1024 * 1024
 /** Records of this size are measured without the pictures and files that were taken out. */
@@ -236,11 +241,14 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     return result
   }
 
-  /** Reads a session's newest turns, as many as `limit` characters hold, on from `since` if it can. */
+  /**
+   * Reads a session whole. `limited`: reads a long one from `since` on, or from its beginning,
+   * as many whole turns as `heldCharacters` hold.
+   */
   async function readTurns(
     session: ProviderHistorySession,
     localTurnIds: ReadonlySet<string> | undefined,
-    limit: number,
+    limited: boolean,
     since?: string,
   ): Promise<ProviderHistoryRead> {
     if (!known.has(session.id)) await source.list()
@@ -249,35 +257,6 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     if (saved?.internal || !saved?.locator) return { events: [] }
     const own = parts.get(session.id)?.map((part) => part.saved.file) ?? [saved.locator]
     const files = await conversation(own)
-    const newest = files.at(-1)
-    if (!newest) return { events: [] }
-    const readFile = async (part: RolloutPart, held: number, from?: TurnPlace) => {
-      const { file, end } = part
-      // Turns without an id are numbered per file; other files number their own.
-      const prefix = file === own[0] ? saved.id : `${saved.id}:${path.basename(file, '.jsonl')}`
-      const parser = codexHistoryParser(saved, prefix, { limit: held, from })
-      await readTranscriptRecords(
-        file,
-        localTurnIds,
-        (index, record, length, bytes) =>
-          parser.add(index, record, {
-            bytes,
-            weight: length < LARGE_RECORD_BYTES ? length : charactersOf(record),
-          }),
-        { end, ...(from ? { from } : {}) },
-      )
-      const events: DomainEvent[] = []
-      // A long session takes seconds, and the server answers everyone else meanwhile.
-      let until = performance.now() + SLICE_MS
-      for (const turn of parser.events()) {
-        for (const event of turn) events.push(event)
-        if (performance.now() < until) continue
-        await nextTurn()
-        until = performance.now() + SLICE_MS
-      }
-      return { events, place: parser.place(), ...parser.held() }
-    }
-
     const sizes = await Promise.all(
       files.map(({ file }) =>
         stat(file).then(
@@ -286,61 +265,144 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
         ),
       ),
     )
-    const long =
-      Number.isFinite(limit) && sizes.reduce((total, size) => total + size, 0) >= longSessionBytes
-    const before = files
-      .slice(0, -1)
-      .map(({ file, end }, at): [string, number] => [
-        path.basename(file),
-        end?.bytes ?? end?.ordinal ?? sizes[at]!,
-      ])
-    const markAt = async (place: TurnPlace | undefined): Promise<{ mark?: string }> => {
-      const seam = long && place && (await seamAt(newest.file, place.bytes))
-      if (!seam) return {}
-      const mark: Mark = { reader: READER, file: path.basename(newest.file), before, seam, place }
-      return { mark: JSON.stringify(mark) }
-    }
-
+    const long = limited && sizes.reduce((total, size) => total + size, 0) >= longSessionBytes
+    /** The rollouts up to one, as far as each of them counts for the next. */
+    const chain = (count: number) =>
+      files
+        .slice(0, count)
+        .map(({ file, end }, at): [string, number] => [
+          path.basename(file),
+          end?.bytes ?? end?.ordinal ?? sizes[at]!,
+        ])
     const mark = long ? readMark(since) : undefined
-    if (
+    const marked = mark ? files.findIndex(({ file }) => path.basename(file) === mark.file) : -1
+    const from =
       mark &&
-      mark.file === path.basename(newest.file) &&
-      JSON.stringify(mark.before) === JSON.stringify(before) &&
-      mark.seam === (await seamAt(newest.file, mark.place.bytes))
-    ) {
-      const read = await readFile(newest, limit, mark.place)
-      if (!read.reachesBack)
-        return {
-          events: read.events,
-          later: true,
-          ...(read.cut.length ? { cut: read.cut } : {}),
-          ...(await markAt(read.place)),
-        }
+      marked !== -1 &&
+      JSON.stringify(mark.before) === JSON.stringify(chain(marked)) &&
+      reaches(files[marked]!.end, mark) &&
+      mark.seam === (await seamAt(files[marked]!.file, mark.place.bytes))
+        ? mark.place
+        : undefined
+
+    const reads: Array<{ part: RolloutPart; parser: ReturnType<typeof codexHistoryParser> }> = []
+    let weight = 0
+    /** Where this read has to end, for what it holds. */
+    let stop: Opening | undefined
+    for (const part of files.slice(from ? marked : 0)) {
+      const { file, end } = part
+      // Turns without an id are numbered per file; other files number their own.
+      const prefix = file === own[0] ? saved.id : `${saved.id}:${path.basename(file, '.jsonl')}`
+      const place = reads.length === 0 ? from : undefined
+      const parser = codexHistoryParser(saved, prefix, {
+        ...(long ? { most: heldCharacters * TURN_ALONE } : {}),
+        from: place,
+      })
+      const first = reads.length === 0
+      reads.push({ part, parser })
+      let trim = recordTrimmer()
+      let opened = 0
+      let newest: Opening | undefined
+      await readTranscriptRecords(
+        file,
+        localTurnIds,
+        (index, record, length, bytes) => {
+          parser.add(index, record, {
+            bytes,
+            weight: length < LARGE_RECORD_BYTES ? length : charactersOf(record),
+          })
+          const opening = parser.openings().at(-1)
+          if (!long || !opening) return
+          const starts = opening !== newest
+          if (starts) {
+            newest = opening
+            opened += 1
+            // Counted by turn: what one keeps does not depend on where the read began.
+            trim = recordTrimmer()
+          }
+          const most = starts ? heldCharacters : heldCharacters * TURN_AMONG_OTHERS
+          const alone = first && opened === 1
+          if (alone || weight + parser.weight() <= most || !parser.holds(opening)) return
+          stop = opening
+          return false
+        },
+        {
+          ...(end ? { end } : {}),
+          ...(place ? { from: place } : {}),
+          ...(long ? { trim: (record, bytes) => trim(record, bytes) } : {}),
+        },
+      )
+      weight += parser.weight()
+      if (stop) break
     }
 
-    // The newest file first: what one read holds goes to the newest turns.
-    const histories: DomainEvent[][] = []
-    const cut: string[] = []
-    let later = false
-    let left = limit
-    let place: TurnPlace | undefined
-    for (const part of files.toReversed()) {
-      if (later || left <= 0) {
-        later = true
-        break
-      }
-      const read = await readFile(part, left)
-      histories.unshift(read.events)
-      cut.push(...read.cut)
-      if (part === newest) place = read.place
-      left -= read.weight
-      later = read.later
+    if (stop) {
+      const { part, parser } = reads.at(-1)!
+      const seam = await seamAt(part.file, stop.bytes)
+      parser.leaveOut(stop)
+      // Its first record is still being written: this read ends before it.
+      if (!seam) stop = undefined
     }
+    const histories: DomainEvent[][] = []
+    // A long session takes seconds, and the server answers everyone else meanwhile.
+    let until = performance.now() + SLICE_MS
+    for (const { parser } of reads) {
+      const events: DomainEvent[] = []
+      histories.push(events)
+      for (const turn of parser.events()) {
+        for (const event of turn) events.push(event)
+        if (performance.now() < until) continue
+        await nextTurn()
+        until = performance.now() + SLICE_MS
+      }
+    }
+    const events = joinHistories(histories)
+    if (!long) return { events }
+
+    const missing = reads.map(({ parser }) => parser.missing())
+    if (missing.some(({ reachesBack }) => reachesBack))
+      return readTurns(session, localTurnIds, true)
+    /** The rollout and the place in it at which the next read begins, the newest one first. */
+    const places = stop
+      ? [{ read: reads.length - 1, opening: stop }]
+      : reads.flatMap(({ parser }, read) => parser.openings().map((opening) => ({ read, opening })))
+    // A rollout that cannot be read now says nothing about the chat.
+    if (from && places.length === 0) return { events: [] }
+    let next: string | undefined
+    for (const { read, opening } of places.toReversed()) {
+      const { part, parser } = reads[read]!
+      const seam = await seamAt(part.file, opening.bytes)
+      if (!seam) continue
+      next = JSON.stringify({
+        reader: READER,
+        file: path.basename(part.file),
+        before: chain(files.indexOf(part)),
+        ...(part.end ? { end: part.end } : {}),
+        seam,
+        place: parser.placeOf(opening, !stop),
+      } satisfies Mark)
+      break
+    }
+
+    // A turn that two rollouts hold is the later one's.
+    const given = histories.map((one) => new Set(startedIn(one)))
+    const cut = missing.flatMap((one, at) =>
+      one.cut.filter((id) => given[at]!.has(id) && !given.slice(at + 1).some((x) => x.has(id))),
+    )
+    const earlier = new Set(missing.flatMap((one) => one.known))
+    const again = cut.filter((id) => earlier.has(id))
+    const all = new Set(given.flatMap((one) => [...one]))
+    const gone = missing.flatMap((one) => one.gone).filter((id) => !all.has(id))
+    const goneItems = missing.flatMap((one) => one.goneItems)
     return {
-      events: joinHistories(histories),
-      ...(later ? { later } : {}),
+      events,
+      ...(from ? { later: true } : {}),
       ...(cut.length ? { cut } : {}),
-      ...(await markAt(place)),
+      ...(again.length ? { known: again } : {}),
+      ...(gone.length ? { gone } : {}),
+      ...(goneItems.length ? { goneItems } : {}),
+      ...(stop ? { until: stop.createdAt } : {}),
+      ...(next ? { mark: next } : {}),
     }
   }
 
@@ -352,10 +414,10 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       return listing
     },
     async read(session, options) {
-      return (await readTurns(session, options?.localTurnIds, Infinity)).events
+      return (await readTurns(session, options?.localTurnIds, false)).events
     },
     readOn(session, options) {
-      return readTurns(session, options?.localTurnIds, heldCharacters, options?.since)
+      return readTurns(session, options?.localTurnIds, true, options?.since)
     },
     // Each sub-agent runs in a Codex thread of its own, whose id its snapshot carries;
     // the parent's session is not needed to find its rollout.
@@ -387,6 +449,8 @@ type Mark = {
   /** The rollout it is in, and those the session went through before, as far as they count. */
   file: string
   before: Array<[string, number]>
+  /** Where another rollout went on from this one, if one did by then. */
+  end?: RolloutEnd
   seam: string
   place: TurnPlace
 }
@@ -396,10 +460,25 @@ function readMark(since: string | undefined): Mark | undefined {
   try {
     const mark = JSON.parse(since) as Mark
     // Another reader took other things from the same records.
-    return mark.reader === READER && Number.isInteger(mark.place.bytes) ? mark : undefined
+    return mark.reader === READER &&
+      Number.isInteger(mark.place.bytes) &&
+      Array.isArray(mark.place.known)
+      ? mark
+      : undefined
   } catch {
     return undefined
   }
+}
+
+/** Whether a rollout still counts up to a mark in it, now that it ends at `end`. */
+function reaches(end: RolloutEnd | undefined, mark: Mark): boolean {
+  if (!end) return true
+  if (end.bytes !== undefined) return mark.place.bytes < end.bytes
+  return end.ordinal === undefined || end.ordinal === mark.end?.ordinal
+}
+
+function startedIn(events: DomainEvent[]): string[] {
+  return events.flatMap((event) => (event.type === 'turn.started' ? [event.turn.id] : []))
 }
 
 /** Tells whether a rollout still has the same record at a place. Absent when no whole one is. */

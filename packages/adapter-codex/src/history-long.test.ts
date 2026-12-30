@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -104,18 +104,52 @@ describe('a very long Codex session', () => {
     expect(last.events).toEqual(only(await source.read(await list()), 'three'))
   })
 
-  it('leaves what comes late for a turn from before the mark out of the newest turn', async () => {
-    const { source, list, add } = await saved([...turn('one', 1), end('one'), ...turn('two', 1)])
+  it('gives what comes late for a turn from before the mark to that turn', async () => {
+    const { source, list, add } = await saved([
+      ...turn('one', 1),
+      // It goes on by itself, so no step of it was finished yet.
+      ...run('one', 'background', 'still running').slice(0, 2),
+      end('one'),
+      ...turn('two', 1),
+    ])
     const { mark } = await source.readOn!(await list())
-    await add([...run('one', 'one-late').slice(2), ...run('two', 'two-1')])
+    const late = run('one', 'background', 'done').slice(2)
+    await add([...late, ...run('two', 'two-1')])
     const next = await source.readOn!(await list(), { since: mark! })
-    expect(
-      next.events.flatMap((event) => (event.type === 'turn.started' ? [event.turn.id] : [])),
-    ).toEqual(['two'])
-    expect(steps(next.events)).toEqual(steps(only(await source.read(await list()), 'two')))
+    expect(next).toMatchObject({ later: true, cut: ['one'], known: ['one'] })
+    expect(steps(only(next.events, 'one'))).toEqual(['background'])
+    const whole = await source.read(await list())
+    expect(only(next.events, 'two')).toEqual(only(whole, 'two'))
+    // The call itself was an item of its own until then.
+    const [call] = next.goneItems!
+    const before = await source.readOn!(await list())
+    expect(call).toMatch(/^one:item:/)
+    expect(steps(before.events)).not.toContain(call)
+    // Its start and end are what they were.
+    const [begun, ended] = ['turn.started', 'turn.completed'].map((type) =>
+      only(whole, 'one').find((event) => event.type === type),
+    )
+    expect(next.events).toContainEqual(begun)
+    expect(next.events).toContainEqual(ended)
   })
 
-  it('is read from its beginning when the user took back turns from before the mark', async () => {
+  it('keeps the steps of the newest turn after a late one of a turn run here', async () => {
+    const { source, list, add } = await saved([
+      ...turn('mine', 1),
+      end('mine'),
+      ...turn('outside', 1),
+    ])
+    const localTurnIds = new Set(['mine'])
+    const { mark } = await source.readOn!(await list(), { localTurnIds })
+    // Saved as calls alone, these steps are the ones a turn run here leaves out.
+    await add([...run('mine', 'late').slice(2), ...run('outside', 'after').slice(0, 2)])
+    const next = await source.readOn!(await list(), { localTurnIds, since: mark! })
+    const whole = await source.read(await list(), { localTurnIds })
+    expect(only(next.events, 'outside')).toEqual(only(whole, 'outside'))
+    expect(steps(only(next.events, 'outside'))).toHaveLength(3)
+  })
+
+  it('names the turns the user took back, also the one the mark stands at', async () => {
     const { source, list, add } = await saved([
       ...turn('one', 1),
       end('one'),
@@ -125,11 +159,74 @@ describe('a very long Codex session', () => {
       end('three'),
     ])
     const { mark } = await source.readOn!(await list())
-    await add([event({ type: 'thread_rolled_back', num_turns: 2 }), ...turn('four', 1)])
+    await add([event({ type: 'thread_rolled_back', num_turns: 1 }), ...turn('four', 1)])
+    const one = await source.readOn!(await list(), { since: mark! })
+    expect(one).toMatchObject({ later: true, gone: ['three'] })
+    expect(one.events).toEqual(only(await source.read(await list()), 'four'))
+
+    await add([event({ type: 'thread_rolled_back', num_turns: 2 }), ...turn('five', 1)])
+    const two = await source.readOn!(await list(), { since: mark! })
+    expect(new Set(two.gone)).toEqual(new Set(['two', 'three', 'four']))
+    expect(two.events).toEqual(only(await source.read(await list()), 'five'))
+  })
+
+  it('names a turn it gave under another name before', async () => {
+    // An old Codex named no turns. Its last prompt got no answer, and a newer one goes on.
+    const { source, list, add } = await saved([
+      say('First'),
+      event({ type: 'agent_message', message: 'Answer' }),
+      say('Second'),
+    ])
+    const { mark, events } = await source.readOn!(await list())
+    expect(events.map(turnOf)).toContain('long:turn:1')
+    await add([start('new'), say('Third'), end('new')])
     const next = await source.readOn!(await list(), { since: mark! })
-    expect(next.later).toBeUndefined()
-    expect(next.events).toEqual(await source.read(await list()))
-    expect(only(next.events, 'one', 'four')).toEqual(next.events)
+    expect(next.gone).toEqual(['long:turn:1'])
+    expect(next.events).toEqual(only(await source.read(await list()), 'new'))
+  })
+
+  it('keeps a review that no record starts', async () => {
+    const saves = await readFile(
+      new URL('./fixtures/review-rollout-codex-0.166.jsonl', import.meta.url),
+      'utf8',
+    )
+    const review = saves
+      .split('\n')
+      .filter(Boolean)
+      .map((line): unknown => JSON.parse(line))
+    const { source, list, add } = await saved([...turn('one', 1), end('one')])
+    const { mark } = await source.readOn!(await list())
+    await add(review)
+    for (const since of [mark!, (await source.readOn!(await list(), { since: mark! })).mark!]) {
+      const next = await source.readOn!(await list(), { since })
+      const whole = await source.read(await list())
+      const ids = next.events.flatMap((event) =>
+        event.type === 'turn.started' ? [event.turn.id] : [],
+      )
+      expect(next.later).toBe(true)
+      expect(next.events).toEqual(only(whole, ...ids))
+      expect(JSON.stringify(next.events)).toContain('enter review mode')
+    }
+  })
+
+  it('remembers so many turns, and begins again for what is about an older one', async () => {
+    const many = Array.from({ length: 400 }, (_, at) => [...turn(`t${at}`, 0), end(`t${at}`)])
+    const { source, list, add } = await saved(many.flat())
+    const { mark } = await source.readOn!(await list())
+    expect(mark!.length).toBeLessThan(100_000)
+    // No record starts this turn, and it is told from an old one all the same.
+    await add(run('unheard', 'step').slice(2))
+    const next = await source.readOn!(await list(), { since: mark! })
+    expect(next.later).toBe(true)
+    await add(run('t3', 'late').slice(2))
+    const late = await source.readOn!(await list(), { since: next.mark! })
+    expect(late.later).toBeUndefined()
+    expect(late.events).toEqual(await source.read(await list()))
+
+    await add([event({ type: 'thread_rolled_back', num_turns: 380 }), ...turn('new', 1)])
+    const back = await source.readOn!(await list(), { since: late.mark! })
+    expect(back.later).toBeUndefined()
+    expect(back.events).toEqual(await source.read(await list()))
   })
 
   it('is read from its beginning when the file is another one now', async () => {
@@ -147,34 +244,59 @@ describe('a very long Codex session', () => {
     expect(next.events).toEqual(await source.read(await list()))
   })
 
-  it('holds no more than its limit: the newest turns, whole', async () => {
+  it('is read in parts of whole turns, one after the other', async () => {
     const output = 'x'.repeat(10_000)
     const { source, list } = await saved(
       Array.from({ length: 20 }, (_, at) => [...turn(`t${at}`, 2, output), end(`t${at}`)]).flat(),
       { heldCharacters: 200_000 },
     )
     const whole = await source.read(await list())
-    const read = await source.readOn!(await list())
-    const held = read.events.flatMap((event) =>
-      event.type === 'turn.started' ? [event.turn.id] : [],
-    )
-    expect(read.later).toBe(true)
-    expect(read.cut).toBeUndefined()
-    expect(held.length).toBeGreaterThan(2)
-    expect(held.length).toBeLessThan(8)
-    expect(held.at(-1)).toBe('t19')
-    expect(read.events).toEqual(only(whole, ...held))
+    const parts: string[][] = []
+    let since: string | undefined
+    for (let more = true; more;) {
+      const read = await source.readOn!(await list(), since === undefined ? {} : { since })
+      const held = read.events.flatMap((event) =>
+        event.type === 'turn.started' ? [event.turn.id] : [],
+      )
+      expect(read.later).toBe(since === undefined ? undefined : true)
+      expect(read.cut).toBeUndefined()
+      expect(read.events).toEqual(only(whole, ...held))
+      expect(held.length).toBeLessThan(8)
+      parts.push(held)
+      more = read.until !== undefined
+      if (more) {
+        const following = whole.find(
+          (event) => event.type === 'turn.started' && event.turn.id === `t${parts.flat().length}`,
+        )
+        expect(following).toMatchObject({ turn: { createdAt: read.until } })
+      }
+      since = read.mark
+    }
+    expect(parts.length).toBeGreaterThan(3)
+    expect(parts.flat()).toEqual(Array.from({ length: 20 }, (_, at) => `t${at}`))
   })
 
-  it('keeps the prompt and the newest steps of a turn that is longer than the limit', async () => {
+  it('gives a longer turn a part of its own', async () => {
     const output = 'x'.repeat(10_000)
     const { source, list } = await saved(
-      [...turn('short', 1), end('short'), ...turn('night', 60, output)],
+      [...turn('short', 1), end('short'), ...turn('long', 20, output), end('long')],
       { heldCharacters: 200_000 },
     )
-    const whole = only(await source.read(await list()), 'night')
+    const whole = await source.read(await list())
+    const before = await source.readOn!(await list())
+    expect(before.events).toEqual(only(whole, 'short'))
+    const own = await source.readOn!(await list(), { since: before.mark! })
+    expect(own.cut).toBeUndefined()
+    expect(own.until).toBeUndefined()
+    expect(own.events).toEqual(only(whole, 'long'))
+  })
+
+  it('keeps the prompt and the newest steps of a turn that no part can hold', async () => {
+    const output = 'x'.repeat(10_000)
+    const { source, list } = await saved([...turn('night', 60, output)], { heldCharacters: 50_000 })
+    const whole = await source.read(await list())
     const read = await source.readOn!(await list())
-    expect(read).toMatchObject({ later: true, cut: ['night'], mark: expect.any(String) })
+    expect(read).toMatchObject({ cut: ['night'], mark: expect.any(String) })
     const [prompt, ...kept] = steps(read.events)
     expect(prompt).toBe(steps(whole)[0])
     expect(kept.length).toBeGreaterThan(2)
@@ -183,5 +305,60 @@ describe('a very long Codex session', () => {
     // Its next read goes on at the same turn, and has the same steps by the same names.
     const next = await source.readOn!(await list(), { since: read.mark! })
     expect(next.events).toEqual(read.events)
+    // So it is not one that has to be there already: the chat may never have taken it.
+    expect(next.known).toBeUndefined()
+  })
+
+  it("takes a reviewer's prompt for no message of the user in such a turn either", async () => {
+    const rich = (turn_id: string, item: unknown) =>
+      event({ type: 'item_completed', turn_id, item })
+    const { source, list } = await saved(
+      [
+        ...turn('review', 1),
+        rich('review', { type: 'EnteredReviewMode', id: 'in' }),
+        rich('review', {
+          type: 'UserMessage',
+          id: 'ask',
+          content: [{ type: 'text', text: 'You are the reviewer' }],
+        }),
+        ...Array.from({ length: 60 }, (_, at) => run('review', `r${at}`, 'x'.repeat(1_000))).flat(),
+      ],
+      { heldCharacters: 10_000 },
+    )
+    const read = await source.readOn!(await list())
+    expect(read.cut).toEqual(['review'])
+    expect(JSON.stringify(read.events)).not.toContain('You are the reviewer')
+    expect(JSON.stringify(await source.read(await list()))).not.toContain('You are the reviewer')
+  })
+
+  it('keeps the same changed files of a turn wherever a read began', async () => {
+    const change = (turn_id: string, id: string, size: number) =>
+      event({
+        type: 'item_completed',
+        turn_id,
+        item: {
+          type: 'FileChange',
+          id,
+          status: 'completed',
+          changes: { [`/project/${id}`]: { type: 'add', content: 'x'.repeat(size) } },
+        },
+      })
+    const { source, list, add } = await saved([
+      ...turn('one', 0),
+      ...Array.from({ length: 33 }, (_, at) => change('one', `big${at}`, 990_000)),
+      end('one'),
+      ...turn('two', 0),
+      change('two', 'small', 70_000),
+      end('two'),
+      ...turn('three', 0),
+    ])
+    const first = await source.readOn!(await list())
+    const small = () => only(first.events, 'two')
+    expect(JSON.stringify(small())).not.toContain('too large to show')
+    // The turn that changed that much keeps what one may.
+    expect(JSON.stringify(only(first.events, 'one'))).toContain('too large to show')
+    await add([event({ type: 'thread_rolled_back', num_turns: 1 }), ...turn('four', 1)])
+    const again = await source.readOn!(await list())
+    expect(only(again.events, 'two')).toEqual(small())
   })
 })

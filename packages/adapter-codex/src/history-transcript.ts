@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { DomainEvent, Item, ProviderHistorySession, Turn } from '@harness/contracts'
 import { object, timestamp } from './history-values.js'
 import {
@@ -18,6 +19,19 @@ type Entry = {
   kind: 'rich' | 'response' | 'event'
   weight: number
 }
+type TurnEnd = { status: 'completed' | 'failed' | 'interrupted'; completedAt?: number }
+/** A turn from before the place a read begins at, as far as later records can still change it. */
+export type KnownTurn = {
+  id: string
+  createdAt: number
+  end?: TurnEnd
+  answered?: true
+  prompted?: true
+  /** A read gave steps of it. */
+  shown?: true
+  /** Its calls without a finished step, and the items that show them: the step replaces those. */
+  calls?: Array<[call: string, item: string]>
+}
 /** Where a turn begins in its rollout, and what the parser knew by then: enough to read on there. */
 export type TurnPlace = {
   index: number
@@ -26,26 +40,54 @@ export type TurnPlace = {
   opened: number
   lifecycle: boolean
   typed: boolean
+  /** The turns before it, oldest first, and of those before them only what tells their ids. */
+  known: KnownTurn[]
+  older: string
+  /** Turns that run inside another, by that one, and those that were taken back. */
+  inner: Array<[inner: string, root: string]>
+  withdrawn: string[]
 }
+/** `index` is the record that said so, which tells what was known at an earlier one. */
+type Known<T> = { index: number; value: T }
 type SavedTurn = {
   id: string
   createdAt: number
   completedAt?: number
-  status?: 'completed' | 'failed' | 'interrupted'
+  status?: TurnEnd['status']
+  /** Every end it was given. */
+  ends: Array<Known<TurnEnd>>
   entries: Entry[]
   /** It holds work or an answer, so what the user says next begins another turn. */
-  answered?: true
+  answered?: { index: number }
   /** The user said something in it. */
-  prompted?: true
-  place?: TurnPlace
+  prompted?: { index: number }
   /** About how many characters its entries hold. */
   weight: number
-  /** All of its entries were let go, or its oldest ones. */
-  left?: true
+  /** It began before the records that are read, and what it was like then. */
+  before?: KnownTurn
+  /** Its oldest entries were let go. */
   cut?: true
   /** Changed files were let go too, so what the turn changed cannot be told. */
   changesCut?: true
+  shown?: true
 }
+/** The start of a turn, with what is needed to read on there later. */
+export type Opening = {
+  turn: SavedTurn
+  createdAt: number
+  index: number
+  bytes: number
+  opened: number
+  lifecycle: boolean
+  typed: boolean
+  before: SavedTurn[]
+}
+/** How many turns, and calls of theirs, a place names when nothing more is to be read soon. */
+const KNOWN_TURNS = 256
+const KNOWN_CALLS = 1_000
+/** Characters of an id's hash: a chat can have thousands of turns, and every read saves them. */
+const TOLD_BY = 6
+const told = (id: string) => createHash('sha256').update(id).digest('base64').slice(0, TOLD_BY)
 
 /**
  * Native lifecycle items take precedence over their wire/event echoes. Each
@@ -75,31 +117,46 @@ export function* parseCodexTurns(
 }
 
 /**
- * State shared by whole-rollout reads and repeated projections of a growing child. With a
- * `limit` it holds about that many characters at most and lets the oldest work go for newer
- * work. `from` is where the records begin when they are not the whole rollout.
+ * State shared by whole-rollout reads and repeated projections of a growing child. `from` is
+ * where the records begin when they are not the whole rollout: a turn's start. A turn that
+ * holds more than `most` characters lets its oldest work go.
  */
 export function codexHistoryParser(
   session: ProviderHistorySession,
   turnPrefix = session.id,
-  { limit = Infinity, from }: { limit?: number; from?: TurnPlace | undefined } = {},
+  { most = Infinity, from }: { most?: number; from?: TurnPlace | undefined } = {},
 ) {
   let projected: WeakMap<SavedTurn, Item[]> | undefined
-  const turns: SavedTurn[] = []
-  /** The first turn whose entries are still held. */
-  let firstHeld = 0
+  const turns: SavedTurn[] = (from?.known ?? []).map((known) => ({
+    id: known.id,
+    createdAt: known.createdAt,
+    ...known.end,
+    ends: known.end ? [{ index: -1, value: known.end }] : [],
+    entries: [],
+    weight: 0,
+    ...(known.answered ? { answered: { index: -1 } } : {}),
+    ...(known.prompted ? { prompted: { index: -1 } } : {}),
+    ...(known.shown ? { shown: true } : {}),
+    before: known,
+  }))
   let held = 0
   /** Where the record that is being added stands. */
-  let here: { index: number; bytes: number } | undefined
-  /** Takes what belongs to a turn from before `from`. */
-  const earlier: SavedTurn = { id: '', createdAt: 0, entries: [], weight: 0, left: true }
+  let here = { index: 0, bytes: 0 }
+  /** The newest turn's start, and the one before it: also of turns taken back since. */
+  let openings: Opening[] = []
   let reachesBack = false
-  const nativeTurns = new Map<string, SavedTurn>()
+  /** Names no turn has any more: those of turns taken back, and what a turn was called first. */
+  const gone = new Set<string>()
+  const withdrawn = new Set<string>(from?.withdrawn)
+  const unnamed = (saved: SavedTurn) => saved.id.startsWith(`${turnPrefix}:turn:`)
+  const nativeTurns = new Map(
+    turns.flatMap((saved) => (unnamed(saved) ? [] : [[saved.id, saved] as const])),
+  )
   /**
    * A turn Codex runs inside another, by its root turn. Codex 0.166 starts a
    * review's reviewer this way and never ends it (fixtures/review-rollout-codex-0.166.jsonl).
    */
-  const innerTurns = new Map<string, string>()
+  const innerTurns = new Map<string, string>(from?.inner)
   let current: SavedTurn | undefined
   /** Turns opened so far, withdrawn ones too: one without an id is named after its place. */
   let opened = from?.opened ?? 0
@@ -107,7 +164,17 @@ export function codexHistoryParser(
   let lifecycle = from?.lifecycle ?? false
   /** What the user typed is there as events; other user messages can be context Codex added. */
   let typed = from?.typed ?? false
-  const unnamed = (saved: SavedTurn) => saved.id.startsWith(`${turnPrefix}:turn:`)
+  function end(saved: SavedTurn, value: TurnEnd): void {
+    saved.status = value.status
+    if (value.completedAt !== undefined) saved.completedAt = value.completedAt
+    saved.ends.push({ index: here.index, value: { ...value } })
+  }
+  const isOlder = (id: string) => {
+    const hash = told(id)
+    for (let at = 0; at < from!.older.length; at += TOLD_BY)
+      if (from!.older.startsWith(hash, at)) return true
+    return false
+  }
   function turn(id: unknown, createdAt: number, start = false): SavedTurn {
     const nativeId = typeof id === 'string' ? (innerTurns.get(id) ?? id) : undefined
     const existing = nativeId ? nativeTurns.get(nativeId) : undefined
@@ -120,21 +187,26 @@ export function codexHistoryParser(
     if (current && !nativeId) return current
     // An older Codex left its last turn without an end, and a newer one went on from there.
     if (current && !current.status && start && unnamed(current) && current.answered)
-      current.status = 'completed'
+      end(current, { status: 'completed' })
     if (current && !current.status && nativeId && unnamed(current)) {
       projected?.delete(current)
+      gone.add(current.id)
       current.id = nativeId
       nativeTurns.set(nativeId, current)
       return current
     }
-    if (from && nativeId && !start) return earlier
+    if (from?.older && nativeId && isOlder(nativeId)) reachesBack = true
     current = {
       id: nativeId ?? `${turnPrefix}:turn:${opened}`,
       createdAt,
+      ends: [],
       entries: [],
       weight: 0,
-      ...(here ? { place: { ...here, opened, lifecycle, typed } } : {}),
     }
+    openings = [
+      ...openings.slice(-1),
+      { turn: current, createdAt, ...here, opened, lifecycle, typed, before: turns.slice() },
+    ]
     opened += 1
     if (nativeId) nativeTurns.set(nativeId, current)
     turns.push(current)
@@ -144,31 +216,24 @@ export function codexHistoryParser(
   /** The user took back the last `count` prompts and everything after them. */
   function rollBack(count: number): void {
     while (count > 0 && turns.length > 0) {
-      const gone = turns.pop()!
-      nativeTurns.delete(gone.id)
-      held -= gone.weight
-      if (gone.prompted) count -= 1
+      const taken = turns.pop()!
+      nativeTurns.delete(taken.id)
+      gone.add(taken.id)
+      withdrawn.add(taken.id)
+      held -= taken.weight
+      if (taken.prompted) count -= 1
     }
-    firstHeld = Math.min(firstHeld, turns.length)
-    if (from && count > 0) reachesBack = true
+    if (count > 0 && from?.older) reachesBack = true
     current = undefined
   }
 
-  /** Lets the oldest work go until what is held fits: whole turns first, then the newest one's. */
-  function fit(): void {
-    while (held > limit && firstHeld < turns.length - 1 && turns[firstHeld] !== current) {
-      const oldest = turns[firstHeld++]!
-      held -= oldest.weight
-      projected?.delete(oldest)
-      Object.assign(oldest, { entries: [], weight: 0, left: true })
-    }
-    const last = turns[firstHeld]
+  /** Lets a turn's oldest work go. */
+  function fit(saved: SavedTurn): void {
     // Down to half, or every further record would go through all the entries again.
-    if (held > limit && last) cutTurn(last, held - limit / 2, isPromptOrChange)
-    if (held > limit && last) {
-      last.changesCut = true
-      cutTurn(last, held - limit / 2, isPrompt)
-    }
+    cutTurn(saved, saved.weight - most / 2, (entry) => framesTurn(entry) || isFileChange(entry))
+    if (saved.weight <= most) return
+    saved.changesCut = true
+    cutTurn(saved, saved.weight - most / 2, framesTurn)
   }
 
   function cutTurn(saved: SavedTurn, excess: number, stays: (entry: Entry) => boolean): void {
@@ -194,7 +259,7 @@ export function codexHistoryParser(
     record: RecordValue,
     { bytes, weight = 0 }: { bytes?: number; weight?: number } = {},
   ): void {
-    here = bytes === undefined ? undefined : { index, bytes }
+    here = { index, bytes: bytes ?? 0 }
     const payload = object(record.payload)
     const createdAt = timestamp(record.timestamp, session.createdAt)
     if (typeof payload.turn_id === 'string' || payload.type === 'task_started') lifecycle = true
@@ -218,13 +283,15 @@ export function codexHistoryParser(
       // An inner turn's end does not end the turn it runs in.
       if (innerTurns.has(String(payload.turn_id))) return
       const active = turn(payload.turn_id, createdAt)
-      active.status =
-        payload.type === 'turn_aborted'
-          ? 'interrupted'
-          : payload.type === 'task_failed'
-            ? 'failed'
-            : 'completed'
-      active.completedAt = timestamp(payload.completed_at, createdAt)
+      end(active, {
+        status:
+          payload.type === 'turn_aborted'
+            ? 'interrupted'
+            : payload.type === 'task_failed'
+              ? 'failed'
+              : 'completed',
+        completedAt: timestamp(payload.completed_at, createdAt),
+      })
       return
     }
     const kind =
@@ -258,43 +325,103 @@ export function codexHistoryParser(
       // Codex before 0.100 marked no turns. A prompt is saved twice there, as a message and
       // as an event, and only the event begins the turn: the message can be context.
       if (!current.status && unnamed(current) && current.answered && (kind === 'event' || !typed))
-        current.status = 'completed'
+        end(current, { status: 'completed' })
       if (current.status) current = undefined
     }
     if (prompt && kind === 'event') typed = true
     const saved = turn(kind === 'rich' ? payload.turn_id : undefined, createdAt)
     projected?.delete(saved)
-    if (prompt) saved.prompted = true
-    else saved.answered = true
-    if (saved.left) return
+    if (prompt) saved.prompted ??= { index }
+    else saved.answered ??= { index }
     saved.entries.push(entry)
     saved.weight += weight
     held += weight
-    if (held > limit) fit()
+    if (saved.weight > most) fit(saved)
+  }
+
+  /** What was known where a turn began: what came after it is read again from there. */
+  function placeOf(
+    { turn: _, createdAt: _at, before, ...opening }: Opening,
+    last: boolean,
+  ): TurnPlace {
+    let calls = last ? KNOWN_CALLS : Infinity
+    const kept = last ? before.slice(-KNOWN_TURNS) : before
+    const known = kept.toReversed().map((saved): KnownTurn => {
+      // The record that opens a turn can end the one before it.
+      const ended = saved.ends.findLast(({ index }) => index <= opening.index)?.value
+      const open = calls > 0 ? openCalls(saved).slice(-calls) : []
+      calls -= open.length
+      return {
+        id: saved.id,
+        createdAt: saved.createdAt,
+        ...(ended ? { end: ended } : {}),
+        ...(saved.answered && saved.answered.index < opening.index ? { answered: true } : {}),
+        ...(saved.prompted && saved.prompted.index < opening.index ? { prompted: true } : {}),
+        ...(saved.shown ? { shown: true } : {}),
+        ...(open.length > 0 ? { calls: open } : {}),
+      }
+    })
+    return {
+      ...opening,
+      known: known.toReversed(),
+      older:
+        (from?.older ?? '') +
+        before
+          .slice(0, before.length - kept.length)
+          .map(({ id }) => told(id))
+          .join(''),
+      inner: [...innerTurns].slice(last ? -KNOWN_TURNS : 0),
+      withdrawn: [...withdrawn].slice(last ? -KNOWN_TURNS : 0),
+    }
   }
 
   return {
     add,
-    events: () =>
-      historyEvents(turns.slice(firstHeld), session, lifecycle ? 'interrupted' : 'completed'),
-    /** What the held entries weigh, and what is missing from them. */
-    held: () => ({
-      weight: held,
-      /** Turns, or work of the first ones held, were let go or come before `from`. */
-      later: from !== undefined || firstHeld > 0 || turns.some((saved) => saved.cut),
-      cut: turns.flatMap((saved) => (saved.cut ? [saved.id] : [])),
-      /** The user took back turns from before `from`: these records alone do not tell which. */
-      reachesBack,
-    }),
     /**
-     * Where the next read goes on: at the newest turn, or at one shortly before it that has
-     * no end yet, for that end can still come.
+     * Whole turns, and what is new of those from before `from`. A new Codex that goes on in an
+     * old one's rollout changes what a turn without an end counts as.
      */
-    place: (): TurnPlace | undefined => {
-      let at = turns.length - 1
-      for (let back = 0; back < 2 && at > firstHeld && !turns[at - 1]!.status; back += 1) at -= 1
-      return turns[at]?.place
+    *events(): Generator<DomainEvent[]> {
+      const unended = lifecycle ? 'interrupted' : 'completed'
+      const given = turns.filter(
+        (saved) =>
+          !saved.before ||
+          saved.entries.length > 0 ||
+          (saved.shown &&
+            (saved.ends.length > (saved.before.end ? 1 : 0) ||
+              (!saved.status && lifecycle !== from?.lifecycle))),
+      )
+      yield* historyEvents(given, session, unended)
     },
+    /** About how many characters are held. */
+    weight: () => held,
+    /** What `events`, once they were taken, do not say themselves. */
+    missing: () => {
+      const earlier = turns.filter(({ before }) => before)
+      return {
+        cut: turns.flatMap((saved) => (saved.cut || saved.before ? [saved.id] : [])),
+        known: earlier.flatMap(({ id, before }) => (before!.shown ? [id] : [])),
+        // A name can be given again: by a turn that was taken back and goes on.
+        gone: [
+          ...[...gone].filter((id) => !turns.some((saved) => saved.id === id)),
+          ...turns.flatMap(({ id, before, shown }) => (before || shown ? [] : [id])),
+        ],
+        goneItems: earlier.flatMap(({ entries, before }) => {
+          const finished = new Set(entries.map(({ payload }) => payload.id))
+          return (before!.calls ?? []).flatMap(([call, item]) => (finished.has(call) ? [item] : []))
+        }),
+        /** A record is about a turn from before all that is known: these alone do not tell which. */
+        reachesBack,
+      }
+    },
+    /** The newest turn's start, also when it was taken back since, and the one before it. */
+    openings: (): readonly Opening[] => openings,
+    holds: ({ turn }: Opening) => turns.includes(turn),
+    /** Leaves out the newest turn: it is read from its start later. */
+    leaveOut({ turn }: Opening): void {
+      if (turns.at(-1) === turn) turns.pop()
+    },
+    placeOf,
     items: () => {
       const cache = (projected ??= new WeakMap<SavedTurn, Item[]>())
       return turns.flatMap((saved) => {
@@ -329,7 +456,8 @@ function* historyEvents(
   ]
   for (const saved of turns) {
     const items = turnItems(saved, session.workspacePath)
-    if (items.length === 0) continue
+    if (items.length === 0 && !(saved.before && saved.shown)) continue
+    saved.shown = true
     const status = saved.status ?? unended
     const mapped: Turn = {
       id: saved.id,
@@ -343,7 +471,8 @@ function* historyEvents(
       events.push({ type: 'item.completed', item })
       if (diff) diffs.push(diff)
     }
-    const patch = saved.changesCut ? undefined : turnDiff(diffs)
+    // What a turn changed in all is told by all of its changes.
+    const patch = saved.changesCut || saved.before ? undefined : turnDiff(diffs)
     if (patch) events.push({ type: 'diff.updated', turnId: saved.id, diff: patch })
     events.push({
       type: 'turn.completed',
@@ -362,11 +491,32 @@ function isPrompt({ kind, payload }: Entry): boolean {
   return payload.type === 'message' && payload.role === 'user'
 }
 
-function isPromptOrChange(entry: Entry): boolean {
+/** What a turn cannot do without: the prompts, and which of them the user did not write. */
+function framesTurn(entry: Entry): boolean {
   return (
     isPrompt(entry) ||
-    (entry.kind === 'rich' && String(entry.payload.type).toLowerCase() === 'filechange')
+    (entry.kind === 'rich' &&
+      (entry.payload.type === 'EnteredReviewMode' || entry.payload.type === 'ExitedReviewMode'))
   )
+}
+
+function isFileChange({ kind, payload }: Entry): boolean {
+  return kind === 'rich' && String(payload.type).toLowerCase() === 'filechange'
+}
+
+/** The turn's calls that no finished step stands for, by the names of the items that show them. */
+function openCalls({ id, entries, before }: SavedTurn): Array<[call: string, item: string]> {
+  const finished = new Set(
+    entries.flatMap(({ kind, payload }) => (kind === 'rich' ? [payload.id] : [])),
+  )
+  const calls = entries.flatMap(({ kind, payload, index }): Array<[string, string]> =>
+    kind === 'response' &&
+    String(payload.type).endsWith('_call') &&
+    typeof payload.call_id === 'string'
+      ? [[payload.call_id, typeof payload.id === 'string' ? payload.id : `${id}:item:${index}`]]
+      : [],
+  )
+  return [...(before?.calls ?? []), ...calls].filter(([call]) => !finished.has(call))
 }
 
 /** Whether the entry is a tool call, with which the agent goes on after what it said. */
