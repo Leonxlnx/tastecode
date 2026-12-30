@@ -279,7 +279,11 @@ describe('reporting', () => {
     signals.list([chat('a')])
     await settle()
     expect(bridge.reportRunningAgents.mock.calls).toEqual([[1], [0]])
-    expect(onRunning.mock.calls).toEqual([[1], [0]])
+    expect(onRunning.mock.calls).toEqual([
+      [1, 0],
+      [1, 1],
+      [0, 0],
+    ])
   })
 
   it('repeats the working count while above zero, and stops at zero', async () => {

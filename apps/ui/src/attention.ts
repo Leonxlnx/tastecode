@@ -74,10 +74,18 @@ const WORKING = new Set<ChatActivity | undefined>(['starting', 'working'])
 
 /** Chats with a turn under way, or whose helpers or commands go on after it (a restart would end
     them too), side chats and the editor's included. */
-export function runningCount(chats: readonly ChatSummary[]): number {
-  let count = 0
-  for (const chat of chats) if (RUNNING.has(activityOf(chat)) || chat.background?.busy) count += 1
-  return count
+export const runningCount = (chats: readonly ChatSummary[]): number => runningChats(chats).running
+
+/** The same count, and how many of them wait for your answer: after a restart they still do. */
+function runningChats(chats: readonly ChatSummary[]): { running: number; asking: number } {
+  let running = 0
+  let asking = 0
+  for (const chat of chats) {
+    const activity = activityOf(chat)
+    if (RUNNING.has(activity) || chat.background?.busy) running += 1
+    if (activity === 'approval' || activity === 'input') asking += 1
+  }
+  return { running, asking }
 }
 
 /** Whether a chat keeps the computer awake: its agent works, or its helpers or commands go on
@@ -171,8 +179,8 @@ export function createChatSignals(deps: {
   bridge: Pick<ShellBridge, 'reportChatAttention' | 'reportRunningAgents' | 'reportWorkingAgents'>
   /** The notification mode, read at each report. */
   mode: () => ChatNotificationMode
-  /** The running count, for the update that waits for running chats (updates.ts). */
-  onRunning?: (count: number) => void
+  /** The running count, and how many of them wait for an answer, for the update (updates.ts). */
+  onRunning?: (count: number, asking: number) => void
   setIntervalFn?: typeof setInterval
   clearIntervalFn?: typeof clearInterval
 }): ChatSignals {
@@ -183,6 +191,7 @@ export function createChatSignals(deps: {
   let owed = false
   let sent: ChatAttentionReport | undefined
   let running: number | undefined
+  let asking: number | undefined
   let working: number | undefined
   let repeat: ReturnType<typeof setInterval> | undefined
   let disposed = false
@@ -196,12 +205,11 @@ export function createChatSignals(deps: {
       sent = attention
       bridge.reportChatAttention?.(attention)
     }
-    const nowRunning = runningCount(chats)
-    if (nowRunning !== running) {
-      running = nowRunning
-      bridge.reportRunningAgents?.(nowRunning)
-      deps.onRunning?.(nowRunning)
-    }
+    const now = runningChats(chats)
+    if (now.running !== running) bridge.reportRunningAgents?.(now.running)
+    if (now.running !== running || now.asking !== asking) deps.onRunning?.(now.running, now.asking)
+    running = now.running
+    asking = now.asking
     const nowWorking = awakeCount(chats)
     if (nowWorking !== working) {
       working = nowWorking

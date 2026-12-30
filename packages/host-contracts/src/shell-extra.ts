@@ -36,8 +36,9 @@ export type ShellClientMessage =
 
 /** Engine → window. */
 export type ShellHostMessage =
-  /** Answers `shell.running`; no count when the server couldn't say. */
-  | { type: 'shell.runningCount'; id: string; count?: number }
+  /** Answers `shell.running`; no count when the server couldn't say. `goOn`: chats an update
+      ends go on by themselves after it ("Continue after a restart" is on). */
+  | { type: 'shell.runningCount'; id: string; count?: number; goOn?: boolean }
   /** Answers `shell.stop`, once every turn was asked to stop (or it took too long). */
   | { type: 'shell.stopped'; id: string }
   /** Answers `shell.source`. */
