@@ -413,13 +413,24 @@ function watchLive() {
         stopping: false,
         problem: message.error,
       })
+    else if (message.type === 'chat.deleted' && message.gone) {
+      deleted.add(message.chat)
+      set(tasks)
+    }
   })
   host.send({ type: 'tasks.watch' })
   // When the app was last here: what still ran then ended about then.
   window.addEventListener('pagehide', keep)
 }
 
+/** Chats that were deleted: what ended of theirs goes with them, and what still runs as it ends. */
+const deleted = new Set<string>()
+
 function set(next: Task[]) {
+  if (deleted.size)
+    next = next.filter(
+      (task) => !task.chat || !deleted.has(task.chat) || (running(task) && task.live),
+    )
   const ended = next.filter((task) => !running(task))
   if (ended.length > KEEP_ENDED) {
     const oldest = ended.sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))[KEEP_ENDED - 1]!.ended ?? 0

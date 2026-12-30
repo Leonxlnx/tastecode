@@ -438,6 +438,22 @@ describe('the Background tasks tool in the app', () => {
     expect(box.querySelector('.yl-task__command')!.getAttribute('title')).toBe(description)
   })
 
+  it('lets the tasks of a chat go with it when the chat is deleted', () => {
+    const [ended, runs] = ['b20', 'b21'].map((id) => ({ ...row, threadId: 'gone1', id }))
+    const other = { ...row, id: 'b22', description: 'pnpm build' }
+    const box = pane()
+    tell({ type: 'tasks.list', tasks: [ended!, { ...runs!, description: 'pnpm dev' }, other] })
+    tell({ type: 'tasks.list', tasks: [{ ...runs!, description: 'pnpm dev' }] })
+    // One that was kept after all keeps its tasks.
+    tell({ type: 'chat.deleted', chat: 'gone1', gone: false })
+    expect(read(box)).toContain(row.description)
+    // What still runs can be stopped until the server says that it ended.
+    tell({ type: 'chat.deleted', chat: 'gone1', gone: true })
+    expect(read(box)).toEqual(['Running now 1', 'pnpm dev', 'Today', 'pnpm build'])
+    tell({ type: 'tasks.list', tasks: [] })
+    expect(read(box)).toEqual(['Today', 'pnpm build'])
+  })
+
   it('takes one that ended on its own off as finished', () => {
     tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b2', description: 'npm run dev' }] })
     tell({ type: 'tasks.list', tasks: [] })
