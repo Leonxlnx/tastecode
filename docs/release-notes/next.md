@@ -191,7 +191,8 @@ pasted into the release body of v0.6.0.
   until everything stops. Syntax reads it in parts until all of it is in the chat, and a message
   you send meanwhile doesn't wait for that.
 - Codex sessions that Codex has compressed, which it does with those nobody used for a week, can
-  be brought in, read, continued and moved to another account.
+  be brought in, read, continued and moved to another account. In a project whose sessions
+  you chose in an earlier import, they wait in the next import's list.
 - Going back to before a message in a very long chat holds up your other chats far less. Moving
   such a chat to another agent, or opening a side chat from it, no longer takes all of it into
   memory: the agent gets the newest part, and what you asked first.

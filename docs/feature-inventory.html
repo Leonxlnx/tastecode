@@ -1278,15 +1278,16 @@
                   new session that gets the conversation, and the chat says so; its own commands are
                   in the / menu; a command it leaves running is a background task with Stop (looked
                   for 3 s after a turn that ran one, then every 5 s; the agent itself, a shell it
-                  keeps open and its tool servers are not taken for one), and the agent is not ended
-                  while it runs; Always this session is kept by the app where the agent has no such
-                  answer, for exactly that command or file, until the session ends or the access
-                  level changes; a question that crosses a Stop is refused at once; steps and
-                  questions of an unknown kind are shown and can be answered; an answer cut by a
-                  length limit stands, with a line under it; an agent that ends says its last line;
-                  of a picture it sends the chat says that one came, or links it (2026-12-30, with
-                  stand-ins, also in a packaged test build on Windows, and captured frames; no real
-                  agent)</span
+                  keeps open and its tool servers are not taken for one), a Stop that could not be
+                  done says so and leaves the task there, and the agent is not ended while it runs,
+                  all of it for Antigravity too; Always this session is kept by the app where the
+                  agent has no such answer, for exactly that command or file, until the session ends
+                  or the access level changes; a question that crosses a Stop is refused at once;
+                  steps and questions of an unknown kind are shown and can be answered; an answer
+                  cut by a length limit stands, with a line under it; an agent that ends says its
+                  last line; of a picture it sends the chat says that one came, or links it
+                  (2026-12-30, with stand-ins, also in a packaged test build on Windows, and
+                  captured frames; no real agent)</span
                 ></span
               ></label
             >
@@ -2852,9 +2853,10 @@
                   never one that still runs or waits for approval, and no look at a command that
                   still runs; a long turn under way keeps its newest two stretches in sight and
                   folds the rest into one line, Earlier work with its steps, also a turn the agent
-                  began by itself, as after a crash or an update; a question reads Asked you a
-                  question there, and a step nobody allowed is counted as not allowed, and reads so
-                  after a restart too</span
+                  began by itself, as after a crash or an update, and once opened it stays open as
+                  older rows come in; a question reads Asked you a question there, and a step nobody
+                  allowed is counted as not allowed, and reads so after a restart too, but never one
+                  that printed something or ended by itself</span
                 ></span
               ></label
             >
@@ -2879,17 +2881,18 @@
                   frame, and that step and a taller chat box are followed in the same frame, before
                   paint; a scroll to exactly where the follower put the column (within 2 px) is its
                   own, also when a long frame laid out new text before it was reported, so a long
-                  answer is followed to its end (#3318); only an upward move, upward wheel or scroll
-                  key leaves follow, and a downward scroll within 56 px of the end, or a gesture
-                  that asked for the end, follows again; a turn that ends while the view still
-                  glides, or the right panel changing its width, does not count as scrolling away
-                  (2026-12-30; before, a fast answer was left short of its last lines); Jump to
-                  latest shows only beyond 160 px from the end and to a reader who left it, hides
-                  below 96 px, fades in after 120 ms and decelerates into the end; a new turn
-                  follows the natural end of the content with no blank room below it, short chats do
-                  not scroll into empty space, and a send from far up lands at once; Alt+Up /
-                  Alt+Down (Mac ⌥↑ / ⌥↓, left to a non-empty text box there) step to the previous or
-                  next message you sent and put it at the top, drawing turns far away at once and
+                  answer is followed to its end (#3318); any scroll up that the chat did not make
+                  itself leaves follow, by wheel, scroll bar, Page Up, Home, the arrow keys or the
+                  middle button (2026-12-30, in headless Edge), and a downward scroll within 56 px
+                  of the end, or a gesture that asked for the end, follows again; a turn that ends
+                  while the view still glides, or the right panel changing its width, does not count
+                  as scrolling away (2026-12-30; before, a fast answer was left short of its last
+                  lines); Jump to latest shows only beyond 160 px from the end and to a reader who
+                  left it, hides below 96 px, fades in after 120 ms and decelerates into the end; a
+                  new turn follows the natural end of the content with no blank room below it, short
+                  chats do not scroll into empty space, and a send from far up lands at once; Alt+Up
+                  / Alt+Down (Mac ⌥↑ / ⌥↓, left to a non-empty text box there) step to the previous
+                  or next message you sent and put it at the top, drawing turns far away at once and
                   asking for earlier pages past the first loaded message; a step away stops
                   following a streaming answer and a step past your last message goes back to the
                   end and follows it; Ctrl+G (Mac ⌃G) or the palette's "Go to a message…" opens an
@@ -2986,15 +2989,18 @@
                   it after accepting the Stop, and ends the agent process when it refuses the Stop
                   or has not ended the turn within 12 s, 30 s beside work in the background (Claude
                   Code 5 s without any answer, 10 s with one; the next send resumes the session); an
-                  agent that never answers a turn's start is ended by a Stop in the same time; Stop
-                  stays beside Send while something is written in the box; a message sent while the
-                  connection drops or the server restarts goes on by itself and reaches the agent
-                  once (#3403), and without a connection it waits in the chat, can be changed or
-                  removed, and Stop holds it; after five minutes without a connection it is back in
-                  its box with why (#3410); Stop also ends the subagents that go on after a turn
-                  (Claude Code, Codex, Grok; seen with the real Claude Code), and leaves commands in
-                  the background running; Stop ends the start of a new chat too (#3410); one that
-                  really failed comes back to its box with its words and attachments</span
+                  agent that never answers a turn's start is ended by a Stop in the same time, and
+                  so is one that cannot open a saved session: its chat goes on in a new session that
+                  gets the conversation (2026-12-30, with stand-ins); Stop stays beside Send while
+                  something is written in the box; a message sent while the connection drops or the
+                  server restarts goes on by itself and reaches the agent once (#3403), and without
+                  a connection it waits in the chat, can be changed or removed, and Stop holds it;
+                  after five minutes without a connection it is back in its box with why (#3410);
+                  Stop also ends the subagents that go on after a turn (Claude Code, Codex, Grok;
+                  seen with the real Claude Code), and leaves commands in the background running;
+                  Stop ends the start of a new chat too (#3410); one that really failed comes back
+                  to its box with its words and attachments, and its words are not lost when the app
+                  is ended by force right then</span
                 ></span
               ></label
             >
@@ -5915,19 +5921,20 @@
                 behind a Stop, a failure, a plan or waiting messages; see Chats go on by themselves
                 under New on 30 December 2026); with Continue after a restart off, or when the
                 server gives no answer within 1.5 s, it reads Stop N chats and update and stops
-                them; Update when they finish installs by itself once the last one ends, after the
-                server confirms no turn still runs or starts (a chat waiting on an approval or a
-                question counts; one that only holds queued prompts, as after a restart, does not,
-                since they come back after the update), the row reading Waits for N chats, with
-                Install later; closing the question stops nothing. A release build installs a ready
-                update on quit only when no chat ran as the quit began (on Windows; macOS applies a
-                ready update after exit either way). A developer build does the same with a newer
-                preview build. The installer runs at the end of the quit. It opens the app again
-                when Update was pressed or when the app was started again during the quit; after a
-                plain quit the app stays closed. An update that failed says why in plain words with
-                Try again, one that did not install is named at the next start, and a finished
-                download is kept until its version is installed, so it is fetched once (#3333; the
-                macOS path was tested only in code)
+                them; when that changed since the question was asked, it asks again; Update when
+                they finish installs by itself once the last one ends, after the server confirms no
+                turn still runs or starts (a chat waiting on an approval or a question counts; one
+                that only holds queued prompts, as after a restart, does not, since they come back
+                after the update), the row reading Waits for N chats, with Install later; closing
+                the question stops nothing. A release build installs a ready update on quit only
+                when no chat ran as the quit began (on Windows; macOS applies a ready update after
+                exit either way). A developer build does the same with a newer preview build. The
+                installer runs at the end of the quit. It opens the app again when Update was
+                pressed or when the app was started again during the quit; after a plain quit the
+                app stays closed. An update that failed says why in plain words with Try again, one
+                that did not install is named at the next start, and a finished download is kept
+                until its version is installed, so it is fetched once (#3333; the macOS path was
+                tested only in code)
                 <span
                   class="ui ui-yes"
                   title="Settings › About and the update button in the sidebar (gap 2, in the base)."
@@ -6945,12 +6952,13 @@
                   lists them, the next one first, then those a program starts, the paused and the
                   done ones, with the next run, the last run's time and result (a closed row says
                   Running, Needs you, Stopped or Didn't run too, also for a schedule without steps
-                  while its chat works or asks), Run now, Pause or Resume, Edit and Remove; a
-                  project's menu has Schedules…, which opens that list with the project's schedules
-                  alone; a schedule runs once a day also when the clock or the time zone goes back,
-                  and at the right time in the hour a clock change skips or repeats; editing its
-                  name or time keeps effort, speed, account and model; one whose project was removed
-                  shows its folder as "name (removed)"</span
+                  while its chat works or asks, but not for what somebody asks in that chat once the
+                  run is over), Run now, Pause or Resume, Edit and Remove; a project's menu has
+                  Schedules…, which opens that list with the project's schedules alone; a schedule
+                  runs once a day also when the clock or the time zone goes back, and at the right
+                  time in the hour a clock change skips or repeats; editing its name or time keeps
+                  effort, speed, account and model; one whose project was removed shows its folder
+                  as "name (removed)"</span
                 ></span
               ></label
             >
@@ -8276,8 +8284,8 @@
                   are there at once (Changes keeps the last six folders). Files looks at the disk
                   during a turn too, not only at its end. A folder that is gone is called gone, not
                   slow; what Git ignores is grey in a folder of thousands of files too, and beside a
-                  link to a folder; a file too long to edit is searched with Ctrl F like any other;
-                  a diff that was cut says so</span
+                  link to a folder; a file too long to edit is searched with Ctrl F like any other,
+                  without a Replace; a diff that was cut says so</span
                 ></span
               ></label
             >
@@ -8383,10 +8391,12 @@
                   >Codex packs a session nobody wrote to for a week (.jsonl.zst) and deletes the
                   plain file. Such a session is listed, brought in, read on, counted in Usage and
                   carried to another account like any other. It counts as the plain one it was, so
-                  packing alone has no chat read again and nothing counted twice. It is unpacked as
-                  a stream, a long one once for all its parts. One whose file is damaged says so,
-                  and a chat that has its turns already keeps them. Seen with made-up sessions
-                  packed the way Codex does it, not with one of a real Codex</span
+                  packing alone has no chat read again and nothing counted twice. One from before a
+                  project's import, which earlier versions could not list, does not come into that
+                  project by itself; the next import offers it. It is unpacked as a stream, a long
+                  one once for all its parts. One whose file is damaged says so, and a chat that has
+                  its turns already keeps them. Seen with made-up sessions packed the way Codex does
+                  it, not with one of a real Codex</span
                 ></span
               ></label
             >
