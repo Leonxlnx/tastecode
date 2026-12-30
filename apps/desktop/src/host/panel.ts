@@ -66,9 +66,15 @@ async function output(program: string, args: string[]): Promise<string> {
 }
 
 /** git's output in a folder, even when it exits with an error; empty without git. */
-async function gitOutput(args: string[], cwd: string, timeoutMs = GIT_TIMEOUT_MS): Promise<string> {
+async function gitOutput(args: string[], cwd: string, input?: string): Promise<string> {
   try {
-    return (await runGit(args, { cwd, timeoutMs })).stdout
+    return (
+      await runGit(args, {
+        cwd,
+        timeoutMs: GIT_TIMEOUT_MS,
+        ...(input === undefined ? {} : { input }),
+      })
+    ).stdout
   } catch (error) {
     return (error as { stdout?: string }).stdout ?? ''
   }
@@ -79,12 +85,14 @@ const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base'
 async function ignoredIn(path: string, entries: { name: string; dir: boolean }[]) {
   if (!entries.length) return new Set<string>()
   const asked = entries.map((one) => (one.dir ? `${one.name}/` : one.name))
-  const out = await gitOutput(['check-ignore', '--', ...asked], path)
+  // Told and answered as they are: as words of the command a large folder's names don't fit on
+  // Windows, and git answers a name with an umlaut in quotes and numbers.
+  const out = await gitOutput(['check-ignore', '-z', '--stdin'], path, asked.join('\0'))
   return new Set(
     out
-      .split('\n')
+      .split('\0')
       .filter(Boolean)
-      .map((line) => line.replace(/\/$/, '')),
+      .map((name) => name.replace(/\/$/, '')),
   )
 }
 
@@ -449,6 +457,16 @@ function gitSaid(error: unknown): string | undefined {
   )
 }
 
+/** Git can't start in a folder that isn't there, and then says nothing: that is no slow answer. */
+async function folderGone(path: string, error: unknown): Promise<string | undefined> {
+  if (error instanceof GitError && error.timedOut) return undefined
+  const there = await stat(path).then(
+    (at) => at.isDirectory(),
+    (why: NodeJS.ErrnoException) => why.code !== 'ENOENT' && why.code !== 'ENOTDIR',
+  )
+  return there ? undefined : 'The folder was moved or deleted.'
+}
+
 /** A folder's local branches, by the names `git switch` takes, and the one it is on. */
 export async function readBranches(
   path: string,
@@ -483,7 +501,7 @@ export async function readChanges(path: string): Promise<Listed & ChangesExtras>
     return root === undefined ? none : await listChanges(path, root)
   } catch (error) {
     if ((await gitFile()) === undefined) return { ...none, git: 'missing' }
-    const said = gitSaid(error)
+    const said = gitSaid(error) ?? (await folderGone(path, error))
     return { ...none, git: 'failed', ...(said ? { error: said } : {}) }
   }
 }

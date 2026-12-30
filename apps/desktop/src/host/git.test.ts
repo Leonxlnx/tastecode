@@ -25,7 +25,7 @@ vi.mock('@harness/proc/git', async (original) => ({
 }))
 
 const git = await vi.importActual<typeof import('@harness/proc/git')>('@harness/proc/git')
-const { listAllFiles, readBranches, readChanges, readPatch, startRepository } =
+const { listAllFiles, listFolder, readBranches, readChanges, readPatch, startRepository } =
   await import('./panel')
 const { cloneProject } = await import('./projects')
 
@@ -80,6 +80,18 @@ describe('when git gives no answer', () => {
       return { stdout: '', stderr: '' }
     })
     await expect(readChanges(project)).resolves.toEqual(nothing)
+  })
+
+  it('says of a folder that is gone that it is gone, not that git was slow', async () => {
+    // Started in no folder, git says nothing at all.
+    runGit.mockRejectedValue(new git.GitError('spawn git ENOENT', 'ENOENT'))
+    const removed = path.join(tmpdir(), 'host-git-removed', 'checkout')
+    await expect(readChanges(removed)).resolves.toEqual({
+      ...nothing,
+      root: removed,
+      error: 'The folder was moved or deleted.',
+    })
+    await expect(readChanges(tmpdir())).resolves.toEqual({ ...nothing, root: tmpdir() })
   })
 
   it('tells a folder git refuses from one that has no repository, in git’s words', async () => {
@@ -301,6 +313,20 @@ describe('a repository that arrives with its own config', () => {
   it('lists the project’s own files before new ones', async () => {
     writeFileSync(path.join(repo, '0-new.txt'), 'new\n')
     expect((await listAllFiles(repo)).files).toEqual(['.gitattributes', 'a.txt', '0-new.txt'])
+  }, 60_000)
+
+  it('knows the ignored ones of a folder by any name, also among thousands', async () => {
+    const folder = path.join(repo, 'photos')
+    mkdirSync(path.join(folder, 'build'), { recursive: true })
+    writeFileSync(path.join(folder, '.gitignore'), '*.log\nbuild/\n')
+    const ignored = ['build', 'a b.log', '\u00dcbersicht.log']
+    for (const name of ignored.slice(1)) writeFileSync(path.join(folder, name), '')
+    // More names than fit in one command on Windows.
+    for (let i = 0; i < 700; i++)
+      writeFileSync(path.join(folder, `a-photo-with-quite-an-ordinary-long-name-${i}.txt`), '')
+    const { entries } = await listFolder(folder, repo)
+    expect(entries.filter((one) => one.ignored).map((one) => one.name)).toEqual(ignored)
+    expect(entries).toHaveLength(704)
   }, 60_000)
 
   it('leaves out a submodule the repository says to ignore, which no commit takes', async () => {
