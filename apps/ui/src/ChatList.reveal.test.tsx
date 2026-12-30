@@ -50,27 +50,28 @@ const VIEW = 600
 const real = {
   rect: HTMLElement.prototype.getBoundingClientRect,
   rects: HTMLElement.prototype.getClientRects,
-  scrollBy: HTMLElement.prototype.scrollBy,
 }
-const glided = vi.fn()
+/** How far Archived still pushes its rows down as it opens. */
+let opening = 0
 let root: Root
 let host: HTMLElement
 beforeEach(() => {
   localStorage.clear()
   list.chats = CHATS
   list.known = true
-  glided.mockClear()
+  opening = 0
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] })
   HTMLElement.prototype.getClientRects = function () {
     return [new DOMRect()] as unknown as DOMRectList
   }
-  HTMLElement.prototype.scrollBy = glided as typeof real.scrollBy
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
     if (this.classList.contains('yl-chats')) return new DOMRect(0, 0, 240, VIEW)
     const flip = this.dataset['flip']
     if (!flip) return real.rect.call(this)
     const area = this.closest('.yl-chats')!
     const at = [...area.querySelectorAll('[data-flip]')].indexOf(this)
-    return new DOMRect(0, at * 30 - area.scrollTop, 240, 28)
+    const late = this.closest('[aria-label="Archived"]') ? opening : 0
+    return new DOMRect(0, at * 30 + late - area.scrollTop, 240, 28)
   }
   host = document.createElement('div')
   host.className = 'nd'
@@ -82,7 +83,7 @@ afterEach(async () => {
   document.body.innerHTML = ''
   HTMLElement.prototype.getBoundingClientRect = real.rect
   HTMLElement.prototype.getClientRects = real.rects
-  HTMLElement.prototype.scrollBy = real.scrollBy
+  vi.useRealTimers()
 })
 
 const show = (selected: string | null) =>
@@ -94,18 +95,43 @@ const show = (selected: string | null) =>
 const area = () => host.querySelector<HTMLElement>('.yl-chats')!
 const topOf = (flip: string) =>
   area().querySelector<HTMLElement>(`[data-flip="${flip}"]`)!.getBoundingClientRect().top
-/** Where a row ends up: what the list jumped, and what it glides after that. */
-const landsAt = (flip: string) =>
-  topOf(flip) - glided.mock.calls.reduce((sum, [to]) => sum + (to as ScrollToOptions).top!, 0)
+const MIDDLE = VIEW / 2 - 14
+const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
 
 it('brings a chat opened elsewhere into sight, gliding over the last of the way', async () => {
   await show(null)
   await show('c1')
   expect(area().scrollTop).toBe(0)
   await show('c258')
-  expect(landsAt('chat:c258')).toBeCloseTo(VIEW / 2 - 14)
-  expect(glided).toHaveBeenCalledOnce()
-  expect((glided.mock.calls[0]![0] as ScrollToOptions).top).toBe(VIEW)
+  // What is further away than the list is high, it has jumped already.
+  expect(topOf('chat:c258')).toBeCloseTo(MIDDLE + VIEW)
+  await pass(100)
+  expect(topOf('chat:c258')).toBeGreaterThan(MIDDLE)
+  expect(topOf('chat:c258')).toBeLessThan(MIDDLE + VIEW)
+  await pass(400)
+  expect(topOf('chat:c258')).toBeCloseTo(MIDDLE)
+})
+
+it('is there at once while the sidebar is closed: nobody sees it glide', async () => {
+  await show(null)
+  host.setAttribute('inert', '')
+  await show('c258')
+  expect(topOf('chat:c258')).toBeCloseTo(MIDDLE)
+})
+
+it('leaves the list to who scrolls it meanwhile, and to the chat opened after', async () => {
+  await show(null)
+  await show('c258')
+  await pass(50)
+  area().dispatchEvent(new Event('wheel'))
+  const at = area().scrollTop
+  await pass(400)
+  expect(area().scrollTop).toBe(at)
+  await show('c100')
+  await pass(50)
+  await show('c200')
+  await pass(400)
+  expect(topOf('chat:c200')).toBeCloseTo(MIDDLE)
 })
 
 it('starts at the chat the window came up with, at once', async () => {
@@ -115,8 +141,7 @@ it('starts at the chat the window came up with, at once', async () => {
   list.known = true
   list.chats = CHATS
   await show('c258')
-  expect(topOf('chat:c258')).toBeCloseTo(VIEW / 2 - 14)
-  expect(glided).not.toHaveBeenCalled()
+  expect(topOf('chat:c258')).toBeCloseTo(MIDDLE)
 })
 
 it('waits for a chat that was just sent, and shows a folded project’s row for its chat', async () => {
@@ -127,31 +152,22 @@ it('waits for a chat that was just sent, and shows a folded project’s row for 
   list.chats = CHATS.filter(({ id }) => id !== 'c258')
   await show(null)
   await show('c258')
-  expect(glided).not.toHaveBeenCalled()
+  await pass(400)
+  expect(area().scrollTop).toBe(0)
   list.chats = [...CHATS]
   await show('c258')
-  expect(landsAt('project:/p25')).toBeCloseTo(VIEW / 2 - 14)
+  await pass(400)
+  expect(topOf('project:/p25')).toBeCloseTo(MIDDLE)
 })
 
-it('goes to an archived chat once Archived has opened for it', async () => {
-  let opened = () => {}
-  const finished = new Promise<void>((done) => (opened = done))
-  const was = proto['getAnimations']
-  proto['getAnimations'] = function (this: HTMLElement) {
-    return this.matches('.yl-acc[data-open]') ? [{ finished }] : []
-  }
-  try {
-    list.chats = CHATS.map((one) => (one.id === 'c258' ? { ...one, archived: true } : one))
-    await show(null)
-    await show('c258')
-    // It was measured while Archived was as good as closed: the list stopped short of the chat.
-    expect(area().scrollTop).toBe(0)
-    expect(glided).not.toHaveBeenCalled()
-    await act(async () => opened())
-    expect(landsAt('chat:c258')).toBeCloseTo(VIEW / 2 - 14)
-  } finally {
-    proto['getAnimations'] = was
-  }
+it('goes to an archived chat while Archived opens for it', async () => {
+  list.chats = CHATS.map((one) => (one.id === 'c258' ? { ...one, archived: true } : one))
+  await show(null)
+  await show('c258')
+  // Measured only once, the list stopped short of it: Archived had not opened yet.
+  opening = 900
+  await pass(400)
+  expect(topOf('chat:c258')).toBeCloseTo(MIDDLE)
 })
 
 it('shows a folded group’s row for the chat in it, too', async () => {
@@ -167,18 +183,17 @@ it('shows a folded group’s row for the chat in it, too', async () => {
   list.chats = CHATS.map((one, i) => (i < 60 ? { ...one, pinned: true } : one))
   await show(null)
   await show('c258')
-  expect(landsAt('activity:earlier')).toBeCloseTo(VIEW / 2 - 14)
+  await pass(400)
+  expect(topOf('activity:earlier')).toBeCloseTo(MIDDLE)
 })
 
 it('stays where it is while the chat is in sight, and when the list changes under it', async () => {
   await show(null)
   await show('c258')
-  const at = area().scrollTop
-  glided.mockClear()
+  await pass(400)
   area().scrollTop = 0
   list.chats = [...CHATS]
   await show('c258')
+  await pass(400)
   expect(area().scrollTop).toBe(0)
-  area().scrollTop = at
-  expect(glided).not.toHaveBeenCalled()
 })
