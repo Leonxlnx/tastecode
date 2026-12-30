@@ -61,6 +61,23 @@ it('calls a subagent stopped that you or the app’s end stopped, and counts it 
   expect(notes).toEqual([undefined, 'Failed', 'Stopped', 'Stopped'])
 })
 
+it('shows a subagent that needs you or waits its turn as waiting, not as at work', () => {
+  const agent = (more: Partial<NonNullable<Tool['helper']>>) =>
+    row({
+      tool: 'agent',
+      title: 'Subagent',
+      detail: 'Check the links',
+      state: 'running',
+      helper: { item: `h${n}`, state: 'running', at: 1, ...more },
+    })
+  const items = [agent({}), agent({ needs: 'approval' }), agent({ queued: true })]
+  act(() => root.render(<Steps chat="c" items={items} live />))
+  const marks = [...host.querySelectorAll('.yl-tl .yl-tl__icon')].map((one) =>
+    one.querySelector('.yl-run') ? 'at work' : one.querySelector('.yl-mark-waiting') && 'waiting',
+  )
+  expect(marks).toEqual(['at work', 'waiting', 'waiting'])
+})
+
 describe("a group of steps' header counts only steps that have ended", () => {
   it('never counts a command that still waits for approval (E5)', () => {
     const asking = row({ tool: 'run', title: 'Run', detail: 'npm test', state: 'asking' })

@@ -35,6 +35,7 @@ import {
   TerminalIcon,
   ThoughtIcon,
   ToolIcon,
+  WaitingIcon,
   WarningIcon,
 } from '../icons'
 import { CheckIcon, ChevronIcon, CloseIcon } from '../pages/NavIcons'
@@ -474,7 +475,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {...(named ? menuOn(named) : {})}
         >
           <span className="yl-tl__icon">
-            {item.state === 'running' ? <RunningIcon /> : <Icon size={14} />}
+            {item.state !== 'running' ? (
+              <Icon size={14} />
+            ) : item.helper?.needs || item.helper?.queued ? (
+              <WaitingIcon />
+            ) : (
+              <RunningIcon />
+            )}
           </span>
           <span className="yl-tl__words">
             <span className="yl-tl__title">{verb}</span>
