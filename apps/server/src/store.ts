@@ -72,7 +72,7 @@ import {
   WHOLE_LOG,
   type HistoryRange,
 } from './history-order.js'
-import type { HistoryCarry } from './history-page.js'
+import { historyTurnKey, type HistoryCarry } from './history-page.js'
 import {
   profileStats,
   threadTokens,
@@ -5899,18 +5899,25 @@ export class Store {
    * After which row the chat's newest rows are no more than `bytes`, from a turn's start on;
    * `afterSeq` when all rows after that one are. A saved session of another app was seen to
    * bring 730 MB into one chat, and all of it in memory at once ended the server.
+   * `before`: the rows from that one on do not count. `anywhere`: the first one may stand
+   * inside a turn, which then is not left out whole.
    */
-  historyWithin(threadId: string, afterSeq: number, bytes: number): number {
+  historyWithin(
+    threadId: string,
+    afterSeq: number,
+    bytes: number,
+    { before = Number.MAX_SAFE_INTEGER, anywhere = false } = {},
+  ): number {
     if (this.#deleting(threadId)) return afterSeq
     const sizes = this.#db.prepare(
       `SELECT e.seq, octet_length(e.payload) AS size FROM events e
        LEFT JOIN provider_history_events p ON p.event_seq = e.seq
-       WHERE e.thread_id = ? AND e.seq > ? AND (p.active IS NULL OR p.active = 1)
+       WHERE e.thread_id = ? AND e.seq > ? AND e.seq < ? AND (p.active IS NULL OR p.active = 1)
        ORDER BY e.seq DESC`,
     )
     let left = bytes
     let after = afterSeq
-    for (const row of sizes.iterate(threadId, afterSeq) as Iterable<{
+    for (const row of sizes.iterate(threadId, afterSeq, before) as Iterable<{
       seq: SqliteInteger
       size: SqliteInteger
     }>) {
@@ -5919,16 +5926,158 @@ export class Store {
       after = Number(row.seq)
       break
     }
-    if (after === afterSeq) return afterSeq
+    if (after === afterSeq || anywhere) return after
     const turn = sqliteRow<{ seq: SqliteInteger }>(
       this.#db.prepare(
-        `${SHOWN_ROWS} AND json_valid(e.payload)
+        `${SHOWN_ROWS} AND e.seq < ? AND json_valid(e.payload)
            AND json_extract(e.payload, '$.type') = 'turn.started' ORDER BY e.seq LIMIT 1`,
       ),
       threadId,
       after,
+      before,
     )
     return turn ? Number(turn.seq) - 1 : after
+  }
+
+  /**
+   * The chat's rows after one and before another, read a few at a time with other work in
+   * between. Rows that went or came back meanwhile make it read again, at last in one go.
+   */
+  async historyInSlices(
+    threadId: string,
+    afterSeq: number,
+    before: number,
+  ): Promise<Array<{ seq: number; event: DomainEvent }>> {
+    const rows = this.#db.prepare(`${SHOWN_ROWS} AND e.seq < ? ORDER BY e.seq`)
+    for (let attempt = 0; ; attempt += 1) {
+      const epoch = this.historyEpoch(threadId)
+      const entries: Array<{ seq: number; event: DomainEvent }> = []
+      let read = afterSeq
+      for (let done = false; !done;) {
+        if (this.#closed || this.#deleting(threadId)) return []
+        const until = attempt < 4 ? performance.now() + SLICE_MS : Infinity
+        done = true
+        for (const row of rows.iterate(threadId, read, before) as Iterable<HistoryRow>) {
+          read = Number(row.seq)
+          const event = parseDomainEvent(row.payload, `history for thread ${threadId}`)
+          if (event !== undefined) entries.push({ seq: read, event })
+          if (performance.now() < until) continue
+          done = false
+          break
+        }
+        if (done) return entries
+        await nextTurn()
+        if (this.historyEpoch(threadId) !== epoch) break
+      }
+    }
+  }
+
+  /** The row a chat begins with, of those it shows. */
+  historyStart(threadId: string): number | undefined {
+    if (this.#deleting(threadId)) return undefined
+    const first = this.#db.prepare(
+      `SELECT e.seq FROM events e LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+       WHERE e.thread_id = ? AND (p.active IS NULL OR p.active = 1) ORDER BY e.seq LIMIT 1`,
+    )
+    const row = sqliteRow<{ seq: SqliteInteger }>(first, threadId)
+    return row && Number(row.seq)
+  }
+
+  /**
+   * What the user said in the chat up to a row, in the order it is shown: the first message, and
+   * of the others the newest ones that fit in `bytes`. `left`: how many of them do not.
+   */
+  userMessagesThrough(threadId: string, seq: number, bytes: number) {
+    const none: ReplayEntry[] = []
+    if (this.#deleting(threadId)) return { entries: none, left: 0 }
+    const said = this.#userMessageRows(threadId, 0, seq)
+    let room = bytes - (said[0]?.size ?? 0)
+    let from = said.length
+    while (from > 1 && (room -= said[from - 1]!.size) >= 0) from -= 1
+    const read = [...said.slice(0, 1), ...said.slice(Math.max(1, from))]
+    return {
+      entries: read.flatMap((row) => this.#entryAt(threadId, row.seq)),
+      left: Math.max(0, from - 1),
+    }
+  }
+
+  /** The rows of a chat's user messages in part of its log, in the order they are shown. */
+  #userMessageRows(
+    threadId: string,
+    from: number,
+    through: number,
+  ): Array<{ seq: number; size: number }> {
+    // Turns of a saved session can be read later than newer ones; their time tells.
+    const order = this.historyHasImportedTurns(threadId) ? 'e.at, e.seq' : 'e.seq'
+    return sqliteRows<{ seq: SqliteInteger; size: SqliteInteger }>(
+      this.#db.prepare(
+        `SELECT e.seq, octet_length(e.payload) AS size FROM user_submission_items u
+         JOIN events e ON e.seq = u.event_seq
+         LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+         WHERE u.thread_id = ? AND e.seq >= ? AND e.seq <= ?
+           AND (p.active IS NULL OR p.active = 1)
+         ORDER BY ${order}`,
+      ),
+      threadId,
+      from,
+      through,
+    ).map((row) => ({ seq: Number(row.seq), size: Number(row.size) }))
+  }
+
+  #entryAt(threadId: string, seq: number): Array<{ seq: number; event: DomainEvent }> {
+    const row = sqliteRow<PayloadRow>(
+      this.#db.prepare('SELECT payload FROM events WHERE seq = ?'),
+      seq,
+    )
+    const event = row && parseDomainEvent(row.payload, `history for thread ${threadId}`)
+    return event ? [{ seq, event }] : []
+  }
+
+  /** How many steps and messages a chat's index has up to a row; undefined until it has all. */
+  itemsThrough(threadId: string, seq: number): number | undefined {
+    if (!this.historyIndexed(threadId)) return undefined
+    const row = sqliteRow<{ items: SqliteInteger }>(
+      this.#db.prepare(
+        `SELECT COUNT(*) AS items FROM history_keys
+         WHERE thread_id = ? AND key >= 'i:' AND key < 'i;' AND first_seq <= ?`,
+      ),
+      threadId,
+      seq,
+    )
+    return Number(row?.items ?? 0)
+  }
+
+  /**
+   * What a read of the rows after `after` misses of the turn it begins in: that turn's start and
+   * what the user said in it. Nothing where a turn begins with the first of them.
+   */
+  async historyOpening(
+    threadId: string,
+    after: number,
+  ): Promise<Array<{ seq: number; event: DomainEvent }>> {
+    let turn: string | undefined
+    for (const row of this.#threadHistory.iterate(threadId, after) as Iterable<HistoryRow>) {
+      const event = parseDomainEvent(row.payload, `history for thread ${threadId}`)
+      if (event?.type === 'turn.started') return []
+      turn = event && historyTurnKey(event)
+      if (turn !== undefined) break
+    }
+    if (turn === undefined) return []
+    await this.indexHistory(threadId)
+    const from = this.historyKeyFirstSeqs(threadId, [`t:${turn}`]).get(`t:${turn}`)
+    if (from === undefined || from > after) return []
+    // A turn's start is among its first rows.
+    const { rows } = this.historyRowsFrom(
+      'oldest',
+      threadId,
+      { from, before: after + 1 },
+      { rows: 64, characters: 1_000_000 },
+    )
+    const start = rows.find(({ event }) => event.type === 'turn.started' && event.turn.id === turn)
+    const said = this.#userMessageRows(threadId, from, after)
+      .flatMap(({ seq }) => this.#entryAt(threadId, seq))
+      .filter(({ event }) => historyTurnKey(event) === turn)
+    return [...(start ? [start] : []), ...said].sort((a, b) => a.seq - b.seq)
   }
 
   /** Whether a row of the chat passes a test, looked at one after the other. */

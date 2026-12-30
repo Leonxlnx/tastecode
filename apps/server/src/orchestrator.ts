@@ -192,6 +192,7 @@ import {
   type EarlierChanges,
   projectHistoryItems,
   sideChatInstructionsFromReplay,
+  type UnreadConversation,
 } from './side-chat.js'
 import {
   AGENT_TOOLS_SERVER_ID,
@@ -338,9 +339,18 @@ type SideChatView = {
 
 type HistoryEntry = { seq: number; event: DomainEvent }
 type HistoryRead = { events: HistoryEntry[]; serializedEvents?: string | undefined }
+/** What an agent that goes on from a chat is told of it. */
+type Conversation = {
+  entries: HistoryEntry[]
+  /** Only for a chat too long to read whole: the row it began with, and what `entries` lack. */
+  start?: number | undefined
+  unread?: UnreadConversation | undefined
+}
 
 /** The most of a chat that is taken into memory at once, as it is stored: it takes about four times that. */
 const WHOLE_HISTORY_BYTES = 64_000_000
+/** The most of the user's older messages that goes along with the newest part of such a chat. */
+const OLDER_MESSAGES_BYTES = 4_000_000
 /** How far back a continued chat's first prompt follows chats that continued one another. */
 const MAX_CONTINUED_CHATS = 8
 /**
@@ -1048,6 +1058,7 @@ export class Orchestrator {
   /** Where limit-reset terminals run; absent, beside the database (read when one opens). */
   readonly #attachmentPath: (file: string) => string
   #limitResetRoot: string | undefined
+  readonly #wholeHistoryBytes: number
   readonly #defaultSkillsRoot: string | undefined
   #defaultSkills: DefaultSkills | undefined
   #onEvent: RecordedEventHandler
@@ -1266,6 +1277,8 @@ export class Orchestrator {
       worktreeRoot?: string
       /** Under which folder each limit reset gets its own (limit-reset.ts `openInFreshFolder`); absent, beside the database. */
       limitResetRoot?: string
+      /** The most of a chat that is read whole; the server's own bound unless a test sets it. */
+      wholeHistoryBytes?: number
       /** The folder of the skills that ship with TasteCode; absent, sessions get none. */
       defaultSkillsRoot?: string
     },
@@ -1300,6 +1313,7 @@ export class Orchestrator {
     this.#worktreeRoot = handlers.worktreeRoot ?? checkoutsFolder()
     this.#attachmentPath = handlers.attachmentPath ?? ((file) => file)
     this.#limitResetRoot = handlers.limitResetRoot
+    this.#wholeHistoryBytes = handlers.wholeHistoryBytes ?? WHOLE_HISTORY_BYTES
     this.#defaultSkillsRoot = handlers.defaultSkillsRoot
     this.#onEvent = handlers.onEvent
     this.#onSideEvent = handlers.onSideEvent ?? handlers.onEvent
@@ -4297,7 +4311,7 @@ export class Orchestrator {
     const storedParent = this.#store.thread(parentThreadId)
     if (!storedParent) throw new Error(`no such thread: ${parentThreadId}`)
     if (storedParent.ephemeral) throw new Error('Side chat cannot be opened inside Side chat.')
-    const parentHistory = await this.history(parentThreadId)
+    const parentHistory = (await this.#conversation(parentThreadId)).entries
 
     const provider = storedParent.provider
     const workspacePath =
@@ -7269,34 +7283,78 @@ export class Orchestrator {
     await this.#restoringThreads.get(threadId)
     this.#touchThreadRuntime(threadId)
     this.#flushDeltas(threadId)
-    if (afterSeq === 0) {
-      const snapshot = this.#store.tailReplaySnapshotForResponse(threadId)
-      if (snapshot) {
-        return {
-          events: snapshot.entries,
-          serializedEvents: snapshot.serializedEntries,
-        }
+    if (afterSeq !== 0) return { events: this.#store.history(threadId, afterSeq) }
+    return this.#wholeHistory(threadId) ?? { events: await this.#newestHistory(threadId) }
+  }
+
+  /** All of a chat, as it is shown; undefined when that is more than this process may hold. */
+  #wholeHistory(threadId: string): HistoryRead | undefined {
+    const snapshot = this.#store.tailReplaySnapshotForResponse(threadId)
+    if (snapshot) {
+      return {
+        events: snapshot.entries,
+        serializedEvents: snapshot.serializedEntries,
       }
-      // A thread deleted meanwhile, for example under an older-page cursor, has no
-      // replay to build; saving it used to fail on the missing thread, and so does this.
-      if (!this.#store.thread(threadId)) throw new Error('Thread not found')
-      const base = this.#store.replaySnapshotBase(threadId)
-      const from = base?.seq ?? 0
-      // More than that at once is more than this process may hold: then the newest turns.
-      const after = this.#store.historyWithin(threadId, from, WHOLE_HISTORY_BYTES)
-      if (after > from)
-        return { events: compactHistoryReplay(this.#store.history(threadId, after)) }
-      const tail = this.#store.history(threadId, from)
-      const compacted = compactHistoryReplay(base ? [...base.entries, ...tail] : tail)
-      const seq = tail.at(-1)?.seq ?? base?.seq ?? 0
-      // History skips unreadable and retired rows, so `seq` can name an older
-      // event than the thread's newest row; this replay still read to the end.
-      const serializedEvents = this.#store.saveReplaySnapshot(threadId, seq, compacted, {
-        readToEnd: true,
-      })
-      return { events: compacted, serializedEvents }
     }
-    return { events: this.#store.history(threadId, afterSeq) }
+    // A thread deleted meanwhile, for example under an older-page cursor, has no
+    // replay to build; saving it used to fail on the missing thread, and so does this.
+    if (!this.#store.thread(threadId)) throw new Error('Thread not found')
+    const base = this.#store.replaySnapshotBase(threadId)
+    const from = base?.seq ?? 0
+    if (this.#store.historyWithin(threadId, from, this.#wholeHistoryBytes) > from) return undefined
+    const tail = this.#store.history(threadId, from)
+    const compacted = compactHistoryReplay(base ? [...base.entries, ...tail] : tail)
+    const seq = tail.at(-1)?.seq ?? base?.seq ?? 0
+    // History skips unreadable and retired rows, so `seq` can name an older
+    // event than the thread's newest row; this replay still read to the end.
+    const serializedEvents = this.#store.saveReplaySnapshot(threadId, seq, compacted, {
+      readToEnd: true,
+    })
+    return { events: compacted, serializedEvents }
+  }
+
+  /** The newest turns of a chat too long to read whole, or as much of the newest one as fits. */
+  async #newestHistory(threadId: string): Promise<HistoryEntry[]> {
+    const after = this.#store.historyWithin(threadId, 0, this.#wholeHistoryBytes)
+    const opening = await this.#store.historyOpening(threadId, after)
+    const before = this.#store.lastSeq(threadId) + 1
+    const rows = await this.#store.historyInSlices(threadId, after, before)
+    // What came meanwhile was told to the client already, so it has to be in the answer.
+    this.#flushDeltas(threadId)
+    return compactHistoryReplay([...opening, ...rows, ...this.#store.history(threadId, before - 1)])
+  }
+
+  /**
+   * A chat as an agent that goes on from it is told of it, up to before the row `before`. One too
+   * long to read whole gives its newest part, whatever turn that begins in, and in front of it
+   * what the user said earlier: the first message says what the work is, and the rules in it hold.
+   */
+  async #conversation(threadId: string, before = Number.MAX_SAFE_INTEGER): Promise<Conversation> {
+    await this.#restoringThreads.get(threadId)
+    this.#touchThreadRuntime(threadId)
+    this.#flushDeltas(threadId)
+    const whole = this.#wholeHistory(threadId)
+    if (whole) return { entries: whole.events.filter((entry) => entry.seq < before) }
+    const store = this.#store
+    const end = Math.min(before, store.lastSeq(threadId) + 1)
+    const after = store.historyWithin(threadId, 0, this.#wholeHistoryBytes, {
+      before: end,
+      anywhere: true,
+    })
+    const start = store.historyStart(threadId)
+    const newest = compactHistoryReplay(await store.historyInSlices(threadId, after, end))
+    if (after === 0) return { entries: newest, start }
+    const said = store.userMessagesThrough(threadId, after, OLDER_MESSAGES_BYTES)
+    const items = store.itemsThrough(threadId, after)
+    const told = said.entries.length + said.left
+    return {
+      entries: [...said.entries, ...newest],
+      start,
+      unread: {
+        messages: said.left,
+        others: items === undefined ? undefined : Math.max(0, items - told),
+      },
+    }
   }
 
   async diff(threadId: string): Promise<SessionDiff> {
@@ -8859,13 +8917,14 @@ export class Orchestrator {
    * prompt stays as it is.
    */
   async #promptWithEarlierChat(threadId: string, prompt: string): Promise<string> {
-    const chats = await this.#earlierChats(threadId)
+    const { chats, unread } = await this.#earlierChats(threadId)
     const continued = chats.pop()
     if (!continued) return prompt
     const thread = this.#store.thread(threadId)
     return (
       continuationPromptFromReplay(continued, prompt, {
         earlier: chats,
+        unread,
         changes: this.earlierChanges(threadId),
         movedFrom:
           thread?.continuedFrom === undefined
@@ -8885,8 +8944,9 @@ export class Orchestrator {
   async #earlierChats(
     threadId: string,
     laterStart = Number.POSITIVE_INFINITY,
-  ): Promise<HistoryEntry[][]> {
+  ): Promise<{ chats: HistoryEntry[][]; unread: UnreadConversation[] }> {
     const chats: HistoryEntry[][] = []
+    const unread: UnreadConversation[] = []
     const seen = new Set([threadId])
     let earlierId = this.#store.thread(threadId)?.continuedFrom
     while (
@@ -8896,12 +8956,14 @@ export class Orchestrator {
       this.#store.thread(earlierId)
     ) {
       seen.add(earlierId)
-      const history = (await this.history(earlierId)).filter((entry) => entry.seq < laterStart)
-      chats.unshift(history)
-      for (const entry of history) laterStart = Math.min(laterStart, entry.seq)
+      const chat = await this.#conversation(earlierId, laterStart)
+      chats.unshift(chat.entries)
+      if (chat.unread) unread.push(chat.unread)
+      if (chat.start !== undefined) laterStart = Math.min(laterStart, chat.start)
+      for (const entry of chat.entries) laterStart = Math.min(laterStart, entry.seq)
       earlierId = this.#store.thread(earlierId)?.continuedFrom
     }
-    return chats
+    return { chats, unread }
   }
 
   /**
@@ -8918,8 +8980,8 @@ export class Orchestrator {
   ): Promise<string> {
     const stored = this.#store.thread(threadId)
     // git and the engine answer while the history is read; the prompt waits on all three.
-    const [history, workspace, modelWindow] = await Promise.all([
-      this.history(threadId),
+    const [conversation, workspace, modelWindow] = await Promise.all([
+      this.#conversation(threadId, through + 1),
       workspaceChanges(this.#repoPath(threadId)).catch(() => undefined),
       session.modelContextWindow
         ? abortable(
@@ -8928,15 +8990,16 @@ export class Orchestrator {
           ).catch(() => undefined)
         : undefined,
     ])
-    const own = history.filter((entry) => entry.seq <= through)
-    const earlier = await this.#earlierChats(threadId, own[0]?.seq)
+    const own = conversation.entries
+    const earlier = await this.#earlierChats(threadId, conversation.start ?? own[0]?.seq)
     const context = stored
       ? this.#contextRuntimeOptions(stored.provider, stored.agent, stored.accountId).context
       : undefined
     // The user's chosen window first, then what the engine knows of this model,
     // then the engine's default.
     return handoverPrompt({
-      conversations: [...earlier, own],
+      conversations: [...earlier.chats, own],
+      unread: [...earlier.unread, ...(conversation.unread ? [conversation.unread] : [])],
       request,
       budget: handoverBudget({
         contextWindow: context?.window ?? modelWindow ?? session.capabilities.context?.windows[0],

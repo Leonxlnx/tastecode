@@ -49,18 +49,21 @@ export function continuationPromptFromReplay(
   prompt: string,
   {
     earlier = [],
+    unread,
     changes,
     movedFrom,
   }: {
     /** The chats `history` itself carried on, oldest first. */
     earlier?: ReadonlyArray<ReadonlyArray<{ event: DomainEvent }>>
+    /** What the chats too long to read whole hold besides. */
+    unread?: readonly UnreadConversation[] | undefined
     /** Absent when the earlier chat had no checkout of its own, or nothing uncommitted in it. */
     changes?: EarlierChanges | undefined
     /** The folder the earlier chat worked in, when that is another project. */
     movedFrom?: string | undefined
   } = {},
 ): string | undefined {
-  const entries = continuationSnapshotEntries([...earlier, history])
+  const entries = continuationSnapshotEntries([...earlier, history], { unread })
   if (entries.length === 0) return undefined
   return (
     [
@@ -404,6 +407,16 @@ const CONTINUATION_PATHS = 50
 const CONTINUATION_MIN_MESSAGE_CHARACTERS = 400
 /** Room kept for the note that says what was left out. */
 const CONTINUATION_NOTE_RESERVE = 300
+/** And for what it says of a chat too long to read whole. */
+const CONTINUATION_UNREAD_RESERVE = 150
+
+/** What a chat too long to read whole holds before the part that was read. */
+export type UnreadConversation = {
+  /** The user's messages that were not read. */
+  messages: number
+  /** The agent's messages and steps; undefined when nothing has counted them yet. */
+  others: number | undefined
+}
 
 export type ContinuationEntry =
   | { kind: 'note'; text: string }
@@ -445,6 +458,7 @@ export function continuationSnapshotEntries(
     budget = MAX_SNAPSHOT_CHARACTERS,
     stepBudget = Number.POSITIVE_INFINITY,
     keepAttachment = () => false,
+    unread = [],
   }: {
     /** Characters the entries may take as a JSON array. */
     budget?: number
@@ -452,6 +466,8 @@ export function continuationSnapshotEntries(
     stepBudget?: number
     /** Whether an attached file is worth naming, such as because it still exists. */
     keepAttachment?: (path: string) => boolean
+    /** What the chats among these hold that was not read. */
+    unread?: readonly UnreadConversation[] | undefined
   } = {},
 ): ContinuationEntry[] {
   const entries: ContinuationEntry[] = []
@@ -464,7 +480,8 @@ export function continuationSnapshotEntries(
   if (entries.length === 0) return []
 
   // The array's brackets and the note's room come off the budget first.
-  let left = budget - 2 - CONTINUATION_NOTE_RESERVE
+  let left =
+    budget - 2 - CONTINUATION_NOTE_RESERVE - (unread.length > 0 ? CONTINUATION_UNREAD_RESERVE : 0)
   const chosen = new Map<number, ContinuationEntry>()
   const take = (index: number): boolean => {
     const entry = entries[index]!
@@ -531,13 +548,18 @@ export function continuationSnapshotEntries(
 
   const kept = [...chosen.keys()].sort((a, b) => a - b).map((index) => chosen.get(index)!)
   const messagesKept = kept.filter((entry) => entry.kind === 'message').length
-  const messagesLeftOut = users.length + answers.length - messagesKept
+  const messagesLeftOut =
+    users.length +
+    answers.length -
+    messagesKept +
+    unread.reduce((sum, { messages }) => sum + messages, 0)
   const note = [
     steps > 0
       ? 'Tool steps are shortened: commands show their command line and exit code, file changes their paths.'
       : '',
     notShown(stepsLeftOut, 'earlier tool step'),
     notShown(messagesLeftOut, 'earlier message'),
+    unreadNote(unread),
   ]
     .filter(Boolean)
     .join(' ')
@@ -547,6 +569,14 @@ export function continuationSnapshotEntries(
 function notShown(count: number, what: string): string {
   if (count === 0) return ''
   return count === 1 ? `1 ${what} is not shown.` : `${count} ${what}s are not shown.`
+}
+
+function unreadNote(unread: readonly UnreadConversation[]): string {
+  if (unread.length === 0) return ''
+  const count = unread.reduce((sum, { others }) => sum + (others ?? Number.NaN), 0)
+  // A step is counted by its name, so one that nothing shows, as a thought, is among them.
+  const what = Number.isNaN(count) ? 'the older' : `about ${count} older`
+  return `The conversation is too long to read whole: ${what} answers and steps are not shown either.`
 }
 
 function entryCost(entry: ContinuationEntry): number {
