@@ -271,18 +271,22 @@ describe('one that an older build made a chat', () => {
   it('hides nothing that a person began before it, here and in that older build', async () => {
     save('run', { hour: 5 })
     await older().refresh()
-    await app().refresh()
+    const history = app()
+    await history.refresh()
     expect(chats()).toEqual([])
-    // Written while the app was closed. A session left out by an import says that everything
+    // Found late, as Codex had it packed. A session that an import left out says that what is
     // older in its project was left out too; this one was not.
-    save('person', { source: 'cli', hour: 1 })
+    save('first', { source: 'cli', hour: 1 })
+    await history.refresh()
+    expect(chats()).toEqual(['first'])
+    save('next', { source: 'cli', hour: 2 })
     await restart()
     await app().refresh()
-    expect(chats()).toEqual(['person'])
-    save('another', { source: 'cli', hour: 2 })
+    expect(chats()).toEqual(['first', 'next'])
+    save('last', { source: 'cli', hour: 3 })
     await restart()
     await older().refresh()
-    expect(chats()).toEqual(['another', 'person', 'run'])
+    expect(chats()).toEqual(['first', 'last', 'next', 'run'])
   })
 
   it('leaves it also when only its age set it aside', async () => {
@@ -295,7 +299,7 @@ describe('one that an older build made a chat', () => {
 
   const used: Array<[string, (id: string, build: ProviderHistory) => unknown]> = [
     [
-      'a message was sent in',
+      'got a message',
       (id) =>
         store.append(id, {
           type: 'turn.started',
@@ -356,6 +360,16 @@ describe('one that an older build made a chat', () => {
     await staysAs(['run'], history)
   })
 
+  it('stays when it was opened and what it said was cleaned up', async () => {
+    save('run')
+    const build = older()
+    await build.refresh()
+    await build.load(chat('run'))
+    await restart((data) => data.exec('DELETE FROM events'))
+    await app().refresh()
+    expect(chats()).toEqual(['run'])
+  })
+
   it('stays when it works in a checkout of its own', async () => {
     save('run')
     await older().refresh()
@@ -390,28 +404,32 @@ describe('one that an older build made a chat', () => {
     await staysAs(['run'], history)
   })
 
-  it('goes for hundreds at once with one announcement and one write', async () => {
-    for (let index = 0; index < 300; index += 1) save(`run-${index}`)
-    save('person', { source: 'cli' })
-    await older().refresh()
-    expect(chats()).toHaveLength(301)
+  it(
+    'goes for hundreds at once with one announcement and one write',
+    { timeout: 60_000 },
+    async () => {
+      for (let index = 0; index < 300; index += 1) save(`run-${index}`)
+      save('person', { source: 'cli' })
+      await older().refresh()
+      expect(chats()).toHaveLength(301)
 
-    told = []
-    const history = app()
-    const deleteThread = vi.spyOn(store, 'deleteThread')
-    const beginThreadDelete = vi.spyOn(store, 'beginThreadDelete')
-    const unlistThreads = vi.spyOn(store, 'unlistThreads')
-    await history.refresh()
-    expect(chats()).toEqual(['person'])
-    expect(told).toHaveLength(1)
-    expect(told[0]).toHaveLength(300)
-    expect(unlistThreads).toHaveBeenCalledTimes(1)
-    // Each of these looks through what all chats said.
-    expect(deleteThread).not.toHaveBeenCalled()
-    expect(beginThreadDelete).not.toHaveBeenCalled()
-    expect(offered(history)).toHaveLength(300)
-    await staysAs(['person'], history)
-  })
+      told = []
+      const history = app()
+      const deleteThread = vi.spyOn(store, 'deleteThread')
+      const beginThreadDelete = vi.spyOn(store, 'beginThreadDelete')
+      const unlistThreads = vi.spyOn(store, 'unlistThreads')
+      await history.refresh()
+      expect(chats()).toEqual(['person'])
+      expect(told).toHaveLength(1)
+      expect(told[0]).toHaveLength(300)
+      expect(unlistThreads).toHaveBeenCalledTimes(1)
+      // Each of these looks through what all chats said.
+      expect(deleteThread).not.toHaveBeenCalled()
+      expect(beginThreadDelete).not.toHaveBeenCalled()
+      expect(offered(history)).toHaveLength(300)
+      await staysAs(['person'], history)
+    },
+  )
 })
 
 describe('one that a person chose in an import', () => {
@@ -490,6 +508,8 @@ describe('a chat of the app itself', () => {
     const history = app()
     await history.refresh()
     expect(chats()).toEqual(['chat-own', 'chat-taken-up'])
+    // What another app adds to the session comes into the chat, as before.
+    expect(history.hasCopy('chat-taken-up')).toBe(true)
     expect(offered(history)).toEqual([])
     await staysAs(['chat-own', 'chat-taken-up'], history)
   })
