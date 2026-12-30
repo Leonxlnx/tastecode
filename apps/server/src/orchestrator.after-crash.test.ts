@@ -388,7 +388,7 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     const { server } = app()
     const first = server(false)
     const chats: Record<string, string> = {}
-    for (const name of ['settled', 'snoozed', 'moved', 'task', 'closed', 'goes']) {
+    for (const name of ['settled', 'snoozed', 'moved', 'task', 'helper', 'closed', 'goes']) {
       chats[name] = await first.start()
       await first.orchestrator.submitTurn(chats[name], 'Fix the login')
     }
@@ -410,6 +410,7 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
       )
       .catch(() => {})
     await orchestrator.stopBackgroundTask(chats['task']!, 'task-0')
+    await orchestrator.stopSubagent(chats['helper']!, 'gone').catch(() => {})
     await orchestrator.close(chats['closed']!)
     orchestrator.goOnAfterCrash(async () => {})
     await soon(() => expect(second.sent(chats['goes']!)).toHaveLength(1))

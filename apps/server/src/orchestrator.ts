@@ -7806,6 +7806,7 @@ export class Orchestrator {
 
   /** Ends one sub-agent the chat's engine runs, named by its row; one that ended is no error. */
   async stopSubagent(threadId: string, itemId: string): Promise<void> {
+    this.#staysAfterCrash(threadId)
     const { subagent } = await this.historyItem(threadId, itemId)
     if (subagent?.state !== 'running') return
     if (subagent.threadId !== undefined) return this.interrupt(subagent.threadId)
