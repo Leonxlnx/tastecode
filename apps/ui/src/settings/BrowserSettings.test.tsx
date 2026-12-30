@@ -132,6 +132,7 @@ describe('Settings › Browser', () => {
   })
 
   it('asks under its row, which keeps the keyboard, and Escape closes only the question', async () => {
+    shell.clearBrowserData.mockClear()
     act(() => root.render(<BrowserSettings />))
     await settle()
     const row = [...host.querySelectorAll('button')].find(

@@ -154,7 +154,8 @@ describe('whose review it waits for', () => {
     [['mara', 'you'], 'Waiting for your review', 'You and mara were asked'],
     [['mara', 'jon', 'kim'], 'Waiting for a review', 'mara, jon and kim were asked'],
   ])('says it for %j', async (requested, title, detail) => {
-    const pr = fakePr({ number: 1, author: 'lea', requested })
+    // The list has your own, and those you are asked about.
+    const pr = fakePr({ number: 1, author: requested.includes('you') ? 'lea' : 'you', requested })
     await draw()
     await click(row(pr))
     expect(place.textContent).toContain(title)
