@@ -75,6 +75,7 @@ export function spawnOwned(
     ...spawnOptions,
     detached: process.platform !== 'win32',
   })
+  outliveErrors(child)
   if (child.pid && !runsPastExit) {
     ownUntilExit(child)
     trackOwnedChild(child, program, Boolean(keepGroupAfterExit))
@@ -93,6 +94,18 @@ export function spawnOwned(
     }
   }
   return child
+}
+
+/**
+ * Whoever starts a program hears how it ended from its `exit`, `close` or first `error`. Node
+ * also ends this whole process, and every other chat with it, over an `error` event nobody
+ * listens to, and on a busy computer more of them come than a caller thinks of: a pipe that
+ * breaks before the program's exit was seen, or a second stop refused because it is ending.
+ */
+function outliveErrors(child: ChildProcess): void {
+  const known = () => undefined
+  child.on('error', known)
+  for (const stream of [child.stdin, child.stdout, child.stderr]) stream?.on('error', known)
 }
 
 /** Whether child's POSIX process group is still owned: its members have not all ended. */

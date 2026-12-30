@@ -41,6 +41,31 @@ async function waitUntilStill(file: string): Promise<void> {
   throw new Error('the process kept running')
 }
 
+describe('errors of an owned program that nobody asked about', () => {
+  it('never end the process that started it', async () => {
+    const child = spawnOwned(process.execPath, ['-e', 'process.stdin.resume()'])
+    try {
+      // Without a listener each of these throws here, or out of a timer in the server.
+      const late = (code: string) => Object.assign(new Error(`write ${code}`), { code })
+      expect(() => child.stdin.emit('error', late('EPIPE'))).not.toThrow()
+      expect(() => child.stdout.emit('error', late('ECONNRESET'))).not.toThrow()
+      expect(() => child.stderr.emit('error', late('ECONNRESET'))).not.toThrow()
+      expect(() => {
+        child.emit('error', late('EPERM'))
+        child.emit('error', late('EPERM'))
+      }).not.toThrow()
+    } finally {
+      await killTree(child)
+    }
+  })
+
+  it('leaves the reason a program did not start with whoever asks for it', async () => {
+    const child = spawnOwned(path.join(tmpdir(), 'no-such-program-here'), [])
+    const [error] = (await once(child, 'error')) as [NodeJS.ErrnoException]
+    expect(error.code).toBe('ENOENT')
+  })
+})
+
 describe('owned trees when their owner exits', () => {
   it.runIf(process.platform === 'win32')(
     'stops the CLI behind a running shim, which Node itself leaves alive',
