@@ -148,6 +148,7 @@ const REPLY_FIRST_SETTING = 'agent-note-reply-first'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const BACKGROUND_WORK_SETTING = 'background-work'
 const GO_ON_SETTING = 'go-on-after-crash'
+const HELD_QUEUES_SETTING = 'held-queues'
 const CLI_VERSIONS_SETTING = 'cli-versions'
 /**
  * When the user put a thread away, or NULL. Archive settles a chat; `closed_at` is set only for
@@ -4483,6 +4484,23 @@ export class Store {
 
   setGoOnSnapshot(value: string): void {
     this.#writeAppSetting.run(GO_ON_SETTING, value)
+  }
+
+  /** The chats whose queued prompts wait for the user; undefined when nobody noted that yet. */
+  heldQueues(): string[] | undefined {
+    const value = sqliteRow<StringValueRow>(this.#readAppSetting, HELD_QUEUES_SETTING)?.value
+    if (value === undefined) return undefined
+    try {
+      const ids: unknown = JSON.parse(value)
+      if (Array.isArray(ids)) return ids.filter((id) => typeof id === 'string')
+    } catch {
+      // As unreadable as if it had never been noted.
+    }
+    return undefined
+  }
+
+  setHeldQueues(threadIds: Iterable<string>): void {
+    this.#writeAppSetting.run(HELD_QUEUES_SETTING, JSON.stringify([...threadIds]))
   }
 
   savedPrompts(): string | undefined {

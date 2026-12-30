@@ -6,8 +6,9 @@
  * - The version: the desktop app's, or "Browser" in a plain browser.
  * - Updates: what the app updater is doing, and the one thing to do now: check, or restart
  *   into a downloaded version. While chats run, restarting asks first, here in the row:
- *   not now, when they finish, or stop them and update. Waiting for them, it can install
- *   now (asked once more, since that stops them) or later. A source checkout compares itself
+ *   not now, when they finish, or now, after which they go on; where chats don't do that,
+ *   stop them and update. Waiting for them, it can install now (asked once more when that
+ *   stops them) or later. A source checkout compares itself
  *   with GitHub through the server. A packaged test build shows only its version.
  * - Diagnostics, in the desktop app only: whether the shell keeps its local log of the window's
  *   crashes, hangs and errors (off until turned on), and its folder, to find the log and send it
@@ -36,6 +37,7 @@ import { updates, useInstall, useUpdate } from '../signals'
 import { PRODUCT_NAME } from '../product'
 import {
   chatCount,
+  goOnLabel,
   INSTALL_FAILED,
   notInstalled,
   plainUpdateError,
@@ -143,6 +145,8 @@ export function About() {
   const restarting = ready && (install.phase === 'checking' || install.phase === 'installing')
   const running = 'running' in install ? install.running : 0
   const one = running === 1
+  /** How many of them go on after the update; undefined where chats are stopped for it. */
+  const goOn = 'goOn' in install ? install.goOn : undefined
   const lookingNow = checking || nativeChecking
 
   /** Asked for here and answered "nothing newer": the button says so for a moment. */
@@ -277,7 +281,13 @@ export function About() {
             <div className="yl-set__detail">
               {asking ? (
                 <Acts at="asks">
-                  <span>{one ? 'Restarting stops it.' : 'Restarting stops them.'}</span>
+                  <span>
+                    {goOn !== undefined
+                      ? `${goOnLabel(running, goOn)}.`
+                      : one
+                        ? 'Restarting stops it.'
+                        : 'Restarting stops them.'}
+                  </span>
                   <button className="yl-set__btn" onClick={() => updates.cancelInstall()}>
                     Not now
                   </button>
@@ -287,9 +297,9 @@ export function About() {
                   <button
                     className="yl-set__btn"
                     data-ink=""
-                    onClick={() => void updates.stopChatsAndInstall()}
+                    onClick={() => void updates.updateNow()}
                   >
-                    {`Stop ${chatCount(running)} and update`}
+                    {goOn === undefined ? `Stop ${chatCount(running)} and update` : 'Update now'}
                   </button>
                 </Acts>
               ) : confirmStop ? (
@@ -303,7 +313,7 @@ export function About() {
                     data-ink=""
                     onClick={() => {
                       setConfirmStop(false)
-                      void updates.stopChatsAndInstall()
+                      void updates.updateNow()
                     }}
                   >
                     {`Stop ${chatCount(running)} and install`}
@@ -319,7 +329,14 @@ export function About() {
                   <button className="yl-set__btn" onClick={() => updates.cancelInstall()}>
                     Install later
                   </button>
-                  <button className="yl-set__btn" data-ink="" onClick={() => setConfirmStop(true)}>
+                  <button
+                    className="yl-set__btn"
+                    data-ink=""
+                    onClick={() => {
+                      if (goOn === undefined) setConfirmStop(true)
+                      else void updates.updateNow()
+                    }}
+                  >
                     Install now
                   </button>
                 </Acts>

@@ -95,6 +95,21 @@ describe('shell.running', () => {
     expect(told).toEqual([{ type: 'shell.runningCount', id: 'ask-1', count: 1 }])
   })
 
+  it('says that chats go on after an update, unless that is switched off', async () => {
+    for (const [continueAfterRestart, goOn] of [
+      [undefined, { goOn: true }],
+      [false, {}],
+    ] as const) {
+      const { told, service } = shell({
+        'projects.list': () => ({ projects: [] }),
+        'subagents.settings': () => ({ continueAfterRestart }),
+      })
+      service.handle({ type: 'shell.running', id: 'ask-1' })
+      await vi.runAllTimersAsync()
+      expect(told).toEqual([{ type: 'shell.runningCount', id: 'ask-1', count: 0, ...goOn }])
+    }
+  })
+
   it('answers with no count when the server can’t say', async () => {
     const { told, service } = shell({})
     service.handle({ type: 'shell.running', id: 'ask-2' })

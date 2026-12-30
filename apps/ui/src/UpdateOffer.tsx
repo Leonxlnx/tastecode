@@ -5,18 +5,19 @@
  *
  * Ready, Update restarts into the new version at once when no chat runs. While chats run it
  * asks first, in a menu hung from the control: update when they finish (it then waits, and
- * shows how many it waits for), or stop them and update now (asked again in place, as every
- * step that ends work is). Closing the question stops nothing. A failure says why and retries.
+ * shows how many it waits for), or now, after which they go on by themselves. Where chats don't
+ * do that it stops them and updates (asked again in place, as every step that ends work is). Closing the question stops nothing. A failure says why and retries.
  */
 import { useEffect, useState, type RefObject } from 'react'
 import { ChoiceMenu } from './ChoiceMenu'
-import { LaterIcon } from './features/shell/icons'
+import { LaterIcon, UpdateIcon } from './features/shell/icons'
 import { StopIcon } from './icons'
 import { CloseIcon } from './pages/NavIcons'
 import { updates, useInstall, useUpdate } from './signals'
 import { PRODUCT_NAME } from './product'
 import {
   chatCount,
+  goOnLabel,
   INSTALL_FAILED,
   notInstalled,
   offered,
@@ -164,6 +165,7 @@ export function UpdateQuestion({
   const install = useInstall()
   const { running } = offer
   const one = running === 1
+  const goOn = 'goOn' in install ? install.goOn : undefined
   return (
     <ChoiceMenu
       open={offer.menuOpen}
@@ -180,20 +182,34 @@ export function UpdateQuestion({
           detail: `Installs by itself once ${chatCount(running)} ${one ? 'ends' : 'end'}`,
           icon: <LaterIcon />,
         },
+        ...(goOn === undefined
+          ? []
+          : [
+              {
+                id: 'now',
+                label: 'Update now',
+                detail: goOnLabel(running, goOn),
+                icon: <UpdateIcon />,
+              },
+            ]),
       ]}
       value={install.phase === 'waiting' ? 'wait' : ''}
       actions={[
-        {
-          id: 'now',
-          label: `Stop ${chatCount(running)} and update`,
-          icon: <StopIcon />,
-          confirm: {
-            detail: `${one ? 'Its turn ends' : 'Their turns end'} now and ${PRODUCT_NAME} restarts. Queued messages stay for after.`,
-            verb: 'Update',
-            busy: install.phase === 'stopping' ? `Stopping ${chatCount(running)}` : undefined,
-          },
-          onSelect: () => void updates.stopChatsAndInstall(),
-        },
+        ...(goOn === undefined
+          ? [
+              {
+                id: 'now',
+                label: `Stop ${chatCount(running)} and update`,
+                icon: <StopIcon />,
+                confirm: {
+                  detail: `${one ? 'Its turn ends' : 'Their turns end'} now and ${PRODUCT_NAME} restarts. Queued messages stay for after.`,
+                  verb: 'Update',
+                  busy: install.phase === 'stopping' ? `Stopping ${chatCount(running)}` : undefined,
+                },
+                onSelect: () => void updates.updateNow(),
+              },
+            ]
+          : []),
         {
           id: 'later',
           label: install.phase === 'waiting' ? 'Install later' : 'Not now',
@@ -203,6 +219,7 @@ export function UpdateQuestion({
       ]}
       onPick={(id) => {
         if (id === 'wait') updates.installWhenChatsFinish()
+        else void updates.updateNow()
       }}
       onClose={(returnFocus) => {
         offer.closeMenu()

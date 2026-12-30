@@ -999,6 +999,11 @@ export class Orchestrator {
    * those a restart left waiting, once an access mode change has attached the chat's agent.
    */
   #heldQueues = new Set<string>()
+  /**
+   * The same from before this server started. Every queue waits for the user after a restart; this
+   * tells the ones that did already, which a chat going on by itself must not let go.
+   */
+  #heldBefore = new Set<string>()
   /** Never retry a refused prompt just because another message arrived. */
   #refusedPrompts = new Map<string, Set<string>>()
   #resumingThreads = new Map<string, Promise<void>>()
@@ -4614,6 +4619,9 @@ export class Orchestrator {
    * answer: what they asked stands above their card.
    */
   noteStart({ crashed, cut }: { crashed: boolean; cut: readonly string[] }): void {
+    // A version that did not note it leaves them all in doubt: they wait.
+    this.#heldBefore = new Set(this.#store.heldQueues() ?? this.#store.queuedThreadIds())
+    this.#saveHeldQueues()
     if (!crashed) return this.#afterCrash.started(undefined)
     const chats = new Set([...cut, ...this.#background.endedAtStart()])
     this.#afterCrash.started(
@@ -4645,7 +4653,8 @@ export class Orchestrator {
     if (this.#panicStopping) return 'everything is being stopped'
     const status = this.inboxStatus(threadId)
     if (status === 'approval' || status === 'input') return 'it waits for an answer'
-    if (this.#heldQueues.has(threadId) || this.#hasQueuedTurns(threadId))
+    if (this.#heldQueues.has(threadId)) return 'messages wait in it'
+    if (this.#heldBefore.has(threadId) && this.#hasQueuedTurns(threadId))
       return 'messages wait in it'
     if (
       this.isTurnRunning(threadId) ||
@@ -4663,7 +4672,11 @@ export class Orchestrator {
     const latest = this.#store.latestTurnState(threadId, { own: true })
     if (latest?.importedAt !== undefined && latest.importedAt >= latest.endedAt)
       return 'it went on in the agent’s own program'
-    if (latest && latest.status !== 'restart_interrupted') {
+    const cut = latest?.status === 'restart_interrupted'
+    // Behind a turn that was cut off they waited for its end, which comes now. At rest they
+    // waited for the person already.
+    if (!cut && this.#hasQueuedTurns(threadId)) return 'messages wait in it'
+    if (latest && !cut) {
       if (!this.#background.lostOfAgent(threadId)) return 'nothing is left to go on with'
       // As with sub-agents that finish: not after a Stop or a failure, or beside a plan.
       if (latest.status !== 'completed' || latest.plan)
@@ -4706,6 +4719,17 @@ export class Orchestrator {
         { ...options, ...(plan ? { plan: true } : {}) },
         id,
       )
+      // What waits behind it goes once it ends, no longer when the person sends again.
+      if (this.#hasQueuedTurns(threadId)) this.#pushQueue(threadId)
+    } catch (error) {
+      // It is no use to them: they wait for the person as after any restart.
+      if (
+        !this.#takenBack.has(id) &&
+        !this.isTurnRunning(threadId) &&
+        !this.#drainingQueues.has(threadId)
+      )
+        this.#holdQueue(threadId, 'a restart')
+      throw error
     } finally {
       this.#goingOn.delete(threadId)
       // What was sent meanwhile may wait behind it.
@@ -6416,7 +6440,9 @@ export class Orchestrator {
       return { queued: true as const, queuedTurn: this.#publicQueuedTurn(queuedTurn) }
     }
     const waited = waitedSince !== undefined
-    if (underWay || (queue.length > 0 && !waited))
+    // What a chat goes on with is the turn those messages waited for.
+    const goesOn = clientSubmissionId?.startsWith(WENT_ON_PREFIX) === true
+    if (underWay || (queue.length > 0 && !waited && !goesOn))
       return enqueue(first || waited || (ahead && !underWay))
 
     // Its turn started when it was sent: the chat counted the working time
@@ -6628,6 +6654,7 @@ export class Orchestrator {
     if (draining) draining.stoppedBy ??= by
     if (!this.#hasQueuedTurns(threadId) || this.#heldQueues.has(threadId)) return
     this.#heldQueues.add(threadId)
+    this.#saveHeldQueues()
     if (by === 'a plan limit') {
       const thread = this.#store.thread(threadId)
       if (thread) {
@@ -6644,12 +6671,27 @@ export class Orchestrator {
     this.#pushQueue(threadId)
   }
 
+  /** Which queues wait for the user, for the next server. The chat itself never waits for this. */
+  #saveHeldQueues(): void {
+    try {
+      this.#store.setHeldQueues(
+        [...new Set([...this.#heldBefore, ...this.#heldQueues])].filter((threadId) =>
+          this.#hasQueuedTurns(threadId),
+        ),
+      )
+    } catch (error) {
+      this.#onLog(`the queues that wait could not be noted: ${errorMessage(error)}`)
+    }
+  }
+
   /** Ends a Stop's hold on the queue, and tells clients what that does to its actions. */
   #releaseHeldQueue(threadId: string, by: string): void {
     this.#cancelContinue(threadId)
     delete this.#drainingQueues.get(threadId)?.stoppedBy
-    if (!this.#heldQueues.has(threadId)) return
-    this.#heldQueues.delete(threadId)
+    const heldBefore = this.#heldBefore.delete(threadId)
+    const held = this.#heldQueues.delete(threadId)
+    if (held || heldBefore) this.#saveHeldQueues()
+    if (!held) return
     this.#logQueue(
       threadId,
       `released ${this.#queueEntries(threadId).length} held prompt(s) by ${by}`,
@@ -7764,6 +7806,7 @@ export class Orchestrator {
 
   /** Ends one sub-agent the chat's engine runs, named by its row; one that ended is no error. */
   async stopSubagent(threadId: string, itemId: string): Promise<void> {
+    this.#staysAfterCrash(threadId)
     const { subagent } = await this.historyItem(threadId, itemId)
     if (subagent?.state !== 'running') return
     if (subagent.threadId !== undefined) return this.interrupt(subagent.threadId)

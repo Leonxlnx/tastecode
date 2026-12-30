@@ -388,7 +388,7 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     const { server } = app()
     const first = server(false)
     const chats: Record<string, string> = {}
-    for (const name of ['settled', 'snoozed', 'moved', 'task', 'closed', 'goes']) {
+    for (const name of ['settled', 'snoozed', 'moved', 'task', 'helper', 'closed', 'goes']) {
       chats[name] = await first.start()
       await first.orchestrator.submitTurn(chats[name], 'Fix the login')
     }
@@ -410,6 +410,7 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
       )
       .catch(() => {})
     await orchestrator.stopBackgroundTask(chats['task']!, 'task-0')
+    await orchestrator.stopSubagent(chats['helper']!, 'gone').catch(() => {})
     await orchestrator.close(chats['closed']!)
     orchestrator.goOnAfterCrash(async () => {})
     await soon(() => expect(second.sent(chats['goes']!)).toHaveLength(1))
@@ -455,6 +456,103 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     expect(second.log.join('\n')).toContain('it went on in the agent’s own program')
   })
 
+  it('take the messages that waited behind the cut off turn once they went on', async () => {
+    const { server } = app()
+    const first = server(false)
+    const [chat, fails] = [await first.start(), await first.start()]
+    for (const one of [chat, fails]) {
+      await first.orchestrator.submitTurn(one, 'Fix the login')
+      await first.orchestrator.submitTurn(one, 'Then the logout')
+      await first.orchestrator.submitTurn(one, 'Then the docs')
+    }
+    await first.end()
+
+    const second = server(true, { begin: false })
+    const sendTurn = FakeSession.prototype.sendTurn
+    const refusing = vi.spyOn(FakeSession.prototype, 'sendTurn').mockImplementation(function (
+      this: FakeSession,
+      ...sent
+    ) {
+      if (this.threadId === fails) throw new Error('no connection')
+      return sendTurn.apply(this, sent)
+    })
+    cleanups.push(() => refusing.mockRestore())
+    second.orchestrator.goOnAfterCrash(async () => {})
+    await soon(() => expect(second.log.join('\n')).toContain(`${fails} did not go on`))
+    await soon(() => expect(second.sent(chat)).toEqual([GO_ON_PROMPT]))
+    await settled()
+    expect(second.sent(chat)).toHaveLength(1)
+    expect(second.orchestrator.queue(chat)).toMatchObject({ held: false })
+    second.sessions.get(chat)!.end()
+    await soon(() => expect(second.sent(chat)).toEqual([GO_ON_PROMPT, 'Then the logout']))
+    second.sessions.get(chat)!.end()
+    await soon(() => expect(second.sent(chat)).toHaveLength(3))
+    // Its agent did not start: they wait for the person, in their order.
+    const left = second.orchestrator.queue(fails)
+    expect(left.held).toBe(true)
+    expect(left.items.map((item) => item.text)).toEqual(['Then the logout', 'Then the docs'])
+  })
+
+  it('leave them where a Stop put them, also when it comes while the chat goes on', async () => {
+    const { server } = app()
+    const first = server(false)
+    const chat = await first.start()
+    await first.orchestrator.submitTurn(chat, 'Fix the login')
+    await first.orchestrator.submitTurn(chat, 'Then the logout')
+    await first.end()
+    const second = server(true)
+    await soon(() => expect(second.sent(chat)).toEqual([GO_ON_PROMPT]))
+    await second.orchestrator.interrupt(chat)
+    await settled()
+    expect(second.sent(chat)).toEqual([GO_ON_PROMPT])
+    expect(second.orchestrator.queue(chat)).toMatchObject({ held: true })
+  })
+
+  it('leave them where a Stop put them before the app closed, until the person sends', async () => {
+    const { server } = app()
+    const first = server(false)
+    const chat = await first.start()
+    await first.orchestrator.submitTurn(chat, 'Fix the login')
+    await first.orchestrator.submitTurn(chat, 'Then the logout')
+    await first.orchestrator.interrupt(chat)
+    first.sessions.get(chat)!.end('interrupted')
+    // Its agent begins a turn of its own, as when a task it left running ends.
+    const own = { id: 'own', threadId: chat, status: 'running', createdAt: Date.now() } as const
+    first.sessions.get(chat)!.emit({ type: 'turn.started', turn: own })
+    await first.end()
+
+    const second = server(true)
+    await soon(() => expect(second.log.join('\n')).toContain('messages wait in it'))
+    await settled()
+    expect(second.sent(chat)).toEqual([])
+    expect(second.orchestrator.queue(chat).items).toHaveLength(1)
+    // They send again, which lets what waits go behind it.
+    await second.orchestrator.submitTurn(chat, 'Go on')
+    await soon(() => expect(second.sent(chat)).toHaveLength(1))
+    await second.end()
+
+    const third = server(true)
+    await soon(() => expect(third.sent(chat)).toEqual([GO_ON_PROMPT]))
+    third.sessions.get(chat)!.end()
+    await soon(() => expect(third.sent(chat)).toHaveLength(2))
+  })
+
+  it('leave them where they are when the version before did not note who holds them', async () => {
+    const { server } = app()
+    const old = server(false)
+    const chat = await old.start()
+    await old.orchestrator.submitTurn(chat, 'Fix the login')
+    await old.orchestrator.submitTurn(chat, 'Then the logout')
+    vi.spyOn(Store.prototype, 'heldQueues').mockReturnValueOnce(undefined)
+    cleanups.push(() => vi.restoreAllMocks())
+    await old.end()
+    const updated = server(true)
+    await soon(() => expect(updated.log.join('\n')).toContain('messages wait in it'))
+    await settled()
+    expect(updated.sent(chat)).toEqual([])
+    expect(updated.store.heldQueues()).toEqual([chat])
+  })
+
   it('wait where the person has to say something first, or put the chat away', async () => {
     const { server } = app()
     const first = server(false)
@@ -473,7 +571,18 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
         createdAt: Date.now(),
       } as never,
     })
-    await first.orchestrator.submitTurn(chats['queue']!, 'Then this')
+    // At rest with a message that waits: only the person sends that.
+    first.sessions.get(chats['queue']!)!.runs('pnpm dev')
+    first.sessions.get(chats['queue']!)!.end()
+    first.store.enqueueQueuedTurn({
+      threadId: chats['queue']!,
+      id: 'local:waits',
+      text: 'Then this',
+      attachments: [],
+      createdAt: Date.now(),
+      options: {},
+      channel: 'main',
+    } as never)
     first.sessions.get(chats['stopped']!)!.runs('pnpm dev')
     first.sessions.get(chats['stopped']!)!.end('interrupted')
     await first.end()
