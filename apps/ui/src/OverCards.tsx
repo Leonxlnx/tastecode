@@ -105,12 +105,15 @@ export function StatusBand({
           <Fragment key={family}>
             {family && <span className="yl-top__item yl-top__family">{family}</span>}
             {limits.map(({ limit, word }) => {
+              // A limit of one model beside those of the plan: the first to go in a narrow chat.
+              const part = !family && limit.kind === 'model'
               // The share it had before its reset says nothing any more (LimitBar.tsx).
               if (isElapsed(limit, now))
                 return (
                   <span
                     key={limit.id}
                     className="yl-top__item"
+                    data-part={part || undefined}
                     title={`${limit.label}: reset passed`}
                   >
                     <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
@@ -126,6 +129,7 @@ export function StatusBand({
                   key={limit.id}
                   className="yl-top__item"
                   data-high={high || undefined}
+                  data-part={(part && !high) || undefined}
                   title={`${limit.label}: ${text}. ${resets(limit.resetsAt, now)}`.trim()}
                 >
                   <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>

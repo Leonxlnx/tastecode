@@ -7866,6 +7866,14 @@ html[data-away] .yl-working {
   }
 }
 
+/* Narrower still, the plan's own limits stay and what closes the line keeps its place. */
+@container yl-status (width < 560px) {
+  .yl-top__item[data-part],
+  .yl-top__family ~ .yl-top__item > .yl-top__ring {
+    display: none;
+  }
+}
+
 .yl-top__value {
   color: var(--nd-text-2);
 }
