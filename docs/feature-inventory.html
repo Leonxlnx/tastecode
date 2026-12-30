@@ -1235,7 +1235,9 @@
                   >the CLI's status command (Devin), the file a login leaves behind (Kimi), or a
                   session started without a prompt, which an agent that is not signed in refuses
                   with auth_required; Sign in opens the agent's own login command, and Sign out is
-                  offered only where a logout command or credential file can do it</span
+                  offered only where a logout command or credential file can do it; an agent whose
+                  program breaks reads Couldn’t check sign-in with its own last line and Look again,
+                  not No account yet; a sign-in that also asks for a code shows the question</span
                 ></span
               ></label
             >
@@ -1247,9 +1249,12 @@
                 <span class="ui ui-na">server or adapter</span>
                 <span class="d"
                   >the model select a new session names (or the draft models list) becomes the
-                  picker's list, and a chat applies its model through that select; Kimi keeps its
-                  own catalog, and the adapter declares one Kimi K line, so the newest K version and
-                  its variants start on and older K versions start hidden</span
+                  picker's list, and a chat applies its model through that select, or with
+                  session/set_model where an agent lists its models the older way (one that cannot
+                  change them says so); the efforts it names for the model its session is on can be
+                  chosen; a signed-in agent that names no models has Provider default; Kimi keeps
+                  its own catalog, and the adapter declares one Kimi K line, so the newest K version
+                  and its variants start on and older K versions start hidden</span
                 ></span
               ></label
             >
@@ -1268,7 +1273,18 @@
                   goose, Junie, Kiro, Muse Code, GitLab Duo, Poolside and Stakpak stand on their
                   makers' documentation alone; an agent that says nothing while a chat starts is
                   ended, after 60 s for its first answer and 120 s for opening the chat; a chat
-                  closed during a restart for another model or effort is not started again</span
+                  closed during a restart for another model or effort is not started again; an agent
+                  without session/load goes on after a restart, a crash or a Stop that ended it in a
+                  new session that gets the conversation, and the chat says so; its own commands are
+                  in the / menu; a command it leaves running is a background task with Stop (looked
+                  for 3 s after a turn that ran one, then every 5 s), and the agent is not ended
+                  while it runs; Always this session is kept by the app where the agent has no such
+                  answer, for exactly that command or file, until the session ends or the access
+                  level changes; a question that crosses a Stop is refused at once; steps and
+                  questions of an unknown kind are shown and can be answered; an answer cut by a
+                  length limit stands, with a line under it; an agent that ends says its last line;
+                  of a picture it sends the chat says that one came, or links it (2026-12-30, all
+                  with stand-ins and captured frames, no real agent)</span
                 ></span
               ></label
             >
@@ -1393,16 +1409,21 @@
                   is open is found without a restart: the Windows registry PATH is re-read on every
                   scan after the launch listing, the WinGet Links folder and Cursor's
                   %LOCALAPPDATA%\cursor-agent are on the desktop PATH, and the caches clear when an
-                  install, update or sign-in terminal ends; while a CLI sign-in runs, the account's
-                  sign-in is read every 6 s, one read at a time, and once it reads signed in the
-                  terminal is closed, so a tool that stays open after signing in (agy) no longer
-                  leaves the row on Signing in (#3297). Providers are checked again when the window
-                  gets focus, at most every 30 s, while one is missing or an account could not be
-                  confirmed. providers.list also declares each provider's source shape (agent,
-                  connection or direct). The installed agents, their versions and their model lists
-                  are read again after a sign-in or an update in the app's terminal, when the window
-                  is looked at again (at most every two minutes) and hourly while it stays in
-                  view.</span
+                  install, update or sign-in terminal ends; on macOS and Linux the login shell is
+                  asked for its PATH once per start, for 5 s at most, and again when one of its
+                  start files changed, and its folders come after the known ones, so an agent only
+                  the Terminal knew (MacPorts, Nix, a folder of one's own) is found and started; one
+                  that any window finds, as the setup does, is told to all (2026-12-30; seen on
+                  hosted Macs with stand-in agents, not tried on Linux); while a CLI sign-in runs,
+                  the account's sign-in is read every 6 s, one read at a time, and once it reads
+                  signed in the terminal is closed, so a tool that stays open after signing in (agy)
+                  no longer leaves the row on Signing in (#3297). Providers are checked again when
+                  the window gets focus, at most every 30 s, while one is missing or an account
+                  could not be confirmed. providers.list also declares each provider's source shape
+                  (agent, connection or direct). The installed agents, their versions and their
+                  model lists are read again after a sign-in or an update in the app's terminal,
+                  when the window is looked at again (at most every two minutes) and hourly while it
+                  stays in view.</span
                 ></span
               ></label
             >
@@ -2036,19 +2057,21 @@
                   / still opens the menu and puts the picked command in front of them, since
                   providers read a command only at the start; changing the new chat's provider drops
                   skill and MCP server chips from its draft; every project keeps its own New chat
-                  draft (text, attachments and chips), also across a restart, and the pull request
-                  view's Chat button adds its prompt behind an unsent draft instead of replacing it;
-                  when browser storage is full, the drafts that fit keep saving, a saved draft is
-                  never cut back, and a New chat draft stays with its project, also after the
-                  project is removed and added again; removing the project on screen hands its draft
-                  to the next only when that one has none of its own; the / list is the account's of
-                  the folder's newest chat (commands.list names that chat and gets its account's
-                  commands, live or not; the window's message names only the folder, so another chat
-                  of the same folder on another account gets the newest one's); in the new interface
-                  words typed after /clear, /status or /parallel are kept, a sentence that only
-                  names /rename, /model or /effort is sent as it was written, and a model or an
-                  effort level that does not exist stays in the box with a note that says so; the @
-                  and slash menus close when the caret leaves what they are for</span
+                  draft (text, attachments and chips), also across a restart, and on the disk within
+                  two seconds, side chats too, a sent message at once, so that a forced end loses
+                  none of them, and the pull request view's Chat button adds its prompt behind an
+                  unsent draft instead of replacing it; when browser storage is full, the drafts
+                  that fit keep saving, a saved draft is never cut back, and a New chat draft stays
+                  with its project, also after the project is removed and added again; removing the
+                  project on screen hands its draft to the next only when that one has none of its
+                  own; the / list is the account's of the folder's newest chat (commands.list names
+                  that chat and gets its account's commands, live or not; the window's message names
+                  only the folder, so another chat of the same folder on another account gets the
+                  newest one's); in the new interface words typed after /clear, /status or /parallel
+                  are kept, a sentence that only names /rename, /model or /effort is sent as it was
+                  written, and a model or an effort level that does not exist stays in the box with
+                  a note that says so; the @ and slash menus close when the caret leaves what they
+                  are for</span
                 ></span
               ></label
             >
@@ -2823,7 +2846,11 @@
                   as an edit or a changed file; a new file is counted as &quot;wrote 1 file&quot;,
                   not &quot;made 1 edit&quot;; a batch's header counts only the steps that ended,
                   never one that still runs or waits for approval, and no look at a command that
-                  still runs</span
+                  still runs; a long turn under way keeps its newest two stretches in sight and
+                  folds the rest into one line, Earlier work with its steps, also a turn the agent
+                  began by itself, as after a crash or an update; a question reads Asked you a
+                  question there, and a step nobody allowed is counted as not allowed, and reads so
+                  after a restart too</span
                 ></span
               ></label
             >
@@ -2850,19 +2877,21 @@
                   own, also when a long frame laid out new text before it was reported, so a long
                   answer is followed to its end (#3318); only an upward move, upward wheel or scroll
                   key leaves follow, and a downward scroll within 56 px of the end, or a gesture
-                  that asked for the end, follows again; Jump to latest shows only beyond 160 px
-                  from the end, hides below 96 px, fades in after 120 ms and decelerates into the
-                  end; a new turn follows the natural end of the content with no blank room below
-                  it, short chats do not scroll into empty space, and a send from far up lands at
-                  once; Alt+Up / Alt+Down (Mac ⌥↑ / ⌥↓, left to a non-empty text box there) step to
-                  the previous or next message you sent and put it at the top, drawing turns far
-                  away at once and asking for earlier pages past the first loaded message; a step
-                  away stops following a streaming answer and a step past your last message goes
-                  back to the end and follows it; Ctrl+G (Mac ⌃G) or the palette's "Go to a
-                  message…" opens an index of your messages, newest first, with time and how each
-                  answer went, a filter, arrows, Enter and Escape; opening a finished turn's work
-                  keeps the view at its line, and closing it at the end of the chat follows new text
-                  again</span
+                  that asked for the end, follows again; a turn that ends while the view still
+                  glides, or the right panel changing its width, does not count as scrolling away
+                  (2026-12-30; before, a fast answer was left short of its last lines); Jump to
+                  latest shows only beyond 160 px from the end and to a reader who left it, hides
+                  below 96 px, fades in after 120 ms and decelerates into the end; a new turn
+                  follows the natural end of the content with no blank room below it, short chats do
+                  not scroll into empty space, and a send from far up lands at once; Alt+Up /
+                  Alt+Down (Mac ⌥↑ / ⌥↓, left to a non-empty text box there) step to the previous or
+                  next message you sent and put it at the top, drawing turns far away at once and
+                  asking for earlier pages past the first loaded message; a step away stops
+                  following a streaming answer and a step past your last message goes back to the
+                  end and follows it; Ctrl+G (Mac ⌃G) or the palette's "Go to a message…" opens an
+                  index of your messages, newest first, with time and how each answer went, a
+                  filter, arrows, Enter and Escape; opening a finished turn's work keeps the view at
+                  its line, and closing it at the end of the chat follows new text again</span
                 ></span
               ></label
             >
@@ -2874,7 +2903,8 @@
                 <span class="d"
                   >find also searches folded work, whole commands, long prompts and the files behind
                   Show all, and opens what hides a match; Ctrl/Command+F opens it from the sidebar
-                  and the tabs too</span
+                  and the tabs too; in a narrow chat beside a panel the bar gives way and keeps its
+                  Close</span
                 ></span
               ></label
             >
@@ -4127,12 +4157,14 @@
                   started for, with how many failed; one that was given more work after a pause says
                   when it really ended; only the newest message is open, ten rows and Show N more.
                   Pointing at a row shows Stop and Show in the chat, which opens the turn and goes
-                  to that very row; Stop all stands in the head. Claude Code's and Codex's own
-                  subagents can be stopped too (thread.stopSubagent, capability subagentStop); one
-                  that doesn't end within 20 s says so and can be stopped again. Claude Code's
-                  workflows are listed with their steps; rows on transcript pages not loaded yet
-                  come from thread.subagents; a hidden tab neither subscribes nor asks, and streamed
-                  text never rescans the list</span
+                  to that very row, also of one that a script started or that was asked about first;
+                  one you stopped reads Stopped in the chat too and is not counted as failed; Stop
+                  all stands in the head. Claude Code's and Codex's own subagents can be stopped too
+                  (thread.stopSubagent, capability subagentStop); one that doesn't end within 20 s
+                  says so and can be stopped again. Claude Code's workflows are listed with their
+                  steps; rows on transcript pages not loaded yet come from thread.subagents; a
+                  hidden tab neither subscribes nor asks, and streamed text never rescans the
+                  list</span
                 ></span
               ></label
             >
@@ -4723,7 +4755,7 @@
                 inspect, per-project scope
                 <span
                   class="ui ui-yes"
-                  title="Every agent’s MCP servers for the project, added here or loaded from its own settings, switched on or off (#2721); an added server cannot be edited, only removed and added again. One of the agent’s own turned off here keeps its origin tag instead of reading Added here, and the ACP agents’ servers are offered under ACP’s own name (settings2). A server removed here that a running chat still holds no longer reads as the agent’s own while that chat keeps it (verify-c)."
+                  title="Every agent’s MCP servers for the project, added here or loaded from its own settings, switched on or off (#2721); an added server cannot be edited, only removed and added again. One of the agent’s own turned off here keeps its origin tag instead of reading Added here, and an agent behind ACP shows them under its own name, with a line that says which others use them too (30 Dec). A server removed here that a running chat still holds no longer reads as the agent’s own while that chat keeps it (verify-c)."
                   >new UI</span
                 >
                 <span class="d"
@@ -5875,21 +5907,23 @@
                 sidebar's row and in About. Update while chats run asks first, in a menu on that row
                 or in About, never with a browser dialog: Update now restarts at once, keeping every
                 queued prompt, and says what becomes of the chats (They go on after the update, or
-                how many wait for you; see Chats go on by themselves under New on 30 December 2026);
-                with Continue after a restart off, or when the server gives no answer within 1.5 s,
-                it reads Stop N chats and update and stops them; Update when they finish installs by
-                itself once the last one ends, after the server confirms no turn still runs or
-                starts (a chat waiting on an approval or a question counts; one that only holds
-                queued prompts, as after a restart, does not, since they come back after the
-                update), the row reading Waits for N chats, with Install later; closing the question
-                stops nothing. A release build installs a ready update on quit only when no chat ran
-                as the quit began (on Windows; macOS applies a ready update after exit either way).
-                A developer build does the same with a newer preview build. The installer runs at
-                the end of the quit. It opens the app again when Update was pressed or when the app
-                was started again during the quit; after a plain quit the app stays closed. An
-                update that failed says why in plain words with Try again, one that did not install
-                is named at the next start, and a finished download is kept until its version is
-                installed, so it is fetched once (#3333; the macOS path was tested only in code)
+                how many wait for you, among them those that are still starting and those at rest
+                behind a Stop, a failure, a plan or waiting messages; see Chats go on by themselves
+                under New on 30 December 2026); with Continue after a restart off, or when the
+                server gives no answer within 1.5 s, it reads Stop N chats and update and stops
+                them; Update when they finish installs by itself once the last one ends, after the
+                server confirms no turn still runs or starts (a chat waiting on an approval or a
+                question counts; one that only holds queued prompts, as after a restart, does not,
+                since they come back after the update), the row reading Waits for N chats, with
+                Install later; closing the question stops nothing. A release build installs a ready
+                update on quit only when no chat ran as the quit began (on Windows; macOS applies a
+                ready update after exit either way). A developer build does the same with a newer
+                preview build. The installer runs at the end of the quit. It opens the app again
+                when Update was pressed or when the app was started again during the quit; after a
+                plain quit the app stays closed. An update that failed says why in plain words with
+                Try again, one that did not install is named at the next start, and a finished
+                download is kept until its version is installed, so it is fetched once (#3333; the
+                macOS path was tested only in code)
                 <span
                   class="ui ui-yes"
                   title="Settings › About and the update button in the sidebar (gap 2, in the base)."
@@ -6906,7 +6940,8 @@
                   run or remove a schedule; a run never carries computer use; Settings › Schedules
                   lists them, the next one first, then those a program starts, the paused and the
                   done ones, with the next run, the last run's time and result (a closed row says
-                  Running, Stopped or Didn't run too), Run now, Pause or Resume, Edit and Remove; a
+                  Running, Needs you, Stopped or Didn't run too, also for a schedule without steps
+                  while its chat works or asks), Run now, Pause or Resume, Edit and Remove; a
                   project's menu has Schedules…, which opens that list with the project's schedules
                   alone; a schedule runs once a day also when the clock or the time zone goes back,
                   and at the right time in the hour a clock change skips or repeats; editing its
@@ -7407,7 +7442,8 @@
                   is checked every 3 s with netstat, and the process names come from tasklist only
                   when a listening process is not named yet or the names are a minute old, so a
                   process id reused within that minute can show under the old name or be missing for
-                  up to 60 s (#3004)</span
+                  up to 60 s (#3004); a list that was cut off on a busy computer does not replace
+                  what is known, tasklist has 30 s and runs once at a time (2026-12-30)</span
                 ></span
               ></label
             >
@@ -8001,9 +8037,9 @@
                 <span class="d"
                   >Add your own in that menu takes a name and the command of any tool that speaks
                   the Agent Client Protocol. The server starts it and asks a first question; one
-                  that doesn’t answer is not kept, and the form says why. Its models come from the
-                  agent itself; its page shows the command and Remove, after which its chats can’t
-                  go on</span
+                  that doesn’t answer is not kept, and the form says why; it can be left while it
+                  waits. Its models come from the agent itself; its page shows the command and
+                  Remove, after which its chats can’t go on</span
                 ></span
               ></label
             >
@@ -8089,12 +8125,16 @@
                   take only what is new. Until the first reading is done the chat shows what it had,
                   and one with nothing yet shows its oldest part. A message sent meanwhile waits two
                   seconds at most, then the turn goes first and the reading goes on after it; only
-                  an agent that gets the chat as text, after a move or a restore, waits for all of
-                  it. If the app closes before the end, a chat that had messages already starts it
-                  over. The first reading of a copy of a real session of 12.3 GB took about 4 min 15
-                  s, with 1.4 GB of heap at most, in parts four times as large; a made-up one of 4.9
-                  GB took 317 s and 624 MB in today’s parts, 394 s and 1,008 MB in the larger ones.
-                  A single turn of more than 256 million characters is still cut</span
+                  an agent that gets the chat as text, after a move to another agent or account,
+                  waits for all of it; after a restore and its Undo it does not. If the app closes
+                  before the end, a chat that had messages already starts it over. What a part has
+                  to know of the rows that are there already is kept from part to part, with their
+                  count and the sum of their numbers to tell whether something else changed them;
+                  before, every part read the chat’s rows again. A made-up session of 8.6 GB took 27
+                  to 52 s that way, 95 to 97 s before, and 10 GB were read from the disk instead of
+                  28. A turn too long for its part is read to its end once, not twice. A message
+                  read between its two saved copies no longer shows twice. A single turn of more
+                  than 256 million characters is still cut</span
                 ></span
               ></label
             >
@@ -8121,9 +8161,11 @@
                   stopped, one with a question open, one that was put away, moved, written to or
                   taken up in the agent’s own program meanwhile, and one whose account is signed out
                   or at its limit; one that only lost background work also when messages wait in it.
-                  The app ended in the Task Manager counts as a crash. On unless the setting is off;
-                  its line there says Chats go on after a crash or an update, subagents after any
-                  restart</span
+                  The app ended in the Task Manager counts as a crash. A message the agent refused
+                  still waits for you afterwards, and so does its chat. A Stop, Stop all or closing
+                  a chat also reaches the subagents the last server left, before they go on. On
+                  unless the setting is off; its line there says Chats go on after a crash or an
+                  update, subagents after any restart</span
                 ></span
               ></label
             >
@@ -8148,7 +8190,8 @@
                   turns read from an agent’s own saved session a restore takes out what came after
                   the message, not what was read in after it, and its Undo brings the rest of the
                   session back. Going back very far still holds up the server: 5 to 6 s for 100 MB
-                  of the chat’s own work, 9 to 13 s for the Undo</span
+                  of the chat’s own work, 9 to 13 s for the Undo. What a restore took out goes from
+                  the disk with its chat, also what an older build left there</span
                 ></span
               ></label
             >
@@ -8180,12 +8223,13 @@
                 <span class="ui ui-yes" title="panel/Tasks.tsx, tasks.ts">new UI</span>
                 <span class="d"
                   >What runs now is on top, the newest first, also a command of the open chat’s own
-                  turn once it has run for ten seconds; then the chat’s to-do list; then what ended
-                  by day, this chat before the others, with how it ended, how long it took and when.
-                  Every task of every chat says how it went as its agent told it: Failed with the
-                  reason, Stopped, or Took with a check mark. Where the agent did not say, it has no
-                  mark and reads Ended after 48s, and one that ended while the app was closed says
-                  so. A row opens to its last output, with the exit code of one that failed, and
+                  turn once it has run for ten seconds, with the panel open or closed; then the
+                  chat’s to-do list; then what ended by day, this chat before the others, with how
+                  it ended, how long it took and when. Every task of every chat says how it went as
+                  its agent told it: Failed with the reason, Stopped, or Took with a check mark.
+                  Where the agent did not say, it has no mark and reads Ended after 48s, and one
+                  that ended while the app was closed says so, also where its chat goes on by
+                  itself. A row opens to its last output, with the exit code of one that failed, and
                   leads to its step. The newest 200 that ended are kept over a restart. A command
                   inside a turn has no Stop of its own</span
                 ></span
@@ -8223,8 +8267,9 @@
                   >Back in a project, the open folders, files and diffs and the place in the list
                   are there at once (Changes keeps the last six folders). Files looks at the disk
                   during a turn too, not only at its end. A folder that is gone is called gone, not
-                  slow; what Git ignores is grey in a folder of thousands of files too; a diff that
-                  was cut says so</span
+                  slow; what Git ignores is grey in a folder of thousands of files too, and beside a
+                  link to a folder; a file too long to edit is searched with Ctrl F like any other;
+                  a diff that was cut says so</span
                 ></span
               ></label
             >
@@ -8236,9 +8281,11 @@
                 <span class="ui ui-yes" title="when.ts">new UI</span>
                 <span class="d"
                   >now, 2m, 3h, Yesterday, Tue, Dec 12, and the year where the day alone would leave
-                  it open: in the sidebar, side chats, Waiting, schedules, pull requests, the
-                  import, Subagents, Background tasks and the Browser’s history, which has each day
-                  once. Never rounded up, by the calendar’s own days</span
+                  it open: in side chats, Waiting, schedules, pull requests, the import, Subagents,
+                  Background tasks and the Browser’s history, which has each day once. The sidebar
+                  says days in a letter or two, 1d, 2w, 3mo, 1y, so that the names keep their room;
+                  the day and the hour are in the hint. Never rounded up, by the calendar’s own
+                  days</span
                 ></span
               ></label
             >
@@ -8251,8 +8298,9 @@
                 <span class="d"
                   >The server that stopped, Reconnecting, a note such as No code editor was found
                   and the Undo of an archived chat stood at the foot of the sidebar, where nobody
-                  saw them with it closed, as it always is in a small window. They float over the
-                  page then, under the chat’s head</span
+                  saw them with it closed, as it always is in a small window. The notes float over
+                  the page then, under the chat’s head; for the line that says the app has stopped
+                  the page makes room, so that it covers no message</span
                 ></span
               ></label
             >
@@ -8310,6 +8358,27 @@
                   before, but no built app had them: the build shortened them into a form the
                   browser drops, so <code>build.cssTarget</code> now names the browsers it writes
                   for</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Codex sessions that Codex compressed
+                <span
+                  class="ui ui-na"
+                  title="adapter-codex compressed-rollout.ts, history.ts, session-copy.ts; server usage-history.ts"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >Codex packs a session nobody wrote to for a week (.jsonl.zst) and deletes the
+                  plain file. Such a session is listed, brought in, read on, counted in Usage and
+                  carried to another account like any other. It counts as the plain one it was, so
+                  packing alone has no chat read again and nothing counted twice. It is unpacked as
+                  a stream, a long one once for all its parts. One whose file is damaged says so,
+                  and a chat that has its turns already keeps them. Seen with made-up sessions
+                  packed the way Codex does it, not with one of a real Codex</span
                 ></span
               ></label
             >
