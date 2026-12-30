@@ -227,6 +227,41 @@ describe('ACP approval lifecycle', () => {
     await adapter.dispose()
   })
 
+  it('says that an agent gave no reason instead of a bare protocol word', async () => {
+    const { adapter, events } = await startedAdapter('ask')
+    activeRpc().rejectPrompt(new JsonRpcError(-32603, 'Internal error'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(events).toContainEqual({
+      type: 'thread.error',
+      threadId: 'acp-grok-sess-1',
+      message: 'The agent reported “Internal error” and gave no reason.',
+    })
+    await adapter.dispose()
+  })
+
+  it.each([
+    ['max_tokens', 'Grok reached the length an answer can have'],
+    ['max_turn_requests', 'Grok reached the steps it can take for one message'],
+  ])(
+    'keeps an answer that ended at a limit (%s) and says so under it',
+    async (stopReason, says) => {
+      const { adapter, events, turnId } = await startedAdapter('ask')
+      activeRpc().resolvePrompt({ stopReason })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(events.filter(({ type }) => type === 'thread.error')).toEqual([])
+      expect(events).toContainEqual({
+        type: 'item.completed',
+        item: expect.objectContaining({
+          turnId,
+          type: 'notice',
+          text: `${says} and stopped here. Send a message to go on.`,
+        }),
+      })
+      expect(events.at(-1)).toMatchObject({ type: 'turn.completed', turnId, status: 'completed' })
+      await adapter.dispose()
+    },
+  )
+
   it('keeps the words of other refused prompts, including other agent errors', async () => {
     const { adapter, events } = await startedAdapter('ask')
     activeRpc().rejectPrompt(new JsonRpcError(-32603, 'Internal error: OAuth server unreachable'))

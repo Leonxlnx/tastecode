@@ -33,6 +33,8 @@ import { ACP_CAPABILITIES } from './capabilities.js'
 import { mapAcpCommands, skillMentionAsCommand, startsWithAcpCommand } from './commands.js'
 import {
   asRecord,
+  EXIT_STDERR_CHARS,
+  explainExit,
   formatAcpErrorMessage,
   isAuthRequired,
   JSONRPC_INVALID_PARAMS,
@@ -1074,6 +1076,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     if (generation !== this.#generation) {
       throw new Error(`${this.#spec.name} stopped while it was starting.`)
     }
+    let stderr = ''
     const rpc = new StdioJsonRpc(
       this.#spawn(this.#spec.command, args, {
         cwd: workspacePath,
@@ -1082,6 +1085,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       this.#spec.name,
       {
         onFailure: (error) => {
+          explainExit(error, stderr, {
+            starting: this.#rpc !== rpc || !this.#sessionId,
+            secrets: [...this.#mcpServers, ...this.#managedMcp].flatMap((server) =>
+              ('env' in server ? server.env : server.headers).map(({ value }) => value),
+            ),
+          })
           if (this.#rpc !== rpc) return
           this.#rpc = undefined
           this.#sessionId = undefined
@@ -1102,7 +1111,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       },
     )
     this.#rpc = rpc
-    rpc.onStderr((text) => this.emit('log', text.trimEnd()))
+    rpc.onStderr((text) => {
+      stderr = (stderr + text).slice(-EXIT_STDERR_CHARS)
+      this.emit('log', text.trimEnd())
+    })
     rpc.onNotification((method, params) => {
       this.#heard?.()
       this.#onNotification(method, params)
@@ -1886,12 +1898,27 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     // one — the stop reason goes to the user, not into a log nobody reads.
     const message =
       errorMessage ??
-      (stopReason === 'refusal'
-        ? 'The agent refused to continue this turn.'
-        : stopReason === 'max_tokens' || stopReason === 'max_turn_requests'
-          ? `The turn stopped early (${stopReason.replace(/_/g, ' ')}).`
-          : undefined)
+      (stopReason === 'refusal' ? 'The agent refused to continue this turn.' : undefined)
+    // Cut short is not failed: the answer stands, with what ended it under it.
+    const limit =
+      stopReason === 'max_tokens'
+        ? 'the length an answer can have'
+        : stopReason === 'max_turn_requests'
+          ? 'the steps it can take for one message'
+          : undefined
     if (message) this.emit('event', { type: 'thread.error', threadId, message })
+    else if (limit)
+      this.emit('event', {
+        type: 'item.completed',
+        item: {
+          id: `${turnId}-limit`,
+          turnId,
+          type: 'notice',
+          status: 'completed',
+          text: `${this.#spec.name} reached ${limit} and stopped here. Send a message to go on.`,
+          createdAt: Date.now(),
+        },
+      })
     else if (stopReason && stopReason !== 'end_turn' && stopReason !== 'cancelled') {
       this.emit('log', `turn ended: ${stopReason}`)
     }
