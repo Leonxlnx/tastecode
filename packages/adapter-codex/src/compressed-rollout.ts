@@ -67,7 +67,7 @@ export function noteUnreadable(error: unknown): void {
 const FRAME = 0xfd2fb528
 const SKIPPABLE = 0x184d2a50
 const LARGEST_HEADER = 18
-const INPUT_BYTES = 256 * 1024
+const INPUT_BYTES = 1024 * 1024
 
 type FrameHeader = { length: number; checksum: boolean; contents?: number }
 
