@@ -15,9 +15,10 @@ vi.mock('./host', () => ({
     },
   },
 }))
+const chat = { open: null as string | null, now: {} as object }
 vi.mock('./chat/store', () => ({
-  currentChat: () => null,
-  chatNow: () => ({}),
+  currentChat: () => chat.open,
+  chatNow: () => chat.now,
   openChat: () => {},
   readAhead: () => {},
 }))
@@ -78,4 +79,41 @@ it('still says after a restart what ran, and what ended while the app was closed
   const fourth = await start()
   expect(fourth.now()).toEqual([])
   fourth.end()
+})
+
+it('goes on with a command of a turn when only the window was away', async () => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  localStorage.clear()
+  const at = Date.now() - 60_000
+  const step = { id: 's1', kind: 'tool', tool: 'run', title: 'Run', detail: 'pnpm test', at }
+  const summary = { state: 'running', title: 'Small game' }
+  chat.open = 'th1'
+  chat.now = { summary, data: { loaded: true, items: [{ ...step, state: 'running' }] } }
+  const first = await start()
+  first.tell({ type: 'tasks.list', tasks: [] })
+  const runs = [{ command: 'pnpm test', status: 'running' }]
+  expect(first.now()).toEqual(runs)
+  window.dispatchEvent(new Event('pagehide'))
+  first.end()
+
+  // The window is here again before its chat is: nobody says that the command ended.
+  chat.now = { summary }
+  const second = await start()
+  second.tell({ type: 'tasks.list', tasks: [] })
+  expect(second.now()).toEqual([])
+  chat.now = { summary, data: { loaded: true, items: [{ ...step, state: 'running' }] } }
+  act(() => second.tasks.look())
+  expect(second.now()).toEqual(runs)
+  window.dispatchEvent(new Event('pagehide'))
+  second.end()
+
+  // The chats came after the list: what was taken for ended runs after all.
+  chat.now = {}
+  const third = await start()
+  third.tell({ type: 'tasks.list', tasks: [] })
+  expect(third.now()).toEqual([{ command: 'pnpm test', status: 'stopped', unseen: true }])
+  chat.now = { summary, data: { loaded: true, items: [{ ...step, state: 'running' }] } }
+  act(() => third.tasks.look())
+  expect(third.now()).toEqual(runs)
+  third.end()
 })

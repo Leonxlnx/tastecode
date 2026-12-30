@@ -375,6 +375,55 @@ describe('the Background tasks tool in the app', () => {
     expect(box.querySelector('.yl-task__meta')!.textContent).toMatch(/^Stopped after/)
   })
 
+  it('says that a command ended well also where the turn before was stopped', () => {
+    const at = Date.now()
+    chats.open = 'th1'
+    const turn = (id: string) =>
+      ({ id, kind: 'turn', state: 'stopped', ms: 1, files: [] }) as ChatItem
+    const item = command('step8', { detail: 'pnpm test', at: at - 60_000 })
+    chats.held = { th1: { state: 'running', items: [turn('t1'), item] } }
+    const box = pane()
+    tell({ type: 'tasks.list', tasks: [] })
+    // Not every agent says how long a command took.
+    chats.held['th1']!.items = [turn('t1'), { ...item, state: 'done' } as ChatItem]
+    act(() => look())
+    expect(box.querySelector('.yl-task__meta')!.textContent).toMatch(/^Took/)
+  })
+
+  it('has a command that was moved to the background while it ran once, from its start', () => {
+    const at = Date.now()
+    chats.open = 'th1'
+    const item = command('call9', { detail: 'pnpm dev', at: at - 60_000 })
+    chats.held = { th1: { state: 'running', items: [item] } }
+    const box = pane()
+    tell({ type: 'tasks.list', tasks: [] })
+    expect(read(box)).toEqual(['Running now 1', 'pnpm dev'])
+    chats.held['th1']!.items = [
+      { ...item, state: 'done', output: 'Command running in background with ID: b9.' } as ChatItem,
+    ]
+    tell({
+      type: 'tasks.list',
+      tasks: [{ ...row, id: 'b9', description: 'The dev server', startedAt: at }],
+    })
+    act(() => look())
+    expect(read(box)).toEqual(['Running now 1', 'The dev server'])
+    expect(box.querySelector('.yl-task__stop')).not.toBeNull()
+  })
+
+  it('reads a script of several lines for what it runs', () => {
+    chats.open = 'th1'
+    const script = "# all browsers\n$env:CI = '1'\nnode scripts/browsers.mjs"
+    const item = command('step10', { full: script, at: Date.now() - 60_000 })
+    chats.held = { th1: { state: 'running', items: [item] } }
+    const box = pane()
+    tell({ type: 'tasks.list', tasks: [] })
+    expect(read(box)).toEqual(['Running now 1', 'node scripts/browsers.mjs'])
+    act(() => box.querySelector<HTMLButtonElement>('.yl-task__main')!.click())
+    expect(box.querySelector('.yl-task__all')!.textContent).toBe(script)
+    chats.held['th1']!.items = [{ ...item, state: 'done' } as ChatItem]
+    act(() => look())
+  })
+
   it('names what runs in a folder, not the way there', () => {
     const description = 'cd "/srv/other site" && npm start'
     tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b6', description }] })

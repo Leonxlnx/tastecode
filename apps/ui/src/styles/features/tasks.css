@@ -186,6 +186,7 @@
   overflow: auto;
   color: var(--nd-text-2);
   font: 400 11.5px / 17px var(--font-mono);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

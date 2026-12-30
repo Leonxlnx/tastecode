@@ -18,13 +18,14 @@ const isCommand = (item: ChatItem): item is Step => item.kind === 'tool' && item
 export const commandOf = (step: Step) => step.full ?? step.detail ?? step.title
 
 /** The commands of the turn under way that run for a while already. A helper's own are the
-    helper's (Subagents). Reads back to where the turn began, so it is asked once a second and
-    never per piece of an answer. */
+    helper's (Subagents). Reads back to where the turn before it ended (a message of yours sent
+    meanwhile stands among the turn's steps), so it is asked once a second and never per piece of
+    an answer. */
 export function runningCommands(items: readonly ChatItem[], now: number): Step[] {
   const found: Step[] = []
   for (let at = items.length - 1; at >= 0; at--) {
     const item = items[at]!
-    if (item.kind === 'turn' || (item.kind === 'user' && !item.queued)) break
+    if (item.kind === 'turn') break
     if (!isCommand(item) || item.state !== 'running' || item.parent || item.at === undefined)
       continue
     if (now - item.at >= LONG_ENOUGH_MS) found.push(item)
@@ -33,16 +34,30 @@ export function runningCommands(items: readonly ChatItem[], now: number): Step[]
 }
 
 /** The step of a task: the one it is, or the one that says it left it running, which is all some
-    agents tell of their own name for a task ("running in background with ID: b1"). */
-export function stepOf(items: readonly ChatItem[], task: string): Step | undefined {
-  let left: Step | undefined
+    agents tell of their own name for a task ("running in background with ID: b1"). `from`: what
+    stands before this place was read for that name already. */
+export function stepOf(items: readonly ChatItem[], task: string, from = 0): Step | undefined {
   for (let at = items.length - 1; at >= 0; at--) {
     const item = items[at]!
-    if (!isCommand(item)) continue
-    if (item.id === task) return item
-    if (!left && item.output && item.output.length < 2_000 && names(item.output, task)) left = item
+    if (item.id === task && isCommand(item)) return item
   }
-  return left
+  for (let at = items.length - 1; at >= from; at--) {
+    const item = items[at]!
+    if (!isCommand(item) || !item.output || item.output.length >= 2_000) continue
+    if (names(item.output, task)) return item
+  }
+  return undefined
+}
+
+/** Whether a step was cut off as its turn ended, rather than ending by itself. */
+export function cutOff(items: readonly ChatItem[], step: Step): boolean {
+  if (step.ms !== undefined || step.exit !== undefined || step.why) return false
+  for (let at = items.length - 1; at >= 0; at--) {
+    const item = items[at]!
+    if (item.id === step.id) return false
+    if (item.kind === 'turn') return item.state === 'stopped' || step.state === 'failed'
+  }
+  return false
 }
 
 function names(output: string, task: string): boolean {

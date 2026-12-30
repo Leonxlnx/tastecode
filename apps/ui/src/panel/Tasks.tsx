@@ -37,7 +37,7 @@ const NONE: ReadonlySet<string> = new Set()
 const LONG = 64
 /** Going to a folder that is not the chat's own first: the room is for what runs there. */
 const GOES_TO =
-  /^(?:cd|pushd|set-location|push-location|sl)\s+(?:"[^"]*"|'[^']*'|[^;&|\s]+)\s*(?:;|&&)\s*(?=\S)/i
+  /^(?:cd|pushd|set-location|push-location|sl)\s+(?:"[^"]*"|'[^']*'|[^;&|\s]+)\s*(?:;|&&|\n)\s*(?=\S)/i
 /** What a task runs, in one bounded line: the hint and the opened row carry all of it. */
 function lineOf(task: Task, cwd: string): string {
   const line = oneLine(shownCommand(shownCommand(task.command, cwd).replace(GOES_TO, ''), cwd))
@@ -232,7 +232,7 @@ function TaskRow({
               <span
                 className="yl-task__command"
                 data-words={task.runs ? '' : undefined}
-                title={task.command}
+                title={oneLine(task.command)}
               >
                 {command}
               </span>

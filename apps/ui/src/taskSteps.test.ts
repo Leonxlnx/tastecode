@@ -1,6 +1,14 @@
 import type { ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { doingNow, KEEP_LINES, lastLines, runningCommands, stepOf } from './taskSteps'
+import {
+  cutOff,
+  doingNow,
+  KEEP_LINES,
+  lastLines,
+  runningCommands,
+  stepOf,
+  type Step,
+} from './taskSteps'
 
 const run = (id: string, more: object = {}): ChatItem =>
   ({
@@ -21,13 +29,24 @@ const said = (id: string, queued?: boolean): ChatItem => ({
   ...(queued ? { queued } : {}),
 })
 
+const turn = (id: string, state: 'done' | 'stopped'): ChatItem => ({
+  id,
+  kind: 'turn',
+  state,
+  ms: 1,
+  files: [],
+})
+
 describe('what a chat’s steps know of its tasks', () => {
   it('finds the commands of the turn under way that run for a while', () => {
     const items = [
       run('before'),
+      turn('t1', 'done'),
       said('u1'),
       run('server'),
-      { id: 't', kind: 'text', text: 'Now the tests.' } as ChatItem,
+      // Sent to the agent meanwhile: the turn goes on.
+      said('steer'),
+      { id: 'text', kind: 'text', text: 'Now the tests.' } as ChatItem,
       run('done', { state: 'done' }),
       run('read', { tool: 'read' }),
       run('helper', { parent: 'agent' }),
@@ -47,6 +66,22 @@ describe('what a chat’s steps know of its tasks', () => {
     expect(stepOf(items, 'own')?.id).toBe('own')
     expect(stepOf(items, 'b1')?.id).toBe('call1')
     expect(stepOf(items, 'b')).toBeUndefined()
+    // What was read for that name before is not read again; the step itself is always found.
+    expect(stepOf(items, 'b1', 1)).toBeUndefined()
+    expect(stepOf(items, 'call1', 3)?.id).toBe('call1')
+  })
+
+  it('tells a step cut off with its turn from one that ended by itself', () => {
+    const [ended, failed] = [run('a', { state: 'done' }), run('b', { state: 'failed' })] as Step[]
+    const stopped = turn('t', 'stopped')
+    expect(cutOff([ended!, stopped], ended!)).toBe(true)
+    // The turn before was stopped, not the one it is in (an agent that names no length).
+    expect(cutOff([stopped, ended!], ended!)).toBe(false)
+    expect(cutOff([ended!, turn('t', 'done')], ended!)).toBe(false)
+    // Still open as its turn ended, the chat has it as failed, with no code and no reason.
+    expect(cutOff([failed!, turn('t', 'done')], failed!)).toBe(true)
+    const why = { ...failed!, why: 'no such file' }
+    expect(cutOff([why, turn('t', 'done')], why)).toBe(false)
   })
 
   it('keeps the last lines, and says the last one that has words', () => {
