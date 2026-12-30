@@ -19,6 +19,9 @@ export type LoginShell = (shell: string, script: string, env: NodeJS.ProcessEnv)
 
 /** A shell that asks something, or loads much, is not waited for longer. */
 const SHELL_LIMIT_MS = 5_000
+/** One that took too long is asked again after this, and each further time after twice as long:
+    a computer that has just started is slow once, a shell that asks something always is. */
+const ASK_AGAIN_MS = 60_000
 const OUTPUT_LIMIT = 1_000_000
 /** Around the answer: the shell's own files may print a greeting. */
 const MARK = '__terminal_path__'
@@ -72,7 +75,7 @@ function answerIn(output: string): string | undefined {
   return after === undefined ? undefined : answer?.trim()
 }
 
-let read: { stamp: string; done: Promise<boolean> } | undefined
+let read: { stamp: string; done: Promise<boolean>; failed: number; askAgainAt: number } | undefined
 
 /** Make the next refreshLoginPath() ask again. */
 export function expireLoginPath(): void {
@@ -82,7 +85,7 @@ export function expireLoginPath(): void {
 /**
  * Asks the login shell for its PATH, unless nothing changed since it last answered, and adds what
  * is new to the PATH of this process. Says whether that was a folder. Never throws; a shell that
- * does not answer changes nothing.
+ * does not answer changes nothing and is asked again a while later.
  */
 export function refreshLoginPath(
   options: {
@@ -97,7 +100,8 @@ export function refreshLoginPath(
   const shell = env['SHELL'] || userShell()
   if (!shell || !path.posix.isAbsolute(shell)) return Promise.resolve(false)
   const stamp = startupStamp(shell, options.home ?? env['HOME'] ?? os.homedir(), env)
-  if (read?.stamp === stamp) return read.done
+  const before = read?.stamp === stamp ? read : undefined
+  if (before && Date.now() < before.askAgainAt) return before.done
   const done = (options.run ?? runLoginShell)(shell, SCRIPT, env).then(
     (output) => {
       const answer = answerIn(output)
@@ -110,9 +114,14 @@ export function refreshLoginPath(
       if (added) env['PATH'] = desktopPath(undefined, { ...options, env })
       return added
     },
-    () => false,
+    () => {
+      asked.failed += 1
+      asked.askAgainAt = Date.now() + ASK_AGAIN_MS * 2 ** (asked.failed - 1)
+      return false
+    },
   )
-  read = { stamp, done }
+  const asked = { stamp, done, failed: before?.failed ?? 0, askAgainAt: Infinity }
+  read = asked
   return done
 }
 
