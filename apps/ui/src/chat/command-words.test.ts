@@ -78,6 +78,11 @@ describe('a command without the shell it is run through', () => {
       "& 'C:\\Program Files\\Git\\bin\\git.exe' status --short",
       'git status --short',
     ],
+    [
+      'a block that PowerShell is told',
+      `${PWSH} -Command "& { cd src; git status }"`,
+      'git status',
+    ],
     ['a program by its path elsewhere', '/usr/local/bin/node a.mjs', 'node a.mjs'],
     ['bash', "bash -lc 'npm test'", 'npm test'],
     [
@@ -208,6 +213,7 @@ describe('the useful part of a command', () => {
     expect(shownCommand(`${'A=1 '.repeat(30_000)}`, MAC)).toBeTruthy()
     expect(shownCommand(`${"'".repeat(30_000)}`, MAC)).toBeTruthy()
     expect(shownCommand(`cd ${' '.repeat(30_000)}`, MAC)).toBeTruthy()
+    expect(shownCommand(`ls ${'[in a] ('.repeat(40_000)}`, MAC)).toBeTruthy()
     expect(performance.now() - from).toBeLessThan(1500)
   })
 })

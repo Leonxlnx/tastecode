@@ -258,6 +258,9 @@ function withoutSetup(script: string, cwd: string): string {
     const found = one.exec(script)?.[0]
     if (found) return script.slice(found.length)
   }
+  // `& { git status }`, as PowerShell is often told it.
+  if (/^&\s*\{/.test(script) && script.endsWith('}'))
+    return script.slice(script.indexOf('{') + 1, -1).trim()
   // `(cd apps/ui && npm test)`
   if (/^\(\s*cd\s/.test(script) && script.endsWith(')')) return script.slice(1, -1).trim()
   const goes = GOES_TO.exec(script)?.[0]
@@ -286,11 +289,14 @@ function withoutSetup(script: string, cwd: string): string {
 /** What some agents write around a command: a word for it before ("Shell: npm test"), marks for
     code, the folder it runs in and why after it. */
 const LABEL = /^(?:shell|bash|terminal|run(?: command)?|command):\s+(?=\S)/i
-const FOLDER_AFTER = /\s\[(?:in|current working directory) [^\]\n]*\](?: \([^\n]*\))?$/
+const FOLDER_AFTER = /^ \[(?:in|current working directory) [^\]\n]*\](?: \([^\n]*\))?$/
 
 function withoutLabel(command: string): string {
-  const said = command.trim().replace(LABEL, '').replace(FOLDER_AFTER, '')
-  return /^`([^`\n]+)`$/.exec(said)?.[1] ?? said
+  const said = command.trim().replace(LABEL, '')
+  // Looked at from its one place: a search for it through all of a long script takes seconds.
+  const after = /[\])]$/.test(said.slice(-1)) ? said.lastIndexOf(' [') : -1
+  const own = after > 0 && FOLDER_AFTER.test(said.slice(after)) ? said.slice(0, after) : said
+  return /^`([^`\n]+)`$/.exec(own)?.[1] ?? own
 }
 
 /** A program named by its whole path (`& 'C:\Program Files\Git\bin\git.exe' status`) by its name:
@@ -325,6 +331,8 @@ export function shownCommand(command: string, cwd = ''): string {
   }
   const shown = byName(withoutProject(script, cwd))
     .replace(/^git -C \.(?=\s)/, 'git')
+    // PowerShell's sign for a program that was in quotes.
+    .replace(/^&\s*(?=[\w.])/, '')
     // A text typed in (`node - <<'EOF'`): its mark says nothing.
     .replace(/^([^\n]*?)\s*<<-?\s*(['"]?)\w+\2/, '$1')
     .trim()

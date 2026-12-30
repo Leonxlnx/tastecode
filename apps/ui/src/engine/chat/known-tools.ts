@@ -242,8 +242,11 @@ const LABELS: [RegExp, tool: string, field: string][] = [
   [/^web search:? "?(.+?)"?$/i, 'web_search', 'query'],
 ]
 
+/** A name is a line; a longer one is a text that these would read for too long. */
+const LABEL_MOST = 400
 /** The words for a step whose name carries its object already. */
 export function labelledTool(name: string, fields: Fields, say: Say): Words | undefined {
+  if (name.length > LABEL_MOST) return undefined
   for (const [label, tool, field] of LABELS) {
     const on = label.exec(name)?.[1]
     if (on) return knownTool(tool, { ...fields, [field]: on }, say)
