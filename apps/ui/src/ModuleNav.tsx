@@ -125,7 +125,9 @@ export function ModuleNav({
     // By its place in the list: a row above it may still be opening.
     const top = el.parentElement?.querySelector<HTMLElement>('.nd-nav__item')?.offsetTop ?? 0
     el.style.translate = `0 ${top + rows.indexOf(active) * SLOT}px`
-    el.style.height = `${row.offsetHeight}px`
+    // As tall as the tallest row: the one whose page came up may only just begin to open.
+    const items = el.parentElement!.querySelectorAll<HTMLElement>('.nd-nav__item')
+    el.style.height = `${Math.max(...[...items].map((one) => one.offsetHeight))}px`
     if (jump || along) {
       void el.offsetHeight
       window.setTimeout(() => (el.style.transition = ''), ROW_GONE_MS)
