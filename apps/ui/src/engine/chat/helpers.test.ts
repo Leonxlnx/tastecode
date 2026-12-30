@@ -2,6 +2,7 @@ import type { ChatHelper, ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item, Subagent } from '../core/dev'
 import { endedWithTurn, HelperRows, helperList, helperOf, savedEvents } from './helpers'
+import { toolRow } from './items'
 import { ChatMirror } from './mirror'
 
 const agent = (over: Partial<Subagent> = {}): Subagent => ({
@@ -175,6 +176,14 @@ describe('the rows a mirror makes', () => {
       state: 'running',
       helper: { state: 'running', background: true },
     })
+  })
+})
+
+describe('the row of a helper', () => {
+  it('counts one that was stopped as stopped, not as failed', () => {
+    const state = (subagent: Subagent) => toolRow('r', call('c1', subagent, 'completed'), '').state
+    expect(state(agent({ state: 'interrupted' }))).toBe('done')
+    expect(state(agent({ state: 'failed' }))).toBe('failed')
   })
 })
 

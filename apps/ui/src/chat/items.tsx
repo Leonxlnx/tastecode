@@ -388,11 +388,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
       ? 'Failed'
       : item.state === 'denied'
         ? 'Not allowed'
-        : item.state === 'done' &&
-            item.tool === 'run' &&
-            isCheck(scriptOf(item.full ?? item.detail ?? ''))
-          ? 'Passed'
-          : null
+        : item.helper?.state === 'stopped'
+          ? 'Stopped'
+          : item.state === 'done' &&
+              item.tool === 'run' &&
+              isCheck(scriptOf(item.full ?? item.detail ?? ''))
+            ? 'Passed'
+            : null
   // The file a read or an edit names, in the chat's folder: Ctrl, Shift and the right button
   // open it (features/links); a plain click still folds the row.
   const named = inFolder(
