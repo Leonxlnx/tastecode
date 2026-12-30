@@ -118,7 +118,11 @@ export function createEndings(): Endings {
           // A message whose turn isn't told apart counts as yours: better one call too many.
           const minor = !turn.changed && !asked.has(threadId)
           if (asked.get(threadId) === turn.id) asked.delete(threadId)
-          ended.set(threadId, { ...(said ? { said } : {}), ...(minor ? { minor: true } : {}) })
+          ended.set(threadId, {
+            ...(said ? { said } : {}),
+            ...(minor ? { minor: true } : {}),
+            ...(event.status === 'completed' ? {} : { cut: true }),
+          })
           return
         }
         case 'thread.error':

@@ -6559,7 +6559,9 @@ export class Orchestrator {
 
   #forgetRefusal(threadId: string, id: string): void {
     const refused = this.#refusedPrompts.get(threadId)
-    if (refused?.delete(id) && !refused.size) this.#refusedPrompts.delete(threadId)
+    if (!refused?.delete(id)) return
+    if (!refused.size) this.#refusedPrompts.delete(threadId)
+    this.#saveHeldQueues()
   }
 
   #sendsHeldQueue(threadId: string): boolean {
@@ -6718,13 +6720,17 @@ export class Orchestrator {
     this.#pushQueue(threadId)
   }
 
-  /** Which queues wait for the user, for the next server. The chat itself never waits for this. */
+  /**
+   * Which queues wait for the user, for the next server: also one with a prompt the agent
+   * refused, which that server would take for a waiting one like any other. The chat itself
+   * never waits for this.
+   */
   #saveHeldQueues(): void {
     try {
       this.#store.setHeldQueues(
-        [...new Set([...this.#heldBefore, ...this.#heldQueues])].filter((threadId) =>
-          this.#hasQueuedTurns(threadId),
-        ),
+        [
+          ...new Set([...this.#heldBefore, ...this.#heldQueues, ...this.#refusedPrompts.keys()]),
+        ].filter((threadId) => this.#hasQueuedTurns(threadId)),
       )
     } catch (error) {
       this.#onLog(`the queues that wait could not be noted: ${errorMessage(error)}`)
@@ -8732,6 +8738,7 @@ export class Orchestrator {
             const ids = this.#refusedPrompts.get(threadId) ?? new Set<string>()
             ids.add(next.id)
             this.#refusedPrompts.set(threadId, ids)
+            this.#saveHeldQueues()
           }
           this.#pushQueue(threadId)
           if (refused) {
@@ -10655,6 +10662,7 @@ export class Orchestrator {
   }
 
   async disposeAll(): Promise<void> {
+    this.#store.noteClosing()
     this.#disposeGeneration += 1
     this.#afterCrash.close()
     for (const timer of this.#queueTimers.values()) clearTimeout(timer)

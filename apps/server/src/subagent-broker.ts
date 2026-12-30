@@ -484,6 +484,8 @@ export class SubagentBroker implements AgentToolsBroker {
   #backgroundWorkGraceMs: number
   #backgroundWorkMaxMs: number
   #disposed = false
+  /** Runs the last process left running may wait for `continueAfterRestart`. */
+  #leftFromBefore = true
 
   constructor(
     runs: SubagentRunTable,
@@ -1488,6 +1490,21 @@ export class SubagentBroker implements AgentToolsBroker {
     }
   }
 
+  /** The runs the app closed under that match, from the store into this process's hands. */
+  #takeUp(matches: (run: StoredSubagentRun) => boolean): LiveRun[] {
+    return this.#runs
+      .unfinished()
+      .filter((run) => run.state === 'running' && !this.#live.has(run.itemId) && matches(run))
+      .map((run) => {
+        const live = this.#track(run)
+        live.background = true
+        live.tools = run.snapshot.toolUses ?? 0
+        live.tokens = run.snapshot.tokens ?? 0
+        if (run.threadId !== undefined) this.#byChild.set(run.threadId, live)
+        return live
+      })
+  }
+
   /**
    * Goes on with the runs the app closed under, which the store left running
    * (`SubagentRunTable.interruptUnfinished`). One that never got to start starts now; one whose
@@ -1495,19 +1512,12 @@ export class SubagentBroker implements AgentToolsBroker {
    */
   continueAfterRestart(): void {
     if (this.#disposed) return
-    const going = this.#runs
-      .unfinished()
-      .filter((run) => run.state === 'running' && !this.#live.has(run.itemId))
-      .map((run) => {
-        const live = this.#track(run)
-        live.background = true
-        live.tools = run.snapshot.toolUses ?? 0
-        live.tokens = run.snapshot.tokens ?? 0
-        run.restarts = (run.restarts ?? 0) + 1
-        this.#runs.update(run.itemId, { restarts: run.restarts })
-        if (run.threadId !== undefined) this.#byChild.set(run.threadId, live)
-        return live
-      })
+    this.#leftFromBefore = false
+    const going = this.#takeUp(() => true)
+    for (const { run } of going) {
+      run.restarts = (run.restarts ?? 0) + 1
+      this.#runs.update(run.itemId, { restarts: run.restarts })
+    }
     for (const live of going) {
       const { run } = live
       if (run.threadId === undefined) {
@@ -1601,6 +1611,17 @@ export class SubagentBroker implements AgentToolsBroker {
    * nothing when it has none, so the caller adds no wait of its own.
    */
   stopFor(parentThreadId: string): Promise<void> | undefined {
+    // A Stop can be faster than `continueAfterRestart`, also one pressed before the app was back.
+    if (this.#leftFromBefore) {
+      const left = this.#takeUp(
+        (run) => !run.check && [run.parentThreadId, run.threadId].includes(parentThreadId),
+      )
+      // The chat is a sub-agent itself, with no turn yet whose end would settle its run.
+      for (const live of left.filter(({ run }) => run.threadId === parentThreadId)) {
+        live.stopRequested = true
+        this.#finish(live, 'stopped')
+      }
+    }
     const stopping: LiveRun[] = []
     for (const live of this.#live.values()) {
       if (live.run.parentThreadId !== parentThreadId || live.run.check) continue
@@ -1628,6 +1649,8 @@ export class SubagentBroker implements AgentToolsBroker {
    * every chat's runs.
    */
   release(parentThreadId?: string): void {
+    if (this.#leftFromBefore)
+      this.#takeUp((run) => parentThreadId === undefined || run.parentThreadId === parentThreadId)
     const ending: LiveRun[] = []
     for (const live of this.#live.values()) {
       if (parentThreadId !== undefined && live.run.parentThreadId !== parentThreadId) continue

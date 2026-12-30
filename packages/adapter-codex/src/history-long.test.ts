@@ -133,6 +133,35 @@ describe('a very long Codex session', () => {
     expect(next.events).toContainEqual(ended)
   })
 
+  it('names the first copy of a message that was read before Codex had saved the second', async () => {
+    const { source, list, add } = await saved([
+      ...turn('one', 1),
+      ...turn('two', 1),
+      // Codex goes on in the turn before.
+      record('turn_context', { turn_id: 'one' }),
+      event({ type: 'agent_message', message: 'Done' }),
+    ])
+    const { mark } = await source.readOn!(await list())
+    const copyOf = async () => {
+      const read = await source.readOn!(await list(), { since: mark! })
+      return { read, items: steps(only(read.events, 'one')) }
+    }
+    const first = await copyOf()
+    expect(first.items).toHaveLength(1)
+    await add([
+      record('response_item', {
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'Done' }],
+      }),
+    ])
+    const second = await copyOf()
+    expect(second.items).toHaveLength(1)
+    expect(second.items).not.toEqual(first.items)
+    expect(steps(await source.read(await list()))).toEqual(expect.arrayContaining(second.items))
+    expect(second.read.goneItems).toEqual(expect.arrayContaining(first.items))
+  })
+
   it('keeps the steps of the newest turn after a late one of a turn run here', async () => {
     const { source, list, add } = await saved([
       ...turn('mine', 1),
@@ -328,19 +357,26 @@ describe('a very long Codex session', () => {
     expect(parts.flat()).toEqual(Array.from({ length: 20 }, (_, at) => `t${at}`))
   })
 
-  it('gives a longer turn a part of its own', async () => {
+  it('reads a longer turn to its end, so that no part begins with what one before it read', async () => {
     const output = 'x'.repeat(10_000)
     const { source, list } = await saved(
-      [...turn('short', 1), end('short'), ...turn('long', 20, output), end('long')],
+      [
+        ...turn('short', 1),
+        end('short'),
+        ...turn('long', 40, output),
+        end('long'),
+        ...turn('after', 1),
+        end('after'),
+      ],
       { heldCharacters: 200_000 },
     )
     const whole = await source.read(await list())
-    const before = await source.readOn!(await list())
-    expect(before.events).toEqual(only(whole, 'short'))
-    const own = await source.readOn!(await list(), { since: before.mark! })
-    expect(own.cut).toBeUndefined()
-    expect(own.until).toBeUndefined()
-    expect(own.events).toEqual(only(whole, 'long'))
+    const first = await source.readOn!(await list())
+    expect(first.cut).toBeUndefined()
+    expect(first.events).toEqual(only(whole, 'short', 'long'))
+    const rest = await source.readOn!(await list(), { since: first.mark! })
+    expect(rest.until).toBeUndefined()
+    expect(rest.events).toEqual(only(whole, 'after'))
   })
 
   it('keeps the prompt and the newest steps of a turn that no part can hold', async () => {

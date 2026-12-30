@@ -75,6 +75,8 @@ type SavedTurn = {
   /** Changed files were let go too, so what the turn changed cannot be told. */
   changesCut?: true
   shown?: true
+  /** The items its entries are, once its events were taken. */
+  items?: Set<string>
 }
 /** Records of this size are measured without the pictures and files that were taken out. */
 const LARGE_RECORD_BYTES = 64 * 1024
@@ -462,9 +464,16 @@ export function codexHistoryParser(
           ...[...gone].filter((id) => !turns.some((saved) => saved.id === id)),
           ...turns.flatMap(({ id, before, shown }) => (before || shown ? [] : [id])),
         ],
-        goneItems: earlier.flatMap(({ entries, before }) => {
+        goneItems: earlier.flatMap(({ id, entries, before, items }) => {
           const finished = new Set(entries.map(({ payload }) => payload.id))
-          return (before!.calls ?? []).flatMap(([call, item]) => (finished.has(call) ? [item] : []))
+          return [
+            ...(before!.calls ?? []).flatMap(([call, item]) => (finished.has(call) ? [item] : [])),
+            // A message is saved up to three times. The last read can have come between them.
+            ...entries.flatMap((entry) => {
+              const item = itemName(id, entry)
+              return entry.kind === 'rich' || items?.has(item) ? [] : [item]
+            }),
+          ]
         }),
         /** A record is about a turn from before all that is known: these alone do not tell which. */
         reachesBack,
@@ -472,7 +481,6 @@ export function codexHistoryParser(
     },
     /** The newest turn's start, also when it was taken back since, and the one before it. */
     openings: (): readonly Opening[] => openings,
-    holds: ({ turn }: Opening) => turns.includes(turn),
     /** Leaves out the newest turn: it is read from its start later. */
     leaveOut({ turn }: Opening): void {
       if (turns.at(-1) === turn) turns.pop()
@@ -512,6 +520,7 @@ function* historyEvents(
   ]
   for (const saved of turns) {
     const items = turnItems(saved, session.workspacePath)
+    if (saved.before) saved.items = new Set(items.map(({ item }) => item.id))
     if (items.length === 0 && !(saved.before && saved.shown)) continue
     saved.shown = true
     const status = saved.status ?? unended
@@ -579,6 +588,11 @@ function changesOf(
   return [...changes]
 }
 
+/** An item without an id of its own is named after its record's place. */
+function itemName(turnId: string, { payload, index }: Pick<Entry, 'payload' | 'index'>): string {
+  return typeof payload.id === 'string' ? payload.id : `${turnId}:item:${index}`
+}
+
 /** The turn's calls that no finished step stands for, by the names of the items that show them. */
 function openCalls({ id, entries, before }: SavedTurn): Array<[call: string, item: string]> {
   const finished = new Set(
@@ -588,7 +602,7 @@ function openCalls({ id, entries, before }: SavedTurn): Array<[call: string, ite
     kind === 'response' &&
     String(payload.type).endsWith('_call') &&
     typeof payload.call_id === 'string'
-      ? [[payload.call_id, typeof payload.id === 'string' ? payload.id : `${id}:item:${index}`]]
+      ? [[payload.call_id, itemName(id, { payload, index })]]
       : [],
   )
   return [...(before?.calls ?? []), ...calls].filter(([call]) => !finished.has(call))
@@ -656,8 +670,7 @@ function turnItems(turn: SavedTurn, root: string): HistoryItem[] {
 
   for (const entry of entries) {
     const base = {
-      id:
-        typeof entry.payload.id === 'string' ? entry.payload.id : `${turn.id}:item:${entry.index}`,
+      id: itemName(turn.id, entry),
       turnId: turn.id,
       createdAt: entry.createdAt,
       status: 'completed' as const,

@@ -1437,13 +1437,12 @@ export function startServer(
 
   /**
    * Before a turn: a long reading is called off. An agent that gets the chat as text needs all
-   * of it, so that one waits.
+   * of it, so that one waits. One whose chat was restored, or had that undone, gets a fixed
+   * note alone: its undone restore has all of the session read again, which took minutes.
    */
   async function loadProviderHistoryForTurn(threadId: string): Promise<void> {
     const readsChat =
-      store.threadNeedsHandover(threadId) ||
-      store.threadNeedsContinueContext(threadId) ||
-      store.threadNeedsRestoreContext(threadId)
+      store.threadNeedsHandover(threadId) || store.threadNeedsContinueContext(threadId)
     await loadProviderHistory(threadId, { forTurn: !readsChat })
   }
 

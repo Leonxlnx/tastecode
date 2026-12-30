@@ -76,14 +76,30 @@ const WORKING = new Set<ChatActivity | undefined>(['starting', 'working'])
     them too), side chats and the editor's included. */
 export const runningCount = (chats: readonly ChatSummary[]): number => runningChats(chats).running
 
-/** The same count, and how many of them wait for your answer: after a restart they still do. */
+/** Whether a chat that a restart cuts off waits for you after it, as the server decides then
+    (apps/server/src/orchestrator.ts, what holds a chat after a crash): the update must not
+    promise that it goes on. */
+function waitsAfterRestart(chat: ChatSummary, activity: ChatActivity | undefined): boolean {
+  if (activity === 'working') return false
+  // It waits for your answer, or your message has not reached its agent yet and is queued then.
+  if (RUNNING.has(activity)) return true
+  // At rest, with a command it left running: not behind a Stop, a failure, a plan or messages.
+  return (
+    activity !== undefined ||
+    chat.ended?.cut === true ||
+    chat.waiting?.some((one) => one.kind === 'plan') === true
+  )
+}
+
+/** The same count, and how many of them wait for you after a restart. */
 function runningChats(chats: readonly ChatSummary[]): { running: number; asking: number } {
   let running = 0
   let asking = 0
   for (const chat of chats) {
     const activity = activityOf(chat)
-    if (RUNNING.has(activity) || chat.background?.busy) running += 1
-    if (activity === 'approval' || activity === 'input') asking += 1
+    if (!RUNNING.has(activity) && !chat.background?.busy) continue
+    running += 1
+    if (waitsAfterRestart(chat, activity)) asking += 1
   }
   return { running, asking }
 }

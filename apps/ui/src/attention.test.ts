@@ -286,6 +286,37 @@ describe('reporting', () => {
     ])
   })
 
+  it('tells the update which chats wait for you after it, as the server decides then', async () => {
+    const { onRunning, signals } = shell()
+    const background = { agents: 0, commands: 1, since: 1, newestCommandAt: 1, busy: true }
+    const plan = { id: 'plan:1', kind: 'plan', text: 'Plan', since: 1 } as const
+    const waits = [
+      // Its agent is still being brought back for a message just sent.
+      chat('starts', 'starting'),
+      // At rest with a command left running.
+      chat('stopped', undefined, { background, ended: { cut: true } }),
+      chat('failed', 'failed', { background }),
+      chat('planned', undefined, { background, waiting: [plan] }),
+      chat('holds', 'queued', { background }),
+    ]
+    const goesOn = [
+      chat('works', 'working', { ended: { cut: true } }),
+      chat('rests', undefined, { background, ended: { said: 'Done.' } }),
+    ]
+    for (const one of waits) {
+      signals.list([one, ...goesOn])
+      await settle()
+      signals.list([])
+      await settle()
+    }
+    expect(onRunning.mock.calls).toEqual(
+      waits.flatMap(() => [
+        [3, 1],
+        [0, 0],
+      ]),
+    )
+  })
+
   it('repeats the working count while above zero, and stops at zero', async () => {
     const { bridge, signals } = shell()
     signals.list([chat('a', 'working'), chat('b', 'working')])

@@ -3,15 +3,15 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createCodexHistorySource, type CodexHistoryOptions } from '@harness/adapter-codex'
 import type { DomainEvent } from '@harness/contracts'
 import { ProviderHistory } from './provider-history.js'
 import { orderProviderHistory } from './provider-history-order.js'
-import { Store } from './store.js'
+import { noLocalHistory, Store } from './store.js'
 
 // Vite does not know the module, so it is loaded the way Node does.
-const { DatabaseSync } = createRequire(import.meta.url)(
+const { DatabaseSync, StatementSync } = createRequire(import.meta.url)(
   'node:sqlite',
 ) as typeof import('node:sqlite')
 
@@ -100,6 +100,9 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
       return store
     },
     shown,
+    get parts() {
+      return parts
+    },
     get begun() {
       return begun
     },
@@ -121,6 +124,9 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
     },
     set endless(part: number) {
       endless = part
+    },
+    get parts() {
+      return parts
     },
     /** The same, and then the app ends. */
     async cutShort(looks: number) {
@@ -156,6 +162,46 @@ async function session(options: Omit<CodexHistoryOptions, 'codexHome'> = {}) {
       const [saved] = history.savedSessions('codex')!
       history.adopt('codex', saved!.session, PROJECT)
     },
+  }
+}
+
+/**
+ * Counts how often the stores made from now on look into a row, whose whole text is read and
+ * taken apart for that, and how many rows statements return.
+ */
+function countLooks() {
+  let looks = 0
+  let rows = 0
+  const all = StatementSync.prototype.all
+  const returned = vi.spyOn(StatementSync.prototype, 'all')
+  cleanUps.push(() => returned.mockRestore())
+  returned.mockImplementation(function (this: InstanceType<typeof StatementSync>, ...asked) {
+    const found = all.apply(this, asked as never)
+    rows += found.length
+    return found
+  } as typeof all)
+  const exec = DatabaseSync.prototype.exec
+  const spy = vi.spyOn(DatabaseSync.prototype, 'exec')
+  cleanUps.push(() => spy.mockRestore())
+  spy.mockImplementation(function (this: InstanceType<typeof DatabaseSync>, sql) {
+    if (sql.includes('journal_mode'))
+      this.function(
+        'json_extract',
+        { deterministic: true, varargs: true },
+        (text: unknown, path: unknown) => {
+          looks += 1
+          let value: unknown = JSON.parse(String(text))
+          for (const name of String(path).split('.').slice(1))
+            value = (value as Record<string, unknown> | undefined)?.[name]
+          return typeof value === 'string' || typeof value === 'number' ? value : null
+        },
+      )
+    return exec.call(this, sql)
+  })
+  return async (during: () => Promise<unknown>) => {
+    looks = rows = 0
+    await during()
+    return { looks, rows }
   }
 }
 
@@ -279,6 +325,29 @@ describe('a chat whose saved session is too long to be read whole', () => {
     expect(chat.begun).toBe(1)
   })
 
+  it('keeps no message waiting after the Undo of a restore, and has every turn once', async () => {
+    const chat = await session({ heldCharacters: 60_000 })
+    const many = Array.from({ length: 30 }, (_, at) => `U${at}`)
+    await writeFile(
+      chat.first,
+      lines([meta(), ...many.flatMap((id) => turn(id, { answer: `${id} done ${BIG}` }))]),
+    )
+    const all = await chat.read()
+    await chat.store.indexHistory(CHAT)
+    const before = chat.store.lastSeq(CHAT)
+    runHere(chat.store, 'Own', 'own words')
+    await chat.store.indexHistory(CHAT)
+    const undo = chat.store.saveRestoreUndo(CHAT, before, 'commit')
+    chat.store.applyRestoreUndo(CHAT, undo)
+    // The next message: all of the session is read again, and that would take minutes.
+    chat.endless = chat.parts + 3
+    await chat.history.loadForTurn(CHAT)
+    runHere(chat.store, 'Next', 'next words')
+    await chat.history.pollLive()
+    await chat.history.load(CHAT)
+    expect(chat.shown()).toEqual([...all, 'own words', 'next words'])
+  })
+
   it('is left at once when the app closes, and goes on from there', async () => {
     const chat = await session({ heldCharacters: 60_000 })
     const many = Array.from({ length: 30 }, (_, at) => `U${at}`)
@@ -343,6 +412,52 @@ describe('a chat whose saved session is too long to be read whole', () => {
     const added = later.flatMap((id) => [`Do ${id}`, `${id} done`])
     expect(await chat.read()).toEqual([...all, ...added])
     expect(chat.begun).toBe(before + 1)
+  })
+
+  it('looks once at each turn that ran here, and for that at no other row', async () => {
+    const during = countLooks()
+    const { first, store, read } = await session()
+    const many = Array.from({ length: 200 }, (_, at) => `T${at}`)
+    await writeFile(first, lines([meta(), ...many.flatMap((id) => turn(id))]))
+    await read()
+    runHere(store, 'mine-1', 'One')
+    const seen = noLocalHistory()
+    const found = async () => {
+      const rows = await store.localHistory(CHAT, seen)
+      expect(rows).toEqual(await store.localHistory(CHAT))
+      return rows.length
+    }
+    expect((await during(() => store.localHistory(CHAT, seen))).looks).toBeLessThan(10)
+    expect((await during(() => store.localHistory(CHAT, seen))).looks).toBe(0)
+    expect(await found()).toBe(3)
+
+    const before = store.lastSeq(CHAT)
+    runHere(store, 'mine-2', 'Two')
+    expect((await during(() => store.localHistory(CHAT, seen))).looks).toBeLessThan(10)
+    expect(await found()).toBe(6)
+    // What a restore takes out is not remembered, and what its Undo brings back is found.
+    const undo = store.saveRestoreUndo(CHAT, before, 'commit')
+    expect(await found()).toBe(3)
+    store.applyRestoreUndo(CHAT, undo)
+    expect(await found()).toBe(6)
+  })
+
+  it('goes through the rows it has once, in however many parts it is read again', async () => {
+    const during = countLooks()
+    const chat = await session({ heldCharacters: 2_000 })
+    const many = Array.from({ length: 200 }, (_, at) => `T${at}`)
+    await writeFile(chat.first, lines([meta(), ...many.flatMap((id) => turn(id))]))
+    const all = await chat.read()
+    await chat.elsewhere((db) => {
+      db.exec("UPDATE provider_history SET loaded_revision = 'older', read_mark = NULL")
+    })
+    const before = chat.parts
+    const { looks, rows } = await during(() => chat.read())
+    const stored = chat.store.history(CHAT).length
+    expect(chat.parts - before).toBeGreaterThan(20)
+    expect(looks).toBeLessThan(2 * stored)
+    expect(rows).toBeLessThan(6 * stored)
+    expect(chat.shown()).toEqual(all)
   })
 
   it('has every turn of its read-only copy before that one goes', async () => {

@@ -2354,4 +2354,40 @@ describe('sub-agents the app closed under', () => {
     await settle()
     expect(f.sent).toHaveLength(3)
   })
+
+  it.each([
+    ['their chat', 'parent', ['a1', 'a2', 'a3']],
+    ['one of them', 'left-2', ['a2', 'a3']],
+  ])('stay stopped when the Stop of %s was faster', async (_what, stop, gone) => {
+    const f = fixture()
+    const chats = { a1: 'parent', a2: 'parent', a3: 'left-2', a4: 'other' }
+    for (const [shortId, parentThreadId] of Object.entries(chats))
+      f.store.subagents.add({
+        itemId: `item-${shortId}`,
+        parentThreadId,
+        shortId,
+        threadId: `left-${shortId.slice(1)}`,
+        turnId: 'turn-1',
+        provider: 'codex',
+        task: 'Work',
+        state: 'running',
+        snapshot: { id: shortId, state: 'running' },
+        createdAt: 1,
+      })
+    // Sent again as soon as the server is back, before its start work is done.
+    void f.broker.stopFor(stop)
+    const states = () =>
+      Object.keys(chats).filter(
+        (shortId) => f.store.subagents.get(`item-${shortId}`)!.state === 'stopped',
+      )
+    expect(states()).toEqual(gone)
+    f.broker.continueAfterRestart()
+    await settle()
+    expect(states()).toEqual(gone)
+    expect(f.sent.map((one) => one.threadId).sort()).toEqual(
+      ['a1', 'a2', 'a3', 'a4']
+        .filter((shortId) => !gone.includes(shortId))
+        .map((shortId) => `left-${shortId.slice(1)}`),
+    )
+  })
 })
