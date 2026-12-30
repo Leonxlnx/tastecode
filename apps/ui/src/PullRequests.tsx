@@ -584,6 +584,7 @@ function Detail({
   active,
   now,
   busy,
+  login,
   place,
   onBack,
   onStep,
@@ -598,6 +599,8 @@ function Detail({
   active: boolean
   now: number
   busy: boolean
+  /** Who you are on GitHub, which names you among its reviewers like anyone else. */
+  login: string | undefined
   place: { at: number; of: number } | null
   onBack: () => void
   onStep: (by: 1 | -1) => void
@@ -648,8 +651,9 @@ function Detail({
     const asked = detail.reviews.filter((one) => one.state === 'requested')
     const commented = detail.reviews.filter((one) => one.state === 'commented')
     const dismissed = detail.reviews.filter((one) => one.state === 'dismissed')
-    const names = (list: typeof detail.reviews) =>
-      list.map((one) => (one.who === 'you' ? 'you' : one.who)).join(', ')
+    const people = (list: typeof detail.reviews) =>
+      list.map((one) => (one.who === login ? 'you' : one.who))
+    const names = (list: typeof detail.reviews) => people(list).join(', ')
     const [mark, high, title, line] =
       changes.length > 0 || pr.review === 'changes'
         ? [
@@ -669,12 +673,8 @@ function Detail({
             ? [
                 <ReviewIcon key="m" size={14} />,
                 false,
-                asked.some((one) => one.who === 'you')
-                  ? 'Waiting for your review'
-                  : 'Waiting for a review',
-                asked.length
-                  ? askedLine(asked.map((one) => one.who))
-                  : 'A review is required to merge',
+                people(asked).includes('you') ? 'Waiting for your review' : 'Waiting for a review',
+                asked.length ? askedLine(people(asked)) : 'A review is required to merge',
               ]
             : commented.length > 0
               ? [<ReviewIcon key="m" size={14} />, false, 'Commented', `By ${names(commented)}`]
@@ -1428,6 +1428,7 @@ export function PullRequests({
                   active={active && opened}
                   now={now}
                   busy={busy === current.url}
+                  login={answer?.login}
                   place={place}
                   onBack={back}
                   onStep={step}

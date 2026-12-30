@@ -161,6 +161,18 @@ describe('whose review it waits for', () => {
     expect(place.textContent).toContain(title)
     expect(place.textContent).toContain(detail)
   })
+
+  // GitHub gives your own login there, never the word "you".
+  it.each([
+    [{ requested: ['mara', 'ann-dev'] }, 'Waiting for your reviewYou and mara were asked'],
+    [{ reviews: [{ who: 'ann-dev', state: 'changes' as const }] }, 'Changes askedBy you'],
+  ])('knows you by the name you have on GitHub: %j', async (over, words) => {
+    github.login = 'ann-dev'
+    const pr = fakePr({ number: 1, author: 'lea', ...over })
+    await draw()
+    await click(row(pr))
+    expect(place.textContent).toContain(words)
+  })
 })
 
 describe('a pull request’s page, once the list no longer has it', () => {
