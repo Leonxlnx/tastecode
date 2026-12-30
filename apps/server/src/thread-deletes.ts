@@ -47,6 +47,7 @@ export const THREAD_DELETE_STEP_TABLES = [
   'history_state_events',
   'history_runs',
   'removed_prompts',
+  'restore_undo_events',
 ] as const
 
 /**
@@ -146,6 +147,16 @@ export class ThreadDeletes {
       if (table === 'history_keys') return byKey(table, 'key')
       if (table === 'history_state_events') return byKey(table, 'type, seq')
       if (table === 'history_runs') return byKey(table, 'first_seq')
+      if (table === 'restore_undo_events') {
+        // They name the restore, whose row went with the chat's own: whatever names none is left
+        // of a deleted chat, also of one that a build without this step deleted.
+        const orphans = db.prepare(
+          `DELETE FROM restore_undo_events WHERE seq IN
+             (SELECT seq FROM restore_undo_events
+              WHERE token NOT IN (SELECT token FROM restore_undos) LIMIT ?)`,
+        )
+        return { cost: 4, run: (_threadId, limit) => Number(orphans.run(limit).changes) }
+      }
       return byRowid(table, table === 'recovery_lifecycles' ? 2 : 1)
     })
     this.#nextEvents = db.prepare(`SELECT seq FROM events WHERE thread_id = ? ORDER BY seq LIMIT ?`)
