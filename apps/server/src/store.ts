@@ -6035,35 +6035,95 @@ export class Store {
   }
 
   /**
-   * The chat's rows after one and before another, read a few at a time with other work in
-   * between. Rows that went or came back meanwhile make it read again, at last in one go.
+   * A chat's rows up to before `before`, parted where the newest ones are no more than `bytes`,
+   * by the order they are shown in: turns of a saved session can be read long after newer ones,
+   * and then stand behind them in the log. `anywhere` as in `historyWithin`.
+   */
+  async newestPart(
+    threadId: string,
+    bytes: number,
+    before: number,
+    { anywhere = false } = {},
+  ): Promise<ChatPart> {
+    await this.indexHistory(threadId)
+    const ranges = this.historyRanges(threadId)?.ranges ?? WHOLE_LOG
+    if (ranges === WHOLE_LOG) {
+      const from = this.historyWithin(threadId, 0, bytes, { before, anywhere }) + 1
+      return {
+        newest: [{ from, to: before, turn: undefined }],
+        older: from > 1 ? [{ from: 0, to: from, turn: undefined }] : [],
+      }
+    }
+    const sizes = this.#db.prepare(
+      `SELECT e.seq, octet_length(e.payload) AS size FROM events e
+       LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+       WHERE e.thread_id = ? AND e.seq >= ? AND e.seq < ? AND (p.active IS NULL OR p.active = 1)
+       ORDER BY e.seq DESC`,
+    )
+    const shown = ranges.flatMap(({ from, to, turn }) =>
+      from < before ? [{ from, to: Math.min(to, before), turn }] : [],
+    )
+    let left = bytes
+    for (let index = shown.length - 1; index >= 0; index -= 1) {
+      const { from, to, turn } = shown[index]!
+      for (const row of sizes.iterate(threadId, from, to) as Iterable<{
+        seq: SqliteInteger
+        size: SqliteInteger
+      }>) {
+        left -= Number(row.size)
+        if (left >= 0) continue
+        const next = shown.findIndex((range, at) => at > index && range.turn !== turn)
+        if (!anywhere && next > 0) return { newest: shown.slice(next), older: shown.slice(0, next) }
+        const at = Number(row.seq) + 1
+        return {
+          newest: [...(at < to ? [{ from: at, to, turn }] : []), ...shown.slice(index + 1)],
+          older: [...shown.slice(0, index), { from, to: at, turn }],
+        }
+      }
+    }
+    return { newest: shown, older: [] }
+  }
+
+  /**
+   * The rows of parts of a chat, one part after the other, read a few at a time with other work
+   * in between. Rows that went or came back meanwhile make it read again, at last in one go.
    */
   async historyInSlices(
     threadId: string,
-    afterSeq: number,
-    before: number,
+    ranges: readonly HistoryRange[],
   ): Promise<Array<{ seq: number; event: DomainEvent }>> {
     const rows = this.#db.prepare(`${SHOWN_ROWS} AND e.seq < ? ORDER BY e.seq`)
     for (let attempt = 0; ; attempt += 1) {
       const epoch = this.historyEpoch(threadId)
       const entries: Array<{ seq: number; event: DomainEvent }> = []
-      let read = afterSeq
-      for (let done = false; !done;) {
+      let part = 0
+      let read = (ranges[0]?.from ?? 0) - 1
+      while (part < ranges.length) {
         if (this.#closed || this.#deleting(threadId)) return []
         const until = attempt < 4 ? performance.now() + SLICE_MS : Infinity
-        done = true
-        for (const row of rows.iterate(threadId, read, before) as Iterable<HistoryRow>) {
-          read = Number(row.seq)
-          const event = parseDomainEvent(row.payload, `history for thread ${threadId}`)
-          if (event !== undefined) entries.push({ seq: read, event })
-          if (performance.now() < until) continue
-          done = false
-          break
+        while (part < ranges.length && performance.now() < until) {
+          let done = true
+          for (const row of rows.iterate(
+            threadId,
+            read,
+            ranges[part]!.to,
+          ) as Iterable<HistoryRow>) {
+            read = Number(row.seq)
+            const event = parseDomainEvent(row.payload, `history for thread ${threadId}`)
+            if (event !== undefined) entries.push({ seq: read, event })
+            if (performance.now() < until) continue
+            done = false
+            break
+          }
+          if (!done) break
+          part += 1
+          read = (ranges[part]?.from ?? 0) - 1
         }
-        if (done) return entries
+        if (part === ranges.length) return entries
         await nextTurn()
         if (this.historyEpoch(threadId) !== epoch) break
       }
+      if (ranges.length === 0) return entries
     }
   }
 
@@ -6079,13 +6139,13 @@ export class Store {
   }
 
   /**
-   * What the user said in the chat up to a row, in the order it is shown: the first message, and
-   * of the others the newest ones that fit in `bytes`. `left`: how many of them do not.
+   * What the user said in parts of a chat, in the order it is shown: the first message, and of
+   * the others the newest ones that fit in `bytes`. `left`: how many of them do not.
    */
-  userMessagesThrough(threadId: string, seq: number, bytes: number) {
+  userMessagesIn(threadId: string, ranges: readonly HistoryRange[], bytes: number) {
     const none: ReplayEntry[] = []
     if (this.#deleting(threadId)) return { entries: none, left: 0 }
-    const said = this.#userMessageRows(threadId, 0, seq)
+    const said = this.#userMessageRows(threadId, ranges)
     let room = bytes - (said[0]?.size ?? 0)
     let from = said.length
     while (from > 1 && (room -= said[from - 1]!.size) >= 0) from -= 1
@@ -6096,27 +6156,28 @@ export class Store {
     }
   }
 
-  /** The rows of a chat's user messages in part of its log, in the order they are shown. */
+  /** The rows of a chat's user messages in parts of it, in the order they are shown. */
   #userMessageRows(
     threadId: string,
-    from: number,
-    through: number,
+    ranges: readonly HistoryRange[],
   ): Array<{ seq: number; size: number }> {
-    // Turns of a saved session can be read later than newer ones; their time tells.
-    const order = this.historyHasImportedTurns(threadId) ? 'e.at, e.seq' : 'e.seq'
+    const partOf = partFinder(ranges)
     return sqliteRows<{ seq: SqliteInteger; size: SqliteInteger }>(
       this.#db.prepare(
         `SELECT e.seq, octet_length(e.payload) AS size FROM user_submission_items u
          JOIN events e ON e.seq = u.event_seq
          LEFT JOIN provider_history_events p ON p.event_seq = e.seq
-         WHERE u.thread_id = ? AND e.seq >= ? AND e.seq <= ?
-           AND (p.active IS NULL OR p.active = 1)
-         ORDER BY ${order}`,
+         WHERE u.thread_id = ? AND (p.active IS NULL OR p.active = 1)`,
       ),
       threadId,
-      from,
-      through,
-    ).map((row) => ({ seq: Number(row.seq), size: Number(row.size) }))
+    )
+      .map((row) => ({
+        seq: Number(row.seq),
+        size: Number(row.size),
+        part: partOf(Number(row.seq)),
+      }))
+      .filter(({ part }) => part >= 0)
+      .sort((a, b) => a.part - b.part || a.seq - b.seq)
   }
 
   #entryAt(threadId: string, seq: number): Array<{ seq: number; event: DomainEvent }> {
@@ -6128,48 +6189,53 @@ export class Store {
     return event ? [{ seq, event }] : []
   }
 
-  /** How many steps and messages a chat's index has up to a row; undefined until it has all. */
-  itemsThrough(threadId: string, seq: number): number | undefined {
+  /** How many steps and messages a chat's index has in parts of it; undefined until it has all. */
+  itemsIn(threadId: string, ranges: readonly HistoryRange[]): number | undefined {
     if (!this.historyIndexed(threadId)) return undefined
-    const row = sqliteRow<{ items: SqliteInteger }>(
-      this.#db.prepare(
-        `SELECT COUNT(*) AS items FROM history_keys
-         WHERE thread_id = ? AND key >= 'i:' AND key < 'i;' AND first_seq <= ?`,
-      ),
-      threadId,
-      seq,
+    const partOf = partFinder(ranges)
+    const firsts = this.#db.prepare(
+      `SELECT first_seq FROM history_keys WHERE thread_id = ? AND key >= 'i:' AND key < 'i;'`,
     )
-    return Number(row?.items ?? 0)
+    let items = 0
+    for (const row of firsts.iterate(threadId) as Iterable<{ first_seq: SqliteInteger }>)
+      if (partOf(Number(row.first_seq)) >= 0) items += 1
+    return items
   }
 
   /**
-   * What a read of the rows after `after` misses of the turn it begins in: that turn's start and
-   * what the user said in it. Nothing where a turn begins with the first of them.
+   * What the newest part of a chat misses of the turn it begins in: that turn's start and what
+   * the user said in it. Nothing where a turn begins with the first of its rows.
    */
   async historyOpening(
     threadId: string,
-    after: number,
+    { newest, older }: ChatPart,
   ): Promise<Array<{ seq: number; event: DomainEvent }>> {
-    let turn: string | undefined
-    for (const row of this.#threadHistory.iterate(threadId, after) as Iterable<HistoryRow>) {
-      const event = parseDomainEvent(row.payload, `history for thread ${threadId}`)
-      if (event?.type === 'turn.started') return []
-      turn = event && historyTurnKey(event)
-      if (turn !== undefined) break
+    if (older.length === 0 || !newest[0]) return []
+    let turn = newest[0].turn
+    /** The rows of that turn that are left out. */
+    let missed = older.filter((range) => turn !== undefined && range.turn === turn)
+    if (turn === undefined) {
+      const after = newest[0].from - 1
+      for (const row of this.#threadHistory.iterate(threadId, after) as Iterable<HistoryRow>) {
+        const event = parseDomainEvent(row.payload, `history for thread ${threadId}`)
+        if (event?.type === 'turn.started') return []
+        turn = event && historyTurnKey(event)
+        if (turn !== undefined) break
+      }
+      if (turn === undefined) return []
+      const from = this.historyKeyFirstSeqs(threadId, [`t:${turn}`]).get(`t:${turn}`)
+      missed = from === undefined || from > after ? [] : [{ from, to: after + 1, turn }]
     }
-    if (turn === undefined) return []
-    await this.indexHistory(threadId)
-    const from = this.historyKeyFirstSeqs(threadId, [`t:${turn}`]).get(`t:${turn}`)
-    if (from === undefined || from > after) return []
+    if (!missed[0]) return []
     // A turn's start is among its first rows.
     const { rows } = this.historyRowsFrom(
       'oldest',
       threadId,
-      { from, before: after + 1 },
+      { from: missed[0].from, before: missed[0].to },
       { rows: 64, characters: 1_000_000 },
     )
     const start = rows.find(({ event }) => event.type === 'turn.started' && event.turn.id === turn)
-    const said = this.#userMessageRows(threadId, from, after)
+    const said = this.#userMessageRows(threadId, missed)
       .flatMap(({ seq }) => this.#entryAt(threadId, seq))
       .filter(({ event }) => historyTurnKey(event) === turn)
     return [...(start ? [start] : []), ...said].sort((a, b) => a.seq - b.seq)
@@ -8595,6 +8661,25 @@ function turnOfKey(key: string): string | undefined {
 function promptText(event: DomainEvent): string | undefined {
   if (event.type !== 'item.started' && event.type !== 'item.completed') return undefined
   return event.item.role === 'user' ? event.item.text : undefined
+}
+
+/** A chat parted in two, each part in the order it is shown. */
+export type ChatPart = { newest: readonly HistoryRange[]; older: readonly HistoryRange[] }
+
+/** Tells which of some parts of a chat's log a row is in; -1 for none. */
+function partFinder(ranges: readonly HistoryRange[]): (seq: number) => number {
+  const sorted = ranges.map((range, part) => ({ ...range, part })).sort((a, b) => a.from - b.from)
+  return (seq) => {
+    let low = 0
+    let high = sorted.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (sorted[middle]!.from <= seq) low = middle + 1
+      else high = middle
+    }
+    const found = sorted[low - 1]
+    return found && seq < found.to ? found.part : -1
+  }
 }
 
 /** How long work on a long chat runs before other requests get a turn. */

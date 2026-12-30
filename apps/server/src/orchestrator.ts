@@ -86,7 +86,7 @@ import {
 } from './provider-context.js'
 import { runtimeForLaunch, validateRuntime } from './provider-runtimes.js'
 import { currentBranch, switchWorkspaceBranch, workspaceChanges } from './workspace.js'
-import { compactHistoryReplay } from './history-replay.js'
+import { compactHistoryReplay, compactOrderedReplay } from './history-replay.js'
 import { decodeHistoryCursor, type HistoryPage } from './history-page.js'
 import { historyHas, readHistoryAfter, readHistoryItem, readHistoryPage } from './history-tail.js'
 import { BackgroundLedger, type LostWork } from './background-ledger.js'
@@ -7470,13 +7470,23 @@ export class Orchestrator {
 
   /** The newest turns of a chat too long to read whole, or as much of the newest one as fits. */
   async #newestHistory(threadId: string): Promise<HistoryEntry[]> {
-    const after = this.#store.historyWithin(threadId, 0, this.#wholeHistoryBytes)
-    const opening = await this.#store.historyOpening(threadId, after)
-    const before = this.#store.lastSeq(threadId) + 1
-    const rows = await this.#store.historyInSlices(threadId, after, before)
+    const store = this.#store
+    const before = store.lastSeq(threadId) + 1
+    const part = await store.newestPart(threadId, this.#wholeHistoryBytes, before)
+    const opening = await store.historyOpening(threadId, part)
+    const rows = await store.historyInSlices(threadId, part.newest)
     // What came meanwhile was told to the client already, so it has to be in the answer.
     this.#flushDeltas(threadId)
-    return compactHistoryReplay([...opening, ...rows, ...this.#store.history(threadId, before - 1)])
+    const newest = compactHistoryReplay([
+      ...opening,
+      ...rows,
+      ...store.history(threadId, before - 1),
+    ])
+    // The last row says how far the answer goes, also where older turns were saved after it.
+    const last = newest.at(-1)
+    if (last && last.seq < before - 1 && store.historyHasImportedTurns(threadId))
+      newest[newest.length - 1] = { ...last, seq: before - 1 }
+    return newest
   }
 
   /**
@@ -7492,15 +7502,15 @@ export class Orchestrator {
     if (whole) return { entries: whole.events.filter((entry) => entry.seq < before) }
     const store = this.#store
     const end = Math.min(before, store.lastSeq(threadId) + 1)
-    const after = store.historyWithin(threadId, 0, this.#wholeHistoryBytes, {
-      before: end,
-      anywhere: true,
-    })
+    const part = await store.newestPart(threadId, this.#wholeHistoryBytes, end, { anywhere: true })
     const start = store.historyStart(threadId)
-    const newest = compactHistoryReplay(await store.historyInSlices(threadId, after, end))
-    if (after === 0) return { entries: newest, start }
-    const said = store.userMessagesThrough(threadId, after, OLDER_MESSAGES_BYTES)
-    const items = store.itemsThrough(threadId, after)
+    const rows = await store.historyInSlices(threadId, part.newest)
+    const newest = store.historyHasImportedTurns(threadId)
+      ? compactOrderedReplay(rows)
+      : compactHistoryReplay(rows)
+    if (part.older.length === 0) return { entries: newest, start }
+    const said = store.userMessagesIn(threadId, part.older, OLDER_MESSAGES_BYTES)
+    const items = store.itemsIn(threadId, part.older)
     const told = said.entries.length + said.left
     return {
       entries: [...said.entries, ...newest],
