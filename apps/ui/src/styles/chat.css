@@ -2043,7 +2043,8 @@ html[data-render='soft'] .yl-thread__scroll {
   opacity: 0;
 }
 
-/* Under a message of yours and under the box of a failed turn, in the gap before the next row. */
+/* At the end under a message of yours and under the box of a failed turn, in the gap before the
+   next row: there is room for it whatever stands in them. */
 :is(.yl-msg__row, .yl-turn[data-state='failed']) > .yl-said-at {
   position: absolute;
   top: 100%;
@@ -2056,7 +2057,8 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-turn[data-state='failed'] > .yl-said-at {
-  left: 12px;
+  top: calc(100% + 2px);
+  right: 8px;
 }
 
 .yl-turn__error {
