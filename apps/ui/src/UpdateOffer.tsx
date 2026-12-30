@@ -49,6 +49,7 @@ export type UpdateOffer = {
   menuKeys: boolean
   press: (keys: boolean) => Promise<void>
   closeMenu: () => void
+  updateNow: () => Promise<void>
 }
 
 /** Null while there's no news to offer. */
@@ -135,6 +136,13 @@ export function useUpdateOffer(): UpdateOffer | null {
     }
   }
 
+  const updateNow = async () => {
+    await updates.updateNow()
+    // Not done: it would stop the chats now, which this menu had not said. So it says it.
+    if (['confirming', 'waiting'].includes(updates.install().phase))
+      setMenu((was) => ({ ...was, open: true }))
+  }
+
   return {
     state: retry ? 'error' : waiting ? 'waiting' : busy ? 'busy' : 'ready',
     text,
@@ -151,6 +159,7 @@ export function useUpdateOffer(): UpdateOffer | null {
     menuKeys: menu.keys,
     press,
     closeMenu: () => setMenu((was) => ({ ...was, open: false })),
+    updateNow,
   }
 }
 
@@ -206,7 +215,7 @@ export function UpdateQuestion({
                   verb: 'Update',
                   busy: install.phase === 'stopping' ? `Stopping ${chatCount(running)}` : undefined,
                 },
-                onSelect: () => void updates.updateNow(),
+                onSelect: () => void offer.updateNow(),
               },
             ]
           : []),
@@ -219,7 +228,7 @@ export function UpdateQuestion({
       ]}
       onPick={(id) => {
         if (id === 'wait') updates.installWhenChatsFinish()
-        else void updates.updateNow()
+        else void offer.updateNow()
       }}
       onClose={(returnFocus) => {
         offer.closeMenu()

@@ -287,6 +287,7 @@ const SLOW_REQUEST_MS: SlowRequests = {
   'models.list': PROGRAM_ASK_TIMEOUT_MS,
   'usage.summary': PROGRAM_ASK_TIMEOUT_MS,
   'skills.list': PROGRAM_ASK_TIMEOUT_MS,
+  'harnesses.verify': PROGRAM_ASK_TIMEOUT_MS,
   // Git with the person's hooks and network (COMMIT_TIMEOUT_MS and PUSH_TIMEOUT_MS in the
   // server's workspace-git.ts).
   'workspace.commit': TRANSPORT_LIMITS.checkoutTimeoutMs,

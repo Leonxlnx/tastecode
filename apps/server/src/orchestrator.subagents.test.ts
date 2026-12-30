@@ -111,6 +111,8 @@ function harness({
   opened = () => {},
   providerInstalled,
   signedIn,
+  agentSignedIn,
+  noModels = false,
   database = ':memory:',
   directory = mkdtempSync(path.join(os.tmpdir(), 'harness-subagents-')),
   worktrees,
@@ -121,6 +123,10 @@ function harness({
   providerInstalled?: (provider: ProviderId) => Promise<boolean>
   /** What a sign-in check of Grok says. */
   signedIn?: boolean
+  /** What a sign-in check of an ACP agent says. */
+  agentSignedIn?: boolean
+  /** The agents name no models of theirs. */
+  noModels?: boolean
   database?: string
   /** The project's folder, when it is an earlier harness's. */
   directory?: string
@@ -165,7 +171,7 @@ function harness({
         session,
       }
     },
-    listModels: async () => [...MODELS],
+    listModels: async () => (noModels ? [] : [...MODELS]),
   })
   const orchestrator = new Orchestrator(store, {
     onChatRow,
@@ -193,6 +199,9 @@ function harness({
           discover: async () => ({ commands: [], servers: [] }),
         },
       },
+      ...(agentSignedIn === undefined
+        ? {}
+        : { acp: { account: async () => ({ signedIn: agentSignedIn }) } }),
       grok: {
         ...(signedIn === undefined ? {} : { account: async () => ({ signedIn }) }),
         projectInventory: {
@@ -427,6 +436,27 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     ])
   })
 
+  it.each([
+    ['at once beside a server its agent knows nothing of', false, 'completed'],
+    ['only with the turn its agent starts when its own work ends', undefined, 'running'],
+  ] as const)('ends %s', async (_, reports, state) => {
+    let changed = () => {}
+    const h = harness({
+      opened: (session, provider) => {
+        if (provider !== 'claude-code') return
+        Object.assign(session, {
+          hasBackgroundWork: () => true,
+          ...(reports === undefined ? {} : { reportsBackgroundWork: () => reports }),
+          onBackgroundWorkChanged: (listener: () => void) => (changed = listener),
+        })
+      },
+    })
+    const { parent, childSession } = await runningChild(h)
+    changed()
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+    expect(h.orchestrator.subagents(parent.id)).toMatchObject([{ subagent: { state } }])
+  })
+
   it('keeps the default model on the row until the provider reports the one it ran', async () => {
     const h = harness()
     const { parent, childSession, childId } = await runningChild(h)
@@ -525,6 +555,46 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     expect(h.started[2]!.provider).toBe('claude-code')
     expect(h.started[2]!.options.agent).toBeUndefined()
   })
+
+  it.each([true, false])(
+    'offers an agent that names no models once it is signed in (%s)',
+    async (agentSignedIn) => {
+      const h = harness({ noModels: true, agentSignedIn })
+      await h.orchestrator.listModels('acp', 'kilo')
+      await h.orchestrator.account('acp', 'kilo')
+      const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+        approval: 'full',
+      })
+      h.sessions[0]!.emit({
+        type: 'turn.started',
+        turn: { id: 'parent-turn', threadId: parent.id, status: 'running', createdAt: Date.now() },
+      })
+      const parentOptions = h.started[0]!.options
+      const { providers } = (await callTool(parentOptions, 'list_agent_models', {})) as {
+        providers: unknown[]
+      }
+      const start = callTool(parentOptions, 'start_agent', { provider: 'acp/kilo', task: 'Review' })
+      if (!agentSignedIn) {
+        expect(providers).toEqual([])
+        await expect(start).resolves.toMatchObject({
+          error: expect.stringContaining('"acp/kilo" is not available'),
+        })
+        return
+      }
+      expect(providers).toEqual([
+        {
+          provider: 'acp',
+          agent: 'kilo',
+          name: 'Kilo',
+          models: [],
+          note: 'It names no models. Start it without one.',
+        },
+      ])
+      await expect(start).resolves.toMatchObject({ status: 'running', agent: 'kilo' })
+      await until(() => h.sessions[1]?.sent.length === 1)
+      expect(h.started[1]!.options.model).toBeUndefined()
+    },
+  )
 
   it('offers agent tools to every active provider and omits them for removed or ephemeral chats', async () => {
     const h = harness()

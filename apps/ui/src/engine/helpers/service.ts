@@ -25,6 +25,7 @@ import type {
   HelpersClientMessage,
   HostMessage,
 } from '@yolren/contracts'
+import { sameModel } from '../../listed-as'
 import type { Subagent } from '../core/dev'
 import { DEFAULT_ACCOUNT, type Roster } from '../core/roster'
 import { sourceId } from '../core/sources'
@@ -171,8 +172,13 @@ export function createHelpersService(deps: {
         const agent = watch.runs.get(helper.item)?.subagent
         const name = source?.name ?? agent?.agent ?? id ?? 'Unknown provider'
         const model =
-          source?.models.find((m) => m.id === helper.model)?.displayName ??
-          helper.model ??
+          (helper.model &&
+            // An agent says the full id of a model it lists by a short one ("sonnet").
+            sameModel(
+              (source?.models ?? []).map((m) => ({ id: m.id, name: m.displayName })),
+              helper.model,
+            )?.name) ||
+          helper.model ||
           (helper.source ? 'Provider default' : 'Model not reported')
         const account = agent && accountOf(agent, watch)
         const on = [name, model, account].filter(Boolean).join(' · ')

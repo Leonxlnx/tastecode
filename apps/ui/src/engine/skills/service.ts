@@ -22,6 +22,7 @@ import {
   message,
   providerOf,
   pushedFor,
+  toolAgentFor,
   toolAgents,
 } from '../mcp/agents'
 
@@ -140,8 +141,7 @@ export function createSkillsService(deps: {
   }
 
   const settle = (force = false) => {
-    const agents = toolAgents(roster)
-    const agent = agents.some((one) => one.id === asked.agent) ? asked.agent : (agents[0]?.id ?? '')
+    const agent = toolAgentFor(roster, toolAgents(roster), asked.agent)
     const account = accountOf(roster, providerOf(roster, agent), asked.account)
     const changed = agent !== shown.agent || asked.cwd !== shown.cwd || account !== shown.account
     if (changed) {

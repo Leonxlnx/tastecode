@@ -45,7 +45,21 @@ const source = (provider: 'codex' | 'claude-code', saved: boolean): Source => ({
   models: [],
   modelsState: 'ready',
 })
-const SOURCES = [source('codex', false), source('claude-code', true)]
+const SOURCES = [
+  source('codex', false),
+  {
+    ...source('claude-code', true),
+    models: [
+      {
+        id: 'sonnet',
+        displayName: 'Sonnet 5.6',
+        isDefault: true,
+        reasoningEfforts: [],
+        serviceTiers: [],
+      },
+    ],
+  },
+]
 
 /** Claude Code's and Codex's accounts as the server lists them: each the default one and a
     further one. */
@@ -309,7 +323,7 @@ describe('chat.helpers', () => {
               name: 'Reviewer',
               state: 'completed',
               provider: 'claude-code',
-              model: 'sonnet',
+              model: 'claude-sonnet-5-6',
               threadId: 'child-9',
               summary: 'Looks fine',
             }),
@@ -332,9 +346,9 @@ describe('chat.helpers', () => {
         // On another agent with several accounts, the one it runs as.
         source: 'claude-code',
         agent: 'claude-code',
-        model: 'sonnet',
-        modelName: 'sonnet',
-        on: 'Claude Code · sonnet · Default',
+        model: 'claude-sonnet-5-6',
+        modelName: 'Sonnet 5.6',
+        on: 'Claude Code · Sonnet 5.6 · Default',
         transcript: 'live',
       },
     ])
@@ -372,9 +386,9 @@ describe('chat.helpers', () => {
       (lists('th-2').at(-1)?.helpers ?? []).map((one) => [one.item, one.on]),
     )
     expect(on).toEqual({
-      elsewhere: 'Claude Code · sonnet · work@example.com',
-      home: 'Claude Code · sonnet',
-      'home-named': 'Claude Code · sonnet',
+      elsewhere: 'Claude Code · Sonnet 5.6 · work@example.com',
+      home: 'Claude Code · Sonnet 5.6',
+      'home-named': 'Claude Code · Sonnet 5.6',
       // Another agent with several accounts: which one, whichever it is.
       'other-agent': 'Codex · sonnet · Spare',
       'other-agent-default': 'Codex · sonnet · me@example.com',

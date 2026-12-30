@@ -83,6 +83,7 @@ import type { WriteEvent } from './restore-scope.js'
 import { historyIndexKeys, HISTORY_STATE_EVENT_TYPES, type HistoryRows } from './history-tail.js'
 import { BackgroundCheckpoints } from './background-checkpoints.js'
 import { orderedTurnId } from './provider-history-order.js'
+import { SUBAGENTS_FINISHED_LINE, SUBAGENTS_FINISHED_LINE_BEFORE } from './provider-session.js'
 import { saidLine } from './said-line.js'
 import { oneTurn, type Pause } from './clean-up-steps.js'
 import { CleanUpThread } from './clean-up-thread.js'
@@ -151,6 +152,7 @@ const BACKGROUND_WORK_SETTING = 'background-work'
 const TASK_ENDS_SETTING = 'background-task-ends'
 const GO_ON_SETTING = 'go-on-after-crash'
 const HELD_QUEUES_SETTING = 'held-queues'
+const REFUSED_PROMPTS_SETTING = 'refused-prompts'
 /** When the last server that ended in order began to. */
 const CLOSED_AT_SETTING = 'closed-at'
 const CLI_VERSIONS_SETTING = 'cli-versions'
@@ -1358,6 +1360,8 @@ export class Store {
   #moveRestoreUndo: StatementSync
   #closed = false
   #closingNoted = false
+  /** What the last server's end cut off is settled, so this store's own end can take its place. */
+  #recovered = false
   /**
    * The turn and item pairs of each thread's recently indexed deltas, oldest
    * first. A run of deltas names the same keys, so the history index is
@@ -2128,9 +2132,12 @@ export class Store {
     })
   }
 
-  /** The server ends in order from now on, which may take too long to get to `close`. */
+  /**
+   * The server ends in order from now on, which may take too long to get to `close`. Not told of
+   * a store that never recovered, as a history command's: that is not when the app closed.
+   */
   noteClosing(): void {
-    if (this.#closingNoted) return
+    if (this.#closingNoted || !this.#recovered) return
     this.#closingNoted = true
     try {
       this.#writeAppSetting.run(CLOSED_AT_SETTING, String(Date.now()))
@@ -2992,7 +2999,7 @@ export class Store {
 
   /**
    * The starts and ends of the chat's own turns and the user's messages in them, by which
-   * provider echoes of those are told. Their steps stay on disk: a chat can have 730 MB of
+   * provider echoes of those are told. Their steps stay on disk: a chat can have hundreds of MB of
    * them. Looks at a few hundred rows at a time, with other work in between.
    *
    * `seen` is what an earlier call found. This one goes on from there and adds to it.
@@ -3334,13 +3341,24 @@ export class Store {
       `SELECT 1 FROM events WHERE seq = ? AND json_valid(payload)
          AND json_remove(payload, '$.item.timeoutMs') = json_remove(?, '$.item.timeoutMs')`,
     )
+    const sameButWording = this.#db.prepare(
+      `SELECT 1 FROM events WHERE seq = ? AND json_valid(payload)
+         AND json_extract(payload, '$.item.text') = '${SUBAGENTS_FINISHED_LINE_BEFORE}'
+         AND json_remove(payload, '$.item.text') = json_remove(?, '$.item.text')`,
+    )
     /** The time limit of a command that ended says nothing any more: a reader that came to know
-        another one does not write every command of every chat anew. */
+        another one does not write every command of every chat anew. Nor does a line of our own
+        that is worded anew: with nothing new after it, the end of the last imported turn would
+        follow the chat's own turns. */
     const unchanged = (seq: number, event: DomainEvent, payload: string) =>
       samePayload.get(seq, payload) !== undefined ||
       (event.type === 'item.completed' &&
         event.item.type === 'command' &&
-        sameButLimit.get(seq, payload) !== undefined)
+        sameButLimit.get(seq, payload) !== undefined) ||
+      (event.type === 'item.completed' &&
+        event.item.type === 'notice' &&
+        event.item.text === SUBAGENTS_FINISHED_LINE &&
+        sameButWording.get(seq, payload) !== undefined)
     const storedNames = this.#db.prepare(
       `SELECT json_extract(payload, '$.item.id') AS item,
          COALESCE(json_extract(payload, '$.item.turnId'), json_extract(payload, '$.turn.id'),
@@ -4722,6 +4740,32 @@ export class Store {
     this.#writeAppSetting.run(HELD_QUEUES_SETTING, JSON.stringify([...threadIds]))
   }
 
+  /** The queued prompts, by chat, that their agent refused and only the user sends again. */
+  refusedPrompts(): Map<string, Set<string>> {
+    const refused = new Map<string, Set<string>>()
+    const value = sqliteRow<StringValueRow>(this.#readAppSetting, REFUSED_PROMPTS_SETTING)?.value
+    if (value === undefined) return refused
+    try {
+      for (const [threadId, ids] of z
+        .array(z.tuple([z.string(), z.array(z.string())]))
+        .parse(JSON.parse(value))) {
+        const queued = new Set(this.queuedTurns(threadId).map((turn) => turn.id))
+        const left = ids.filter((id) => queued.has(id))
+        if (left.length > 0) refused.set(threadId, new Set(left))
+      }
+    } catch {
+      // As unreadable as if none had been noted.
+    }
+    return refused
+  }
+
+  setRefusedPrompts(refused: ReadonlyMap<string, ReadonlySet<string>>): void {
+    this.#writeAppSetting.run(
+      REFUSED_PROMPTS_SETTING,
+      JSON.stringify([...refused].map(([threadId, ids]) => [threadId, [...ids]])),
+    )
+  }
+
   savedPrompts(): string | undefined {
     return sqliteRow<StringValueRow>(this.#readAppSetting, SAVED_PROMPTS_SETTING)?.value
   }
@@ -5452,21 +5496,35 @@ export class Store {
         'diff_decisions',
         'design_runs',
       ] as const
+      // A deleted chat's rows still being removed are not history any more.
+      const notDeleted = this.#threadDeletes.available
+        ? ' WHERE thread_id NOT IN (SELECT thread_id FROM thread_deletions)'
+        : ''
       for (const table of tables) {
         const key = table === 'threads' ? 'id' : 'thread_id'
         if (ids) {
           const query = this.#db.prepare(`SELECT * FROM ${table} WHERE ${key} = ?`)
           for (const id of ids) for (const row of query.iterate(id)) write({ table, row })
         } else {
-          // A deleted chat's rows still being removed are not history any more.
-          // Its provider history row stays after the delete, as it always did.
-          const kept =
-            table === 'threads' || table === 'provider_history' || !this.#threadDeletes.available
-              ? ''
-              : ' WHERE thread_id NOT IN (SELECT thread_id FROM thread_deletions)'
+          // A deleted chat's provider history row stays after the delete, as it always did.
+          const kept = table === 'threads' || table === 'provider_history' ? '' : notDeleted
           for (const row of this.#db.prepare(`SELECT * FROM ${table}${kept}`).iterate())
             write({ table, row })
         }
+      }
+      // What a restore took out of its chat, under the restore's token instead of the chat's id.
+      const withdrawn = (restores: string) =>
+        this.#db.prepare(
+          `SELECT * FROM restore_undo_events
+           WHERE token IN (SELECT token FROM restore_undos${restores}) ORDER BY seq`,
+        )
+      if (ids) {
+        const query = withdrawn(' WHERE thread_id = ?')
+        for (const id of ids)
+          for (const row of query.iterate(id)) write({ table: 'restore_undo_events', row })
+      } else {
+        for (const row of withdrawn(notDeleted).iterate())
+          write({ table: 'restore_undo_events', row })
       }
       // A sub-agent run keeps its full task and result here, and the parent's transcript
       // only a shortened card. The rows a prune deletes with a chat, as subagents.deleteFor
@@ -5902,6 +5960,7 @@ export class Store {
         )
       }
       this.#db.exec('COMMIT')
+      this.#recovered = true
       return recovered
     } catch (error) {
       // The append/touch calls above also wrote to in-memory caches and the
@@ -6237,7 +6296,7 @@ export class Store {
   /**
    * After which row the chat's newest rows are no more than `bytes`, from a turn's start on;
    * `afterSeq` when all rows after that one are. A saved session of another app was seen to
-   * bring 730 MB into one chat, and all of it in memory at once ended the server.
+   * bring hundreds of MB into one chat, and all of it in memory at once ended the server.
    * `before`: the rows from that one on do not count. `anywhere`: the first one may stand
    * inside a turn, which then is not left out whole.
    */
@@ -8326,15 +8385,15 @@ export class Store {
     })
   }
 
-  /** Whether any turn of this chat ever completed, on any provider session it ran on. */
-  threadHasCompletedTurn(threadId: string): boolean {
+  /**
+   * Whether any turn of this chat ever ended, on any provider session it ran on: also one that
+   * was stopped, failed or cut off, for its message and its work are part of the chat.
+   */
+  threadHasEndedTurn(threadId: string): boolean {
     if (this.#deleting(threadId)) return false
-    for (let before = Number.MAX_SAFE_INTEGER; ;) {
-      const entry = this.#lastHistoryStateEvent(threadId, 'turn.completed', before)
-      if (!entry) return false
-      if (entry.event.type === 'turn.completed' && entry.event.status === 'completed') return true
-      before = entry.seq
-    }
+    return (
+      this.#lastHistoryStateEvent(threadId, 'turn.completed', Number.MAX_SAFE_INTEGER) !== undefined
+    )
   }
 
   /** The chat moved to another provider and its conversation has not gone there yet. */

@@ -674,7 +674,10 @@ directory, and non-secret environment overrides in
 never belong in this file. Provider CLIs, terminals, and custom commands resolve against a
 desktop-safe PATH. GUI-launched Electron apps do not inherit a login shell, so the server
 adds conventional user locations such as `~/.local/bin`, Homebrew's prefix, and
-`%LOCALAPPDATA%/Programs/OpenAI/Codex/bin` rather than sourcing `.zshrc`. Settings can also
+`%LOCALAPPDATA%/Programs/OpenAI/Codex/bin`. On macOS and Linux it also asks the login shell for
+its PATH, once in the background and again after one of that shell's start files changed, or a
+minute and more after it was too slow to answer; only PATH is taken, behind the known locations. A list alone left agents out that the app's own
+Terminal found (MacPorts, nix, a folder of one's own). Settings can also
 name one executable per built-in CLI provider or ACP agent. The server validates it, stores it
 with the app settings and applies it through one override table in `@harness/proc`, so
 detection, version checks, launches, and sign-in and update terminals all reach the same file;
@@ -707,6 +710,17 @@ session id, the adapter emits it as recovery metadata and the server persists it
 Restarted runtimes receive both ids and must return the original TasteCode id; the provider id is
 used only at that adapter's resume boundary. A provider that never reported one fails with a
 recoverable new-chat instruction rather than passing a synthetic TasteCode id to the provider.
+
+**What an agent behind ACP lacks, the app does for it.** One without `session/load` is told to the
+server as a saved session that is gone, so the chat goes on in a new session that gets the
+conversation, and says so; one that ignores a Stop is ended for the same reason. The protocol has
+no word for a command left running after a turn: it is told from the agent's own processes
+(`left-running.ts`), is a background task like any other, and keeps the runtime from being let go
+as idle. No turn follows its end (`reportsBackgroundWork`), so a sub-agent's result never waits
+for one. A program an agent starts for itself while a command runs looks the same. Where an agent offers no lasting permission, the app
+keeps "Always this session" itself, for exactly that command or file, until the session ends or
+the access level changes. A model is chosen through the session's config option, or with
+`session/set_model` where an agent lists its models the older way.
 
 **Completed resumable runtimes are a hardware-scaled warm LRU.** Each attached adapter can own a
 child process, so keeping every completed thread attached makes idle memory grow without a bound.
@@ -975,6 +989,25 @@ rows, copies supported attachments and recovers messages missing from the turn l
 Background rescans stay cheap: Codex reuses indexed transcript file stats for up to 60 seconds
 while its state index is unchanged, and Grok keeps a parsed session summary until the file's
 size or modification time changes.
+
+**A long Codex session is read in parts, and a part leaves the next one what it knows.** Codex can
+work in one session for weeks; held at once, such a file takes more memory than the server has.
+From 64 MB on it is read from its beginning in parts of whole turns, about 16 million characters
+of steps in each, and a turn too long for its part is read to its end once. A message calls the
+reading off, which goes on after its turn. The merge has to know which rows the chat has already,
+from when they are and which of them are its own. Looked up before every part, that read the whole
+chat from the database each time, 28 GB for a made-up session of 8.6 GB. It is handed on now
+(`ProviderHistoryPart.rows`, `localHistory`), with the count of the rows and the sum of their
+numbers: if those differ, something else changed the chat, and all is looked up again. _Rejected:_
+parts of 64 million characters. They were faster only while every part looked everything up, and
+hold about 350 MB more.
+
+**A session Codex compressed counts as the plain one it was.** Codex packs a rollout nobody wrote
+to for a week into `.jsonl.zst` and unpacks it itself once the thread goes on. Our reader keeps
+its plain name, size and time (`compressed-rollout.ts`), so packing alone has no chat read and no
+usage counted again. The only way to a place in such a file is through all before it: one read in
+parts stays open between them, for a minute, and at most two do. Node takes a cut-off file for a
+whole one, so the frames are followed here and a damaged file is named.
 
 **Checkpoints are git**, captured on turn start and completion. Correct, inspectable with
 tools users already trust, identical across every engine. Non-git directories fall back to a
@@ -1344,8 +1377,8 @@ warm-up sheet it already draws. _Rejected:_ giving the glyph a font of its own (
 different).
 
 **The build names the browsers it writes style sheets for.** Without `build.cssTarget` it joined
-`animation-timeline` into the short form of `animation`, which Chromium drops whole: every soft edge was in the source and in no built app. `styles/built.css.test.ts` looks at the built
-sheet.
+`animation-timeline` into the short form of `animation`, which Chromium drops whole: every soft
+edge was in the source and in no built app. `styles/built.css.test.ts` looks at the built sheet.
 
 **Opening a chat reads tool output once, by jumps.** The end of a tool result's JSON is found by
 jumping from one quote or bracket to the next, not character by character, and a completed file
@@ -1844,6 +1877,7 @@ registry entry, which is deliberately a good first outside contribution.
 
 | Date       | Change                                                                                                                                                                                                                                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-30 | Asked the login shell for its PATH on macOS and Linux, behind the conventional locations, instead of never running it.                                                                                                                                                                                    |
 | 2026-12-24 | Restored the centered composer and compact chat layout. Kept theme selection and removed the in-app theme editor.                                                                                                                                                                                         |
 | 2026-12-24 | Kept pending messages across restarts, retained consecutive Restore steps and added process ownership checks after a crash.                                                                                                                                                                               |
 | 2026-12-04 | Deleted long chats in bounded transactions behind a durable mark instead of one multi-second transaction.                                                                                                                                                                                                 |
@@ -1940,3 +1974,5 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-30 | How a background task ended comes from its agent for every chat, and the last 50 ends are kept (`task-ends.ts`).                                                                                                                                                                                          |
 | 2026-12-30 | Chats that a crash or an update cut off go on by themselves, each at most twice an hour (`go-on-after-crash.ts`).                                                                                                                                                                                         |
 | 2026-12-30 | The build names the browsers its style sheets are for (`build.cssTarget`): what follows scrolling was dropped from every built app.                                                                                                                                                                       |
+| 2026-12-30 | A long Codex session read in parts hands on what it knows of the chat's rows, and sessions Codex compressed are read as the plain ones they were (`compressed-rollout.ts`).                                                                                                                               |
+| 2026-12-30 | An agent behind ACP that cannot load a saved session goes on in a new one with the conversation; the commands it leaves running are told from its processes (`left-running.ts`).                                                                                                                          |

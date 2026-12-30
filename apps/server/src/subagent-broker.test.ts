@@ -1319,6 +1319,30 @@ describe("sub-agents on a provider's agents", () => {
     ).resolves.toMatchObject({ agent: 'gemini' })
   })
 
+  it.each([
+    { provider: 'acp/kimi' },
+    { provider: 'kimi' },
+    { agent: 'acp/kimi' },
+    { agent: 'kimi' },
+    { provider: 'acp', agent: 'acp/kimi' },
+    { provider: 'acp/kimi', agent: 'acp/kimi' },
+  ])('takes an agent by the one name the list gives it: %j', async (asked) => {
+    const f = withAgents()
+    await expect(f.broker.start(caller, { ...asked, task: 'x' })).resolves.toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+    })
+    await settle()
+    expect(f.created).toMatchObject([{ provider: 'acp', agent: 'kimi' }])
+  })
+
+  it('takes no agent of another provider than the one named with it', async () => {
+    const f = withAgents()
+    await expect(
+      f.broker.start(caller, { provider: 'codex', agent: 'kimi', task: 'x' }),
+    ).rejects.toThrow('"codex/kimi" is not available for sub-agents.')
+  })
+
   it('names the agents it knows when asked for one it does not', async () => {
     const f = withAgents()
     await expect(
@@ -2329,6 +2353,41 @@ describe('sub-agents the app closed under', () => {
     f.broker.continueAfterRestart()
     await settle()
     expect(f.sent).toHaveLength(3)
+  })
+
+  it('start their chat only once the last has ended, also when a Stop of one was faster', async () => {
+    const f = fixture()
+    const woken: string[] = []
+    f.host.wakeParent = async (threadId) => {
+      woken.push(threadId)
+      return true
+    }
+    for (const shortId of ['a1', 'a2', 'a3']) {
+      const state = shortId === 'a1' ? 'completed' : 'running'
+      f.store.subagents.add({
+        itemId: `item-${shortId}`,
+        parentThreadId: 'parent',
+        shortId,
+        threadId: `left-${shortId.slice(1)}`,
+        turnId: 'turn-1',
+        provider: 'codex',
+        task: 'Work',
+        state,
+        snapshot: { id: shortId, state },
+        createdAt: 1,
+        ...(state === 'completed' ? { result: 'First result', finishedAt: 5 } : {}),
+      })
+    }
+    void f.broker.stopFor('left-2')
+    await settle()
+    expect(woken).toEqual([])
+    f.broker.continueAfterRestart()
+    await settle()
+    expect(woken).toEqual([])
+    expect(f.sent.map((one) => one.threadId)).toEqual(['left-3'])
+    f.broker.childEvent('left-3', { type: 'turn.completed', turnId: 't', status: 'completed' })
+    await settle()
+    expect(woken).toEqual(['parent'])
   })
 
   it.each([

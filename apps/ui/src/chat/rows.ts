@@ -267,6 +267,23 @@ export function sightOf(rows: ChatRowOf[], start: number) {
 }
 
 const earlier = new WeakMap<Row, EarlierRow>()
+
+/** What the line over a turn that nothing opens yet is called, by each item under it. */
+const lineNames = new WeakMap<Step | Other, string>()
+
+/** What the line over a turn's earlier work (`from`, from the row `at`) is called: after the row it
+    stands under, for its own first one changes as a long chat's earlier rows come in. A turn the
+    agent began by itself has none until all of it is here: its line keeps the name it had with
+    the rows that were here first, or the reader's open line would shut with each page. */
+function lineName(rows: ChatRowOf[], start: number, at: number, from: Row[]): string {
+  const under = from.flatMap<Step | Other>((row) => (row.kind === 'steps' ? row.items : [row.item]))
+  const above = opening(rows, start).from - 1
+  const had = under.find((item) => lineNames.has(item))
+  if (!had && above >= start) return `work:${turnKey(rows, above)}`
+  const name = had ? lineNames.get(had)! : `work:${turnKey(rows, at)}`
+  for (const item of under) lineNames.set(item, name)
+  return name
+}
 const works = new WeakMap<ChatItem, WorkRow>()
 
 /** A step that still runs or asks stays in sight, wherever it began. */
@@ -301,7 +318,6 @@ function earlierOf(rows: ChatRowOf[], start: number, sight = sightOf(rows, start
   )
     return { at, row: was }
   const from = rows.slice(at, to) as Row[]
-  const above = opening(rows, start).from - 1
   const out = stays(from)
   const kept = from.filter((one) => out.includes(one) || underWay(one))
   const shown = from.filter((one) => !kept.includes(one) && !drawsNothing(one))
@@ -309,8 +325,7 @@ function earlierOf(rows: ChatRowOf[], start: number, sight = sightOf(rows, start
   if (steps === 0 || !shown.some(isAnswer)) return undefined
   const row: EarlierRow = {
     kind: 'earlier',
-    // Named by the row it stands under: its own first one changes as a long chat's earlier rows come in.
-    id: `work:${turnKey(rows, above < start ? at : above)}`,
+    id: lineName(rows, start, at, from),
     rows: shown,
     turn: first.turn,
     steps,

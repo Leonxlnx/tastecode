@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import type { FleetAction, FleetAnswer, FleetState } from '@harness/contracts'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -165,6 +167,20 @@ afterEach(() => {
   act(() => root.unmount())
   el.remove()
   vi.useRealTimers()
+})
+
+// happy-dom lays nothing out, so this reads the rules; the row was looked at in a real browser.
+it('cuts a very long name of this device off before the word beside it', async () => {
+  await draw(fleet())
+  const row = el.querySelector('.f-dev-this')!
+  expect(row.querySelector('.yl-set__version')?.textContent).toBe('Not hosting')
+  const css = readFileSync(
+    path.join(import.meta.dirname, '../styles/features/device-settings.css'),
+    'utf8',
+  )
+  const rule = (name: string) => css.split(`.f-set__body .f-dev-this > ${name} {`)[1]?.split('}')[0]
+  expect(rule('.yl-set__agent-name')).toMatch(/flex: 0 1 auto;[^}]*text-overflow: ellipsis/)
+  expect(rule('.yl-set__version')).toContain('flex: none')
 })
 
 describe('Settings › Devices: hosting', () => {

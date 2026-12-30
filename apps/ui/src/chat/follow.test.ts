@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { followEnd, GREW, keepViews, MEASURED, walks } from './follow'
+import { followEnd, GREW, keepViews, MEASURED, shiftView, walks } from './follow'
 import { REWRAPPED } from './place'
 import { stalls } from './reveal-clock'
 
@@ -180,8 +180,12 @@ describe('followEnd', () => {
     size.tall += 400
     layout()
     for (let i = 0; i < 4; i++) frame()
+    // They turned the wheel down meanwhile, to be sure of seeing its end.
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
+    size.top += 40
+    box.dispatchEvent(new Event('scroll'))
     size.tall -= 33
-    size.top -= 33
+    shiftView(box, -33)
     layout()
     box.dispatchEvent(new Event('scroll'))
     for (let i = 0; i < 120; i++) {
@@ -190,6 +194,91 @@ describe('followEnd', () => {
     }
     expect(size.top).toBe(867)
     expect(far.at(-1)).toBe(0)
+    follower.stop()
+  })
+
+  it('lets go of the view that scrolls up by a hand it did not see', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const far: number[] = []
+    const follower = followEnd(box, inner, (px) => far.push(px))
+    size.tall += 400
+    layout()
+    for (let i = 0; i < 4; i++) frame()
+    // Page Up with the focus on the page, or the middle button: nothing reaches the chat but
+    // the scroll itself.
+    size.top -= 300
+    const at = size.top
+    box.dispatchEvent(new Event('scroll'))
+    for (let i = 0; i < 20; i++) {
+      size.tall += 30
+      layout()
+      frame()
+    }
+    expect(size.top).toBe(at)
+    expect(far.at(-1)).toBeGreaterThan(280)
+    follower.stop()
+  })
+
+  it('goes on following when the box is taller for a moment and text comes in before that is told', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const far: number[] = []
+    const follower = followEnd(box, inner, (px) => far.push(px))
+    size.tall += 400
+    layout()
+    while (size.top < 860) frame()
+    // What was typed under the chat is gone: laid out between two frames, the box is taller, and
+    // the browser pulls the view up to the end there is now.
+    size.view += 116
+    size.top = size.tall - size.view
+    // An answer goes on before anybody hears of that scroll, or of the new height.
+    size.tall += 107
+    box.dispatchEvent(new Event('scroll'))
+    // The box under the chat goes to its new height from the old one.
+    size.view -= 116
+    layout()
+    keepViews()
+    box.dispatchEvent(new Event('scroll'))
+    for (let i = 0; i < 120; i++) {
+      size.tall += i < 30 ? 23 : 0
+      layout()
+      frame()
+    }
+    expect(size.top).toBe(size.tall - size.view)
+    expect(Math.max(...far)).toBe(0)
+    follower.stop()
+  })
+
+  it('lets go of the reader who scrolls up as the box gets taller', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 400
+    layout()
+    while (size.top < 860) frame()
+    size.view += 116
+    size.top -= 400
+    const at = size.top
+    box.dispatchEvent(new Event('scroll'))
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(at)
+    follower.stop()
+  })
+
+  it('leaves the reader who just scrolled up there when a line above goes', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 400
+    layout()
+    for (let i = 0; i < 4; i++) frame()
+    // Not heard yet as the turn ends.
+    size.top -= 200
+    size.tall -= 33
+    shiftView(box, -33)
+    const at = size.top
+    box.dispatchEvent(new Event('scroll'))
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(at)
     follower.stop()
   })
 

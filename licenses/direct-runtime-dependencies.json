@@ -126,6 +126,13 @@
       "source": "https://github.com/xtermjs/xterm.js"
     },
     {
+      "name": "@xterm/addon-unicode11",
+      "use": "Width of emoji in the terminal",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/xtermjs/xterm.js"
+    },
+    {
       "name": "@xterm/addon-webgl",
       "use": "Terminal WebGL renderer",
       "license": "MIT",

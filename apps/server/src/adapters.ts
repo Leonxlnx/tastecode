@@ -189,6 +189,11 @@ export interface AgentSession {
    * both. Absent: the agent runs nothing between turns.
    */
   hasBackgroundWork?(): boolean
+  /**
+   * False while the agent starts no such turn when that work ends, since it knows nothing of it:
+   * the app found a server the agent left running. Absent: it always starts one.
+   */
+  reportsBackgroundWork?(): boolean
   /** The answer of `hasBackgroundWork` may have changed. */
   onBackgroundWorkChanged?(listener: () => void): (() => void) | void
   /** Final task descriptions from a process that ended, including during dispose or reconfiguration. */
@@ -493,7 +498,7 @@ async function probeCustomHarnessProtocol(
       try {
         const result = await customHarnessDeadline(
           harness,
-          'complete the ACP handshake',
+          'answer as an agent',
           adapter.verifyCompatibility(workspacePath),
         )
         const agent = [result.agentName, result.agentVersion].filter(Boolean).join(' ')
@@ -707,7 +712,7 @@ function grokRuntime(
             instructions: options.instructions,
           })
           return harness
-            ? await customHarnessOperation(harness, 'resume an ACP session', resuming)
+            ? await customHarnessOperation(harness, 'open its saved session', resuming)
             : await resuming
         },
         options.cancel,
@@ -756,7 +761,7 @@ function grokRuntime(
               instructions: options.instructions,
             })
             return harness
-              ? await customHarnessOperation(harness, 'start an MCP-enabled ACP session', starting)
+              ? await customHarnessOperation(harness, 'start a session', starting)
               : await starting
           },
           options.cancel,
@@ -856,6 +861,20 @@ function antigravityRuntime(
       setApproval: (approval) => adapter.setApproval(approval),
       listCommands: () => adapter.listCommands(),
       onCommandsChanged: (listener) => adapter.onCommandsChanged(listener),
+      hasBackgroundWork: () => adapter.hasBackgroundWork(),
+      reportsBackgroundWork: () => adapter.reportsBackgroundWork(),
+      onBackgroundWorkChanged: (listener) => {
+        adapter.on('backgroundWorkChanged', listener)
+        return () => adapter.off('backgroundWorkChanged', listener)
+      },
+      backgroundTasks: () => adapter.backgroundTasks(),
+      onBackgroundTasksChanged: (listener) => {
+        adapter.on('backgroundTasksChanged', listener)
+        return () => adapter.off('backgroundTasksChanged', listener)
+      },
+      onBackgroundTaskEnded: (listener) => adapter.on('backgroundTaskEnded', listener),
+      onBackgroundTasksLost: (listener) => adapter.on('backgroundTasksLost', listener),
+      stopBackgroundTask: (taskId) => adapter.stopBackgroundTask(taskId),
       onDisconnected: (listener) => adapter.onDisconnected(listener),
       dispose: () => adapter.dispose(),
       on: (event: 'event' | 'log', listener: never) => adapter.on(event, listener),
@@ -878,9 +897,7 @@ function antigravityRuntime(
         return harness
           ? await customHarnessOperation(
               harness,
-              threadId === undefined
-                ? 'complete the Antigravity ACP handshake'
-                : 'resume the Antigravity ACP session',
+              threadId === undefined ? 'start a session' : 'open its saved session',
               opening,
             )
           : await opening
@@ -1159,6 +1176,7 @@ function acpRuntime(
         const selection = {
           approval: options.approval,
           model: options.model,
+          effort: options.effort,
           instructions: options.instructions,
         }
         const opening =
@@ -1168,9 +1186,7 @@ function acpRuntime(
         return harness
           ? await customHarnessOperation(
               harness,
-              threadId === undefined
-                ? 'complete the ACP session handshake'
-                : 'resume the ACP session',
+              threadId === undefined ? 'start a session' : 'open its saved session',
               opening,
             )
           : await opening

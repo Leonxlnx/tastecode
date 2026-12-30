@@ -572,7 +572,10 @@ type AttachedThreadRuntime = {
   thread: Thread
   session: AgentSession
   projectPath: string
+  /** Its session can be opened again once this process is gone. */
   resumable: boolean
+  /** Its chat goes on once this process is gone: in that session, or in a new one told of it. */
+  replaceable: boolean
   discarded?: true
   worktree?: Worktree
 }
@@ -1018,7 +1021,10 @@ export class Orchestrator {
    * tells the ones that did already, which a chat going on by itself must not let go.
    */
   #heldBefore = new Set<string>()
-  /** Never retry a refused prompt just because another message arrived. */
+  /**
+   * Never retry a refused prompt just because another message arrived, or the server started
+   * again: the chat goes on around it.
+   */
   #refusedPrompts = new Map<string, Set<string>>()
   #resumingThreads = new Map<string, Promise<void>>()
   /** The runtime generation each resume started in; a Stop moves the thread past it. */
@@ -1055,6 +1061,10 @@ export class Orchestrator {
       said now. */
   #leavesHelpers = new Set<string>()
   #onAccountPick: (threadId: string, moved: boolean) => void
+  /** The commands an agent last listed in a project, by `provider:agent@project`. */
+  #agentCommands = new Map<string, CommandInventory['commands']>()
+  /** What the last sign-in check of an agent said, by `provider:agent`. */
+  #agentsSignedIn = new Map<string, boolean>()
   /**
    * The turn that carried a chat's handover, until it ends. An engine that
    * runs a process per turn accepts the prompt before it reads it, so a turn
@@ -1424,7 +1434,7 @@ export class Orchestrator {
           )
         },
         steerChild: (threadId, text) => this.#steerSubagent(threadId, text),
-        hasBackgroundWork: (threadId) => this.hasBackgroundWork(threadId),
+        hasBackgroundWork: (threadId) => this.#reportsBackgroundWork(threadId),
         parentWakeMode: (threadId) => this.#parentWakeMode(threadId),
         saveRunOptions: (itemId, options) => this.#store.subagents.setOptions(itemId, options),
         wakeParent: (threadId, options) => this.#wakeWithResults(threadId, options),
@@ -2317,6 +2327,10 @@ export class Orchestrator {
     const chat = own?.thread ?? (threadId === undefined ? undefined : this.#store.thread(threadId))
     const accountId = chat?.provider === provider ? chat.accountId : undefined
     const control = this.#scope(provider, accountId).controls.forProvider(provider)
+    // A provider's agents (ACP agents, custom harnesses) have commands of their own.
+    const agentOf = (id: string) => this.#store.thread(id)?.agent
+    const agent =
+      threadId !== undefined && chat?.provider === provider ? agentOf(threadId) : undefined
     const active: [string, AttachedThreadRuntime] | undefined =
       threadId !== undefined &&
       own?.session.listCommands &&
@@ -2326,19 +2340,29 @@ export class Orchestrator {
         : this.#findProjectRuntime(
             provider,
             projectPath,
-            ({ session }) => session.listCommands !== undefined,
+            ({ session, thread }) =>
+              session.listCommands !== undefined && agentOf(thread.id) === agent,
             accountId,
           )
+    // Only a running agent says which it has; between two messages it rests, and they stay.
+    const kept = agent ? `${provider}:${agent}@${projectPath}` : undefined
     const readActive = active
-      ? () =>
-          this.#withThreadRuntimeOperation(active[0], () =>
+      ? async () => {
+          const commands = await this.#withThreadRuntimeOperation(active[0], () =>
             active[1].session.listCommands!(active[1].thread.id),
           )
+          if (kept) this.#agentCommands.set(kept, commands)
+          return commands
+        }
       : undefined
     if (control.listCommands) this.watchProvider(provider, projectPath, ['commands'], accountId)
     const inventory: CommandInventory = control.listCommands
       ? await control.listCommands(projectPath, readActive)
-      : { commands: readActive ? await readActive() : [], loading: false }
+      : {
+          commands:
+            (await readActive?.()) ?? (kept ? this.#agentCommands.get(kept) : undefined) ?? [],
+          loading: false,
+        }
     return control.capabilities.defaultSkillsPlugin
       ? this.#withBundledCommands(inventory)
       : inventory
@@ -3170,7 +3194,7 @@ export class Orchestrator {
         scope.modelLists.invalidate(provider)
         this.#signInChanged(provider, scope.accountId)
       }
-    }
+    } else this.#agentsSignedIn.set(`${provider}:${agent}`, account.signedIn)
     return account
   }
 
@@ -4698,6 +4722,7 @@ export class Orchestrator {
   noteStart({ crashed, cut }: { crashed: boolean; cut: readonly string[] }): void {
     // A version that did not note it leaves them all in doubt: they wait.
     this.#heldBefore = new Set(this.#store.heldQueues() ?? this.#store.queuedThreadIds())
+    this.#refusedPrompts = this.#store.refusedPrompts()
     this.#saveHeldQueues()
     if (!crashed) return this.#afterCrash.started(undefined)
     const chats = new Set([...cut, ...this.#background.endedAtStart()])
@@ -5000,14 +5025,19 @@ export class Orchestrator {
     const roster = this.#store.providerRoster()
     const hidden = new Set(this.#store.hiddenModels())
     const choices: AgentModelChoice[] = []
-    const add = (provider: ProviderId, agent: string | undefined, listed: readonly Model[]) => {
+    const add = (
+      provider: ProviderId,
+      agent: string | undefined,
+      listed: readonly Model[],
+      runsUnnamed = false,
+    ) => {
       const key = agent === undefined ? provider : `${provider}:${agent}`
       const models = listed.filter(
         (model) =>
           !hidden.has(`${key}:${model.id}`) &&
           !hidden.has(`${key}:${encodeURIComponent(model.id)}`),
       )
-      if (models.length === 0) return
+      if (models.length === 0 && !(runsUnnamed && listed.length === 0)) return
       choices.push({
         provider,
         ...(agent !== undefined ? { agent } : {}),
@@ -5032,7 +5062,11 @@ export class Orchestrator {
           harness !== undefined
             ? harness.provider === provider
             : roster === null || roster.includes(`${provider}:${agent}`)
-        if (offered) add(provider, agent, models)
+        // One that names no models runs what it is set up to run, as the model picker has it.
+        // An agent that is signed out names none either: only one known to be signed in counts.
+        const runsUnnamed =
+          harness !== undefined || this.#agentsSignedIn.get(`${provider}:${agent}`) === true
+        if (offered) add(provider, agent, models, runsUnnamed)
       }
     }
     return choices
@@ -6591,7 +6625,16 @@ export class Orchestrator {
     const refused = this.#refusedPrompts.get(threadId)
     if (!refused?.delete(id)) return
     if (!refused.size) this.#refusedPrompts.delete(threadId)
-    this.#saveHeldQueues()
+    this.#saveRefusedPrompts()
+  }
+
+  /** For the next server, which would take them for waiting ones like any other. */
+  #saveRefusedPrompts(): void {
+    try {
+      this.#store.setRefusedPrompts(this.#refusedPrompts)
+    } catch (error) {
+      this.#onLog(`the refused prompts could not be noted: ${errorMessage(error)}`)
+    }
   }
 
   #sendsHeldQueue(threadId: string): boolean {
@@ -6750,17 +6793,13 @@ export class Orchestrator {
     this.#pushQueue(threadId)
   }
 
-  /**
-   * Which queues wait for the user, for the next server: also one with a prompt the agent
-   * refused, which that server would take for a waiting one like any other. The chat itself
-   * never waits for this.
-   */
+  /** Which queues wait for the user, for the next server. The chat itself never waits for this. */
   #saveHeldQueues(): void {
     try {
       this.#store.setHeldQueues(
-        [
-          ...new Set([...this.#heldBefore, ...this.#heldQueues, ...this.#refusedPrompts.keys()]),
-        ].filter((threadId) => this.#hasQueuedTurns(threadId)),
+        [...new Set([...this.#heldBefore, ...this.#heldQueues])].filter((threadId) =>
+          this.#hasQueuedTurns(threadId),
+        ),
       )
     } catch (error) {
       this.#onLog(`the queues that wait could not be noted: ${errorMessage(error)}`)
@@ -7869,6 +7908,14 @@ export class Orchestrator {
     return this.#backgroundWorkThreads.has(threadId)
   }
 
+  /** Whether the agent starts a turn of its own once that work is done. */
+  #reportsBackgroundWork(threadId: string): boolean {
+    return (
+      this.hasBackgroundWork(threadId) &&
+      this.#threads.get(threadId)?.session.reportsBackgroundWork?.() !== false
+    )
+  }
+
   /**
    * Whether the chat has native background agents still running or awaiting their follow-up turn
    * (excluding long-lived background shell commands, dev servers, and monitors).
@@ -8768,7 +8815,7 @@ export class Orchestrator {
             const ids = this.#refusedPrompts.get(threadId) ?? new Set<string>()
             ids.add(next.id)
             this.#refusedPrompts.set(threadId, ids)
-            this.#saveHeldQueues()
+            this.#saveRefusedPrompts()
           }
           this.#pushQueue(threadId)
           if (refused) {
@@ -9888,13 +9935,13 @@ export class Orchestrator {
       if (!stop) throw error
       // The turn has ended meanwhile, by the agent or with its process.
       if (this.#settlingStops.get(threadId) !== stop) return
-      if (!entry.resumable) {
+      if (!entry.replaceable) {
         // The agent runs on and nothing can end it without losing the chat; say so.
         this.#finishSettlingStop(threadId, stop)
         throw error
       }
       // The chat already shows the turn as stopped, so end the agent that refused to stop.
-      // The next prompt resumes the session in a new process.
+      // The next prompt resumes the session in a new process, or hands the chat to a new one.
       await this.#endUnconfirmedStop(
         threadId,
         stop,
@@ -9907,7 +9954,7 @@ export class Orchestrator {
    * A Stop waits for the prompt before it to start, so that it reaches the turn. An agent that
    * never answers that start would keep the Stop waiting for good: once the settle deadline has
    * passed, its process ends as one that never ends a stopped turn does. An agent whose chat
-   * could not resume keeps running, and the Stop reaches its turn when it starts.
+   * could not go on keeps running, and the Stop reaches its turn when it starts.
    */
   #endStartOverdueAtStop(threadId: string): OverdueStart {
     const overdue: OverdueStart = { clear: () => clearInterval(timer) }
@@ -9917,7 +9964,7 @@ export class Orchestrator {
       const entry = this.#threads.get(threadId)
       const barrier = this.#turnStartBarriers.get(threadId)
       const abandon = barrier?.abandon
-      if (!entry?.resumable || !abandon) return
+      if (!entry?.replaceable || !abandon) return
       const why = `The agent did not answer a turn's start within ${Math.ceil(this.#stopSettleMs / 1000)} s of a Stop`
       // Some agents report the turn they begin before they answer the request for it.
       const begun = this.#settleStoppedTurn(threadId, entry)
@@ -10067,13 +10114,14 @@ export class Orchestrator {
 
   /**
    * The agent did not end a stopped turn in time, or refused the Stop: end its process, as
-   * a disconnect would. A resumable chat continues in a new one with its next prompt.
+   * a disconnect would. The chat continues in a new one with its next prompt: an agent that
+   * cannot open its session again gets the conversation in a new session.
    */
   #endUnconfirmedStop(threadId: string, stop: SettlingStop, why: string): Promise<void> {
     if (this.#settlingStops.get(threadId) !== stop) return Promise.resolve()
-    if (this.#threads.get(threadId) !== stop.entry || !stop.entry.resumable) {
+    if (this.#threads.get(threadId) !== stop.entry || !stop.entry.replaceable) {
       if (this.#threads.get(threadId) === stop.entry)
-        this.#onLog(`${why}; it keeps its process because the chat could not resume without it`)
+        this.#onLog(`${why}; it keeps its process because the chat could not go on without it`)
       this.#finishSettlingStop(threadId, stop)
       return Promise.resolve()
     }
@@ -11051,7 +11099,7 @@ export class Orchestrator {
     })
     let freshSessionId: string | undefined
     // The provider has no saved conversation for this chat's session. With no turn ever
-    // completed there is nothing to carry; otherwise (another account's folder, a moved file)
+    // begun there is nothing to carry; otherwise (another account's folder, a moved file)
     // the conversation goes to the new session as a handover, and the transcript says so.
     let missingSession: { carried: boolean } | undefined
     const startFresh = () =>
@@ -11069,7 +11117,7 @@ export class Orchestrator {
             ...sessionStart,
           }).catch((error: unknown) => {
             if (!isProviderSessionMissing(error)) throw error
-            missingSession = { carried: !this.#store.threadHasCompletedTurn(threadId) }
+            missingSession = { carried: !this.#store.threadHasEndedTurn(threadId) }
             this.#onLog(
               `[resume] ${errorMessage(error)}; continuing in a new ${stored.provider} session${missingSession.carried ? '' : ' with the conversation so far'}`,
             )
@@ -11625,6 +11673,7 @@ export class Orchestrator {
       session,
       projectPath,
       resumable: resumable && session.resumable !== false,
+      replaceable: resumable,
       ...(worktree ? { worktree } : {}),
     }
     this.#threads.set(thread.id, entry)
@@ -11697,7 +11746,8 @@ export class Orchestrator {
       if (this.#threads.get(thread.id)?.session !== session) return
       if (session.hasBackgroundWork?.() === true) {
         this.#backgroundWorkThreads.add(thread.id)
-        this.#subagents.childBackgroundWorkChanged(thread.id, true)
+        if (this.#reportsBackgroundWork(thread.id))
+          this.#subagents.childBackgroundWorkChanged(thread.id, true)
         return
       }
       if (!this.#backgroundWorkThreads.delete(thread.id)) return

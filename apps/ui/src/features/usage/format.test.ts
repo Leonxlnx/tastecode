@@ -36,6 +36,17 @@ describe('the usage page’s words', () => {
     expect(niceTop(2_000_000)).toBe(2_000_000)
   })
 
+  it('writes two different numbers on the axis of a cheap day', () => {
+    for (const cost of [0.0004, 0.009, 0.01, 0.02, 0.021, 0.05, 0.07, 0.09, 0.1, 0.11, 0.3, 1.2]) {
+      const top = niceTop(cost, 0.01)
+      expect(top).toBeGreaterThanOrEqual(cost * 0.999)
+      // Both lines are whole cents.
+      expect(Number((top / 2).toFixed(2))).toBeCloseTo(top / 2, 6)
+      expect((top / 2).toFixed(2)).not.toBe('0.00')
+    }
+    expect([1, 3, 7, 9].map((tokens) => niceTop(tokens))).toEqual([2, 4, 8, 10])
+  })
+
   it('names days and weeks, with the year only when it isn’t the reference year', () => {
     expect(dayText('2026-10-03', 2026)).toBe('Oct 3')
     expect(dayText('2026-10-03', 2026, true)).toBe('Sat, Oct 3')

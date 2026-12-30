@@ -153,6 +153,41 @@ describe('Settings › Agents: what each account offers', () => {
     expect(notes.map((note) => note.textContent)).toContain('auth.status failed')
   })
 
+  const first = (more: Partial<Agent>, one: Partial<AgentAccount>) => {
+    act(() => root.unmount())
+    state.agents = [{ ...claude, name: 'goose', login: 'cli', ...more }]
+    state.agents[0]!.accounts = [account('default', { standing: 'unknown', ...one })]
+    root = createRoot(page)
+    act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+    act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
+    const box = page.querySelector('.f-acc-first')!
+    return {
+      title: box.querySelector('b')?.textContent,
+      says: box.querySelector('b + span')?.textContent,
+      buttons: [...box.querySelectorAll('button')].map((button) => button.textContent),
+    }
+  }
+
+  it('says what is wrong with a program that breaks at the start, not “Sign in to it”', () => {
+    expect(
+      first({}, { signedIn: null, problem: 'goose exited (code 1): config is broken' }),
+    ).toEqual({
+      title: 'Couldn’t check sign-in',
+      says: 'goose says: config is broken',
+      buttons: ['Look again', 'Sign in'],
+    })
+  })
+
+  it('promises a page in the browser only where one opens', () => {
+    const out = { signedIn: false, standing: 'off' as const }
+    expect(first({ loginOpensPage: true }, out).says).toContain('Your browser opens.')
+    expect(first({}, out)).toMatchObject({
+      title: 'Sign in to goose',
+      says: 'Follow what goose asks, here or in your browser.',
+      buttons: ['Sign in'],
+    })
+  })
+
   it('says why an account could not be added under that agent’s accounts', () => {
     const agent = page.querySelector('.f-set-agent')!
     expect(agent.querySelector('button[aria-label="Add account to Claude Code"]')).not.toBeNull()

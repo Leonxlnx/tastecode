@@ -341,7 +341,7 @@ it('hides a deleted chat from every reader from the first transaction on', async
       checkpoints: store.checkpoints(id),
       diff: store.turnDiff(id, `${id}-turn-99`),
       decision: store.diffDecision(id, `${id}-target`),
-      completed: store.threadHasCompletedTurn(id),
+      ended: store.threadHasEndedTurn(id),
       rewritten: store.historyRewrittenAfter(id, 1),
       queued: store.queuedTurns(id),
       settings: store.threadSettings(id),

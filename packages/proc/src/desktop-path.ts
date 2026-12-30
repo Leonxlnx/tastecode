@@ -39,10 +39,13 @@ export function desktopPath(
   // (/usr/bin:/bin:/usr/sbin:/sbin). Put user, version-manager and Homebrew folders ahead of
   // those bare defaults so Homebrew python3/ruby and user tools match the user's terminal,
   // while preserving inherited precedence whenever PATH already carries user or custom entries.
+  // What only the login shell knows comes after the folders found here, so no program changes
+  // for another one while the app runs.
+  const own = platform === 'win32' ? [] : loginPath
   const ordered =
     platform === 'darwin' && isBarePosixSystemPath(inherited)
-      ? [...extras, ...inherited]
-      : [...inherited, ...extras]
+      ? [...extras, ...own, ...inherited]
+      : [...inherited, ...extras, ...own]
   const seen = new Set<string>()
   const entries = ordered.filter((entry) => {
     const key = platform === 'win32' ? entry.toLowerCase() : entry
@@ -100,6 +103,15 @@ export function applyTerminalLocale(
   // A language and region that do not go together (English in Germany) have no locale.
   const own = `${language}_${region}.UTF-8`
   env['LANG'] = language && region && known(own) ? own : 'en_US.UTF-8'
+}
+
+let loginPath: string[] = []
+
+/** What the login shell puts on PATH (login-path.ts). Says whether a folder is new here. */
+export function noteLoginPath(entries: readonly string[]): boolean {
+  const known = new Set(desktopPath().split(path.posix.delimiter))
+  loginPath = [...entries]
+  return entries.some((entry) => !known.has(entry))
 }
 
 /** Exports one registry key to a .reg file, the way `reg.exe export` does. */
@@ -474,6 +486,8 @@ function extraDirectories(
     join(xdgData, 'mise', 'shims'),
     // Grok's official installer, whose PATH change a running shell never sees.
     join(home, '.grok', 'bin'),
+    // OpenCode's, the same.
+    join(home, '.opencode', 'bin'),
   ]
   if (platform === 'win32') {
     return [

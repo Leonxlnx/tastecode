@@ -47,9 +47,13 @@ export function formatTokens(value: number): string {
 export const formatValue = (value: number) =>
   value > 0 && value < 0.005 ? 'under $0.01' : money.format(value)
 
-/** The round number an axis ends on, its half as round: 1, 2, 4, 5, 6 or 8 of a power of ten. */
-export function niceTop(value: number): number {
+/** The round number an axis ends on, its half as round: 1, 2, 4, 5, 6 or 8 of a power of ten.
+    `least` is the smallest amount that is written (a cent, a token): the half is never less, or
+    both lines of a first cheap day would say "$0.01". */
+export function niceTop(value: number, least = 1): number {
   if (value <= 0) return 0
+  const pairs = Math.ceil((value / least) * 0.4995)
+  if (pairs < 5) return pairs * 2 * least
   const power = 10 ** Math.floor(Math.log10(value))
   const step = [1, 2, 3, 4, 5, 6, 8, 10].find((one) => one * power >= value * 0.999) ?? 10
   return step * power

@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
 import { readHistoryAfter, readHistoryPage } from './history-tail.js'
 import { importedEvents } from './provider-history.js'
+import { SUBAGENTS_FINISHED_LINE_BEFORE } from './provider-session.js'
+import { SUBAGENT_WAKE_END } from './subagent-broker.js'
 import { Store, type ProviderHistoryEntry } from './store.js'
 
 const THREAD = 'external:codex:native'
@@ -358,6 +360,39 @@ describe('reading a saved session again', () => {
       if (at === 0) store.mergeProviderHistory(THREAD, 'other', entriesOf(turns.slice(0, 2)))
     }
     expect(show((await page(store)).events)).toEqual(all)
+  })
+
+  it('leaves a chat alone whose line for finished subagents was only worded otherwise', () => {
+    const store = newStore()
+    const woken = `Syntax: sub-agents you started earlier finished without you reading their results.\n\nDone${SUBAGENT_WAKE_END}`
+    const entries = entriesOf([
+      {
+        id: 'turn',
+        at: 1,
+        steps: [step('woken', 'turn', woken, 'user'), step('test', 'turn', 'ok')],
+        ended: true,
+      },
+    ])
+    const line = entries.find(({ key }) => key === 'item:import:woken')
+    if (line?.event.type !== 'item.completed') throw new Error('no line')
+    expect(line.event.item).toMatchObject({ type: 'notice', text: 'Subagents finished' })
+    const before = { ...line.event.item, text: SUBAGENTS_FINISHED_LINE_BEFORE }
+    store.mergeProviderHistory(
+      THREAD,
+      'before',
+      entries.map((entry) =>
+        entry === line ? { ...entry, event: { type: 'item.completed', item: before } } : entry,
+      ),
+    )
+    store.append(THREAD, {
+      type: 'turn.started',
+      turn: { id: 'own', threadId: THREAD, status: 'running', createdAt: 2 },
+    })
+    store.append(THREAD, { type: 'turn.completed', turnId: 'own', status: 'failed' })
+    const last = store.lastSeq(THREAD)
+    expect(store.mergeProviderHistory(THREAD, 'now', entries)).toBe(false)
+    expect(store.lastSeq(THREAD)).toBe(last)
+    expect(store.latestTurnState(THREAD)).toMatchObject({ turnId: 'own', status: 'failed' })
   })
 
   it('counts the tokens a report says now, not those it said before', () => {

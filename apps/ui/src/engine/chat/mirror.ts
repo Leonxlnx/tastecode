@@ -266,6 +266,22 @@ export function blankInfo(setup: ChatSetup): ChatInfo {
 
 const copy = <T extends object>(value: T): T => ({ ...value })
 
+/** All that the server writes from closing over the first open question to the end of the turn the
+    app's closing cut off (apps/server/src/store.ts, interruptedLifecycleEvents). */
+const CLOSES_OVER = new Set<DomainEvent['type']>([
+  'approval.resolved',
+  'user_input.resolved',
+  'approval.review.completed',
+  'turn.completed',
+  'thread.error',
+])
+
+/** Whether a step says that it ran: it printed something, or ended by itself. */
+const ran = (item: Item) =>
+  item.exitCode !== undefined ||
+  item.durationMs !== undefined ||
+  (item.type === 'command' && !!item.text?.trim())
+
 /**
  * What the server says, as it starts again, of a turn its last run left open (its
  * `RESTART_INTERRUPTION_MESSAGE`, right after it ends that turn as stopped), in the wording of
@@ -490,9 +506,9 @@ export class ChatMirror {
     if (cut?.endedBy(event)) this.cut = undefined
     const ended = this.endedOnStop
     this.endedOnStop = undefined
+    if (this.unanswered.length > 0 && !CLOSES_OVER.has(event.type)) this.unanswered = []
     switch (event.type) {
       case 'turn.started': {
-        this.unanswered = []
         this.endUnended(event.turn.id)
         const startedAt = event.turn.createdAt
         const plan = event.turn.plan
@@ -1524,6 +1540,7 @@ export class ChatMirror {
       const about = ([id, { item }]: [string, Dev]) =>
         item.turnId === turn &&
         item.status === 'failed' &&
+        !ran(item) &&
         !taken.has(id) &&
         ((id === request.id && matchesApprovalKind(request, item)) || asksFor(request, item, call))
       const step = [...this.devs].find(about)
@@ -1612,8 +1629,11 @@ export class ChatMirror {
           }),
       state: 'asking',
       always: ALWAYS,
-      // Why the agent says it needs it, in its words.
-      ...(request.kind !== 'permissions' ? clip(request.reason) : {}),
+      // Why the agent says it needs it, in its words. Claude Code gives the command itself for one
+      // that nobody described: once is enough.
+      ...(request.kind !== 'permissions' && request.reason?.trim() !== request.command?.trim()
+        ? clip(request.reason)
+        : {}),
     }
   }
 
@@ -1670,7 +1690,9 @@ export class ChatMirror {
     if (behindTurn) this.toEnd(row)
   }
 
-  /** Asks of the turn that ended last that ended without an answer, until the log says why. */
+  /** Asks that ended without an answer, as far as the log tells, until it says why. Servers
+      before 22 December wrote no time for an answer either: anything the turn did after one
+      (CLOSES_OVER) says that it was answered. */
   private unanswered: Ask[] = []
 
   private showOpenAsks(): void {

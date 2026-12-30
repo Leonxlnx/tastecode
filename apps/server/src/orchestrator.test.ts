@@ -1166,18 +1166,7 @@ describe('failed provider starts', () => {
     expect(dispose).toHaveBeenCalledTimes(2)
   })
 
-  // #2190: Codex answered the resume with "no rollout found for thread id …".
-  const missingSession = () => {
-    const missing = Promise.reject(
-      Object.assign(new Error('no rollout found for thread id saved'), {
-        code: 'provider_session_missing',
-      }),
-    )
-    missing.catch(() => {})
-    return missing
-  }
-
-  it('replaces a missing session silently when the chat never completed a turn', async () => {
+  it('replaces a missing session silently when the chat never had a turn', async () => {
     const { orchestrator, store, sessions, resumeBarriers, received, logs } = harness()
     store.addProject('/repo')
     store.addThread({ id: 'saved', projectPath: '/repo', provider: 'codex', title: 'Saved' })
@@ -1225,6 +1214,32 @@ describe('failed provider starts', () => {
       expect(restarted.logs.some((line) => line.includes('with the conversation so far'))).toBe(
         true,
       )
+    } finally {
+      await restarted.orchestrator.disposeAll()
+    }
+  })
+
+  it('carries the message of a first turn that was cut off to the new session', async () => {
+    const store = new Store(':memory:')
+    const first = harness(undefined, store)
+    const thread = await first.orchestrator.startThread('codex', process.cwd())
+    await first.orchestrator.submitTurn(thread.id, 'Build the page', [], {}, 'build')
+    first.sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
+    await vi.waitFor(() => expect(first.orchestrator.isTurnRunning(thread.id)).toBe(false))
+    await first.orchestrator.disposeAll()
+
+    const restarted = harness(undefined, store)
+    restarted.resumeBarriers.push(missingSession())
+    try {
+      await restarted.orchestrator.submitTurn(thread.id, 'Continue where you left off.')
+      const sent = restarted.sessions[0]!.sent[0] ?? ''
+      expect(sent).toContain('Build the page')
+      expect(sent).toContain('Continue where you left off.')
+      expect(
+        restarted.received.some(
+          ({ event }) => event.type === 'item.completed' && event.item.notice?.kind === 'provider',
+        ),
+      ).toBe(true)
     } finally {
       await restarted.orchestrator.disposeAll()
     }
@@ -3563,6 +3578,28 @@ describe('default skills', () => {
           ),
         ).toEqual([])
       }
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
+  it("lists an agent's own commands, never another agent's, and still while it rests", async () => {
+    const { orchestrator, sessions, project } = await skillsHarness()
+    const command = (name: string): ProviderCommand => ({ name, description: name })
+    try {
+      const kiro = await orchestrator.startThread('acp', project, { agent: 'kiro' })
+      const devin = await orchestrator.startThread('acp', project, { agent: 'devin' })
+      sessions[0]!.commands = [command('review'), command('compact')]
+      sessions[1]!.commands = [command('handoff')]
+      const names = async (threadId?: string) =>
+        (await orchestrator.listCommands('acp', project, threadId)).commands.map(({ name }) => name)
+      expect(await names(kiro.id)).toEqual(['review', 'compact'])
+      expect(await names(devin.id)).toEqual(['handoff'])
+
+      sessions[0]!.emitDisconnected()
+      expect(await names(kiro.id)).toEqual(['review', 'compact'])
+      // Without a chat nobody says whose they are.
+      expect(await names()).toEqual([])
     } finally {
       await orchestrator.disposeAll()
     }
@@ -6753,6 +6790,17 @@ describe('skills inventory', () => {
   })
 })
 
+// #2190: Codex answered the resume with "no rollout found for thread id …".
+const missingSession = () => {
+  const missing = Promise.reject(
+    Object.assign(new Error('no rollout found for thread id saved'), {
+      code: 'provider_session_missing',
+    }),
+  )
+  missing.catch(() => {})
+  return missing
+}
+
 describe('several sessions at once', () => {
   it('gives each session its own agent rather than sharing one', async () => {
     const { sessions, orchestrator } = harness()
@@ -8269,6 +8317,44 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
+    it.each(['ends no turn', 'refuses the Stop', 'answers no start'] as const)(
+      'goes on in a new session after an agent that cannot open a saved one %s',
+      async (failure) => {
+        const short = failure === 'refuses the Stop' ? undefined : 20
+        FakeSession.nextResumable = false
+        const { orchestrator, sessions, resumeBarriers } = harness(
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          short,
+        )
+        try {
+          const thread = await orchestrator.startThread('codex', '/repo')
+          const session = sessions[0]!
+          if (failure === 'refuses the Stop') session.interruptError = new Error('Stop failed')
+          if (failure === 'answers no start') session.release = () => {}
+          const sending = orchestrator.submitTurn(thread.id, 'a long task', [], {}, 'long')
+          const sent = sending.catch(() => undefined)
+          await vi.waitFor(() => expect(session.sent).toEqual(['a long task']))
+          if (failure !== 'answers no start') await sent
+          const stopping = orchestrator.interrupt(thread.id)
+          await vi.waitFor(() => expect(session.disposed).toBe(true))
+          await Promise.all([stopping, sent])
+
+          resumeBarriers.push(missingSession())
+          await orchestrator.submitTurn(thread.id, 'something else')
+          expect(sessions).toHaveLength(2)
+          expect(sessions[1]!.sent[0]).toContain('something else')
+        } finally {
+          FakeSession.nextResumable = undefined
+          await orchestrator.disposeAll()
+        }
+      },
+    )
+
     it.each(['ends no turn', 'refuses the Stop'] as const)(
       'keeps a prompt that was being steered for the user when the agent %s',
       async (failure) => {
@@ -8672,7 +8758,7 @@ describe('several sessions at once', () => {
       }
     })
 
-    it('waits on for an agent whose chat could not resume without it', async () => {
+    it('waits on for an agent whose chat could not go on without it', async () => {
       const { orchestrator, sessions } = quickSettle()
       try {
         const thread = await orchestrator.startThread('claude-code', '/repo')

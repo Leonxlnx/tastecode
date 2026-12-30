@@ -15,6 +15,7 @@ import { Acts } from './Acts'
 import { useEffect, useRef, useState } from 'react'
 import type { AgentMcpAction, AgentMcpServer, AgentMcpState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
+import { SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
 import { fromText, removeText, setText } from '../features/mcp/origin'
 import {
   addServer,
@@ -556,6 +557,7 @@ export function McpServers({
   const agent = only ?? picked
   const [made, setMade] = useState('')
   const [more, setMore] = useState(false)
+  const { name: agentName, others, none } = useToolsOf(state, only)
 
   useEffect(() => {
     if (host.engine) watchMcp(agent, cwd)
@@ -564,7 +566,6 @@ export function McpServers({
 
   if (!host.engine || !state) return null
   const current = state.cwd === cwd ? state : null
-  const agentName = state.agents.find((one) => one.id === state.agent)?.name ?? ''
   const pick = (id: string) => {
     keepAgent(id)
     setAgent(id)
@@ -620,6 +621,15 @@ export function McpServers({
           <Fold>
             {!state.agentsKnown ? (
               <Looking className="yl-set__loading" running />
+            ) : none ? (
+              <Nothing
+                of="connections"
+                title={
+                  none === 'missing'
+                    ? `${agentName} isn’t installed`
+                    : `${agentName} can’t use connections`
+                }
+              />
             ) : !state.agent ? (
               <Nothing
                 of="connections"
@@ -708,6 +718,7 @@ export function McpServers({
       {current?.error && servers && servers.length > 0 && (
         <p className="yl-set__hint yl-set__hint--after f-mcp-error">{current.error}</p>
       )}
+      {current?.known && !noMcp && <SharedWith others={others} />}
       {current?.known && !current.listed && !noMcp && (
         <p className="yl-set__hint yl-set__hint--after">
           Connections from {possessive(agentName)} own settings work in its chats too, but can’t be

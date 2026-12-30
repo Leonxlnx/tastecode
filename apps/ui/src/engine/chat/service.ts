@@ -87,6 +87,7 @@ import {
   type ReorderResult,
 } from './outbox'
 import { fenced } from './fenced'
+import { keepStorageNow } from '../lib/keep-storage'
 import { patience } from '../lib/patience'
 import { createLocal, LOCAL_KEYS } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
@@ -1301,11 +1302,12 @@ export function createChatService(deps: {
     }
   }
 
-  function forgetRestored({ id }: OutboxEntry) {
+  function forgetRestored({ id }: OutboxEntry, handsBack = false) {
     coming.delete(id)
     restoring.delete(id)
     looks.delete(id)
-    outbox.forget(id)
+    if (handsBack) outbox.handBack(id)
+    else outbox.forget(id)
   }
 
   function restoreDraft(entry: OutboxEntry, thread?: string, kind?: ChatSummary['kind']) {
@@ -1317,7 +1319,7 @@ export function createChatService(deps: {
       open.mirror.removeItem(id)
       schedule(open)
     }
-    forgetRestored(entry)
+    forgetRestored(entry, true)
     emit({
       type: 'chat.draft',
       chat,
@@ -1855,8 +1857,11 @@ export function createChatService(deps: {
       // The connection went again before the queue was read: the next read says.
       if (!there && !waiting && connection.state !== 'open') continue
       chat.unsure.delete(id)
-      outbox.forget(id)
-      if (there) continue
+      if (there) {
+        outbox.forget(id)
+        continue
+      }
+      outbox.handBack(id)
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, MAYBE_NOT_SENT)
       chat.returned.add(id)
@@ -2749,7 +2754,7 @@ export function createChatService(deps: {
       if (refusal !== undefined) {
         owed = false
         chat.onTheWay--
-        outbox.forget(id)
+        outbox.handBack(id)
         finishPending()
         if (chat.onTheWay === 0) restsUnlessStarting(chat, threadId)
         if (number >= chat.stopTo && stopping(lives, threadId, false)) tellList()
@@ -2879,7 +2884,7 @@ export function createChatService(deps: {
         if (connection.state === 'open') void recover(chat)
         return
       }
-      outbox.forget(id)
+      outbox.handBack(id)
       // Not sent: what was written goes back to its box, and why is said.
       const said = isIndeterminate(error) && !chat.thread ? MAYBE_NOT_SENT : notSent(why(error))
       if (!chat.thread)
@@ -2949,7 +2954,7 @@ export function createChatService(deps: {
     // One that was not asked for yet is not made (`start`).
     if (chat.starting) endStart(chat, chat.starting)
     for (const { id, data } of items) {
-      outbox.forget(id)
+      outbox.handBack(id)
       const setup = foldSetupChanges(data.setup, chat.later, sourceOf)
       failedStart(chat, id, data.parts, notSent(STOPPED_AT_START), false, setup, 'idle', row)
     }
@@ -2980,6 +2985,8 @@ export function createChatService(deps: {
       row.summary = { ...row.summary, state, updated: Date.now() }
       failedStarts.keep({ ...row, setup, why: said })
       returnDraft(chat, id, parts, said, true, FAILED_START)
+      // It has just left the outbox, and stands nowhere else.
+      keepStorageNow()
       return tellList()
     }
     const kind = row?.summary.kind
@@ -3747,7 +3754,7 @@ export function createChatService(deps: {
     if (!chat) return false
     const cancelled = pending.cancel(ui, item)
     if (!cancelled.ok) return false
-    outbox.forget(item)
+    outbox.handBack(item)
     if (cancelled.moveSign) chat.mirror.endMove(cancelled.moveSign)
     chat.mirror.removeItem(item)
     chat.onTheWay = Math.max(0, chat.onTheWay - 1)
@@ -4011,21 +4018,22 @@ export function createChatService(deps: {
 
   /** Command lists asked for, keyed by folder, agent, account and chat. */
   const commandsOf = new Map<string, { ask: CommandsAsk; provider: ProviderId }>()
-  /** Startup asks parked until projects and roster are known. */
-  const pendingCommands = new Map<string, CommandsAsk>()
+  /** Startup asks parked until projects and roster are known; `empty`: answered with none so far, as
+      no chat of its agent was there to ask. */
+  const pendingCommands = new Map<string, { ask: CommandsAsk; empty?: boolean }>()
   const commandReads = new Map<string, number>()
 
   function replayPendingCommands() {
     if (!projects.known || !roster.known || pendingCommands.size === 0) return
-    const queued = [...pendingCommands.values()]
-    pendingCommands.clear()
-    for (const ask of queued) void commands(ask)
+    for (const [key, { ask, empty }] of [...pendingCommands]) {
+      if (empty && commandTarget(ask).status !== 'ready') continue
+      pendingCommands.delete(key)
+      void commands(ask)
+    }
   }
 
-  async function commands(ask: CommandsAsk) {
-    const key = commandAskKey(ask)
-    const echo = commandEcho(ask)
-    const target = resolveCommandTarget(ask, {
+  const commandTarget = (ask: CommandsAsk) =>
+    resolveCommandTarget(ask, {
       projectsKnown: projects.known,
       rosterKnown: roster.known,
       projects: projects.projects(),
@@ -4035,11 +4043,17 @@ export function createChatService(deps: {
       },
       defaultSource: roster.defaults()?.source,
     })
+
+  async function commands(ask: CommandsAsk) {
+    const key = commandAskKey(ask)
+    const echo = commandEcho(ask)
+    const target = commandTarget(ask)
     if (target.status === 'pending') {
-      pendingCommands.set(key, ask)
+      pendingCommands.set(key, { ask })
       return
     }
-    pendingCommands.delete(key)
+    if (target.status === 'none' && target.provider) pendingCommands.set(key, { ask, empty: true })
+    else pendingCommands.delete(key)
     let list: ChatCommand[] = []
     const seq = (commandReads.get(key) ?? 0) + 1
     commandReads.set(key, seq)

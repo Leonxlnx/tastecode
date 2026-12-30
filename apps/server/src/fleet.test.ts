@@ -387,3 +387,21 @@ it('rejects remote setup on a normal desktop even for a paired sender', async ()
     await link.close()
   }
 })
+
+it('calls this computer as the phone page does, not by its network name', () => {
+  const hostname = vi.spyOn(os, 'hostname').mockReturnValue('Garden-MacBook-Pro.local')
+  try {
+    const service = new FleetService({
+      controlPort: () => 4311,
+      file: source + '.sqlite',
+      projects: () => [],
+      keys: { get: () => undefined, set: () => {} },
+      changed: () => {},
+      execute: realCheck,
+    })
+    services.push(service)
+    expect(service.status().name).toBe('Garden MacBook Pro')
+  } finally {
+    hostname.mockRestore()
+  }
+})

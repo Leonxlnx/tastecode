@@ -28,6 +28,7 @@ import {
   type RefObject,
 } from 'react'
 import { flushSync } from 'react-dom'
+import { shiftView } from './follow'
 import { REWRAPPED } from './place'
 
 /** Turns drawn when a long chat opens: more than the newest turns it comes with from the
@@ -601,7 +602,7 @@ export function useTurnWindow({
       if (!anchor) return
       const moved = turnTop(col, anchor.key, box.getBoundingClientRect().top - box.scrollTop)
       if (moved === null) return
-      if (Math.abs(moved - anchor.top) >= 0.5) box.scrollTop += moved - anchor.top
+      if (Math.abs(moved - anchor.top) >= 0.5) shiftView(box, moved - anchor.top)
       settle.current = {
         key: anchor.key,
         offset: moved - box.scrollTop,
@@ -631,7 +632,7 @@ export function useTurnWindow({
       }
       const shift = at - box.scrollTop - kept.offset
       if (Math.abs(shift) < 0.5) return
-      box.scrollTop += shift
+      shiftView(box, shift)
       kept.top = box.scrollTop
     })
     watch.current = { observer, col: null }
@@ -834,7 +835,7 @@ export function useTurnWindow({
     // Scrolled meanwhile, the place to keep is where it is now.
     const offset = kept.offset - (box.scrollTop - kept.top)
     const shift = at - box.scrollTop - offset
-    if (Math.abs(shift) >= 0.5) box.scrollTop += shift
+    if (Math.abs(shift) >= 0.5) shiftView(box, shift)
     if (watch.current && watch.current.col !== col) {
       watch.current.observer.observe(col)
       watch.current.col = col

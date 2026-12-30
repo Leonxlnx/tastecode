@@ -947,6 +947,7 @@ describe('recovering interrupted turns', () => {
         .flatMap(({ event }) => (event.type === 'turn.completed' ? [event.completedAt] : []))
     try {
       const first = new Store(file)
+      first.recoverInterruptedThreads()
       first.addProject('/repo')
       began(first, 'works', 10_000)
       // Waited for the user all the time: nothing worked.
@@ -972,11 +973,18 @@ describe('recovering interrupted turns', () => {
       for (const end of ['', '-wal']) copyFileSync(`${file}${end}`, `${lost}${end}`)
       second.close()
 
+      // A history command on what the crash left closes the database too, but no app.
+      vi.setSystemTime(4_500_000)
+      const command = new Store(lost)
+      command.historyStorage()
+      command.close()
+
       vi.setSystemTime(5_000_000)
       const third = new Store(lost)
       third.recoverInterruptedThreads()
-      expect(endings(third, 'crashed')).toEqual([4_000_000])
+      const ended = endings(third, 'crashed')
       third.close()
+      expect(ended).toEqual([4_000_000])
     } finally {
       vi.useRealTimers()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })

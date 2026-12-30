@@ -891,6 +891,10 @@ async function readProcessSnapshotAsync(
   return output === undefined ? undefined : query.parseSnapshot(output)
 }
 
+/** Every process of this computer now; undefined when they cannot be listed. */
+export const liveProcesses = (): Promise<LiveProcessInfo[] | undefined> =>
+  readProcessSnapshotAsync(process.platform)
+
 function readProcessSnapshotSync(platform: NodeJS.Platform): LiveProcessInfo[] | undefined {
   const { program, args, options, parseSnapshot } = processQuery(platform)
   const result = spawnSync(systemProgram(program), args, { ...options, windowsHide: true })

@@ -108,6 +108,8 @@ export function createSetupWindow(host: SetupWindowHost) {
   let holding = false
   let setup: SetupTarget | undefined
   let ending = false
+  /** The page took too long to say that the steps are due: the main window is up by now. */
+  let late = false
 
   const tint = (window: SetupTarget, ms: number) => {
     const [r, g, b, a] = SETUP_TINT[host.dark() ? 'dark' : 'light']
@@ -140,7 +142,10 @@ export function createSetupWindow(host: SetupWindowHost) {
     hold(): void {
       if (!host.glass) return
       holding = true
-      later(letGo, SETUP_WAIT_MS)
+      later(() => {
+        late = holding && !setup
+        letGo()
+      }, SETUP_WAIT_MS)
     },
 
     /** Whether the main window has to stay hidden for now. */
@@ -158,6 +163,11 @@ export function createSetupWindow(host: SetupWindowHost) {
     async open(): Promise<boolean> {
       const main = host.main()
       if (setup) return true
+      // A window that somebody has begun to look at is not taken away: the steps come up in it.
+      if (late) {
+        late = false
+        return false
+      }
       if (!host.glass || !main || main.isDestroyed() || main.isFullScreen()) {
         letGo()
         return false
@@ -195,7 +205,10 @@ export function createSetupWindow(host: SetupWindowHost) {
     },
 
     /** No steps are due. */
-    none: letGo,
+    none(): void {
+      late = false
+      letGo()
+    },
 
     /** Light or dark was chosen, here or in the system. */
     look(): void {

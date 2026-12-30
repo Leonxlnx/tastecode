@@ -254,6 +254,16 @@ describe('S053: a second Codex approval reusing the same id shows again', () => 
     expect(chat.approvalOf('ask:cmd-1')).toBe('cmd-1')
   })
 
+  it('says a command once where the agent gives it as its own reason', () => {
+    const asked = (reason: string) =>
+      applyAll([
+        turnStarted(),
+        approvalRequested({ id: 'a', kind: 'command', command: 'ls', reason, createdAt: 1 }),
+      ]).history().items[0]
+    expect(asked('ls')).not.toHaveProperty('output')
+    expect(asked('Look at the folder')).toMatchObject({ output: 'Look at the folder' })
+  })
+
   it('replays a retried approval with resolvedAt cleanly onto the live command row', () => {
     const chat = replayAll([
       turnStarted(),
@@ -572,5 +582,20 @@ describe('a question the app was closed over', () => {
     const answered: DomainEvent = { type: 'approval.resolved', id: 'c1', resolvedAt: 1003 }
     const log = [turnStarted(), ended[0]!, asks[0]!, answered, ...restart.slice(2)]
     expect(states(replayAll(log))).toEqual(['done'])
+  })
+
+  it('says nothing of an answered step in a log from before answers had their time', () => {
+    const answered: DomainEvent = { type: 'approval.resolved', id: 'c1' }
+    const after = itemCompleted({ ...command, id: 'c2', command: 'node lint.mjs' })
+    // The turn went on after the answer, so there was one.
+    const went = [turnStarted(), ended[0]!, asks[0]!, answered, after, ...restart.slice(2)]
+    expect(states(replayAll(went))).toEqual(['failed', 'done'])
+    // Nothing came after it, but the step itself did something.
+    const failed = itemCompleted({ ...command, status: 'failed', exitCode: 1, text: '3 failed' })
+    const last = [turnStarted(), failed, asks[0]!, answered, ...restart.slice(2)]
+    expect(states(replayAll(last))).not.toContain('denied')
+    const cut = itemCompleted({ ...command, status: 'failed', text: 'Building' })
+    const output = [turnStarted(), cut, asks[0]!, answered, ...restart.slice(2)]
+    expect(states(replayAll(output))).not.toContain('denied')
   })
 })

@@ -9,6 +9,7 @@ import { cancelSignIn } from '../agents'
 import { CopyCode } from '../CopyCode'
 import { Fold } from '../Fold'
 import { RunningIcon } from '../icons'
+import { cursorLine, isQuestion } from './asking'
 
 /** Loaded only while one runs: it brings the terminal. */
 const SignInScreen = lazy(() => import('./SignInScreen'))
@@ -25,12 +26,18 @@ export function SigningIn({ agent, account }: { agent: Agent; account: AgentAcco
   const { url, code } = terminal ?? {}
   const [details, setDetails] = useState<boolean | null>(null)
   const [asks, setAsks] = useState(false)
-  const alone = !!terminal && !url && !code
+  const [question, setQuestion] = useState('')
+  const line = terminal ? cursorLine(terminal.output) : ''
+  // It still stands while its answer is typed.
+  const stands = !!question && line.startsWith(question)
+  if (!stands && isQuestion(line)) setQuestion(line.trimEnd())
+  // A page can end in a code to paste back here, too.
+  const waits = !!terminal && ((!url && !code) || stands)
   useEffect(() => {
-    if (!alone) return setAsks(false)
+    if (!waits) return setAsks(false)
     const timer = setTimeout(() => setAsks(true), ASKS_MS)
     return () => clearTimeout(timer)
-  }, [alone])
+  }, [waits])
   const open = details ?? asks
   return (
     <>
@@ -41,7 +48,11 @@ export function SigningIn({ agent, account }: { agent: Agent; account: AgentAcco
             {asks ? `${agent.name} asks something` : 'Finish signing in in your browser'}
           </span>
           <span className="yl-set__about">
-            {asks ? 'Answer it below.' : 'This page goes on by itself once you are done.'}
+            {!asks
+              ? 'This page goes on by itself once you are done.'
+              : url
+                ? 'Sign in on its page, then answer below.'
+                : 'Answer it below.'}
           </span>
         </span>
         <button className="yl-set__btn" onClick={() => cancelSignIn(agent.id, account.id)}>

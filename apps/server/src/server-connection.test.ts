@@ -56,6 +56,7 @@ afterEach(async () => {
   state.historyElsewhere.clear()
   state.turnRunning = true
   state.prewarmed = 0
+  state.listings.length = 0
   state.startWorkDone = 0
   state.recovered = 0
   state.importCleanUps.length = 0
@@ -3334,3 +3335,33 @@ async function folderHash(folder: string): Promise<string> {
     git('status', '--porcelain', '--untracked-files=all'),
   ])
 }
+
+it('tells every window of an agent that a listing for one of them found', async () => {
+  const { port } = await listen()
+  const windows = [1, 2].map(() => new WebSocket(`ws://127.0.0.1:${port}`))
+  const heard: string[] = []
+  try {
+    await Promise.all(windows.map((one) => once(one, 'message')))
+    windows[0]!.on('message', (message) => {
+      const { channel } = JSON.parse(String(message)) as { channel?: string }
+      if (channel) heard.push(channel)
+    })
+    const list = async (window: WebSocket, installed: boolean) => {
+      state.listings.push([{ id: 'codex', displayName: 'Codex', installed }])
+      const answered = new Promise<void>((resolve) =>
+        window.on('message', (message) => {
+          if (String(message).includes('"id":"list"')) resolve()
+        }),
+      )
+      window.send(JSON.stringify({ id: 'list', method: 'providers.list', params: {} }))
+      await answered
+    }
+    await list(windows[0]!, false)
+    await list(windows[1]!, false)
+    expect(heard).not.toContain('agentSettings.changed')
+    await list(windows[1]!, true)
+    await vi.waitFor(() => expect(heard).toContain('agentSettings.changed'))
+  } finally {
+    for (const one of windows) one.terminate()
+  }
+})

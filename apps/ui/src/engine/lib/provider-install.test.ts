@@ -203,6 +203,13 @@ describe('firstAuthUrl', () => {
     )
   })
 
+  it('ends it where a Windows console goes to a later line by its place', () => {
+    const log = `Open:\r\n  https://x.test/device?code=ABCD-1234${ESCAPE}[6;1HYour code: ABCD-1234${ESCAPE}[8;1HPaste it: `
+    expect(firstAuthUrl(log)).toBe('https://x.test/device?code=ABCD-1234')
+    expect(deviceCode(log)).toBe('ABCD-1234')
+    expect(lastPrintableLine(log)).toBe('Paste it:')
+  })
+
   it('is empty when the CLI has not printed a link yet', () => {
     expect(firstAuthUrl('warming up...')).toBeUndefined()
   })

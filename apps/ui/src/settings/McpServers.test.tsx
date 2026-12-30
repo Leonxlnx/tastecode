@@ -15,6 +15,11 @@ vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 const shown = vi.hoisted(() => ({
   state: null as AgentMcpState | null,
   asked: [] as string[],
+  agents: [] as { id: string; name: string; installed: boolean }[],
+}))
+vi.mock('../agents', async (original) => ({
+  ...(await original<object>()),
+  useAgents: () => ({ known: true, agents: shown.agents }),
 }))
 vi.mock('../features/mcp/store', async (original) => ({
   ...(await original<object>()),
@@ -62,6 +67,35 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   page.remove()
+})
+
+describe("Settings › Connections on an agent's own page", () => {
+  const agents = (...names: string[]) =>
+    names.map((name) => ({ id: `acp:${name.toLowerCase()}`, name, installed: true }))
+
+  it('names the agent, not what it is reached through, and says who else gets them', () => {
+    shown.state = state('acp', 'ACP', { listed: false, add: true, hide: false })
+    shown.agents = agents('Kiro', 'Devin', 'Droid')
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="acp:kiro" />))
+    expect(page.textContent).toContain('Give Kiro your tools')
+    expect(page.textContent).toContain('Devin and Droid use these too.')
+    expect(page.textContent).not.toContain('ACP')
+
+    shown.agents = agents('Kiro')
+    act(() => root.render(<McpServers cwd="E:/repo" project="again" only="acp:kiro" />))
+    expect(page.textContent).not.toContain('these too')
+    shown.agents = agents('Kiro', 'Devin', 'Droid', 'Kilo', 'Goose')
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="acp:kiro" />))
+    expect(page.textContent).toContain('Devin, Droid and 2 more use these too.')
+  })
+
+  it("shows nobody else's where the agent has none", () => {
+    shown.state = { ...state('', '', { listed: false, add: false, hide: false }), known: false }
+    shown.agents = [{ id: 'cursor', name: 'Cursor', installed: false }]
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="cursor" />))
+    expect(page.textContent).toContain('Cursor isn’t installed')
+    expect(page.textContent).not.toContain('Add a connection')
+  })
 })
 
 describe('Settings › Connections: an agent without MCP', () => {

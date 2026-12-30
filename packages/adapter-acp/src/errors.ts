@@ -23,6 +23,46 @@ const GENERIC_RPC_MESSAGES = new Set([
   'unknown error',
 ])
 
+/** How much of what an agent wrote to stderr is kept to say why it ended. */
+export const EXIT_STDERR_CHARS = 8192
+const EXITED = / exited \(code (-?\d+)\)$/
+const NODE_VERSION = /^Node\.js v\d/
+const STACK_FRAME = /^at .+[:)]/
+/** What a Rust program says under every panic. */
+const BACKTRACE_HINT = /^note: .*RUST_BACKTRACE=/
+const NOT_THE_REASON = [STACK_FRAME, NODE_VERSION, BACKTRACE_HINT]
+/** Colours, which a line shown in the window must not carry. */
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g
+
+/**
+ * An agent that ends by itself wrote why to stderr, where only the log had it: "Kiro exited
+ * (code 101)" goes on with its last line that says something. `starting`: it never got to a
+ * session, which the server words as an agent that couldn't start. `secrets` never leave.
+ */
+export function explainExit(
+  error: Error,
+  stderr: string,
+  { starting, secrets = [] }: { starting: boolean; secrets?: readonly string[] },
+): void {
+  const code = EXITED.exec(error.message)?.[1]
+  if (code === undefined) return
+  let said: string | undefined
+  for (const raw of stderr.split(/\r?\n/)) {
+    const line = raw.replace(ANSI, '').trim()
+    if (/\p{L}{2}/u.test(line) && !NOT_THE_REASON.some((one) => one.test(line))) said = line
+  }
+  // A short one ("1", "true") is a setting, and its letters stand in ordinary words.
+  for (const secret of secrets.flatMap((value) => [value, value.replace(/^Bearer /i, '')]))
+    if (secret.length >= 8) said = said?.replaceAll(secret, '•••')
+  if (said) error.message += `: ${said.length > 300 ? `${said.slice(0, 299).trimEnd()}…` : said}`
+  if (starting)
+    Object.assign(error, {
+      startExitCode: Number(code),
+      ...(said ? { startExitDetail: said } : {}),
+    })
+}
+
 const MISSING_SESSION_MESSAGE =
   /\b(session|conversation|thread)\b.*\b(not found|missing|does not exist|no longer exists)\b|\bno (saved )?(session|conversation) found\b/i
 
@@ -99,6 +139,9 @@ function dataHttpStatus(data: JsonRpcValue | undefined): number | undefined {
 /** ACP's `auth_required` error, or an older agent that only says so in words. */
 export function isAuthRequired(cause: unknown): boolean {
   if (cause instanceof JsonRpcError && cause.code === ACP_AUTH_REQUIRED) return true
+  // An agent that ended while it started answered nothing. Its last words, which `explainExit`
+  // added, can name an "author" or a folder called "auth", and are shown as they are.
+  if (cause instanceof Error && 'startExitCode' in cause) return false
   return /auth/i.test(cause instanceof Error ? cause.message : String(cause))
 }
 
@@ -113,8 +156,8 @@ export function formatAcpErrorMessage(cause: unknown, notSignedIn: () => string)
     const refusal = detail ? formatGrokSignInRefusal(detail, dataHttpStatus(cause.data)) : undefined
     if (refusal) return refusal
     const base = cause.message.trim()
-    if (detail && GENERIC_RPC_MESSAGES.has(base.toLowerCase())) return detail
-    return base || detail || cause.message
+    if (!GENERIC_RPC_MESSAGES.has(base.toLowerCase())) return base
+    return detail ?? `The agent reported “${base || 'unknown error'}” and gave no reason.`
   }
   return cause instanceof Error ? cause.message : String(cause)
 }
@@ -146,6 +189,13 @@ export function isMissingAcpSessionError(cause: unknown, workspacePath: string):
 
 export type CodedError = Error & { code?: string }
 
+const SESSION_MISSING = 'provider_session_missing'
+
+/** The saved session cannot be opened, so the server carries the chat to a new one. */
+export function missingSession(message: string): Error {
+  return Object.assign(new Error(message), { code: SESSION_MISSING })
+}
+
 export function toAcpError(cause: unknown, notSignedIn: () => string, code?: string): Error {
   const message = formatAcpErrorMessage(cause, notSignedIn)
   if (cause instanceof Error && cause.message === message && !code) return cause
@@ -163,6 +213,6 @@ export function toSessionLoadError(
   return toAcpError(
     cause,
     notSignedIn,
-    isMissingAcpSessionError(cause, workspacePath) ? 'provider_session_missing' : undefined,
+    isMissingAcpSessionError(cause, workspacePath) ? SESSION_MISSING : undefined,
   )
 }

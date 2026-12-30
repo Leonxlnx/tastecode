@@ -73,6 +73,58 @@ export async function readUsageLog<Entry, State>(
   }
 }
 
+/** A longer line of a stream is left out: it cannot be read a second time, and counts are short. */
+const STREAM_LINE_BYTES = 16 * 1024 * 1024
+
+/** Parses a log that comes as a stream, from its beginning to its end. */
+export async function readUsageStream<Entry, State>(
+  chunks: AsyncIterable<Buffer>,
+  filePath: string,
+  parser: UsageLogParser<Entry, State>,
+): Promise<Entry[]> {
+  const state = parser.create(filePath)
+  const wanted = (bytes: Buffer) =>
+    !parser.markers?.length ||
+    bytes.length < FILTER_INLINE_BYTES ||
+    parser.markers.some(
+      ({ bytes: token, maxBytes }) =>
+        (maxBytes === undefined || bytes.length <= maxBytes) && bytes.includes(token),
+    )
+  /** The pieces of a line that goes over several chunks. */
+  let pieces: Buffer[] = []
+  let length = 0
+  const add = (piece: Buffer) => {
+    length += piece.length
+    if (length > STREAM_LINE_BYTES) pieces = []
+    else pieces.push(piece)
+  }
+  const line = (): Buffer | undefined => {
+    const bytes = pieces.length === 1 ? pieces[0] : Buffer.concat(pieces)
+    const whole = length <= STREAM_LINE_BYTES
+    pieces = []
+    length = 0
+    return whole ? bytes : undefined
+  }
+  for await (const chunk of chunks) {
+    let from = 0
+    for (let end = chunk.indexOf(NEWLINE); end !== -1; end = chunk.indexOf(NEWLINE, from)) {
+      add(chunk.subarray(from, end))
+      from = end + 1
+      const bytes = line()
+      if (bytes && wanted(bytes)) parser.line(state, decodeLine(bytes))
+    }
+    if (from < chunk.length) add(chunk.subarray(from))
+  }
+  const tail = length > 0 ? line() : undefined
+  if (tail && wanted(tail)) {
+    const text = decodeLine(tail)
+    if (isCompleteJson(text)) parser.line(state, text)
+  }
+  const finished = parser.finish(state)
+  if (!finished) throw new Error('A usage log parser rejected a read from the start of the log.')
+  return finished.entries
+}
+
 export function isUsageCheckpoint(value: unknown): value is UsageCheckpoint {
   if (typeof value !== 'object' || value === null || !('state' in value)) return false
   const position = (value as { position?: Partial<UsageLogPosition> }).position

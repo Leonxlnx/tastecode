@@ -284,6 +284,11 @@ export const SCHEDULE_WRITES: ReadonlySet<string> = new Set([
   'schedules.webhook',
 ])
 
+/** The chat of the run that started last, while that is not over. */
+function underWay({ lastRun }: Schedule): string | undefined {
+  return lastRun?.outcome === 'started' && !lastRun.over ? lastRun.threadId : undefined
+}
+
 /** A schedule change that came from neither the app's own window nor a paired phone. */
 export class ScheduleWindowOnlyError extends Error {
   constructor() {
@@ -705,11 +710,14 @@ export class ScheduleBook {
     return this.#view(this.#entry(id))
   }
 
-  /** Whether a run waits for this chat's turn to end, or may once its chat has started. */
+  /** Whether a run waits for this chat's turn to end, or is over with it, or may be once its chat
+      has started. */
   follows(threadId: string): boolean {
     if (this.#starting.size > 0 || this.#chatsStarting > 0) return true
-    for (const { run } of this.#entries.values())
+    for (const { run, schedule } of this.#entries.values()) {
       if (run?.state === 'running' && run.threadId === threadId) return true
+      if (!run && underWay(schedule) === threadId) return true
+    }
     return false
   }
 
@@ -900,7 +908,12 @@ export class ScheduleBook {
   #advanceRuns(): void {
     if (this.#disposed) return
     this.#reapGoneChats()
-    for (const [id, { run }] of this.#entries) {
+    for (const [id, { run, schedule }] of this.#entries) {
+      const alone = run ? undefined : underWay(schedule)
+      if (alone !== undefined && this.#ended.has(alone) && !this.#host.busy(alone)) {
+        this.#ended.delete(alone)
+        this.#setRun(id, undefined)
+      }
       if (run?.state !== 'running') continue
       const end = this.#ended.get(run.threadId)
       // It works on: a queued prompt, or sub-agents whose results start it again.
@@ -1044,6 +1057,10 @@ export class ScheduleBook {
 
   #setRun(id: string, run: StoredRun | undefined): void {
     this.#putRun(id, run)
+    const entry = this.#entries.get(id)
+    const last = entry?.schedule.lastRun
+    // None of it is left: what its chat does from now on is the person's.
+    if (entry && !run && last?.outcome === 'started') this.#record(entry, { ...last, over: true })
     this.#commit()
   }
 

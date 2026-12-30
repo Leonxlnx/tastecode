@@ -134,6 +134,42 @@ describe('commands-ask (S075)', () => {
     expect(result).toEqual({ status: 'ready', source: 'claude-code', provider: 'claude-code' })
   })
 
+  it('asks for one of a provider’s agents through a chat of its own', () => {
+    const kiro = session('th-kiro', { provider: 'acp', agent: 'kiro', lastActiveAt: 10 })
+    const older = session('th-kiro-older', { provider: 'acp', agent: 'kiro', lastActiveAt: 5 })
+    const devin = session('th-devin', { provider: 'acp', agent: 'devin', lastActiveAt: 90 })
+    const context = {
+      projectsKnown: true,
+      rosterKnown: true,
+      projects: [project('/app', [older, kiro, devin])],
+      sessionByUiId: (id: string) => [older, kiro, devin].find((one) => one.id === id),
+      defaultSource: 'claude-code',
+    }
+    const ready = { status: 'ready', source: 'acp:kiro', provider: 'acp' }
+    expect(
+      resolveCommandTarget({ cwd: '/app', agent: 'acp:kiro', chat: 'th-kiro-older' }, context),
+    ).toEqual({ ...ready, threadId: 'th-kiro-older' })
+    // A new chat, or one that switches to it: its newest chat here knows them.
+    expect(resolveCommandTarget({ cwd: '/app', agent: 'acp:kiro' }, context)).toEqual({
+      ...ready,
+      threadId: 'th-kiro',
+    })
+    expect(
+      resolveCommandTarget({ cwd: '/app', agent: 'acp:kiro', chat: 'th-devin' }, context),
+    ).toEqual({ ...ready, threadId: 'th-kiro' })
+    // No chat of it yet: nothing to ask, but its first one is worth asking again for.
+    expect(resolveCommandTarget({ cwd: '/app', agent: 'acp:droid' }, context)).toEqual({
+      status: 'none',
+      provider: 'acp',
+    })
+    expect(
+      resolveCommandTarget(
+        { cwd: '/app', agent: 'acp:kiro' },
+        { ...context, projectsKnown: false },
+      ),
+    ).toEqual({ status: 'pending' })
+  })
+
   it('holds startup requests as pending until projects and roster are known', () => {
     expect(
       resolveCommandTarget(

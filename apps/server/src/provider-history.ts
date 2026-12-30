@@ -36,6 +36,7 @@ import {
   DESIGN_FOLLOW_UP_STARTS,
   DESIGN_PHASE_MARKER,
   RESTORE_CONTEXT_NOTICES,
+  SUBAGENTS_FINISHED_LINE,
   WENT_ON_LINE,
   isGoOnPrompt,
   withoutLostTasksNotice,
@@ -85,6 +86,8 @@ const REMEMBERED_PROMPTS = 256
 const TURN_WAIT_MS = 2_000
 /** And then for the reading to end, which a source may not do before it is through. */
 const CALLED_OFF_WAIT_MS = 500
+/** An agent writes a session a little later than the last message another app shows of it. */
+const COPIED_SLACK_MS = 60 * 60_000
 
 /** Metadata is refreshed in the background; transcripts are read only when opened. */
 export class ProviderHistory {
@@ -510,6 +513,50 @@ export class ProviderHistory {
     this.#remember({ provider, threadId, session, loadedRevision: null })
   }
 
+  /**
+   * Whether a saved session was begun before an import looked through its project, as far as what
+   * that left there says: the sessions it held back, and its copies of another app's chats, which
+   * stand for the sessions those ran on. An unknown one from before was not listed then: older
+   * builds did not see what Codex had compressed. It was not chosen, or a copy has its chat.
+   * One that went on after the import is new here, however old its first message: a session forked
+   * in the terminal takes the old messages along with their dates.
+   */
+  #missedByImport(provider: ProviderId, folders: ProjectFolders) {
+    let held: Map<string, number> | undefined
+    const heldBack = () => {
+      const newest = new Map<string, number>()
+      for (const { provider: from, session, loadedRevision, threadId } of this.#entries.values()) {
+        if (from !== provider || session.internal || loadedRevision !== null) continue
+        if (this.store.thread(threadId)) continue
+        const project = folders.project(session.workspacePath)
+        if (project !== undefined)
+          newest.set(project, Math.max(newest.get(project) ?? 0, session.updatedAt))
+      }
+      return newest
+    }
+    const copies = new Map<string, StoredThread[]>()
+    const until = new Map<string, number>()
+    return ({ createdAt, updatedAt }: ProviderHistorySession, project: string): boolean => {
+      const newest = (held ??= heldBack()).get(project) ?? 0
+      // Sessions are held back as an import adds their project.
+      if (createdAt <= newest)
+        return updatedAt <= Math.max(newest, this.store.project(project)?.createdAt ?? 0)
+      let imported = copies.get(project)
+      if (!imported) {
+        imported = this.store.threads(project).filter(({ id }) => id.startsWith('imported:'))
+        copies.set(project, imported)
+      }
+      return imported.some(({ id, lastActiveAt }) => {
+        // One gone on with here since is newer than its import: its last imported message tells,
+        // and is looked up only where it can matter.
+        if (createdAt > lastActiveAt) return false
+        const last = until.get(id) ?? this.store.importedUntil(id) ?? 0
+        until.set(id, last)
+        return createdAt <= last && updatedAt <= last + COPIED_SLACK_MS
+      })
+    }
+  }
+
   /** Native child history is read on demand; it never starts or resumes an engine. */
   /** `leftOut` is told how many older items a very long conversation has. */
   async readSubagentTranscript(
@@ -744,6 +791,7 @@ export class ProviderHistory {
           )
           this.store.batchLifecycleUpdates(() => {
             const folders = new ProjectFolders(this.store)
+            const missedByImport = this.#missedByImport(provider, folders)
             for (const session of sessions) {
               if (session.internal || !session.id || left.has(session.id)) continue
               if (!path.isAbsolute(session.workspacePath) || !Number.isFinite(session.createdAt))
@@ -806,6 +854,10 @@ export class ProviderHistory {
                   session: internal,
                   loadedRevision: null,
                 })
+                continue
+              }
+              if (!existing && missedByImport(session, projectPath)) {
+                this.holdBack(provider, session)
                 continue
               }
               const threadId = existing?.id ?? `external:${provider}:${session.id}`
@@ -968,6 +1020,7 @@ export class ProviderHistory {
             ? undefined
             : this.store.providerHistoryProgress(threadId)
         const since = reading?.mark ?? progress?.mark
+        let unreadable: string | undefined
         const read = await (
           source.history.readOn
             ? source.history.readOn(current.session, {
@@ -980,12 +1033,14 @@ export class ProviderHistory {
                 .then((events): ProviderHistoryRead => ({ events }))
         ).catch((error: unknown) => {
           if (callOff.signal.aborted) return undefined
-          if (
-            error instanceof Error &&
-            'code' in error &&
-            error.code === 'INCOMPLETE_PROVIDER_HISTORY'
-          )
-            return undefined
+          if (error instanceof Error && 'code' in error) {
+            if (error.code === 'INCOMPLETE_PROVIDER_HISTORY') return undefined
+            // Trying again would not help, so the person is told what is wrong with it.
+            if (error.code === 'UNREADABLE_PROVIDER_HISTORY') {
+              unreadable = error.message
+              return undefined
+            }
+          }
           throw error
         })
         const events = read?.events
@@ -1023,7 +1078,7 @@ export class ProviderHistory {
         if (!events?.length) {
           if (duplicateId === threadId) {
             if (current.loadedRevision === null)
-              throw new Error('Saved provider chat is unavailable; try again')
+              throw new Error(unreadable ?? 'Saved provider chat is unavailable; try again')
             // An imported chat whose file moved or was deleted still shows what was read
             // from it before. The revision stays unread, so the next open tries again.
             return changed
@@ -1822,7 +1877,7 @@ function* importSteps(
           // as a prompt what finished sub-agents, or a crash, sent by itself: a line, no message.
           ...(importedChat && event.item.role === 'user' && event.item.text !== undefined
             ? isSubagentWakePrompt(event.item.text)
-              ? { type: 'notice' as const, role: undefined, text: 'Subagents finished' }
+              ? { type: 'notice' as const, role: undefined, text: SUBAGENTS_FINISHED_LINE }
               : isGoOnPrompt(event.item.text)
                 ? { type: 'notice' as const, role: undefined, text: WENT_ON_LINE }
                 : { text: shownWords(event.item.text) }

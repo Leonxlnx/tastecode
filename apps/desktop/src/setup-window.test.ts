@@ -175,6 +175,27 @@ describe('the first start’s own window', () => {
     expect(it.log.slice(-3)).toEqual(['pending false', 'setup gone', 'main shown'])
   })
 
+  it('leaves them to a main window that came up because the page took too long', async () => {
+    const it = world()
+    it.flow.hold()
+    it.wait()
+    expect(await it.flow.open()).toBe(false)
+    expect(it.log).toEqual(['main shown'])
+    // Asked for again later, they have their own.
+    const again = it.flow.open()
+    it.paint()
+    expect(await again).toBe(true)
+    expect(it.log).toContain('main hidden')
+
+    const slow = world()
+    slow.flow.hold()
+    slow.wait()
+    slow.flow.none()
+    const asked = slow.flow.open()
+    slow.paint()
+    expect(await asked).toBe(true)
+  })
+
   it('is not skipped by quitting the app in the middle', async () => {
     const it = await opened({ quitting: true })
     it.log.length = 0
