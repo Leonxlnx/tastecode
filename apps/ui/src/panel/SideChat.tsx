@@ -29,7 +29,6 @@ import {
   type ReactNode,
 } from 'react'
 import type { ChatSetup, ChatSummary } from '@yolren/contracts'
-import { ago } from '../chats'
 import { Markdown } from '../chat/Markdown'
 import { Notice, Question, Steps } from '../chat/items'
 import { Compacting } from '../chat/Compacting'
@@ -90,8 +89,9 @@ import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { Empty, PaneHead, Tool, useFolder } from './parts'
 import { placeName } from '../workspace'
+import { latestChats } from '../chats'
+import { age, spanOf } from '../when'
 
-const DAY = 24 * 60 * 60 * 1000
 const NONE: string[] = []
 /** --dur-page-out. */
 const START_GONE_MS = 120
@@ -136,14 +136,6 @@ export function sideChatReturned(raw: string | null) {
     as the agents change; one no agent lists falls back to it, models.ts: modelById). */
 function loadPicked() {
   return localStorage.getItem(MODEL_KEY) ?? ''
-}
-
-function dayOf(at: number, now: number) {
-  const today = new Date(now).setHours(0, 0, 0, 0)
-  if (at >= today) return 'Today'
-  if (at >= today - DAY) return 'Yesterday'
-  if (at >= today - 7 * DAY) return 'Previous 7 days'
-  return 'Earlier'
 }
 
 const busy = (chat: ChatSummary | null) => chat?.state === 'running' || chat?.state === 'waiting'
@@ -382,10 +374,11 @@ export function SideChatPane({
   const now = Date.now()
   const words = query.trim().toLowerCase()
   const found = words ? threads.filter((one) => one.title.toLowerCase().includes(words)) : threads
-  const sorted = [...found].sort((a, b) => b.updated - a.updated)
+  const sorted = latestChats(found)
   const days: { day: string; at: number; threads: { one: ChatSummary; at: number }[] }[] = []
   sorted.forEach((one, i) => {
-    const day = dayOf(one.updated, now)
+    // One that works now is today's, whenever it began.
+    const day = busy(one) ? 'Today' : spanOf(one.updated, now)
     const group = days.at(-1)
     const at = i + days.length + (group?.day === day ? 0 : 1)
     if (group?.day === day) group.threads.push({ one, at })
@@ -721,7 +714,9 @@ export function SideChatPane({
                           </span>
                         </span>
                       </button>
-                      <span className="yl-hist__time">{ago(one.updated, now)}</span>
+                      <span className="yl-hist__time">
+                        {busy(one) ? 'now' : age(one.updated, now)}
+                      </span>
                       <button
                         className="yl-hist__delete"
                         aria-label={`Delete “${one.title}”`}

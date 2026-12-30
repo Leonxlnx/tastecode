@@ -1,6 +1,7 @@
 /** What the window itself has for the menu bar (bar.ts): everything but the chat that's up
     (chatRows.ts) and the chat box (BoxMenu.tsx). */
 import type { ChatSummary } from '@yolren/contracts'
+import { latestChats } from '../../chats'
 import { shellBridge } from '../../shell'
 import type { ThemeChoice } from '../../theme'
 import type { UpdateState } from '../../updates'
@@ -111,10 +112,9 @@ const chatIcon = (chat: ChatSummary) =>
 export function windowMenus(now: WindowState, act: WindowActs): Menus {
   const { keyOf } = now
   const { panel } = now
-  const latest = now.chats
-    .filter((one) => !one.kind && !one.archived && one.snoozed === undefined)
-    .toSorted((a, b) => b.updated - a.updated)
-    .slice(0, CHATS_SHOWN)
+  const latest = latestChats(
+    now.chats.filter((one) => !one.kind && !one.archived && one.snoozed === undefined),
+  ).slice(0, CHATS_SHOWN)
   const projects = now.projects.slice(0, PROJECTS_SHOWN)
   const several = now.tabs.length > 1
 

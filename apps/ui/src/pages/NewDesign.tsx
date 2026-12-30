@@ -72,6 +72,7 @@ import { MessageIndexHost } from '../chat/MessageIndex'
 import { INDEX_KEYS, openIndex } from '../chat/navigator'
 import { shellBridge } from '../shell'
 import { shownLook, toggleLook } from '../theme'
+import { latestChats } from '../chats'
 import { NO_FOLDER } from '../places'
 import {
   allProjects,
@@ -1279,19 +1280,19 @@ export function NewDesign() {
       })),
     ]
     return [
-      ...chats
-        .toSorted((a, b) => b.updated - a.updated)
-        .map((one) => ({
-          id: `chat:${one.id}`,
-          group: 'Chats' as const,
-          label: one.title || 'New chat',
-          detail: placeName(one.cwd),
-          icon: <ChatIcon />,
-          run: () => {
-            go(`chat:${one.id}`)
-            focusShown(shownChatBox)
-          },
-        })),
+      ...latestChats(chats).map((one) => ({
+        id: `chat:${one.id}`,
+        group: 'Chats' as const,
+        label: one.title || 'New chat',
+        detail: placeName(one.cwd),
+        icon: <ChatIcon />,
+        // Put away: found by its name, not among the latest.
+        ...(one.archived || one.snoozed !== undefined ? { quiet: true } : {}),
+        run: () => {
+          go(`chat:${one.id}`)
+          focusShown(shownChatBox)
+        },
+      })),
       ...[NO_FOLDER, ...allProjects(workspace.opened)]
         .filter((project, at, all) => all.findIndex((one) => one.id === project.id) === at)
         .map((project) => ({

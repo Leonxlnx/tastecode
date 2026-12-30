@@ -122,7 +122,7 @@ export function Palette({
               .map((one) => one.item),
       )
     : [
-        ...items.filter((item) => item.group === 'Chats').slice(0, LATEST),
+        ...items.filter((item) => item.group === 'Chats' && !item.quiet).slice(0, LATEST),
         ...items.filter((item) => item.group === 'Actions' && !item.quiet),
       ]
   const current = Math.min(lit, Math.max(0, shown.length - 1))
