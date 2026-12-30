@@ -86,6 +86,8 @@ const REMEMBERED_PROMPTS = 256
 const TURN_WAIT_MS = 2_000
 /** And then for the reading to end, which a source may not do before it is through. */
 const CALLED_OFF_WAIT_MS = 500
+/** An agent writes a session a little later than the last message another app shows of it. */
+const COPIED_SLACK_MS = 60 * 60_000
 
 /** Metadata is refreshed in the background; transcripts are read only when opened. */
 export class ProviderHistory {
@@ -516,6 +518,8 @@ export class ProviderHistory {
    * that left there says: the sessions it held back, and its copies of another app's chats, which
    * stand for the sessions those ran on. An unknown one from before was not listed then: older
    * builds did not see what Codex had compressed. It was not chosen, or a copy has its chat.
+   * One that went on after the import is new here, however old its first message: a session forked
+   * in the terminal takes the old messages along with their dates.
    */
   #missedByImport(provider: ProviderId, folders: ProjectFolders) {
     let held: Map<string, number> | undefined
@@ -532,8 +536,11 @@ export class ProviderHistory {
     }
     const copies = new Map<string, StoredThread[]>()
     const until = new Map<string, number>()
-    return ({ createdAt }: ProviderHistorySession, project: string): boolean => {
-      if (createdAt <= ((held ??= heldBack()).get(project) ?? 0)) return true
+    return ({ createdAt, updatedAt }: ProviderHistorySession, project: string): boolean => {
+      const newest = (held ??= heldBack()).get(project) ?? 0
+      // Sessions are held back as an import adds their project.
+      if (createdAt <= newest)
+        return updatedAt <= Math.max(newest, this.store.project(project)?.createdAt ?? 0)
       let imported = copies.get(project)
       if (!imported) {
         imported = this.store.threads(project).filter(({ id }) => id.startsWith('imported:'))
@@ -545,7 +552,7 @@ export class ProviderHistory {
         if (createdAt > lastActiveAt) return false
         const last = until.get(id) ?? this.store.importedUntil(id) ?? 0
         until.set(id, last)
-        return createdAt <= last
+        return createdAt <= last && updatedAt <= last + COPIED_SLACK_MS
       })
     }
   }

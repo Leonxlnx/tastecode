@@ -972,6 +972,31 @@ describe('full T3 Code import', () => {
       expect(ids().toSorted()).toEqual(['external:codex:later', 'imported:t3-code:thread'])
     })
 
+    it('are new where they went on since, as one forked in the terminal does', async () => {
+      const site = folder('site')
+      const t3 = path.join(root, 't3')
+      const copied = folder('copied')
+      t3Database(t3, [{ id: 'thread', folder: copied, title: 'Named in T3', native: 'native-1' }])
+      const seen = [
+        dated('wanted', site, '02T10:00', '02T11:00'),
+        dated('left', site, '03T10:00', '03T11:00'),
+      ]
+      const { service: importer, run } = await service({ t3, sessions: seen })
+      await importer.scan()
+      await run(['codex:wanted'])
+      await run('t3-code')
+      await history.close()
+
+      const fork = (id: string, project: string) => ({
+        ...dated(id, project, '02T09:59', '02T10:00'),
+        updatedAt: Date.now() + 60_000,
+      })
+      await service({ t3, sessions: [...seen, fork('fork', site), fork('fork-2', copied)] })
+      expect(store.thread('external:codex:fork')).toBeDefined()
+      expect(store.thread('external:codex:fork-2')).toBeDefined()
+      expect(store.thread('external:codex:left')).toBeUndefined()
+    })
+
     it('are all there in a project nobody imported', async () => {
       const site = folder('site')
       store.addProject(site)
