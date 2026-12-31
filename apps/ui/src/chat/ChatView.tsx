@@ -86,6 +86,7 @@ import { QueueRowActs, useQueue, useWaiting, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
 import { asOneTurn } from './one-turn'
 import { CONTINUE } from './resume'
+import { useRunsLong } from './StepSays'
 import { chatFolder } from './folder'
 import { ContextChip } from '../features/context/ContextChip'
 import { FolderChip } from '../features/editors/FolderChip'
@@ -146,7 +147,7 @@ import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { useThoughtsShown } from './thoughts'
 import { VisualAnswer, type VisualReply } from './visualKit'
-import { awaited, grouped, nowWord, stepsSaid } from './words'
+import { awaited, grouped, namedSince, nowWord, stepsSaid } from './words'
 import { useLineGlide } from './lineGlide'
 import { usePlaceName } from '../workspace'
 
@@ -272,8 +273,22 @@ const DoingWords = memo(function DoingWords({ text }: { text: string }) {
     has begun: quick steps in a row read as words, not as a line that flickers. */
 const HOLD_MS = 900
 
-/** What the agent does now: `doing` while something runs, else `word` (Thinking, Writing). */
-function NowWords({ doing, word }: { doing: string; word: string }) {
+/** What the agent does now: `doing` while something runs, else `word` (Thinking, Writing). `since`:
+    when that began. Once it has run for a while it stands in a row of its own at the end of the
+    column, with its own time (Steps in items.tsx): said here as well, it read as if all of the
+    turn's time were its. */
+function NowWords({
+  doing: runs,
+  word: between,
+  since,
+}: {
+  doing: string
+  word: string
+  since: number | undefined
+}) {
+  const long = useRunsLong(since)
+  const doing = long ? '' : runs
+  const word = long ? 'Working' : between
   const [held, setHeld] = useState(() => ({ doing, at: Date.now() }))
   useEffect(() => {
     if (doing === held.doing) return
@@ -553,6 +568,7 @@ const ChatRow = memo(function ChatRow({
   live,
   back,
   last,
+  past,
   forkable,
   patches,
   said,
@@ -578,8 +594,10 @@ const ChatRow = memo(function ChatRow({
   live: boolean
   /** A message of yours: one the agent can go back to before. */
   back: boolean
-  /** A turn: the chat's newest. */
+  /** A turn: the chat's newest that has ended. */
   last: boolean
+  /** A turn: another has begun since. */
+  past: boolean
   /** A turn: the chat can be forked from its end. */
   forkable: boolean
   /** A turn: its changes, by file. */
@@ -656,6 +674,7 @@ const ChatRow = memo(function ChatRow({
           item={item}
           patches={patches ?? new Map()}
           last={last}
+          past={past}
           busy={working}
           pr={info?.pr}
           said={said ?? ''}
@@ -801,6 +820,14 @@ export function ChatView({
   const points = useCheckpoints(id, working, data.items[0]?.id)
   const lastEnd = items.findLast((item) => item.kind === 'turn')
   const lastTurn = lastEnd?.id
+  // Whether a turn has begun since the last one that ended: stops at the first sign of one.
+  let begun = false
+  for (let at = lastEnd ? items.lastIndexOf(lastEnd) + 1 : items.length; at < items.length; at++) {
+    const { kind } = items[at]!
+    if (kind === 'notice' || kind === 'wrap') continue
+    begun = true
+    break
+  }
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
   const lastUserAt = items.findLastIndex((item) => item.kind === 'user')
   const look = runningLook(id)
@@ -1320,7 +1347,11 @@ export function ChatView({
           ) : waiting ? (
             'Waiting for you'
           ) : (
-            <NowWords doing={info?.doing ?? ''} word={word} />
+            <NowWords
+              doing={info?.doing ?? ''}
+              word={word}
+              since={namedSince(data.items, info?.doing ?? '')}
+            />
           )}
         </span>
         {/* The time at work, all of the turn's: none of it while the app was closed. */}
@@ -1379,6 +1410,7 @@ export function ChatView({
         // while it works), or forked from.
         back={item?.kind === 'user' && !item.queued && rewindable(items, placeOf(item))}
         last={item?.kind === 'turn' && item.id === lastTurn}
+        past={item?.kind === 'turn' && begun}
         forkable={item?.kind === 'turn' && forkable(item)}
         patches={item?.kind === 'turn' ? patches.get(item.id) : undefined}
         said={item?.kind === 'turn' ? said.get(item.id) : undefined}

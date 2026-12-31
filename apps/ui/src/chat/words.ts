@@ -1,4 +1,5 @@
 import type { ChatItem } from '@yolren/contracts'
+import { doingOf } from '../engine/chat/words'
 
 /**
  * The word of the line over the chat box between steps (a running step names itself:
@@ -42,4 +43,13 @@ export function awaited(items: readonly ChatItem[]): ChatItem[] {
     if (item.kind === 'tool' && item.state === 'running') steps.push(item)
   }
   return steps
+}
+
+/** Since when the step has run that the line over the turn names (`doing`); undefined where it says
+    something else: how many helpers work, that a service is asked again. */
+export function namedSince(items: readonly ChatItem[], doing: string): number | undefined {
+  if (!doing) return undefined
+  for (const step of awaited(items))
+    if (step.kind === 'tool' && doingOf(step) === doing) return step.at
+  return undefined
 }

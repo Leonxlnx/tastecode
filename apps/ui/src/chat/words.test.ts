@@ -1,6 +1,6 @@
 import type { ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { awaited, nowWord, stepsSaid } from './words'
+import { awaited, namedSince, nowWord, stepsSaid } from './words'
 
 const user: ChatItem = { id: 'u', kind: 'user', at: 0, parts: [{ text: 'hi' }] }
 
@@ -34,6 +34,27 @@ describe('the word of the working line', () => {
     expect(nowWord([user, { id: 't', kind: 'thinking', live: true } as ChatItem], true)).toBe(
       'Thinking',
     )
+  })
+})
+
+describe('namedSince', () => {
+  it('is when the step began that the line names, and nothing where it says something else', () => {
+    const run = (id: string, detail: string, at: number) =>
+      ({
+        id,
+        kind: 'tool',
+        tool: 'run',
+        name: 'shell',
+        title: 'Run',
+        detail,
+        state: 'running',
+        at,
+      }) as ChatItem
+    const items = [run('a', 'pnpm test', 10), run('b', 'pnpm lint', 20)]
+    expect(namedSince(items, 'Running pnpm test')).toBe(10)
+    expect(namedSince(items, 'Running pnpm lint')).toBe(20)
+    expect(namedSince(items, 'Asking the service again')).toBeUndefined()
+    expect(namedSince(items, '')).toBeUndefined()
   })
 })
 

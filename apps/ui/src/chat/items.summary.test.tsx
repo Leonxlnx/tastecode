@@ -56,7 +56,7 @@ describe("a group of steps' closed header", () => {
         run('ls src'),
         run('pnpm test'),
       ]),
-    ).toBe('Read 2 files, searched 1 time, listed files, ran 1 command')
+    ).toBe('Read 2 files, searched once, listed files, ran 1 command')
   })
 
   it('says how many steps failed on the way, at the end', () => {

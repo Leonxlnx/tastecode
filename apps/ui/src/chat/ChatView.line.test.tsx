@@ -423,11 +423,23 @@ describe('where the working line stands', () => {
       expect(line()).toBe('ThinkingThinking10m 0s')
       // Nor a command that has no time limit of its own.
       await event(
-        { item: step('t2', { tool: 'run', state: 'running', at: 1_000_000 }) },
+        {
+          item: step('t2', {
+            tool: 'run',
+            title: 'Run',
+            detail: 'npm test',
+            state: 'running',
+            at: Date.now(),
+          }),
+        },
         { info: { doing: 'Running npm test' } },
       )
+      expect(line()).toBe('Running npm test10m 0s')
+      // Once it has its own row, with its own time, the line names all of the turn again.
       await act(async () => void vi.advanceTimersByTime(600_000))
-      expect(line()).toBe('Running npm test20m 0s')
+      expect(line()).toBe('WorkingWorking20m 0s')
+      const own = [...page.querySelectorAll('.yl-acc[data-open] > .yl-acc__inner > .yl-tl')].at(-1)
+      expect(own?.textContent).toBe('Runnpm test10m 0s')
     } finally {
       vi.useRealTimers()
     }

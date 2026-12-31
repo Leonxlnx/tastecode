@@ -638,6 +638,8 @@ function ThoughtRow({ item }: { item: Of<'thinking'> }) {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${grouped(n)} ${n === 1 ? one : many}`
 
+const times = (n: number) => (n === 1 ? 'once' : `${grouped(n)} times`)
+
 /** A command's hint: a script as long as a file would cover the window. */
 const HINT_MOST = 1200
 const hintOf = (whole: string) =>
@@ -706,10 +708,10 @@ export function summary(all: Tool[], among = false) {
     read && `read ${files(read)}`,
     wrote && `wrote ${files(wrote)}`,
     edited && `edited ${files(edited)}`,
-    n('search') && `searched ${plural(n('search'), 'time')}`,
-    n('list') && `listed files${n('list') > 1 ? ` ${plural(n('list'), 'time')}` : ''}`,
+    n('search') && `searched ${times(n('search'))}`,
+    n('list') && `listed files${n('list') > 1 ? ` ${times(n('list'))}` : ''}`,
     n('run') && `ran ${plural(n('run'), 'command')}`,
-    n('web') && `went online ${plural(n('web'), 'time')}`,
+    n('web') && `went online ${times(n('web'))}`,
     began(lone, 'subagent'),
     began(flows, 'workflow'),
     tools.some(plan) && 'wrote the plan',
@@ -1799,6 +1801,7 @@ export function Turn({
   item,
   patches,
   last,
+  past,
   busy,
   pr,
   said,
@@ -1816,7 +1819,10 @@ export function Turn({
   /** Its work is folded over its answer, whose line already says how long it worked. */
   folded?: boolean
   patches: Map<string, ChatHunk[]>
+  /** The chat's newest that has ended. */
   last: boolean
+  /** Another has begun since. */
+  past?: boolean
   busy: boolean
   pr: { url: string; number: number } | undefined
   said: string
@@ -1859,6 +1865,8 @@ export function Turn({
   )
   // A turn armed to carry on at the reset keeps its card, also before the limits are read again.
   const armedHere = useArmedTurn(chat, item.id)
+  // Whether its files are listed, with what can be done with them.
+  const listing = last && !past
   const limit = !!item.limit || atLimit || armedHere
   // A cut turn and one stopped at a limit get a card that says it all (and has Continue): the
   // line under it would say the same again, and only holds Copy and Fork there.
@@ -1869,7 +1877,7 @@ export function Turn({
   // in it is uncommitted: read again after a commit in Changes, and once the turn's changes are
   // undone or put back.
   const folder = useContext(ChatFolder)
-  const offers = last && item.files.length > 0
+  const offers = listing && item.files.length > 0
   const repo = useRepo(offers ? folder : null, useCommits(offers) + (undone ? 1 : 0))
   const git = repo?.repo === true && !undone
   // A turn that changed hundreds of files doesn't push its answer and your next message away.
@@ -1906,7 +1914,7 @@ export function Turn({
       {item.files.length > 0 && (
         <section className="yl-files" aria-label="Files changed">
           <div className="yl-files__card">
-            {last ? (
+            {listing ? (
               <div className="yl-files__head">{head}</div>
             ) : (
               <button
@@ -1918,7 +1926,7 @@ export function Turn({
                 <ChevronIcon className="yl-tl__chev" size={14} />
               </button>
             )}
-            <Fold id={listId} open={last || listed}>
+            <Fold id={listId} open={listing || listed}>
               <LongRows count={first}>{fileRow}</LongRows>
               {first < item.files.length && (
                 <Fold id={allId} open={allFiles}>
@@ -1934,7 +1942,7 @@ export function Turn({
               )}
             </Fold>
           </div>
-          {last && (
+          {listing && (
             <div className="yl-files__tray">
               <button className="yl-set__btn" onClick={onChanges}>
                 Review changes
