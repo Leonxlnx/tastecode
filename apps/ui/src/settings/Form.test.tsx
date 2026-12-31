@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 
+import { closeInnermost, useEscapeCloses } from './escape'
 import { AddRow, Form, InPlace, Line, Text, Title } from './Form'
 import { fieldIn, pressKey, typeInto } from './Form.test-support'
 
@@ -103,6 +104,24 @@ describe('a form of Settings', () => {
     // The next one is Settings' own, which closes the innermost (escape.ts); Enter is a press on it.
     expect(document.activeElement?.textContent).toBe('Cancel')
     expect(field('Prompt').value).toBe('A long one')
+  })
+
+  it('keeps what was written on one Escape, also with the keyboard on no field of it', async () => {
+    const away = vi.fn()
+    function Page() {
+      useEscapeCloses(true, away)
+      return <Sheet onCancel={away} />
+    }
+    act(() => root.render(<Page />))
+    await folded()
+    await typeInto(field('Prompt'), 'A long one')
+    // A press on the sheet itself, or a choice that was made: no field has the keyboard then.
+    act(() => (document.activeElement as HTMLElement).blur())
+    act(() => void closeInnermost())
+    expect(away).not.toHaveBeenCalled()
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    act(() => void closeInnermost())
+    expect(away).toHaveBeenCalledOnce()
   })
 
   it('is not sent twice while it is on its way', async () => {

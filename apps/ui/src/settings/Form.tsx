@@ -23,6 +23,7 @@ import {
 import { Fold } from '../Fold'
 import { PlusIcon, RunningIcon } from '../icons'
 import { reachable } from '../pages/focusReturn'
+import { useAsksFirst } from './escape'
 import { useInSight } from './parts'
 import '../styles/features/forms.css'
 
@@ -69,7 +70,18 @@ export function Form({
   children?: ReactNode
 }) {
   const form = useRef<HTMLFormElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
   useInSight(form, sight)
+  /** Written words are never gone with one key, wherever the keyboard is: the first Escape goes to
+      Cancel, and only the next one closes. */
+  const asksFirst = () => {
+    const out = cancel.current
+    if (form.current?.dataset['touched'] === undefined) return false
+    if (!reachable(out) || document.activeElement === out) return false
+    out.focus()
+    return true
+  }
+  useAsksFirst(asksFirst)
   const send = () => {
     if (ok && !busy) onSubmit()
     else if (!ok) form.current?.querySelector<HTMLElement>(MISSING)?.focus()
@@ -78,8 +90,7 @@ export function Form({
     if (e.key === 'Escape' && onCancel && !e.nativeEvent.isComposing && written(e.target)) {
       // Settings itself would only let go of the field.
       e.preventDefault()
-      if (form.current?.dataset['touched'] === undefined) onCancel()
-      else form.current.querySelector<HTMLElement>('.f-form__cancel')?.focus()
+      if (!asksFirst()) onCancel()
       return
     }
     if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.shiftKey || e.altKey) return
@@ -96,7 +107,9 @@ export function Form({
       aria-label={name}
       noValidate
       onKeyDown={onKeyDown}
-      onInput={(e) => (e.currentTarget.dataset['touched'] = '')}
+      onInput={(e) => {
+        if (written(e.target)) e.currentTarget.dataset['touched'] = ''
+      }}
       onSubmit={(e) => {
         e.preventDefault()
         send()
@@ -109,7 +122,12 @@ export function Form({
         <div className="f-form__acts" data-note={note ? '' : undefined}>
           {note && <span className="f-form__note">{note}</span>}
           {onCancel && (
-            <button type="button" className="yl-set__btn f-form__cancel" onClick={onCancel}>
+            <button
+              ref={cancel}
+              type="button"
+              className="yl-set__btn f-form__cancel"
+              onClick={onCancel}
+            >
               Cancel
             </button>
           )}

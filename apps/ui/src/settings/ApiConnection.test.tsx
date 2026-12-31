@@ -122,6 +122,8 @@ it('still knows its button after a key was refused', async () => {
   field('Key').focus()
   answer.error = 'This key was refused.'
   await act(async () => page.querySelector<HTMLElement>('form [type="submit"]')!.click())
+  // Something is written in it: the first one asks, the second closes.
+  await act(async () => void closeInnermost())
   await act(async () => void closeInnermost())
   expect(document.activeElement).toBe(add)
 })

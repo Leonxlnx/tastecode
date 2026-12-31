@@ -8,6 +8,8 @@ import { useEffect, useRef } from 'react'
 import { reachable } from '../pages/focusReturn'
 
 const open: Array<() => void> = []
+/** The forms that are asked before any of them closes. */
+const asks: Array<() => boolean> = []
 
 /** While `on`, Escape runs `close` (the latest one given) instead of closing Settings. */
 export function useEscapeCloses(on: boolean, close: () => void): void {
@@ -35,8 +37,23 @@ export function useEscapeCloses(on: boolean, close: () => void): void {
   }, [on])
 }
 
+/** For what words are written in: `ask` is called before Escape closes anything, wherever the keyboard
+    is, and says whether it took the key for itself (Form.tsx). */
+export function useAsksFirst(ask: () => boolean): void {
+  const latest = useRef(ask)
+  useEffect(() => {
+    latest.current = ask
+  })
+  useEffect(() => {
+    const one = () => latest.current()
+    asks.push(one)
+    return () => void asks.splice(asks.indexOf(one), 1)
+  }, [])
+}
+
 /** Closes the innermost open thing; false when there is none. */
 export function closeInnermost(): boolean {
+  if (asks.some((ask) => ask())) return true
   const last = open.at(-1)
   if (!last) return false
   last()
