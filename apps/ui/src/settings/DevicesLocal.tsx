@@ -5,7 +5,7 @@
  */
 import { useState } from 'react'
 import type { FleetShare, FleetState } from '@harness/contracts'
-import { Fold, FoldEach } from '../Fold'
+import { FoldEach } from '../Fold'
 import { AgentsIcon, RunningIcon, TaskDoneIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { folderName } from '../places'
