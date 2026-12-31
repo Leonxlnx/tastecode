@@ -24,6 +24,13 @@ describe('the rows of a turn under way', () => {
       expect(css.split(`\n${part} {`)[1]?.split('}')[0], part).toContain('var(--yl-tl-in, 8px)')
   })
 
+  it('stand closer together under the line of their stretch than the lines around them', () => {
+    const story = read('features/turn-story.css')
+    const own = /\[data-within\][^{}]*:not\(\[data-mark\]\)[^{}]*\.yl-tl__row \{\s*height: (\d+)px;/
+    const all = /\n\.yl-tl__row \{[^}]*?height: (\d+)px;/
+    expect(Number(own.exec(story)?.[1])).toBeLessThan(Number(all.exec(css)?.[1]))
+  })
+
   it('have what the line does now, and its time on one base line', () => {
     // On lines of different heights one of them stood a pixel lower.
     const line = /\n\.yl-now \{([^}]*)\}/.exec(css)?.[1] ?? ''

@@ -72,6 +72,11 @@
   padding-left: 16px;
 }
 
+/* And closer together than the lines and texts around them, so that they read as one group. */
+.yl-acc[data-within] > .yl-acc__inner > .yl-tl:not([data-mark]) > .yl-tl__paper > .yl-tl__row {
+  height: 24px;
+}
+
 /* How a step ended, where that is worth a word: said, not shouted. The agent went on, and what
    ended the turn stands at its end. */
 .yl-tl__row > .yl-tl__note {
