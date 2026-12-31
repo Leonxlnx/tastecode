@@ -29,6 +29,7 @@ const STARTS_PROCESSES = [
   'apps/desktop/src/host/sim-input.ts',
   'apps/desktop/src/host/tools.ts',
   'apps/desktop/src/macos-haptics.ts',
+  'apps/desktop/src/notification-state.ts',
   'apps/desktop/src/open-project-file.ts',
   'apps/desktop/src/performance-memory.ts',
   'apps/desktop/src/server-supervisor.ts',
