@@ -452,7 +452,7 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
       { itemId: 'call-1', createdAt: 5, subagent: item.subagent },
     ])
     h.sessions[0]!.emit({
-      type: 'item.updated',
+      type: 'item.completed',
       item: { ...item, subagent: { ...item.subagent, state: 'completed' } },
     })
     expect(h.orchestrator.subagents(parent.id)).toEqual([])

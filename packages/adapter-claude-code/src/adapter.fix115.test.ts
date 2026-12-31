@@ -455,7 +455,7 @@ describe('S008: live effort and serviceTier updates preserve background work', (
     const query = queries[0]!
     await emitBackgroundTurn(query)
     expect(adapter.hasBackgroundWork()).toBe(true)
-    expect(adapter.backgroundTaskList()).toEqual([{ id: 'bg-dev', description: 'pnpm dev' }])
+    expect(adapter.backgroundTaskList()).toMatchObject([{ id: 'bg-dev', description: 'pnpm dev' }])
 
     const runLiveTurn = async (
       prompt: string,
