@@ -509,7 +509,7 @@
   position: absolute;
   z-index: 3;
   top: 3px;
-  right: 5px;
+  right: 3px;
   left: 28px;
   box-sizing: border-box;
   height: 22px;
@@ -525,9 +525,9 @@
   font: 500 13px / 18px var(--font-ui);
 }
 
-/* Wide enough to write in, also with a short name. */
+/* Wide enough to write in, also with a short name among many tabs. */
 .yl-ptab[data-naming] {
-  min-width: 176px;
+  flex-shrink: 0;
 }
 
 .yl-ptab[data-naming] :is(.yl-ptab__label, .yl-ptab__close) {

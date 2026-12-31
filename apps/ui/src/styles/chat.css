@@ -80,17 +80,16 @@
   text-overflow: ellipsis;
 }
 
-/* The field lies where the name stands, so no letter moves as it opens; a short name's is wide
-   enough to write in, over the chips beside it. */
+/* The field lies where the name stands, so no letter moves as it opens, and is as wide as what is
+   written in it: what stands beside it makes way. */
 .yl-thread__field {
-  position: absolute;
-  z-index: 3;
-  top: -3px;
-  left: -8px;
+  display: block;
   box-sizing: border-box;
-  width: max(100% + 16px, 280px);
+  field-sizing: content;
+  min-width: calc(3.8em + 16px);
+  max-width: calc(100% + 16px);
   height: 26px;
-  margin: 0;
+  margin: -3px -8px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--yl-r-control);
@@ -103,6 +102,7 @@
 }
 
 .yl-thread__title[data-naming] > .yl-thread__named {
+  position: absolute;
   visibility: hidden;
 }
 
