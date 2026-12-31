@@ -1,8 +1,8 @@
 /**
  * What works beside the chats, gathered: the tasks agents left running (tasks.ts), the runs of
  * schedules, and the subagents and workflows of the open chat and of every other one that is at
- * work. The Tasks tab
- * lists it and its count stands beside the tab's name in the panel's menu, so both say the same.
+ * work. The Tasks tab lists it and its count stands beside the tab's name in the panel's menu, so
+ * both say the same.
  */
 import { useSyncExternalStore } from 'react'
 import type { ChatSummary } from '@yolren/contracts'

@@ -1,8 +1,8 @@
 /**
  * Agents and tasks (the Tasks tab): everything that works beside a chat, in one list. What runs
  * now on top, by chat and newest first: subagents, workflows, commands left running, and the runs
- * of schedules, which are chats of their own. Under it the
- * to-do list the open chat's agent keeps, then what ended, by day.
+ * of schedules, which are chats of their own. Under it the to-do list the open chat's agent keeps,
+ * then what ended, by day.
  *
  * Each row says what it is by its mark and its first word, then what is known of it, always in the
  * same order (features/work/words.ts); at its end stands how long, and how it ended. A command

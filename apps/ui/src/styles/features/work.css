@@ -86,14 +86,16 @@
 }
 
 .f-work__facts > span {
+  flex: none;
+  max-width: 60%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .f-work__facts > .f-work__of {
-  flex-shrink: 40;
-  min-width: 40%;
+  flex: 0 1 auto;
+  max-width: none;
   white-space: pre;
 }
 
