@@ -981,6 +981,13 @@ export const ProviderUpdateSchema = z.object({
   updateAvailable: z.boolean(),
   canUpdate: z.boolean(),
   updateUrl: z.url(),
+  /** Where the tool's makers say what is new; absent: they keep no such page. */
+  notesUrl: z.url().optional(),
+  /**
+   * The new version is put beside the one in use, so chats that work go on untouched. Absent: the
+   * files a running chat works with are replaced, and the update is better begun once none works.
+   */
+  besideRunning: z.literal(true).optional(),
   error: z.string().optional(),
 })
 export type ProviderUpdate = z.infer<typeof ProviderUpdateSchema>
