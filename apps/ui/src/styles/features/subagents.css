@@ -8,11 +8,10 @@
 /* In the chat: the end of an Agent row. */
 .f-subagents-meta {
   display: inline-flex;
-  flex: 0 1 auto;
+  flex: none;
   align-items: baseline;
   gap: 10px;
-  min-width: 0;
-  max-width: 62%;
+  max-width: 60%;
   height: 20px;
   color: var(--nd-text-3);
   font: 400 12px / 18px var(--font-ui);
@@ -31,7 +30,7 @@
   flex: none;
 }
 
-/* What is known gives way before what it is for does. */
+/* What it is for keeps its share of the row beside a long type. */
 .f-subagents-meta > .f-subagents-facts {
   flex: 0 1 auto;
   min-width: 0;
