@@ -913,6 +913,7 @@ export function startServer(
     inboxStatus: (threadId, queued, unread) => orchestrator.inboxStatus(threadId, queued, unread),
     isRunningElsewhere: (threadId) => providerHistoryReady?.runningElsewhere(threadId) ?? false,
     isStopped: (threadId) => orchestrator.isStopped(threadId),
+    goesOnSoon: (threadId) => orchestrator.goesOnSoon(threadId),
     background: (threadId) => orchestrator.background(threadId),
     lostBackground: (threadId) => orchestrator.lostBackground(threadId),
     writingBeside: (threadId) => orchestrator.writingBeside(threadId),
@@ -3020,6 +3021,7 @@ export function startServer(
       case 'acp.agents': {
         if (!providerOffered('acp')) return { agents: [] }
         const { acpCanSignOut, detectAgents } = await import('@harness/adapter-acp/agents')
+        const { listedSetup } = await import('./providers.js')
         const agents = await detectAgents()
         return {
           agents: agents.map((agent) => {
@@ -3029,7 +3031,7 @@ export function startServer(
               name,
               installed,
               verified,
-              setup,
+              setup: listedSetup(setup),
               signOut: acpCanSignOut(agent),
               ...(!(install === undefined) ? { install } : {}),
               ...(!(problem === undefined) ? { problem } : {}),
@@ -3484,9 +3486,14 @@ export function startServer(
         // Reading saved children needs no version probes, import scan or live runtime.
         const history = await (providerHistory ??= loadHistoryService())
         let omitted = 0
-        const items = await history.readSubagentTranscript(p.threadId, p.itemId, (count) => {
-          omitted = count
-        })
+        const items = await history.readSubagentTranscript(
+          p.threadId,
+          p.itemId,
+          (count) => {
+            omitted = count
+          },
+          p.agentId,
+        )
         const more = Math.max(0, items.length - SUBAGENT_TRANSCRIPT_ITEMS)
         omitted += more
         return omitted > 0 ? { items: items.slice(more), omitted } : { items }

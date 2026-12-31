@@ -1,4 +1,4 @@
-/* Background tasks in the right panel (panel/Tasks.tsx, panel/Todos.tsx): what runs now, the chat's
+/* Agents and tasks in the right panel (panel/Tasks.tsx, panel/Todos.tsx): what runs now, the chat's
    to-do list, what ended by day. A task's row itself is with the panel's (panel.css, .yl-task). */
 
 /* Rows that come in above what is read are made up for by the list itself. */
@@ -45,6 +45,7 @@
 }
 
 .yl-tasks__clear {
+  flex: none;
   height: 24px;
   /* Its words end where the times under it do. */
   margin: -4px -7px -4px auto;
@@ -52,6 +53,7 @@
   color: var(--nd-text-3);
   font-weight: 400;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .yl-tasks__more {
@@ -76,11 +78,6 @@
   min-width: 0;
 }
 
-/* The agent's own words for it, not a command. */
-.yl-task__command[data-words] {
-  font-family: var(--font-ui);
-}
-
 .yl-task__first > .yl-task__when {
   color: var(--nd-text-3);
   font: 400 12px / 16px var(--font-ui);
@@ -91,83 +88,8 @@
   color: var(--nd-text-2);
 }
 
-.yl-tasks .yl-task__meta {
-  gap: 0;
-  min-height: 15px;
-}
-
-.yl-task__part {
-  flex: none;
-}
-
-.yl-task__part--long {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.yl-task__part + .yl-task__part::before {
-  content: '·';
-  margin: 0 5px;
-  font-family: var(--font-ui);
-}
-
-.yl-task__part[data-doing] {
-  font: 400 11.5px / 15px var(--font-mono);
-}
-
-/* The chat gives way to what it does. */
-.yl-task__part--long:not([data-doing]):has(+ [data-doing]) {
-  max-width: 45%;
-}
-
-.yl-task__part[data-end='failed'],
-.yl-task__bad {
-  color: var(--yl-error);
-}
-
-.yl-task__bad {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-/* Under the pointer its Stop stands where the time does, so both keep to the list's edge. */
-.yl-tasks .yl-task__stop {
-  position: absolute;
-  top: 3px;
-  right: 5px;
-  width: 24px;
-  height: 24px;
-  margin: 0;
-}
-
 .yl-task__when {
   transition: opacity 100ms ease;
-}
-
-.yl-tasks
-  .yl-task__row:is(:hover, :has(> .yl-task__stop:focus-visible)):has(> .yl-task__stop)
-  .yl-task__when {
-  opacity: 0;
-}
-
-/* With no pointer to hover, both are there. */
-@media (hover: none) {
-  .yl-tasks .yl-task__stop {
-    opacity: 1;
-  }
-
-  .yl-tasks .yl-task__row:has(> .yl-task__stop) > .yl-task__main {
-    padding-right: 36px;
-  }
-
-  .yl-tasks .yl-task__row:has(> .yl-task__stop) .yl-task__when {
-    opacity: 1 !important;
-  }
 }
 
 /* ---------- What it opens to ---------- */

@@ -965,8 +965,19 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background-image: url('../assets/providers/brand/opencode-on-dark.svg');
 }
 
-.yl-logo[data-tone='devin'] {
-  --yl-tone: #3fb68b;
+/* The marks of assets/brands (brands.ts), drawn as pictures too: in their colours, with the one
+   made for a dark ground where there is one, or in one ink that turns with the ground. */
+.yl-logo[data-tone='brand'],
+.yl-logo[data-tone='ink'] {
+  background: var(--mark) center / contain no-repeat;
+}
+
+:root[data-theme='dark'] .yl-logo[data-tone='brand'] {
+  background-image: var(--mark-dark, var(--mark));
+}
+
+:root[data-theme='dark'] .yl-logo[data-tone='ink'] {
+  filter: invert(1);
 }
 
 .yl-dd__end {
@@ -1044,10 +1055,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-set__detail > .yl-room {
   --yl-room-gap: 10px;
-}
-
-.yl-set__form > .yl-room {
-  --yl-room-gap: 6px;
 }
 
 /* In a room its lower margin has no heading's to fall together with. */
@@ -1249,7 +1256,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 :where(.nd) :where(.yl-ptab__close),
 :where(.nd) :where(.yl-term-tab__close),
 :where(.nd) :where(.yl-hist__delete),
-:where(.nd) :where(.yl-task__stop),
 :where(.nd) :where(.yl-off__device),
 :where(.nd) :where(.yl-set__row),
 :where(.nd) :where(.yl-set__btn:not([data-ink])),
@@ -1273,8 +1279,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 :where(.nd) :where(.yl-crow__act),
 :where(.nd) :where(.yl-mp__pin),
-:where(.nd) :where(.yl-term-tab__close),
-:where(.nd) :where(.yl-task__stop) {
+:where(.nd) :where(.yl-term-tab__close) {
   --yl-hover: rgb(var(--yl-fg) / 6%);
 }
 
@@ -1353,7 +1358,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 :where(.nd) :where(.yl-ptab__close)::before,
 :where(.nd) :where(.yl-term-tab__close)::before,
 :where(.nd) :where(.yl-hist__delete)::before,
-:where(.nd) :where(.yl-task__stop)::before,
 :where(.nd) :where(.yl-off__device)::before,
 :where(.nd) :where(.yl-set__row)::before,
 :where(.nd) :where(.yl-set__btn:not([data-ink]))::before,
@@ -1402,7 +1406,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 :where(.nd) :where(.yl-ptab__close):hover::before,
 :where(.nd) :where(.yl-term-tab__close):hover::before,
 :where(.nd) :where(.yl-hist__delete):hover::before,
-:where(.nd) :where(.yl-task__stop):hover::before,
 :where(.nd) :where(.yl-off__device):hover::before,
 :where(.nd) :where(.yl-set__row):hover::before,
 :where(.nd) :where(.yl-set__btn:not([data-ink])):hover::before,
@@ -1529,8 +1532,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   position: relative;
 }
 
+/* No edge of its own: the light of the row under the pointer is as large as the card of the chosen one. */
 .nd .nd-nav__item {
   z-index: 1;
+  border-width: 0;
+  padding: 0 15px 0 10px;
 }
 
 :root .nd .nd-nav .nd-nav__item {
@@ -2558,6 +2564,18 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 450 13px / 1 var(--font-ui);
 }
 
+/* In the box's row of a chat it stands between that row's buttons: as high, its word as theirs. */
+.yl-chat__row > .yl-chat__group > .yl-chat__chip {
+  height: 32px;
+  font: 500 13.5px / 1 var(--font-ui);
+}
+
+/* As large as the icons beside it: 1 px less, and its word stood higher than theirs. */
+.yl-chat__tray .yl-chat__chip > .yl-logo {
+  width: 16px;
+  height: 16px;
+}
+
 /* In a narrow box the tray's chips never run into each other or out of the box: the folder's
    name gives way first (cut with an ellipsis, whole in its tooltip), then the branch's, then
    the account's and the place's words; every chip keeps its icon. As wide as they fit,
@@ -2911,7 +2929,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-chat[data-drop] {
-  --yl-chat-edge: var(--th-outline, light-dark(#a9abb1, #545456));
+  /* The colour of every place that would take the drop (styles/features/folder-drop.css). */
+  --yl-chat-edge: var(--yl-accent);
 }
 
 .yl-mp {
@@ -2958,6 +2977,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin: 0 -4px;
   padding: 0 0 0 4px;
   overflow-y: auto;
+  /* A row the keys come to stops clear of the soft ends below, not half under them. */
+  scroll-padding-block: 16px;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
@@ -4575,6 +4596,16 @@ html[data-away] .yl-working {
   font: 400 13px / 18px var(--font-ui);
   white-space: pre-line;
   text-wrap: pretty;
+}
+
+/* The line a yes runs: whole, however long it is, and to be taken from here. */
+.yl-cm__code {
+  display: block;
+  margin-top: 8px;
+  color: var(--nd-text);
+  font: 400 12px / 18px var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .yl-cm[data-prompt] .yl-cm__btn {
@@ -8121,26 +8152,6 @@ button.yl-usage__use {
   font-variant-numeric: tabular-nums;
 }
 
-.yl-set__form {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 2px 8px 10px;
-}
-
-.yl-set__form .yl-np__field {
-  background: var(--yl-paper);
-  box-shadow:
-    inset 0 0 0 1px transparent,
-    0 0 0 0.5px rgb(var(--yl-fg) / 6%);
-}
-
-.yl-set__form .yl-np__field:focus-within {
-  box-shadow:
-    inset 0 0 0 1px var(--yl-chat-edge),
-    0 0 0 0.5px rgb(var(--yl-fg) / 6%);
-}
-
 /* A longer text makes its field longer, up to a dozen lines: no grip to pull at. */
 textarea.yl-np__input {
   min-height: 3lh;
@@ -8164,25 +8175,6 @@ textarea.yl-np__input {
 
 .yl-np__input[data-mono] {
   font: 400 12.5px / 18px var(--font-mono, ui-monospace, monospace);
-}
-
-.yl-set__form-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.yl-set__form-row > .yl-np__field {
-  flex: 1;
-}
-
-.yl-set__form-row--foot {
-  justify-content: space-between;
-  margin-top: 2px;
-}
-
-.yl-set__form .yl-seg {
-  background: rgb(var(--yl-fg) / 5%);
 }
 
 .yl-seg--small .yl-seg__tab {

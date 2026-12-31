@@ -3,6 +3,7 @@ import type { PhoneState } from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { typeInto } from '../../settings/Form.test-support'
 import { searchSettings } from '../../settings/SettingsSearch'
 
 const fake = vi.hoisted(() => ({ send: vi.fn(), phone: {} as PhoneState }))
@@ -111,7 +112,7 @@ it('pairs in one press, renews expired codes and only reports addresses while li
   }
 })
 
-it('keeps the keyboard in the row: into the name, back out, and Escape closes only that', () => {
+it('keeps the keyboard in the row: into the name, back out, and Escape closes only that', async () => {
   const page = document.createElement('div')
   document.body.append(page)
   const root = createRoot(page)
@@ -132,14 +133,20 @@ it('keeps the keyboard in the row: into the name, back out, and Escape closes on
     act(() => page.querySelector<HTMLButtonElement>('.yl-set__account button')!.click())
     button('Rename').focus()
     act(() => button('Rename').click())
-    expect(document.activeElement).toBe(page.querySelector('input[name=name]'))
+    // The form stands where the row was, with the caret in the name.
+    const waits = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 280)))
+    await waits()
+    expect(page.querySelector('.yl-set__row')).toBeNull()
+    expect(document.activeElement).toBe(page.querySelector('.f-form__title'))
     // The phones are read again and again: that never takes the keyboard from where it went on to.
     button('Save').focus()
     fake.phone = { ...fake.phone, devices: [{ ...fake.phone.devices[0]!, connected: false }] }
     act(() => root.render(<Phone />))
     expect(document.activeElement?.textContent).toBe('Save')
     act(() => expect(closeInnermost()).toBe(true))
-    expect(page.querySelector('input[name=name]')).toBeNull()
+    await waits()
+    expect(page.querySelector('form')).toBeNull()
+    expect(document.activeElement).toBe(page.querySelector('.yl-set__row'))
     expect(page.contains(document.activeElement)).toBe(true)
     button('Remove').focus()
     act(() => button('Remove').click())
@@ -153,7 +160,7 @@ it('keeps the keyboard in the row: into the name, back out, and Escape closes on
   }
 })
 
-it('uses a local phone name and confirms removal with that name', () => {
+it('uses a local phone name and confirms removal with that name', async () => {
   const page = document.createElement('div')
   const root = createRoot(page)
   const button = (text: string) =>
@@ -172,7 +179,7 @@ it('uses a local phone name and confirms removal with that name', () => {
     act(() => root.render(<Phone />))
     act(() => page.querySelector<HTMLButtonElement>('.yl-set__account button')!.click())
     act(() => button('Rename').click())
-    page.querySelector('input[name=name]')!.setAttribute('value', 'Travel')
+    await typeInto(page.querySelector<HTMLElement>('.f-form__title')!, 'Travel')
     act(() => {
       page
         .querySelector('form')!

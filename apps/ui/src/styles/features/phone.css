@@ -124,10 +124,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.f-phone-name {
-  min-width: 0;
-}
-
 .f-phone-confirm {
   overflow-wrap: anywhere;
 }

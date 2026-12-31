@@ -1,12 +1,13 @@
 /**
- * A long turn under way: what it did before its newest two stretches is one line over them,
- * "Earlier work · 22 steps", that opens to it (rows.ts says which rows those are). A stretch that
+ * A long turn under way: what it did before its newest stretch is one line over that,
+ * "Earlier · 22 steps", that opens to it (rows.ts says which rows those are). A stretch that
  * leaves folds up in front of the reader, as a finished turn's work does; scrolled up from the
- * end, you read on: nothing folds until the view is back there.
+ * end, you read on: nothing folds until the view is back there. Nor does it while text you marked
+ * or a step you opened there is in sight.
  */
 import { useEffect, useState, type ReactElement, type RefObject } from 'react'
 import { ChevronIcon } from '../pages/NavIcons'
-import { gliding, readFrom } from './follow'
+import { gliding, inHand, readFrom } from './follow'
 import { Fold, GATHER_WAIT_MS, READING_MS, StepFold, useOpen } from './items'
 import { stepsSaid } from './words'
 
@@ -16,8 +17,8 @@ const GONE_MS = 300
 const REST_MS = 50
 
 /**
- * Where the newest stretches of the chat's newest turn begin for the reader (`sight`, the item
- * they begin with, once the view rests at its end). A chat that is opened has it at once
+ * Where the newest stretch of the chat's newest turn begins for the reader (`sight`, the item it
+ * begins with, once the view rests at its end). A chat that is opened has it at once
  * (`ready`: its items are here). `moved`: it has moved on since, so what left stood there before.
  */
 export function useSight(
@@ -39,7 +40,7 @@ export function useSight(
     const since = performance.now()
     const look = () => {
       const col = column.current
-      if (col && readFrom(col)) timer = setTimeout(look, READING_MS)
+      if (col && (readFrom(col) || inHand(col))) timer = setTimeout(look, READING_MS)
       else if (gliding() && performance.now() - since < GATHER_WAIT_MS)
         timer = setTimeout(look, REST_MS)
       else setHeld({ chat, sight, moved: true })
@@ -104,14 +105,12 @@ export function Earlier({
       {/* Comes as the first rows go: what is under them only ever moves up. */}
       <StepFold open={opened || shut || folded > 0}>
         <button
-          className="yl-tl__row yl-hov yl-steps__sum yl-work__head"
+          className="yl-tl__row yl-steps__sum yl-work__head"
           aria-expanded={opened}
           onClick={() => setOpened(!opened)}
         >
-          <span className="yl-tl__icon">
-            <ChevronIcon className="yl-tl__chev" size={14} />
-          </span>
-          <span className="yl-tl__detail">Earlier work · {stepsSaid(steps)}</span>
+          <span className="yl-tl__detail">Earlier · {stepsSaid(steps)}</span>
+          <ChevronIcon className="yl-tl__chev" size={14} />
         </button>
       </StepFold>
       <Fold id={id} open={opened}>

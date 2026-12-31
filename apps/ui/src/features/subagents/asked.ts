@@ -10,7 +10,12 @@ import { clockWords, dateWords, daysSince } from '../../when'
 type Said = Extract<ChatItem, { kind: 'user' }>
 
 /** Your messages in a chat, in their order, and under which one each helper's row stands. */
-export type Asks = { said: readonly Said[]; of: ReadonlyMap<string, Said> }
+export type Asks = {
+  said: readonly Said[]
+  of: ReadonlyMap<string, Said>
+  /** The first words of one of them. */
+  textOf: (id: string) => string
+}
 
 export function asksOf(items: readonly ChatItem[]): Asks {
   const said: Said[] = []
@@ -24,25 +29,14 @@ export function asksOf(items: readonly ChatItem[]): Asks {
       if (last) of.set(item.helper.item, last)
     }
   }
-  return { said, of }
-}
-
-/** The helpers of one of your messages that have ended, the newest end first. */
-export type AskGroup = {
-  /** The message; '' for those of messages that aren't loaded. */
-  id: string
-  /** When it was sent, else when its first helper started. */
-  at: number
-  /** Its first words; none where it isn't loaded. */
-  text: string
-  helpers: ChatHelper[]
-  failed: number
+  const textOf = (id: string) => {
+    const one = said.find((each) => each.id === id)
+    return one ? firstLine(one) : ''
+  }
+  return { said, of, textOf }
 }
 
 export const endOf = (helper: ChatHelper) => helper.ended ?? helper.at + (helper.ms ?? 0)
-/** Else `endOf` is only when it began: nobody said how long one worked that its app's end cut off. */
-export const endKnown = (helper: ChatHelper) =>
-  helper.ended !== undefined || helper.ms !== undefined
 
 /** As much of a message as a row or its hint can show: a pasted log is one line of thousands. */
 const LONGEST = 240
@@ -51,36 +45,10 @@ const LONGEST = 240
 const firstLine = (item: Said) =>
   /\S[^\r\n]*/.exec(wordsOf(item))?.[0].slice(0, LONGEST) ?? 'Message'
 
-/** Helpers that ended, by the message they were started for: the newest message first. */
-export function groupsOf(ended: readonly ChatHelper[], { said, of }: Asks): AskGroup[] {
-  const groups = new Map<string, AskGroup>()
-  for (const helper of ended) {
-    // One on a page of the chat that isn't loaded has no row here: the message before it by time.
-    const ask = of.get(helper.item) ?? said.findLast((one) => one.at <= helper.at)
-    const id = ask?.id ?? ''
-    let group = groups.get(id)
-    if (!group) {
-      group = {
-        id,
-        at: ask?.at ?? helper.at,
-        text: ask ? firstLine(ask) : '',
-        helpers: [],
-        failed: 0,
-      }
-      groups.set(id, group)
-    }
-    if (!ask) group.at = Math.min(group.at, helper.at)
-    group.helpers.push(helper)
-    if (helper.state === 'failed') group.failed++
-  }
-  for (const group of groups.values()) group.helpers.sort((a, b) => endOf(b) - endOf(a))
-  return [...groups.values()].sort((a, b) => b.at - a.at)
-}
-
 /** Reads a chat again only once it has more or fewer rows: streamed words change none of this.
-    The helpers are an argument so that a change of them reads it again too. A list that isn't up
-    keeps what it read. */
-function byRows(chat: string | null, _helpers: unknown, active: boolean) {
+    `_with` is an argument so that a change of it reads it again too. A list that isn't up keeps
+    what it read. */
+function byRows(chat: string | null, _with: unknown, active: boolean) {
   let kept = chatData(chat)
   return () => {
     if (!active) return kept
@@ -90,12 +58,8 @@ function byRows(chat: string | null, _helpers: unknown, active: boolean) {
   }
 }
 
-/** A chat's `Asks`, for its helpers as they are now. */
-export function useAsks(
-  chat: string | null,
-  helpers: readonly ChatHelper[] | null,
-  active: boolean,
-): Asks {
+/** A chat's `Asks`. `helpers`: how many there are now. */
+export function useAsks(chat: string | null, helpers: number, active: boolean): Asks {
   const read = useMemo(() => byRows(chat, helpers, active), [chat, helpers, active])
   const { items } = useChat(chat, read, false)
   return useMemo(() => asksOf(items), [items])

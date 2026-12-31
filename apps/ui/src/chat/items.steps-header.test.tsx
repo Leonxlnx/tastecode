@@ -59,6 +59,10 @@ it('calls a subagent stopped that you or the app’s end stopped, and counts it 
     (one) => one.querySelector('.yl-tl__note')?.textContent,
   )
   expect(notes).toEqual([undefined, 'Failed', 'Stopped', 'Stopped'])
+  // How it ended, then how long that took, as in the Tasks tab.
+  const long = { ...agent('failed').helper!, type: 'Explore', ms: 68_000 }
+  header([{ ...agent('failed'), helper: long }], false)
+  expect(host.querySelector('.f-subagents-meta')!.textContent).toBe('ExploreFailed1m 8s')
 })
 
 it('shows a subagent that needs you or waits its turn as waiting, not as at work', () => {
@@ -73,16 +77,20 @@ it('shows a subagent that needs you or waits its turn as waiting, not as at work
   const items = [agent({}), agent({ needs: 'approval' }), agent({ queued: true })]
   act(() => root.render(<Steps chat="c" items={items} live />))
   const marks = [...host.querySelectorAll('.yl-tl .yl-tl__icon')].map((one) =>
-    one.querySelector('.yl-run') ? 'at work' : one.querySelector('.yl-mark-waiting') && 'waiting',
+    one.querySelector('.f-work__mark')!.hasAttribute('data-works'),
   )
-  expect(marks).toEqual(['at work', 'waiting', 'waiting'])
+  expect(marks).toEqual([true, false, false])
+  const states = [...host.querySelectorAll('.yl-tl .f-subagents-meta')].map(
+    (one) => one.textContent,
+  )
+  expect(states.slice(1)).toEqual(['Needs you', 'Waiting its turn'])
 })
 
 describe("a group of steps' header counts only steps that have ended", () => {
   it('never counts a command that still waits for approval (E5)', () => {
     const asking = row({ tool: 'run', title: 'Run', detail: 'npm test', state: 'asking' })
     expect(header([read('a'), read('b'), read('c'), asking], true)).toBe('Read 3 files')
-    expect(header([read('a'), read('b'), read('c'), asking], false)).toBeUndefined()
+    expect(header([read('a'), read('b'), read('c'), asking], false)).toBe('Read 3 files')
     expect(header([asking], true)).toBeUndefined()
   })
 

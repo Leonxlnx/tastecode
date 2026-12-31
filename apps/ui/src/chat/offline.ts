@@ -2,7 +2,8 @@ import type { ChatItem } from '@yolren/contracts'
 import { useState, useSyncExternalStore } from 'react'
 import { parseSourceId } from '../engine/core/sources'
 
-const listen = (changed: () => void) => {
+/** Calls `changed` whenever this computer's network comes or goes. */
+export const listenOnline = (changed: () => void) => {
   window.addEventListener('online', changed)
   window.addEventListener('offline', changed)
   return () => {
@@ -28,7 +29,7 @@ const answered = (items: ChatItem[]) =>
  */
 export function useOffline(source: string | undefined, items: ChatItem[] | null): boolean {
   const none = useSyncExternalStore(
-    listen,
+    listenOnline,
     () => navigator.onLine === false,
     () => false,
   )

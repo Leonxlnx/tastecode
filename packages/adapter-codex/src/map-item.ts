@@ -88,6 +88,7 @@ const CollabAgentSchema = z.object({
   status: z.enum(['inProgress', 'completed', 'failed']),
   prompt: z.string().nullable().optional(),
   model: z.string().nullish(),
+  reasoningEffort: z.string().nullish(),
   receiverThreadIds: z.array(z.string()),
   agentsStates: z.record(
     z.string(),
@@ -119,6 +120,7 @@ const SubAgentActivitySchema = z.object({
   agentThreadId: z.string().optional(),
   agentPath: z.string().nullish(),
   model: z.string().nullish(),
+  reasoningEffort: z.string().nullish(),
 })
 const ImageViewSchema = z.object({
   type: z.literal('imageView'),

@@ -833,6 +833,49 @@ describe('a file dropped on a chip', () => {
   })
 })
 
+describe('what is dropped beside the box', () => {
+  const bridge = window as unknown as { yolren?: unknown }
+  const script = new File(['a'], 'three.js', { type: 'text/javascript' })
+  const fire = (type: string, isDirectory: boolean | null) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    const entry = isDirectory === null ? null : { isDirectory }
+    Object.assign(event, {
+      dataTransfer: {
+        types: ['Files'],
+        items: [{ kind: 'file', type: script.type, webkitGetAsEntry: () => entry }],
+        files: [script],
+      },
+    })
+    return act(async () => void shell.querySelector('.yl-page')!.dispatchEvent(event))
+  }
+  const lit = () => shell.querySelector('.yl-chat')!.hasAttribute('data-drop')
+
+  it.each([
+    ['is attached when it is a file', false, ['three.js']],
+    ['is left to the window when it is a folder, even one named like a file', true, []],
+  ])('%s', async (_name, folder, attached) => {
+    await act(async () =>
+      root.render(
+        <div className="yl-page">
+          <Composer chat={chatOf({})} info={info} />
+        </div>,
+      ),
+    )
+    field = shell.querySelector<HTMLElement>('.yl-chat__field')!
+    bridge.yolren = { dropped: async () => [], pathForFile: () => '' }
+    try {
+      // What it is, is only known once it is dropped.
+      await fire('dragover', null)
+      expect(lit()).toBe(true)
+      await fire('drop', folder)
+    } finally {
+      delete bridge.yolren
+    }
+    expect(lit()).toBe(false)
+    expect(chips().map((chip) => chip.textContent)).toEqual(attached)
+  })
+})
+
 describe('a message handed back to a box out of sight', () => {
   it('leaves the caret where you type', async () => {
     await act(async () =>
@@ -1131,6 +1174,33 @@ describe('the account of an open chat', () => {
     ])
   })
 
+  it('shows what each has left, and says over them when a pick takes over', async () => {
+    const full = { id: 'five_hour', label: '5 hours', percent: 100, kind: 'session' as const }
+    await draw({ state: 'running' }, { info: { ...info, account: 'default' } })
+    await tell({
+      type: 'agents.state',
+      complete: true,
+      agents: [
+        {
+          ...two,
+          accounts: [
+            { ...two.accounts[0]!, plan: 'max', limits: [{ ...full, percent: 40 }] },
+            { ...two.accounts[1]!, limits: [full] },
+          ],
+        } as Agent,
+      ],
+    })
+    await wait()
+    await choose(chip())
+    expect(rows().map((row) => row.querySelector('.f-meter__value')?.textContent)).toEqual([
+      '40% used',
+      '100% used',
+    ])
+    expect(rows()[0]!.textContent).toContain('Max')
+    expect(rows()[1]!.querySelector('.f-meter')?.hasAttribute('data-high')).toBe(true)
+    expect(document.body.textContent).toContain('Takes over after this turn')
+  })
+
   it('takes a pick back with the account the chat is on', async () => {
     await show('running', { nextAccount: 'work' })
     await choose(chip())
@@ -1145,6 +1215,37 @@ describe('the account of an open chat', () => {
     expect(chip().title).toBe('Work')
     await choose(chip())
     expect(action()).toBeUndefined()
+  })
+})
+
+describe('the account of a new chat', () => {
+  const two = {
+    ...agent,
+    accounts: [
+      { ...agent.accounts[0]!, email: 'me@example.com' },
+      { ...agent.accounts[0]!, id: 'work', builtIn: false, label: 'Work' },
+    ],
+  } as Agent
+
+  it('goes by its name from the start, and goes along when Settings picks another', async () => {
+    await act(async () => root.render(<Composer />))
+    await tell({ type: 'agents.state', complete: true, agents: [two] })
+    await wait()
+    const chip = () => document.querySelector<HTMLButtonElement>('.yl-chat__chip--account')!
+    expect(chip().textContent).toContain('me')
+    await tell({ type: 'agents.state', complete: true, agents: [{ ...two, active: 'work' }] })
+    await wait()
+    expect(chip().title).toBe('Work')
+    // Pressing the one in use is no choice of its own: the chat still goes along.
+    await act(async () => chip().click())
+    await wait()
+    const own = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    expect(own).toHaveLength(2)
+    await act(async () => own[1]!.click())
+    await wait()
+    await tell({ type: 'agents.state', complete: true, agents: [two] })
+    await wait()
+    expect(chip().title).toBe('me')
   })
 })
 

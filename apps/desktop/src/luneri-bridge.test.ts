@@ -156,6 +156,22 @@ describe('createLuneriBridge', () => {
     })
   })
 
+  it('says whether the window is in front, also to a page that listens after the first word', async () => {
+    const { notifications } = await bridge()
+    const early = vi.fn()
+    notifications!.onFront(early)
+    expect(early).not.toHaveBeenCalled()
+    emit(LUNERI_CHANNELS.front, {}, true)
+    const late = vi.fn()
+    notifications!.onFront(late)
+    expect(early).toHaveBeenCalledExactlyOnceWith(true)
+    expect(late).toHaveBeenCalledExactlyOnceWith(true)
+    emit(LUNERI_CHANNELS.front, {}, false)
+    expect(late).toHaveBeenLastCalledWith(false)
+    notifications!.seen(['a'])
+    expect(electron.send).toHaveBeenLastCalledWith(LUNERI_CHANNELS.notificationsSeen, ['a'])
+  })
+
   it('reports no native material', async () => {
     expect((await bridge()).material).toBe('none')
   })
@@ -181,6 +197,18 @@ describe('createLuneriBridge', () => {
     expect(await api.trash('C:\\x')).toBe(false)
   })
 
+  it('asks for several folders, and what was dropped by its paths', async () => {
+    const api = await bridge()
+    electron.invoke.mockResolvedValueOnce(['C:\\a', 4, 'C:\\b'])
+    expect(await api.openFolders!()).toEqual(['C:\\a', 'C:\\b'])
+    electron.invoke.mockResolvedValueOnce(undefined)
+    expect(await api.openFolders!()).toEqual([])
+    const things = [{ name: 'a.png', why: 'file' }]
+    electron.invoke.mockResolvedValueOnce(things)
+    expect(await api.dropped!([{} as File])).toEqual(things)
+    expect(electron.invoke).toHaveBeenLastCalledWith('luneri:dropped', ['C:\\Users\\me\\a.png'])
+  })
+
   it('reads a dropped file path, and "" when there is none', async () => {
     const api = await bridge()
     expect(api.pathForFile({} as File)).toBe('C:\\Users\\me\\a.png')
@@ -188,6 +216,23 @@ describe('createLuneriBridge', () => {
       throw new Error('not a file')
     })
     expect(api.pathForFile({} as File)).toBe('')
+  })
+
+  it('has a picture opened by the path of the file itself, and takes only a picture back', async () => {
+    const api = await bridge()
+    electron.invoke.mockResolvedValueOnce('data:image/jpeg;base64,AAAA')
+    expect(await api.pictureOf!({} as File)).toBe('data:image/jpeg;base64,AAAA')
+    expect(electron.invoke).toHaveBeenLastCalledWith(
+      LUNERI_CHANNELS.picture,
+      'C:\\Users\\me\\a.png',
+    )
+    electron.invoke.mockResolvedValueOnce('https://example.com/a.png')
+    expect(await api.pictureOf!({} as File)).toBeNull()
+    electron.invoke.mockClear()
+    // A file that is on no disk (pasted) has no path to open.
+    electron.getPathForFile.mockImplementationOnce(() => '')
+    expect(await api.pictureOf!({} as File)).toBeNull()
+    expect(electron.invoke).not.toHaveBeenCalled()
   })
 
   it('ignores zoom factors outside what a page may set', async () => {

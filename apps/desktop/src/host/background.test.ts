@@ -101,6 +101,24 @@ describe('the background store', () => {
     expect(second).toEqual([undefined, url('png', PNG)])
   })
 
+  it('keeps a copy for drawing beside the picture, and lets it go with it', () => {
+    const at = folder()
+    const store = backgroundStore(at)
+    store.save(url('jpeg', JPEG))
+    expect(store.saveShown(url('webp', WEBP))).toBe(true)
+    expect(readdirSync(at).toSorted()).toEqual(['background-shown.webp', 'background.jpeg'])
+    // Only the picture itself is ever handed out to be worked on again.
+    expect(backgroundStore(at).load()).toBe(url('jpeg', JPEG))
+    expect(store.saveShown('https://example.com/sky.png')).toBe(false)
+    expect(existsSync(join(at, 'background-shown.webp'))).toBe(true)
+    // Another picture: a copy of the last one is never drawn for it.
+    store.save(url('png', PNG))
+    expect(readdirSync(at)).toEqual(['background.png'])
+    store.saveShown(url('webp', WEBP))
+    store.saveShown(null)
+    expect(readdirSync(at)).toEqual(['background.png'])
+  })
+
   it('keeps the picture in memory when it has no folder', () => {
     const store = backgroundStore(undefined)
     store.save(url('png', PNG))

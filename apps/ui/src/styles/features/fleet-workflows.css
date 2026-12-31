@@ -116,3 +116,22 @@
 .f-flow-sheet__card > .f-flow-run {
   padding: 0 10px;
 }
+
+/* A webhook's own address, to take from: as the other lines a form has, on a sheet of its own. */
+.f-flow-address {
+  box-sizing: border-box;
+  width: 100%;
+  height: 34px;
+  margin-block: 6px 4px;
+  padding: 0 12px;
+  border: 1px solid var(--f-set-type-edge);
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--f-set-type);
+  color: var(--nd-text);
+  font: 400 12.5px / 18px var(--font-mono);
+}
+
+.f-flow-address:focus {
+  border-color: var(--f-set-type-now);
+}

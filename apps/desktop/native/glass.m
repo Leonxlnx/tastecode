@@ -4,6 +4,7 @@
 // Built by scripts/build-native.js into dist/glass.node.
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
+#import <UserNotifications/UserNotifications.h>
 #include <node_api.h>
 
 static NSString *const kGlass = @"syntax.glass";
@@ -141,12 +142,36 @@ static napi_value Fade(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+// notifications(ask): what macOS lets the app's notifications do, as last heard: the authorization
+// times ten and the style of the banner (apps/desktop/src/notification-state.ts), -1 before the
+// first answer. `ask` forgets it and asks again: the answer comes on a thread of the system's.
+static _Atomic int gNotifications = -1;
+static napi_value Notifications(napi_env env, napi_callback_info info) {
+  size_t count = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &count, args, NULL, NULL);
+  bool ask = false;
+  if (count > 0) napi_get_value_bool(env, args[0], &ask);
+  // Without a bundle there is no notification centre, and asking for it ends the program.
+  if (ask && NSBundle.mainBundle.bundleIdentifier) {
+    gNotifications = -1;
+    [UNUserNotificationCenter.currentNotificationCenter
+        getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+          gNotifications = (int)settings.authorizationStatus * 10 + (int)settings.alertStyle;
+        }];
+  }
+  napi_value said;
+  napi_create_int32(env, gNotifications, &said);
+  return said;
+}
+
 NAPI_MODULE_INIT() {
   napi_property_descriptor all[] = {
     {"pour", NULL, Pour, NULL, NULL, NULL, napi_enumerable, NULL},
     {"tint", NULL, Tint, NULL, NULL, NULL, napi_enumerable, NULL},
     {"grow", NULL, Grow, NULL, NULL, NULL, napi_enumerable, NULL},
     {"fade", NULL, Fade, NULL, NULL, NULL, napi_enumerable, NULL},
+    {"notifications", NULL, Notifications, NULL, NULL, NULL, napi_enumerable, NULL},
   };
   napi_define_properties(env, exports, sizeof(all) / sizeof(all[0]), all);
   return exports;

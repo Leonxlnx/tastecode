@@ -14,6 +14,7 @@ import { setGoneFolders } from './gone'
 import { useSyncExternalStore } from 'react'
 import type { ChatSummary, EngineState, HostMessage, Place } from '@yolren/contracts'
 import { host } from '../../host'
+import { cleanName } from '../../names'
 
 // Holds the window's state: a hot update would start it over empty. A change reloads.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -30,6 +31,11 @@ export type Notice = {
   /** It says what you just did, and this takes it back. `byKeys`: asked for with the keyboard in
       the notice itself, whose focus then needs a place to go. */
   undo?: (byKeys: boolean) => void
+  /** How long it stays, where that is not as long as any other. */
+  stays?: number
+  /** It is gone, whatever took it away: what it offered to take back can't be any more. Told also
+      after `undo`. */
+  left?: () => void
 }
 
 type State = {
@@ -54,11 +60,15 @@ let state: State = {
 }
 const listeners = new Set<() => void>()
 let notices = 0
+/** Words that wait for an Undo to be over (`show`). */
+let waits: Notice | null = null
 
 function set(change: Partial<State>) {
+  const was = state.notice
   state = { ...state, ...change }
   if ('places' in change) setGoneFolders(state.places)
   for (const listener of listeners) listener()
+  if (was && was.n !== state.notice?.n) was.left?.()
 }
 
 const subscribe = (listener: () => void) => {
@@ -67,15 +77,23 @@ const subscribe = (listener: () => void) => {
 }
 
 function wish(key: string, value: Wish['value']) {
+  wishAll([key], value)
+}
+
+/** The same wish for several, in one step: the lists are drawn once for all of them. */
+function wishAll(keys: readonly string[], value: Wish['value']) {
+  if (!keys.length) return
   const wishes = new Map(state.wishes)
-  wishes.set(key, { value, until: Date.now() + WISH_MS })
+  const until = Date.now() + WISH_MS
+  for (const key of keys) wishes.set(key, { value, until })
   set({ wishes })
   setTimeout(() => {
-    const one = state.wishes.get(key)
-    // Already said back, or wished again since.
-    if (!one || one.until > Date.now()) return
+    const now = Date.now()
+    // Not those already said back, or wished again since.
+    const over = keys.filter((key) => (state.wishes.get(key)?.until ?? Infinity) <= now)
+    if (!over.length) return
     const left = new Map(state.wishes)
-    left.delete(key)
+    for (const key of over) left.delete(key)
     set({ wishes: left })
   }, WISH_MS + 50)
 }
@@ -174,7 +192,8 @@ function hear(message: HostMessage) {
       return set({ engine: message.state })
     case 'engine.notice':
       // Turned down: what the server says counts again.
-      return set({ notice: { text: message.text, n: ++notices }, wishes: new Map() })
+      set({ wishes: new Map() })
+      return show({ text: message.text, n: ++notices })
     case 'chat.list': {
       const byId = new Map(message.chats.map((chat) => [chat.id, chat]))
       if (!pinsMoved()) movePins(byId)
@@ -256,22 +275,38 @@ export function placed(places: Place[] | null, wishes: State['wishes']): Place[]
 
 /* ---------- Changing ---------- */
 
-export function pinChat(chat: string, pinned: boolean) {
-  wish(`pin:${chat}`, pinned)
-  host.send({ type: 'chat.pin', chat, pinned })
+export function pinChats(chats: readonly string[], pinned: boolean) {
+  wishAll(
+    chats.map((chat) => `pin:${chat}`),
+    pinned,
+  )
+  for (const chat of chats) host.send({ type: 'chat.pin', chat, pinned })
 }
+export const pinChat = (chat: string, pinned: boolean) => pinChats([chat], pinned)
 
-/** `undo`: what you just did is taken back, and the chat has the place in the list it had. */
-export function archiveChat(chat: string, archived: boolean, undo = false) {
-  wish(`archive:${chat}`, archived)
-  host.send({ type: 'chat.archive', chat, archived, ...(undo ? { undo } : {}) })
+/** `undo`: what you just did is taken back, and the chats have the places in the list they had. */
+export function archiveChats(chats: readonly string[], archived: boolean, undo = false) {
+  wishAll(
+    chats.map((chat) => `archive:${chat}`),
+    archived,
+  )
+  for (const chat of chats)
+    host.send({ type: 'chat.archive', chat, archived, ...(undo ? { undo } : {}) })
 }
+export const archiveChat = (chat: string, archived: boolean, undo = false) =>
+  archiveChats([chat], archived, undo)
 
-/** Puts a chat away until a time; null: brings it back now. `undo`: as for `archiveChat`. */
-export function snoozeChat(chat: string, until: number | null, undo = false) {
-  wish(`snooze:${chat}`, until ?? false)
-  host.send({ type: 'chat.snooze', chat, until, ...(undo ? { undo } : {}) })
+/** Puts chats away until a time; null: brings them back now. `undo`: as for `archiveChats`. */
+export function snoozeChats(chats: readonly string[], until: number | null, undo = false) {
+  wishAll(
+    chats.map((chat) => `snooze:${chat}`),
+    until ?? false,
+  )
+  for (const chat of chats)
+    host.send({ type: 'chat.snooze', chat, until, ...(undo ? { undo } : {}) })
 }
+export const snoozeChat = (chat: string, until: number | null, undo = false) =>
+  snoozeChats([chat], until, undo)
 
 /** A folder opened here (Open folder, New project, a clone) joins the server's projects. */
 export function addPlace(path: string) {
@@ -280,7 +315,7 @@ export function addPlace(path: string) {
 }
 
 export function renamePlace(path: string, name: string) {
-  const next = name.replace(/\s+/g, ' ').trim()
+  const next = cleanName(name)
   if (!next) return
   wish(`place-name:${path}`, next)
   host.send({ type: 'places.rename', path, name: next })
@@ -304,11 +339,25 @@ export function setArchiveAfter(days: number | null) {
 
 /** Says something of the window's own on the sidebar's line, for a few seconds; with `undo`,
     something you did that can be taken back while it stays. */
-export function sayNotice(text: string, undo?: Notice['undo']) {
-  set({ notice: { text, n: ++notices, ...(undo ? { undo } : {}) } })
+export function sayNotice(
+  text: string,
+  undo?: Notice['undo'],
+  more: Pick<Notice, 'stays' | 'left'> = {},
+) {
+  show({ text, n: ++notices, ...(undo ? { undo } : {}), ...more })
+}
+
+/** Something that can only be taken back while its notice is up (`left`) keeps its place: words
+    that offer nothing themselves come after it. */
+function show(notice: Notice) {
+  if (state.notice?.left && !notice.undo) waits = notice
+  else set({ notice })
 }
 
 /** The notice has been shown: it goes. */
 export function doneNotice(n: number) {
-  if (state.notice?.n === n) set({ notice: null })
+  if (state.notice?.n !== n) return
+  const next = waits
+  waits = null
+  set({ notice: next })
 }

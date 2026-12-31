@@ -3,6 +3,9 @@ export const LUNERI_CHANNELS = {
   hostConnect: 'luneri:hostConnect',
   hostPort: 'luneri:hostPort',
   openFolder: 'luneri:openFolder',
+  openFolders: 'luneri:openFolders',
+  /** What the things dropped on the page are: folders, or why not. */
+  dropped: 'luneri:dropped',
   fullScreen: 'luneri:fullScreen',
   maximized: 'luneri:maximized',
   trash: 'luneri:trash',
@@ -13,6 +16,16 @@ export const LUNERI_CHANNELS = {
   notificationClick: 'luneri:notificationClick',
   /** A notification came up where the system plays no sound with one: the page plays it. */
   notificationSound: 'luneri:notificationSound',
+  /** Chats were seen: what the system still shows of them goes. */
+  notificationsSeen: 'luneri:notificationsSeen',
+  /** What the system does with the notifications now (notification-state.ts). */
+  notificationState: 'luneri:notificationState',
+  /** Shows one and answers what came of it. */
+  notificationTest: 'luneri:notificationTest',
+  /** Opens the system's page about them. */
+  notificationSettings: 'luneri:notificationSettings',
+  /** Whether the window is in front of the person (window-front.ts). */
+  front: 'luneri:front',
   /** A right click in a terminal: main shows Copy and Paste. */
   terminalMenu: 'luneri:terminalMenu',
   minimize: 'luneri:minimize',
@@ -22,6 +35,8 @@ export const LUNERI_CHANNELS = {
   theme: 'luneri:theme',
   /** The ground each look's theme gives the window, for before its page is there. */
   grounds: 'luneri:grounds',
+  /** A dropped or picked picture only the system can open; answers it as a data URL. */
+  picture: 'luneri:picture',
   /** A menu item, as the key press the page listens for (luneri-menu.ts). */
   key: 'luneri:key',
   /** A menu item the page does as a command of its own, with no key (luneri-menu.ts). */

@@ -108,6 +108,24 @@ describe('Claude subagent history', () => {
     expect(await f.read()).toEqual(items)
   })
 
+  it('reads an agent of a workflow, whose file lies in the folder of its run', async () => {
+    const f = await fixture()
+    const run = path.join(f.folder, 'workflows', 'wf_12ab')
+    await mkdir(run, { recursive: true })
+    await writeFile(
+      path.join(run, 'agent-inner1.jsonl'),
+      f.side.map((row) => JSON.stringify({ ...row, agentId: 'inner1' })).join('\n') + '\n',
+    )
+    const inner = (transcriptId: string): Item => ({
+      ...f.item,
+      subagent: { id: transcriptId, state: 'completed', transcriptId },
+    })
+    const items = await f.read(inner('inner1'))
+    expect(items[0]).toMatchObject({ type: 'message', role: 'user', text: f.prompt })
+    expect(items).toHaveLength(3)
+    expect(await f.read(inner('inner2'))).toEqual([])
+  })
+
   it('resolves old snapshots through the parent tool result and keeps other agents out', async () => {
     const f = await fixture()
     const foreground = captured.filter((row) => row.agent_id === FOREGROUND)

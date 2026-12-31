@@ -170,7 +170,8 @@ it('shows a day and a sign-in whose models have no price as used', () => {
           ],
           accounts: [
             { id: 'default', label: 'Default', sessions: 1, tokens: 400_000, value: 0 },
-            { id: 'work', label: 'Work', sessions: 1, tokens: 100_000, value: 0 },
+            { id: 'work', label: 'Work', sessions: 1, tokens: 60_000, value: 0 },
+            { id: 'acc-2', label: 'Account 2', sessions: 1, tokens: 40_000, value: 0 },
           ],
         }),
       ],
@@ -178,8 +179,10 @@ it('shows a day and a sign-in whose models have no price as used', () => {
     ),
   )
   expect(rows('By account')).toEqual([
-    { name: 'Default', amount: '400K tokens', width: '40%', quiet: true },
-    { name: 'Work', amount: '100K tokens', width: '10%', quiet: true },
+    // None of them is signed in here any more: each goes by what tells it, never by a number.
+    { name: 'Codex', amount: '400K tokens', width: '40%', quiet: true },
+    { name: 'Work', amount: '60K tokens', width: '6%', quiet: true },
+    { name: 'Removed Codex account', amount: '40K tokens', width: '4%', quiet: true },
   ])
   expect(bars().map((bar) => bar.hasAttribute('data-none'))).toEqual([false, false])
   const plot = host.querySelector<HTMLElement>('.f-usage-chart__plot')!

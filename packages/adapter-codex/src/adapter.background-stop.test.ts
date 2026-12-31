@@ -107,7 +107,9 @@ describe('Codex Stop terminates stopped-turn commands without touching earlier t
     emitTurnCompleted(rpc, turn1, 'completed')
     await vi.waitFor(() => {
       expect(adapter.hasBackgroundWork()).toBe(true)
-      expect(adapter.backgroundTasks()).toEqual([{ id: 'exec-dev', description: 'npm run dev' }])
+      expect(adapter.backgroundTasks()).toMatchObject([
+        { id: 'exec-dev', description: 'npm run dev' },
+      ])
     })
 
     // Turn 2 runs a long foreground command; user presses Stop.
@@ -120,7 +122,9 @@ describe('Codex Stop terminates stopped-turn commands without touching earlier t
     expect(rpc.calls.map((c) => c.method)).not.toContain('thread/backgroundTerminals/clean')
     // Turn 1's dev server stays alive and listed.
     expect(adapter.hasBackgroundWork()).toBe(true)
-    expect(adapter.backgroundTasks()).toEqual([{ id: 'exec-dev', description: 'npm run dev' }])
+    expect(adapter.backgroundTasks()).toMatchObject([
+      { id: 'exec-dev', description: 'npm run dev' },
+    ])
   })
 
   it('discovers processId from backgroundTerminals/list when item/started omits it', async () => {
@@ -231,7 +235,9 @@ describe('Codex Stop terminates stopped-turn commands without touching earlier t
     await expect(adapter.interrupt(THREAD)).rejects.toThrow('not now')
     emitTurnCompleted(rpc, turn1, 'completed')
     await vi.waitFor(() =>
-      expect(adapter.backgroundTasks()).toEqual([{ id: 'exec-dev', description: 'npm run dev' }]),
+      expect(adapter.backgroundTasks()).toMatchObject([
+        { id: 'exec-dev', description: 'npm run dev' },
+      ]),
     )
     expect(terminated).toEqual([])
   })
@@ -272,7 +278,7 @@ describe('Codex Stop terminates stopped-turn commands without touching earlier t
     emitTurnCompleted(rpc, turn2, 'interrupted')
 
     expect(adapter.hasBackgroundWork()).toBe(true)
-    expect(adapter.backgroundTasks()).toEqual([
+    expect(adapter.backgroundTasks()).toMatchObject([
       { id: 'exec-dev', description: 'npm run dev' },
       { id: 'exec-stubborn', description: 'deploy.sh' },
     ])
@@ -280,7 +286,9 @@ describe('Codex Stop terminates stopped-turn commands without touching earlier t
     // User ends only the survivor; the earlier dev server stays running.
     await adapter.stopBackgroundTask('exec-stubborn')
     expect(terminated).toEqual(['505'])
-    expect(adapter.backgroundTasks()).toEqual([{ id: 'exec-dev', description: 'npm run dev' }])
+    expect(adapter.backgroundTasks()).toMatchObject([
+      { id: 'exec-dev', description: 'npm run dev' },
+    ])
     expect(adapter.hasBackgroundWork()).toBe(true)
   })
 })
@@ -314,7 +322,7 @@ describe('Codex background servers and subagents keep the runtime alive (S092)',
     emitTurnCompleted(rpc, turn1, 'completed')
     // Immediately held synchronously so idle retention cannot drop it.
     expect(adapter.hasBackgroundWork()).toBe(true)
-    expect(adapter.backgroundTasks()).toEqual([
+    expect(adapter.backgroundTasks()).toMatchObject([
       { id: 'exec-server', description: 'python3 -m http.server' },
     ])
     expect(workStates).toEqual([true])
@@ -386,7 +394,9 @@ describe('Codex background servers and subagents keep the runtime alive (S092)',
 
     await adapter.stopBackgroundTask('exec-a')
     expect(terminated).toEqual([{ threadId: THREAD, processId: '901' }])
-    expect(adapter.backgroundTasks()).toEqual([{ id: 'exec-b', description: 'npm run watch' }])
+    expect(adapter.backgroundTasks()).toMatchObject([
+      { id: 'exec-b', description: 'npm run watch' },
+    ])
     // Stopping an already-ended task is a no-op.
     await expect(adapter.stopBackgroundTask('exec-a')).resolves.toBeUndefined()
 

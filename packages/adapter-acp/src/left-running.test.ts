@@ -65,7 +65,7 @@ describe('commands an agent leaves running', () => {
       row(15, 1, 1_000_300),
     ])
     await turn(left)
-    expect(left.rows()).toEqual([{ id: 'c1', description: 'npm run dev' }])
+    expect(left.rows()).toEqual([{ id: 'c1', description: 'npm run dev', kind: 'command' }])
     now([row(10, 1, 900_000), row(13, 12, 1_000_900)])
     await vi.advanceTimersByTimeAsync(5000)
     expect(left.rows()).toHaveLength(1)
@@ -94,7 +94,7 @@ describe('commands an agent leaves running', () => {
     expect(left.rows()).toEqual([])
     now([...kept, row(20, 13, Date.now() + 200, 'node')])
     await turn(left, 'c2')
-    expect(left.rows()).toEqual([{ id: 'c2', description: 'npm run dev' }])
+    expect(left.rows()).toMatchObject([{ id: 'c2', description: 'npm run dev' }])
   })
 
   // `npx` fetches a tool server first and starts it seconds later, as the first command runs.
@@ -113,7 +113,7 @@ describe('commands an agent leaves running', () => {
     const at = Date.now()
     now([...agent, ...helper, row(12, 11, at + 200)].map((one) => ({ ...one, ...group })))
     await turn(left, 'c2')
-    expect(left.rows()).toEqual([{ id: 'c2', description: 'npm run dev' }])
+    expect(left.rows()).toMatchObject([{ id: 'c2', description: 'npm run dev' }])
   })
 
   it('does not take what a command left running starts later for the next command', async () => {
@@ -123,7 +123,7 @@ describe('commands an agent leaves running', () => {
     await turn(left)
     now([server, row(13, 12, Date.now() + 200, 'esbuild')])
     await turn(left, 'c2', 'git status')
-    expect(left.rows()).toEqual([{ id: 'c1', description: 'npm run dev' }])
+    expect(left.rows()).toMatchObject([{ id: 'c1', description: 'npm run dev' }])
   })
 
   // A `.cmd` shim starts the agent itself, and a quick first turn runs its command right after.

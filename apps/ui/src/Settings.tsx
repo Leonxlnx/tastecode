@@ -1,21 +1,13 @@
-import { Fold } from './Fold'
-import { Flipping } from './Flipping'
-
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from 'react'
 import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
-import type { Agent } from '@yolren/contracts'
-import { logoFor, refreshAgents, signIn, useAgents, useNow } from './agents'
+import { logoFor, useAgents, useNow } from './agents'
 import {
-  useNotifyLevel,
   setBullets,
-  setNotifyLevel,
   setWhileWorking,
-  testNotification,
   useBullets,
   useCurrentChat,
   useSummary,
   useWhileWorking,
-  type NotifyLevel,
   type WhileWorking,
 } from './chat/store'
 import { setThoughtsShown, useThoughtsShown } from './chat/thoughts'
@@ -24,7 +16,6 @@ import { OPEN_MENU } from './chat/escape'
 import { INDEX_KEYS, STEP_KEYS } from './chat/navigator'
 import { STEER_KEYS } from './chat/whileWorking'
 import { MicIcon } from './features/composer/icons'
-import { setNotifySound, useNotifySound } from './features/notify/sound'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { WAITING_WORDS } from './features/waiting/items'
 import { WAITING_PAGE_KEYS } from './features/waiting/keys'
@@ -32,54 +23,30 @@ import { setCloseSide, useCloseSide, type CloseSide } from './features/tabs/clos
 import type { Choices } from './features/shortcuts/keys'
 import { ShortcutsPage, type ShortcutRow } from './features/shortcuts/ShortcutsPage'
 
-import { useLimitDisplay } from './features/usage/limitDisplay'
 import { host } from './host'
-import { GlobeIcon, RefreshIcon, ThoughtIcon, YouIcon } from './icons'
-import {
-  AgainIcon,
-  BellIcon,
-  BringIcon,
-  BulletsIcon,
-  SoundIcon,
-  TabSideIcon,
-  TryIcon,
-} from './settings/RowIcons'
+import { GlobeIcon, ThoughtIcon, YouIcon } from './icons'
+import { AgainIcon, BringIcon, BulletsIcon, TabSideIcon } from './settings/RowIcons'
 import { settingsProjectOf, useWorkspace } from './workspace'
 import { CloseIcon } from './pages/NavIcons'
-import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Devices } from './settings/Devices'
 import { GitHub } from './settings/GitHub'
-import {
-  GoRow,
-  GoSign,
-  Heading,
-  Nothing,
-  PageTop,
-  Pick,
-  SettingRow,
-  Sign,
-  ToolsPlace,
-} from './settings/parts'
+import { GoRow, Heading, Nothing, Pick, SettingRow, Sign, ToolsPlace } from './settings/parts'
 import { usePhone } from './features/phone/phone'
 import { Phone } from './settings/Phone'
 import { NewChats } from './settings/NewChats'
+import { Notifications } from './settings/Notifications'
 import { SavedPrompts } from './settings/SavedPrompts'
 import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
 import { Usage, usageAvailable } from './settings/Usage'
 
-import { WINDOWS } from './system'
 import './styles/features/settings-sheet.css'
 
 import { Tip } from './Tip'
-import { AddAgentsTool } from './settings/AddAgents'
-import { OwnAgentForm, OwnAgentPage } from './settings/OwnAgent'
-import { AgentGroups } from './settings/AgentGroups'
-import { AgentAccounts } from './settings/Accounts'
-import { agentLine } from './settings/agent-line'
-import { AgentRunRows, InstallAct } from './settings/InstallCard'
+import { AgentOverview, AgentsPage } from './settings/AgentsPage'
+import { AccountsPage } from './settings/Accounts'
 import { ModelsOf } from './settings/Models'
 import { About } from './settings/About'
 import { ImportChats } from './settings/ImportChats'
@@ -89,7 +56,7 @@ import { Appearance } from './settings/Appearance'
 
 import { keepAgent, keptAgent } from './features/mcp/store'
 import { useOnToSignIn } from './features/agentset/setUp'
-import { canSetUp, listAgent, useSetup } from './features/agentset/store'
+import { canSetUp, useSetup } from './features/agentset/store'
 import { showOnboardAgain } from './features/onboard/state'
 import { closeInnermost } from './settings/escape'
 import { FoundSettings, SettingsSearch } from './settings/SettingsSearch'
@@ -146,6 +113,7 @@ export function Toggle({
 export const SETTINGS_SECTION_IDS = [
   'general',
   'appearance',
+  'accounts',
   'agents',
   'import',
   'models',
@@ -169,6 +137,7 @@ type Section = { id: SettingsSection; label: string }
 const SECTIONS: Section[] = [
   { id: 'general', label: 'General' },
   { id: 'appearance', label: 'Appearance' },
+  { id: 'accounts', label: 'Accounts' },
   { id: 'agents', label: 'Agents' },
   { id: 'models', label: 'Models' },
   { id: 'connections', label: 'Connections' },
@@ -198,13 +167,13 @@ const topOf = (id: SettingsSection) => PART_OF[id] ?? id
 /** What the sidebar lists, and at its foot the one page that sets nothing. */
 const GROUPS: { title: string; pages: SettingsSection[] }[] = [
   { title: 'Preferences', pages: ['general', 'appearance', 'shortcuts'] },
-  { title: 'Workspace', pages: ['agents', 'usage', 'schedules'] },
+  { title: 'Workspace', pages: ['accounts', 'agents', 'usage', 'schedules'] },
   { title: 'Integrations', pages: ['github', host.engine ? 'devices' : 'phone'] },
 ]
 const LAST: SettingsSection = 'about'
-/** An agent's page. Its account goes by the list's own name. */
+/** An agent's page. What it is goes by the list's own name. */
 const AGENT_TABS: { id: SettingsSection; label: string }[] = [
-  { id: 'agents', label: 'Account' },
+  { id: 'agents', label: 'Overview' },
   { id: 'models', label: 'Models' },
   { id: 'connections', label: 'Connections' },
   { id: 'skills', label: 'Skills' },
@@ -214,12 +183,6 @@ const DEVICE_TABS: { id: SettingsSection; label: string }[] = [
   { id: 'phone', label: 'Phone' },
 ]
 const labelOf = (id: SettingsSection) => SECTIONS.find((one) => one.id === id)?.label ?? ''
-
-const NOTIFY: { id: NotifyLevel; label: string }[] = [
-  { id: 'all', label: 'Every time' },
-  { id: 'needs-you', label: 'Only when it needs you' },
-  { id: 'off', label: 'Never' },
-]
 
 const WHILE: { id: WhileWorking; label: string }[] = [
   { id: 'queue', label: 'Wait' },
@@ -232,77 +195,14 @@ const CLOSE_SIDES: { id: CloseSide; label: string }[] = [
 ]
 
 function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
-  const level = useNotifyLevel()
-  const sound = useNotifySound()
   const closeSide = useCloseSide()
-  const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
   const bullets = useBullets()
   const thoughts = useThoughtsShown()
   const voice = useVoiceMessages()
   const busy = useWhileWorking()
   return (
     <>
-      <Heading title="Notifications" />
-      <div className="yl-set__sheet">
-        <SettingRow
-          icon={<BellIcon />}
-          label="Notify me when a chat stops"
-          info="When it’s done, needs you or hits an error"
-        >
-          <Pick<NotifyLevel>
-            label="Notify me when a chat stops"
-            value={level}
-            width={230}
-            options={NOTIFY}
-            onChange={(next) => {
-              setNotifyLevel(next)
-              setTested(null)
-            }}
-          />
-        </SettingRow>
-        <Fold>
-          {level !== 'off' && (
-            <Toggle
-              icon={<SoundIcon />}
-              label="Play a sound"
-              info="With each notification"
-              on={sound}
-              onChange={setNotifySound}
-            />
-          )}
-        </Fold>
-        <Fold>
-          {level !== 'off' && (
-            <SettingRow
-              icon={<TryIcon />}
-              label="Try a notification"
-              info="See what one looks like"
-              detail={
-                tested && (
-                  <span className="yl-arrive" key={tested} role="status">
-                    {tested === 'blocked'
-                      ? 'Your browser blocks them.'
-                      : // macOS shows none of an app until it is allowed to, and doesn't say so here.
-                        MAC && host.available
-                        ? 'Sent. Not there? Allow it in System Settings.'
-                        : // Windows shows notifications at the bottom right.
-                          `Sent, at the ${WINDOWS ? 'bottom' : 'top'} right of your screen.`}
-                  </span>
-                )
-              }
-            >
-              <button
-                className="yl-set__btn"
-                onClick={() =>
-                  void testNotification().then((ok) => setTested(ok ? 'sent' : 'blocked'))
-                }
-              >
-                Send
-              </button>
-            </SettingRow>
-          )}
-        </Fold>
-      </div>
+      <Notifications />
 
       <NewChats />
 
@@ -393,198 +293,29 @@ function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
   )
 }
 
-/** An agent in the list: who it runs as and how that stands (settings/agent-line.ts), and in a line of
-    its own that there is a newer version. Pressed, its own page opens. One that isn't here is set up in
-    one press, one that nobody is signed in to has its Sign in on the row. Several of these buttons
-    stand under each other, so all of them are quiet: the app's colour is for the agent's own page. */
-function AgentRow({
-  agent,
-  now,
-  onOpen,
-  onSetUp,
-}: {
-  agent: Agent
-  now: number
-  onOpen: () => void
-  onSetUp: () => void
-}) {
-  const missing = agent.installed === false
-  const setup = useSetup()
-  const line = agentLine(agent, now, useLimitDisplay())
-  const { state, signsIn } = line
-  const choice = setup.roster.find((one) => one.id === agent.id)
-  const about = missing
-    ? (choice?.about ?? '')
-    : (setup.own?.find((one) => one.id === agent.id)?.command ?? line.about)
-  /** It stands here because it was asked for, and nothing goes on with it: it can go again. */
-  const drops = missing && choice?.asked && !setup.runs.some((run) => run.agent === agent.id)
-  const words = (
-    <>
-      <Sign>
-        <ProviderLogo src={logoFor(agent)} />
-      </Sign>
-      <span className="yl-set__words">
-        <span className="yl-set__label">{agent.name}</span>
-        {about && (
-          <span className="yl-set__about" title={about}>
-            {about}
-          </span>
-        )}
-      </span>
-    </>
-  )
-  return (
-    <div className="f-set-agent" data-flip={agent.id} data-signs-in={signsIn || undefined}>
-      {missing ? (
-        <div className="yl-set__option" data-big="">
-          {words}
-          {drops && (
-            <button
-              type="button"
-              className="yl-tool f-agentset-drop"
-              aria-label={`Take ${agent.name} off this page`}
-              onClick={() => listAgent(agent.id, false)}
-            >
-              <CloseIcon size={14} />
-            </button>
-          )}
-          <InstallAct agent={agent} onStart={onSetUp} />
-        </div>
-      ) : (
-        <button
-          type="button"
-          className="f-set__go"
-          data-big=""
-          data-agent={agent.id}
-          onClick={onOpen}
-        >
-          {words}
-          {state && (
-            <span className="f-set__go-end" data-high={state.high ? '' : undefined}>
-              {state.text}
-            </span>
-          )}
-          <GoSign />
-        </button>
-      )}
-      {signsIn && (
-        <button
-          type="button"
-          className="yl-set__btn"
-          aria-label={`Sign in to ${agent.name}`}
-          onClick={() => {
-            signIn(agent.id, agent.active)
-            onOpen()
-          }}
-        >
-          Sign in
-        </button>
-      )}
-      <AgentRunRows agent={agent} brief />
-    </div>
-  )
-}
-
-function Agents({
-  onOpen,
-  onSetUp,
-}: {
-  onOpen: (agent: string) => void
-  /** An agent's install was started here: its sign-in comes next. */
-  onSetUp: (agent: string) => void
-}) {
-  const { known, agents } = useAgents()
-  const setup = useSetup()
-  const now = useNow()
-  const [adding, setAdding] = useState(false)
-  const here = agents.filter((agent) => agent.installed !== false)
-  const missing = agents.filter((agent) => agent.installed === false)
-  /** What isn't installed waits behind the tool at the top (settings/AddAgents.tsx) and stands here
-      only once it was asked for. With nothing installed at all, it is what there is to begin with. */
-  const more =
-    here.length === 0 || !canSetUp()
-      ? missing
-      : missing.filter(
-          (agent) =>
-            setup.runs.some((run) => run.agent === agent.id) ||
-            setup.roster.some((one) => one.id === agent.id && one.asked),
-        )
-  const rows = (list: Agent[]) => (
-    <Flipping of={list.map((agent) => agent.id).join(' ')} className="yl-set__sheet f-set__agents">
-      {list.map((agent) => (
-        <AgentRow
-          key={agent.id}
-          agent={agent}
-          now={now}
-          onOpen={() => onOpen(agent.id)}
-          onSetUp={() => onSetUp(agent.id)}
-        />
-      ))}
-    </Flipping>
-  )
-  return (
-    <>
-      <PageTop title="Agents">
-        <AddAgentsTool onSetUp={onSetUp} onOwn={() => setAdding(true)} />
-        <LimitsAgain />
-      </PageTop>
-      {host.demo && (
-        <p className="yl-set__hint">These are examples. In the desktop app you connect your own.</p>
-      )}
-      {known ? here.length > 0 && rows(here) : <Looking />}
-      {known && more.length > 0 && (
-        <>
-          <Heading title={here.length === 0 ? 'Set one up to begin' : 'Not installed'} />
-          {rows(more)}
-        </>
-      )}
-      <Fold>{adding && <OwnAgentForm onClose={() => setAdding(false)} />}</Fold>
-      <AgentGroups />
-    </>
-  )
-}
-
-/** The answers come in one by one where they stand, so the press itself is answered by one turn. */
-function LimitsAgain() {
-  const [turns, setTurns] = useState(0)
-  return (
-    <button
-      className="yl-tool"
-      aria-label="Read limits again"
-      onClick={() => {
-        setTurns(turns + 1)
-        refreshAgents()
-      }}
-    >
-      <span className="yl-spin" key={turns} data-run={turns > 0 || undefined}>
-        <RefreshIcon />
-      </span>
-      <Tip label="Read limits again" end />
-    </button>
-  )
-}
-
-/** The limits are read as the agents come up, once for the list and every agent's page in it. */
+/** The limits are read as the accounts come up. */
 function FreshLimits() {
   const { complete, agents } = useAgents()
   useFreshLimits(agents, complete, useNow())
   return null
 }
 
-/** One agent: who it runs as, its models, its connections and its skills, a tab each. */
+/** One agent: what it is, its models, its connections and its skills, a tab each. */
 function AgentPage({
   id,
   tab,
+  onAccounts,
+  onNewChats,
   onGone,
 }: {
   id: string
   tab: SettingsSection
+  onAccounts: () => void
+  onNewChats: () => void
   /** It was removed here. */
   onGone: () => void
 }) {
   const { known, agents } = useAgents()
-  const own = useSetup().own?.find((one) => one.id === id)
-  const now = useNow()
   const { cwd, name } = useFolder()
   const agent = agents.find((one) => one.id === id)
   // Not known yet, or none at all: the lists say so themselves.
@@ -601,14 +332,8 @@ function AgentPage({
   if (tab === 'models') return <ModelsOf agent={agent} />
   if (tab === 'connections') return <McpServers cwd={cwd} project={name} only={id} />
   if (tab === 'skills') return <SkillList cwd={cwd} only={id} />
-  if (own) return <OwnAgentPage agent={agent} own={own} onGone={onGone} />
   return (
-    <>
-      <PageTop title={agent.name}>
-        <LimitsAgain />
-      </PageTop>
-      <AgentAccounts agent={agent} now={now} />
-    </>
+    <AgentOverview agent={agent} onAccounts={onAccounts} onNewChats={onNewChats} onGone={onGone} />
   )
 }
 
@@ -616,49 +341,6 @@ function AgentPage({
 // ApiConnection.tsx, pr/Review.tsx) still use this and `Segments` of his earlier helpers.
 export { Segments } from './Segments'
 export { Heading, PageTop } from './settings/parts'
-
-/** A form's field: its label over it, on the soft grey. */
-export function Field({
-  label,
-  value,
-  placeholder,
-  onChange,
-  mono,
-  focus,
-  type,
-}: {
-  label: string
-  value: string
-  placeholder: string
-  onChange: (value: string) => void
-  mono?: boolean
-  focus?: boolean
-  /** What the browser helps with: `date` and `time` bring their own way to pick one. */
-  type?: 'text' | 'date' | 'time'
-}) {
-  const input = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (!focus) return
-    const timer = setTimeout(() => input.current?.focus({ preventScroll: true }), 60)
-    return () => clearTimeout(timer)
-  }, [focus])
-  return (
-    <label className="yl-np__field">
-      <span className="yl-np__label">{label}</span>
-      <input
-        ref={input}
-        className="yl-np__input"
-        type={type ?? 'text'}
-        data-mono={mono || undefined}
-        value={value}
-        placeholder={placeholder}
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </label>
-  )
-}
 
 function useFolder() {
   const workspace = useWorkspace()
@@ -695,6 +377,16 @@ function shortcutGroups(chosen: Choices): { name: string; rows: ShortcutRow[] }[
         ['Your next message', STEP_KEYS.down],
         ['Go to a message', INDEX_KEYS],
         ['Stop the agent', `${mod('.')}  or  esc`],
+      ]),
+    },
+    {
+      name: 'Sidebar',
+      rows: fixed([
+        ['Choose several chats', MAC ? '⌘ click' : 'Ctrl click'],
+        ['Choose all chats up to one', MAC ? '⇧ click' : 'Shift click'],
+        ['Choose all chats of a project', mod('A')],
+        ['Delete the chosen chats', MAC ? '⌫' : 'Del'],
+        ['Rename a chat or project', 'F2'],
       ]),
     },
     {
@@ -933,12 +625,15 @@ export function Settings({
   const [section, setSection] = useState<SettingsSection>(asked)
   /** The agent whose page is up; none while the list of them is. */
   const [agentAt, setAgentAt] = useState<string | null>(null)
+  /** The agent whose accounts were asked for from its row or its page: they come into view. */
+  const [accountsOf, setAccountsOf] = useState<string | null>(null)
   const [taken, setTaken] = useState(run)
   const [query, setQuery] = useState('')
   if (run !== taken) {
     setTaken(run)
     setSection(asked)
     setAgentAt(null)
+    setAccountsOf(null)
     setQuery('')
   }
   // A build without phone access has no page about it.
@@ -964,14 +659,19 @@ export function Settings({
   const go = (id: SettingsSection, agent: string | null) => {
     if (back === null) leftAt.current = { shown, top: body.current?.scrollTop ?? 0 }
     setAgentAt(agent)
+    setAccountsOf(null)
     if (agent) keepAgent(agent)
     setSection(id)
     onSection?.(id)
   }
   const pick = (id: SettingsSection) => go(id, null)
+  const toAccounts = (agent: string) => {
+    pick('accounts')
+    setAccountsOf(agent)
+  }
   const setUp = useOnToSignIn(top === 'agents' && !closing, useSetup().roster, (agent) => {
-    // On to its own page, where a sign-in says what to do; not away from another agent's.
-    if (section === 'agents' && agentAt === null) go('agents', agent)
+    // On to its accounts, where a sign-in says what to do; not away from another agent's page.
+    if (section === 'agents' && agentAt === null) toAccounts(agent)
   })
   const tabs =
     agentPage !== null
@@ -1131,7 +831,7 @@ export function Settings({
           <Foot />
         </div>
         <div className="f-set__main" role="tabpanel" aria-label={title}>
-          {top === 'agents' && <FreshLimits />}
+          {top === 'accounts' && <FreshLimits />}
           {/* A page behind a row comes in from the side, over the one the row is on. */}
           <Slide group={top} at={back ? 1 : 0}>
             <div className="f-set__whole">
@@ -1169,13 +869,31 @@ export function Settings({
                   <div className="f-set__body yl-set" ref={body} onScroll={markOver}>
                     <div className="yl-set__content" key={shown} data-section={section}>
                       {agentPage !== null ? (
-                        <AgentPage id={agentPage} tab={section} onGone={() => pick('agents')} />
+                        <AgentPage
+                          id={agentPage}
+                          tab={section}
+                          onAccounts={() => toAccounts(agentPage)}
+                          onNewChats={() => pick('general')}
+                          onGone={() => pick('agents')}
+                        />
                       ) : (
                         <>
                           {section === 'general' && <General onPage={pick} />}
                           {section === 'appearance' && <Appearance />}
+                          {section === 'accounts' && (
+                            <AccountsPage
+                              at={accountsOf}
+                              onAgent={(agent) => go('agents', agent)}
+                              onAgents={() => pick('agents')}
+                              onUsage={() => pick('usage')}
+                            />
+                          )}
                           {section === 'agents' && (
-                            <Agents onOpen={(agent) => go('agents', agent)} onSetUp={setUp} />
+                            <AgentsPage
+                              onOpen={(agent) => go('agents', agent)}
+                              onAccounts={toAccounts}
+                              onSetUp={setUp}
+                            />
                           )}
                           {section === 'import' && <ImportChats />}
                           {section === 'usage' && <Usage />}

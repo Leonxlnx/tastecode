@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fieldIn, typeInto } from './Form.test-support'
 import type { AgentMcpState } from '@yolren/contracts'
 
 vi.mock('../host', () => ({
@@ -107,6 +108,47 @@ describe('Settings › Connections: an agent without MCP', () => {
     expect(page.textContent).not.toContain('can’t be shown here')
   })
 
+  it('shows whose a connection is, by its address, and what goes on with it in its place', () => {
+    const one = (name: string, more: object) => ({
+      id: name,
+      name,
+      from: 'agent',
+      on: true,
+      state: 'ready',
+      tools: [],
+      resources: 0,
+      templates: 0,
+      can: {},
+      ...more,
+    })
+    shown.state = {
+      ...state('claude-code', 'Claude Code', { listed: true, add: true, hide: false }),
+      servers: [
+        one('notes', { kind: 'http', detail: 'mcp.notion.com' }),
+        one('playwright', { kind: 'stdio', detail: 'npx' }),
+        one('github', { kind: 'http', detail: 'mcp.example.org' }),
+        one('figma', { kind: 'http', detail: 'mcp.figma.com', state: 'failed' }),
+        one('linear', { kind: 'http', detail: 'mcp.linear.app', on: false }),
+      ],
+    } as unknown as AgentMcpState
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    const icons = [...page.querySelectorAll('.f-mcp-mark')]
+    const looks = icons.map((icon) => {
+      const mark = icon.querySelector<HTMLElement>('.yl-logo')
+      if (!mark) return 'none'
+      return /brands\/([a-z]+)/.exec(mark.getAttribute('style') ?? '')?.[1] ?? 'letter'
+    })
+    // One that calls itself GitHub and answers elsewhere wears a letter, not GitHub's mark.
+    expect(looks).toEqual(['notion', 'playwright', 'letter', 'none', 'linear'])
+    expect(icons.map((icon) => icon.hasAttribute('data-off'))).toEqual([
+      false,
+      false,
+      false,
+      false,
+      true,
+    ])
+  })
+
   it('says once where a connection is from, and nothing that isn’t so of one added here', () => {
     const one = (id: string, from: 'agent' | 'tastecode') => ({
       id,
@@ -210,28 +252,21 @@ describe('Settings › Connections: an agent without MCP', () => {
 })
 
 describe('Settings › Connections: adding one', () => {
-  const type = (label: string, words: string) =>
-    act(() => {
-      const input = [...page.querySelectorAll('label')]
-        .find((one) => one.textContent?.startsWith(label))!
-        .querySelector('input')!
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, words)
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+  const type = (label: string, words: string) => typeInto(fieldIn(page, label), words)
   const open = () => {
     shown.state = state('codex', 'Codex', { listed: true, add: true, hide: false })
     act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
     act(() => page.querySelector<HTMLElement>('.yl-set__add')!.click())
   }
 
-  it('says why a name can’t be used, not only a gray Add', () => {
+  it('says why a name can’t be used, not only a gray Add', async () => {
     open()
-    type('Name', 'My tools')
-    type('Address or command', 'https://mcp.example.com/mcp')
+    await type('Name', 'My tools')
+    await type('Address or command', 'https://mcp.example.com/mcp')
     const add = page.querySelector<HTMLButtonElement>('form [type="submit"]')!
     expect(add.disabled).toBe(true)
     expect(page.querySelector('[role="alert"]')!.textContent).toContain('can’t have spaces')
-    type('Name', 'my-tools')
+    await type('Name', 'my-tools')
     expect(add.disabled).toBe(false)
   })
 

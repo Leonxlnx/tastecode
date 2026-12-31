@@ -66,19 +66,6 @@ const ownServerListening: Promise<void> | undefined = isOwnServerToken(ownServer
  */
 const api = {
   pickFolder: (): Promise<string | undefined> => ipcRenderer.invoke('harness:pickFolder'),
-  droppedFolderPaths: (files: File[]): Promise<string[]> => {
-    const paths = Array.from(files)
-      .slice(0, 128)
-      .map((file) => {
-        try {
-          return webUtils.getPathForFile(file)
-        } catch {
-          return ''
-        }
-      })
-      .filter(Boolean)
-    return ipcRenderer.invoke('harness:droppedFolderPaths', paths)
-  },
   pickSkillFolder: (): Promise<string | undefined> => ipcRenderer.invoke('harness:pickSkillFolder'),
   pickFiles: (): Promise<PickedAttachment[]> => ipcRenderer.invoke('harness:pickFiles'),
   droppedFilePath: (file: File): string | undefined => {

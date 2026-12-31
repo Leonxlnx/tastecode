@@ -174,6 +174,25 @@ describe('Find in chat', () => {
     expect(current()?.toString()).toBe('okapi')
   })
 
+  it('finds what a step failed with, which its closed row does not say', async () => {
+    const failed = { ...ran('r1', 'pnpm test'), state: 'failed', output: 'Error: a lost zebra' }
+    const passed = { ...ran('r2', 'pnpm build'), output: 'built an okapi' }
+    await history([
+      asked('u1', 'Go'),
+      failed as ChatItem,
+      passed as ChatItem,
+      said('m1', 'Done.'),
+      ended(1),
+    ])
+    await draw()
+    await find('zebra')
+    expect(count()).toBe('1/1')
+    expect([isOpen('work:turn:t1'), isOpen('r1'), isOpen('r2')]).toEqual([true, true, false])
+    // What other steps printed is read once they are opened.
+    await find('okapi')
+    expect(count()).toBe('None')
+  })
+
   it('opens a fold only when it stands on a match in it', async () => {
     await history([
       asked('u1', 'Look for the zebra'),
@@ -380,6 +399,25 @@ describe('a hit of the palette', () => {
     await wait(400)
     expect(count()).toBe('3/3')
     expect(current()?.startContainer.nodeValue).toBe('login two')
+  })
+
+  it('starts at the first match of a turn that a restart cut, whichever part a hit is in', async () => {
+    await history([
+      ...turns,
+      asked('u3', 'Go on'),
+      said('m3', 'login three'),
+      { ...ended(3), state: 'stopped', cut: true } as ChatItem,
+      { id: 'went-on-x', kind: 'notice', text: 'Went on after the app restarted' },
+      said('m4', 'login four'),
+      ended(4),
+      asked('u5', 'Thanks'),
+      said('m5', 'login five'),
+      ended(5),
+    ])
+    await draw()
+    await act(async () => askFind('c1', 'login', '', 't3'))
+    await wait(400)
+    expect(current()?.startContainer.nodeValue).toBe('login three')
   })
 
   it('marks the place in a chat that comes up with it, not only in the one on the screen', async () => {

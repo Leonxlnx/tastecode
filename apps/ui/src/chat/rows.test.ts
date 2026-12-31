@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem } from '@yolren/contracts'
 import {
+  chatRowsKeeper,
   chatRowsOf,
   foldEarlier,
   lineAfter,
@@ -92,15 +93,11 @@ describe('lineAfter', () => {
     expect(place([text('x0', 'a'), turn('turn0'), notice, user('u1'), tool('t1')])).toBe('u1')
   })
 
-  it('is the reply to it once more than words follows the reply', () => {
+  it('stays under it whatever the agent says and does next', () => {
     const thought = { id: 'th1', kind: 'thinking' } as unknown as ChatItem
-    // Only words so far: they may be the whole answer, whose line stands over it.
     expect(place([user('u1'), text('x0', 'On it')])).toBe('u1')
-    expect(place([user('u1'), thought, text('x0', 'On it'), text('x1', 'and')])).toBe('u1')
-    expect(place([user('u1'), thought, text('x0', 'On it'), tool('t1')])).toBe('x0')
-    expect(place([user('u1'), text('x0', 'On it'), notice, tool('t1'), text('x1', 'b')])).toBe('x0')
-    // Work before the first words: they are no reply.
-    expect(place([user('u1'), tool('t1'), text('x0', 'Found it'), tool('t2')])).toBe('u1')
+    expect(place([user('u1'), thought, text('x0', 'On it'), tool('t1')])).toBe('u1')
+    expect(place([user('u1'), text('x0', 'On it'), notice, tool('t1'), text('x1', 'b')])).toBe('u1')
   })
 
   it('is where the "Worked for" line stands when the turn ends', () => {
@@ -120,7 +117,6 @@ describe('lineAfter', () => {
   it('is the top of a turn the agent began by itself, or the line that says why it began', () => {
     const before = [user('u0'), text('x0', 'a'), turn('turn0')]
     expect(place([...before, tool('t1')])).toBe(TURN_TOP)
-    // Its first words answer nobody: they are not lifted over the line.
     expect(place([...before, text('x1', 'Going on'), tool('t1')])).toBe(TURN_TOP)
     expect(place([...before, notice])).toBe('n1')
     expect(place([...before, notice, text('x1', 'Going on'), tool('t1')])).toBe('n1')
@@ -160,15 +156,14 @@ describe('chatRowsOf', () => {
     ])
     expect(rows.map(name)).toEqual([
       'u1',
-      'x0',
-      'work[steps:1,x1,steps:1]',
+      'work[x0,steps:1,x1,steps:1]',
       'x2',
       'turn1',
       'u2',
       'steps:1',
       'x3',
     ])
-    expect(starts).toEqual([0, 5])
+    expect(starts).toEqual([0, 4])
     // A side chat keeps every row.
     expect(rowsOf([user('u1'), tool('t1'), text('x1', 'a'), turn('turn1')]).rows).toHaveLength(4)
   })
@@ -193,8 +188,7 @@ describe('chatRowsOf', () => {
     ]
     expect(chatRowsOf(list).rows.map(name)).toEqual([
       'u1',
-      'x0',
-      'work[steps:1,x1,steps:1,steps:1,x3,x5,steps:1]',
+      'work[x0,steps:1,x1,steps:1,steps:1,x3,x5,steps:1]',
       'u2',
       'x2',
       'u3',
@@ -268,7 +262,6 @@ describe('chatRowsOf', () => {
       'steps',
       'item',
       'work',
-      'steps',
       'item',
     ])
     expect(line.kind === 'work' && line.steps).toBe(1)
@@ -319,10 +312,10 @@ describe('chatRowsOf', () => {
       turn('turn1'),
       user('u2'),
     ])
-    expect(rows.map(name)).toEqual(['u1', 'x0', 'work[steps:2]', 'p1', 'x1', 'turn1', 'u2'])
+    expect(rows.map(name)).toEqual(['u1', 'work[x0,steps:2]', 'p1', 'x1', 'turn1', 'u2'])
     // The plan card once, never inside the work.
     expect(rows.filter((row) => row.kind === 'item' && row.item.id === 'p1')).toHaveLength(1)
-    expect(starts).toEqual([0, 6])
+    expect(starts).toEqual([0, 5])
     // A plan as the turn's last words: still the work over it.
     expect(chatRowsOf([user('u1'), tool('t1'), plan('p1'), turn('turn1')]).rows.map(name)).toEqual([
       'u1',
@@ -384,7 +377,7 @@ describe('chatRowsOf', () => {
       'turn1',
     ])
     // The same while the turn goes on.
-    const going = [...work, text('x1', 'next'), tool('t5'), text('x2', 'and'), tool('t6')]
+    const going = [...work, text('x1', 'next'), tool('t5')]
     const { rows, starts } = chatRowsOf(going)
     const folded = foldEarlier(rows, starts.at(-1)!, sightOf(rows, starts.at(-1)!))
     expect(folded.map(name)).toEqual([
@@ -393,8 +386,6 @@ describe('chatRowsOf', () => {
       'c2',
       'r2',
       'x1',
-      'steps:1',
-      'x2',
       'steps:1',
     ])
   })
@@ -492,25 +483,43 @@ describe('chatRowsOf', () => {
     ])
   })
 
-  it('has the line of a turn that ended early over its steps, which stay in sight', () => {
+  it('folds a turn that ended early the same way, over the last words it wrote', () => {
     const list = [user('u1'), text('x0', 'On it'), tool('t1'), text('x1', 'a'), tool('t2')]
-    const open = ['u1', 'x0', 'work[]', 'steps:1', 'x1', 'steps:1', 'turn1']
-    expect(early(list, { state: 'stopped' })).toEqual(open)
-    expect(early(list, { state: 'failed' })).toEqual(open)
-    expect(early([user('u1'), tool('t1'), text('x1', 'a')], { state: 'failed' })).toEqual([
+    const folded = ['u1', 'work[x0,steps:1,steps:1]', 'x1', 'turn1']
+    expect(early(list, { state: 'stopped' })).toEqual(folded)
+    expect(early(list, { state: 'failed' })).toEqual(folded)
+    // With no word of the agent's there is the line alone.
+    expect(early([user('u1'), tool('t1')], { state: 'stopped' })).toEqual([
       'u1',
-      'work[]',
-      'steps:1',
-      'x1',
+      'work[steps:1]',
       'turn1',
     ])
   })
 
-  it('leaves a turn with a card of its own (the app closed, a limit) as it was', () => {
+  it('leaves a turn with a card of its own (the app closed, a limit) as it was, until more is said', () => {
     const list = [user('u1'), tool('t1'), text('x1', 'a')]
     const as = ['u1', 'steps:1', 'x1', 'turn1']
-    expect(early(list, { state: 'stopped', cut: true })).toEqual(as)
-    expect(early(list, { state: 'failed', limit: true })).toEqual(as)
+    for (const how of [
+      { state: 'stopped', cut: true },
+      { state: 'failed', limit: true },
+    ]) {
+      expect(early(list, how)).toEqual(as)
+      const { rows, starts } = chatRowsOf([...list, ended(how), user('u2')])
+      expect(rows.map(name)).toEqual(['u1', 'work[steps:1]', 'x1', 'turn1', 'u2'])
+      expect(starts).toEqual([0, 4])
+    }
+  })
+
+  it('keeps the last picture it showed over an answer that has none', () => {
+    const shot = (id: string) => text(id, 'So it looks now: ![start](shots/start.png)')
+    const chart = text('v1', '```visual\n{}\n```')
+    const list = (...last: ChatItem[]) =>
+      chatRowsOf([user('u1'), shot('s1'), tool('t1'), chart, tool('t2'), ...last, turn('turn1')])
+        .rows.map(name)
+        .slice(1)
+    expect(list(text('x1', 'Done'))).toEqual(['work[s1,steps:1,steps:1]', 'v1', 'x1', 'turn1'])
+    // An answer with a picture of its own stands alone.
+    expect(list(shot('x1'))).toEqual(['work[s1,steps:1,v1,steps:1]', 'x1', 'turn1'])
   })
 
   describe('a turn read from the saved chat of another app', () => {
@@ -532,7 +541,7 @@ describe('chatRowsOf', () => {
     it('keeps its last words in sight when more steps came after them', () => {
       const list = [user('u1'), text('x1', 'a'), tool('t1'), text('x2', 'b'), tool('t2')]
       const before = chatRowsOf([...list, ended('stopped')])
-      expect(before.rows.map(name)).toEqual(['u1', 'x1', 'work[steps:1,steps:1]', 'x2', 'turn1'])
+      expect(before.rows.map(name)).toEqual(['u1', 'work[x1,steps:1,steps:1]', 'x2', 'turn1'])
     })
 
     it('keeps all it wrote and thought in sight where no line could say what is folded', () => {
@@ -553,13 +562,12 @@ describe('chatRowsOf', () => {
         ]).rows.map(name)
       expect(chat(untimed({}))).toEqual(['u1', 'work[]', 'x0', 'steps:1', 'x1', 'x2', 'turn1'])
       // Its steps, its time or that it was stopped is something to say.
-      const line = ['u1', 'x0', 'work[steps:1,x1]', 'x2', 'turn1']
+      const line = ['u1', 'work[x0,steps:1,x1]', 'x2', 'turn1']
       expect(chat(untimed({ ms: 5000 }))).toEqual(line)
       expect(chat(untimed({ state: 'stopped' }))).toEqual(line)
       expect(chat(untimed({}), tool('t1'))).toEqual([
         'u1',
-        'x0',
-        'work[steps:1,x1,steps:2]',
+        'work[x0,steps:1,x1,steps:2]',
         'x2',
         'turn1',
       ])
@@ -627,41 +635,31 @@ describe('the earlier work of a turn that goes on', () => {
     tool('t4'),
   ]
 
-  it('is one line over the newest two stretches, which stay', () => {
-    // Two stretches after its first steps: those are one line of their own already.
-    expect(view(long).map(name)).toEqual(['u1', 'x0', 'steps:1', 'x1', 'steps:2', 'x2', 'steps:1'])
-    const more = view([...long, text('x3', 'The footer')])
-    expect(more.map(name)).toEqual([
+  it('is one line over the newest stretch, which stays', () => {
+    // Nothing is folded before something else follows.
+    expect(view(long.slice(0, 3)).map(name)).toEqual(['u1', 'x0', 'steps:1'])
+    // Steps before any words are one line of their own already.
+    expect(view([user('u1'), tool('t0'), text('x1', 'The rows')]).map(name)).toEqual([
       'u1',
-      'x0',
-      'earlier[steps:1,x1,steps:2]',
-      'x2',
       'steps:1',
-      'x3',
+      'x1',
     ])
-    const next = view([...long, text('x3', 'The footer'), tool('t5'), text('x4', 'The tests')])
-    expect(next.map(name)).toEqual([
-      'u1',
-      'x0',
-      'earlier[steps:1,x1,steps:2,x2,steps:1]',
-      'x3',
-      'steps:1',
-      'x4',
-    ])
-    expect(stepsIn(next)).toBe(5)
+    expect(view(long).map(name)).toEqual(['u1', 'earlier[x0,steps:1,x1,steps:2]', 'x2', 'steps:1'])
+    const next = view([...long, text('x3', 'The footer')])
+    expect(next.map(name)).toEqual(['u1', 'earlier[x0,steps:1,x1,steps:2,x2,steps:1]', 'x3'])
+    expect(stepsIn(next)).toBe(4)
     // Where the working line stands does not change with it.
-    expect(lineAfter(next, 0)).toBe('x0')
+    expect(lineAfter(next, 0)).toBe('u1')
   })
 
-  it('folds as well where the turn went on by itself, with no message over it', () => {
-    const note = { id: 'n1', kind: 'notice', text: 'Went on' } as unknown as ChatItem
+  it('folds as well where something of the app’s stands over the turn, and no message', () => {
+    const note = { id: 'n1', kind: 'notice', text: 'Sub-agents finished' } as unknown as ChatItem
     const on = [note, tool('t1'), text('x1', 'The rows'), tool('t2'), text('x2', 'The headers')]
     const before = [user('u1'), text('x0', 'On it'), turn('e1')]
-    const { rows, starts } = chatRowsOf([...before, ...on, tool('t3'), text('x3', 'The footer')])
+    const { rows, starts } = chatRowsOf([...before, ...on])
     const start = starts.at(-1)!
     const shown = foldEarlier(rows, start, sightOf(rows, start)).slice(start)
-    expect(shown.map(name)).toEqual(['n1', 'earlier[steps:1,x1,steps:1]', 'x2', 'steps:1', 'x3'])
-    // Its line stands on top, under what says that it went on.
+    expect(shown.map(name)).toEqual(['n1', 'earlier[steps:1,x1,steps:1]', 'x2'])
     expect(lineAfter(rows, start)).toBe('n1')
   })
 
@@ -683,20 +681,18 @@ describe('the earlier work of a turn that goes on', () => {
     ]
     expect(view(list).map(name)).toEqual([
       'u1',
-      'earlier[steps:1,x1,steps:1,steps:1]',
+      'earlier[steps:1,x1,steps:1,steps:1,x3,steps:1]',
       'steps:1',
       'p1',
       'u2',
       'x2',
-      'x3',
-      'steps:1',
       'x4',
     ])
   })
 
   describe('in a turn the agent began by itself', () => {
     const before = [user('u1'), tool('t0'), turn('turn0')]
-    const went = { id: 'n1', kind: 'notice', text: 'Went on after the app restarted' } as ChatItem
+    const woke = { id: 'n1', kind: 'notice', text: 'Sub-agents finished' } as ChatItem
     const parts = (count: number, from = 0) =>
       Array.from({ length: count }, (_, n) => [
         text(`x${from + n}`, `Part ${from + n}`),
@@ -704,13 +700,11 @@ describe('the earlier work of a turn that goes on', () => {
       ]).flat()
 
     it('folds as in any other, under the line that says why it began', () => {
-      expect(view([...before, went, ...parts(2)]).map(name)).not.toContain('earlier')
-      const rows = view([...before, went, tool('s1'), ...parts(300)])
+      expect(view([...before, woke, ...parts(2)]).map(name)).not.toContain('earlier')
+      const rows = view([...before, woke, tool('s1'), ...parts(300)])
       expect(rows.slice(3).map((row) => (row.kind === 'earlier' ? row.steps : name(row)))).toEqual([
         'n1',
-        299,
-        'x298',
-        'steps:1',
+        300,
         'x299',
         'steps:1',
       ])
@@ -719,24 +713,7 @@ describe('the earlier work of a turn that goes on', () => {
         view([...before, ...parts(4)])
           .slice(3)
           .map(name),
-      ).toEqual(['earlier[x0,steps:1,x1,steps:1]', 'x2', 'steps:1', 'x3', 'steps:1'])
-    })
-
-    it('stays folded once that turn was cut off as well', () => {
-      const cut = { id: 'e1', kind: 'turn', state: 'stopped', cut: true, files: [] }
-      const list = [...before, went, ...parts(3), cut as unknown as ChatItem]
-      const { rows } = chatRowsOf([...list, { ...went, id: 'n2' } as ChatItem, tool('s1')])
-      expect(rows.slice(3).map(name)).toEqual([
-        'n1',
-        'earlier[x0,steps:1]',
-        'x1',
-        'steps:1',
-        'x2',
-        'steps:1',
-        'e1',
-        'n2',
-        'steps:1',
-      ])
+      ).toEqual(['earlier[x0,steps:1,x1,steps:1,x2,steps:1]', 'x3', 'steps:1'])
     })
 
     it('keeps its name as it folds, as it ends and as earlier rows of it come in', () => {
@@ -751,12 +728,12 @@ describe('the earlier work of a turn that goes on', () => {
       expect(keyOf([...before, ...parts(5), text('x9', 'Done'), turn('e1')])).toBe('x0')
       expect(keyOf([...before, text('x9', 'Done'), turn('e1')])).toBe('x9')
       const lineOf = (from: number) =>
-        view([went, ...parts(9 - from, from)]).find((row) => row.kind === 'earlier')!
+        view([woke, ...parts(9 - from, from)]).find((row) => row.kind === 'earlier')!
       expect(lineOf(4).id).toBe(lineOf(0).id)
     })
 
     it('keeps the name of its line as pages come in before anything opens it', () => {
-      const all = [went, ...parts(20)]
+      const all = [woke, ...parts(20)]
       const lineOf = (list: ChatItem[]) => view(list).find((row) => row.kind === 'earlier')!
       const { id } = lineOf(all.slice(-20))
       // A run of steps can begin on the page before.
@@ -769,8 +746,8 @@ describe('the earlier work of a turn that goes on', () => {
   it('is the same row while nothing in it changed', () => {
     const before = view([...long, text('x3', 'The')])
     const after = view([...long, text('x3', 'The footer')])
-    expect(after[2]).toBe(before[2])
-    expect(after[2]!.kind).toBe('earlier')
+    expect(after[1]).toBe(before[1])
+    expect(after[1]!.kind).toBe('earlier')
   })
 
   it('leaves the next turn whole while the reader still has the sight of the last one', () => {
@@ -781,27 +758,50 @@ describe('the earlier work of a turn that goes on', () => {
     }
   })
 
-  it('stays folded in a turn that was cut off, and does not come back when a turn ends well', () => {
-    const stopped = { id: 'e1', kind: 'turn', state: 'stopped', files: [] } as unknown as ChatItem
-    const list = [...long, text('x3', 'The footer')]
-    const cut = [...list, tool('t5')]
-    const folded = [
-      'u1',
-      'x0',
-      'work[]',
-      'earlier[steps:1,x1,steps:2]',
-      'x2',
-      'steps:1',
-      'x3',
-      'steps:1',
-      'e1',
-    ]
-    expect(view([...cut, stopped]).map(name)).toEqual(folded)
-    const later = chatRowsOf([...cut, stopped, user('u2'), text('x4', 'Yes')])
-    expect(later.rows.map(name)).toEqual([...folded, 'u2', 'x4'])
-    expect(later.starts).toEqual([0, 9])
+  it('is part of the work once the turn has ended, however it did', () => {
+    const list = [...long, text('x3', 'The footer'), tool('t5')]
+    for (const state of ['done', 'stopped', 'failed']) {
+      const end = { id: 'e1', kind: 'turn', state, files: [] } as unknown as ChatItem
+      const folded = ['u1', 'work[x0,steps:1,x1,steps:2,x2,steps:1,steps:1]', 'x3', 'e1']
+      expect(view([...list, end]).map(name)).toEqual(folded)
+      const later = chatRowsOf([...list, end, user('u2'), text('x4', 'Yes')])
+      expect(later.rows.map(name)).toEqual([...folded, 'u2', 'x4'])
+      expect(later.starts).toEqual([0, 4])
+    }
+  })
+})
 
-    const done = chatRowsOf([...list, turn('e1')]).rows[2]!
-    expect(name(done)).toBe('work[steps:1,x1,steps:2,x2,steps:1]')
+describe('chatRowsKeeper', () => {
+  const before = [user('u1'), tool('t1'), text('x1', 'All done.'), turn('turn1'), user('u2')]
+  const step = tool('t2')
+
+  it('changes only the row whose words arrive', () => {
+    const now = chatRowsKeeper()
+    const first = now([...before, step, text('x2', 'It')], true)
+    const items = [...before, step, text('x2', 'It works')]
+    const second = now(items, true)
+    expect(second.rows).toEqual(chatRowsOf(items, true).rows)
+    expect(second.rows.slice(0, -1).every((row, at) => row === first.rows[at])).toBe(true)
+    expect(second.rows.at(-1)).toMatchObject({ item: { text: 'It works' } })
+    // Handed back, not worked out again.
+    expect(second.starts).toBe(first.starts)
+  })
+
+  it('works them out again for anything else', () => {
+    const now = chatRowsKeeper()
+    const same = (items: ChatItem[], working = true) =>
+      expect(now(items, working)).toEqual(chatRowsOf(items, working))
+    // The first words, a step that changed before them, another step, the end, no longer at work.
+    same([...before, step, text('x2', '')])
+    same([...before, step, text('x2', 'It')])
+    same([...before, tool('t2', { state: 'failed' }), text('x2', 'It works')])
+    same([...before, step, text('x2', 'It works'), tool('t3')])
+    same([...before, step, text('x2', 'It works'), turn('turn2')])
+    same([...before, step, text('x2', 'It works'), turn('turn2')], false)
+    // Another answer in its place, and one that says that the chat was compacted.
+    same([...before, step, text('x3', 'It works')])
+    const asked = { id: 'c', kind: 'user', at: 1, parts: [{ text: '/compact' }] } as ChatItem
+    same([...before, asked, text('x4', 'Comp')])
+    same([...before, asked, text('x4', 'Compacted')])
   })
 })

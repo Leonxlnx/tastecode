@@ -62,17 +62,15 @@ describe('plan limit display', () => {
     expect(ring.querySelector('circle + circle')?.getAttribute('style')).toContain('16 100')
     expect(ring.hasAttribute('data-high')).toBe(true)
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Agents' }))
-    // Its page has the account in use open.
-    fireEvent.click(screen.getByRole('button', { name: /^Example/ }))
-    const bar = screen.getByRole('progressbar', { name: 'Example, Weekly' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Accounts' }))
+    const bar = screen.getByRole('progressbar', { name: 'Your account, Weekly' })
     expect(bar.getAttribute('aria-valuenow')).toBe('16')
     expect(bar.getAttribute('aria-valuetext')).toBe('16% left')
-    expect(bar.querySelector<HTMLElement>('.yl-limit__fill')?.style.width).toBe('16%')
-    expect(bar.closest('.yl-limit')?.hasAttribute('data-high')).toBe(true)
-    // The page it left is still on its way out, with the same words.
-    for (const one of screen.getAllByText('88% left'))
-      expect(one.closest('.yl-limit')?.hasAttribute('data-high')).toBe(false)
+    expect(bar.querySelector<HTMLElement>('span')?.style.width).toBe('16%')
+    expect(bar.closest('.f-meter')?.hasAttribute('data-high')).toBe(true)
+    const session = screen.getByRole('progressbar', { name: 'Your account, Session' })
+    expect(session.getAttribute('aria-valuetext')).toBe('88% left')
+    expect(session.closest('.f-meter')?.hasAttribute('data-high')).toBe(false)
 
     localStorage.removeItem('yolren.usage.limitDisplay')
     act(() => {

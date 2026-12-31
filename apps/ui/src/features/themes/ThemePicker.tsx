@@ -10,7 +10,6 @@ function useBrokenTheme(): string | undefined {
   const { themes } = useThemes()
   const unread = themes.filter((theme) => !theme.sides.dark && !theme.sides.light)
   for (const theme of [current, ...unread]) {
-    // Of a wallpaper's file the background's own part says it (Appearance.tsx).
     const files = ['theme.json', `${theme.id}.json`]
     const own = theme.problems.filter((one) => files.includes(one.file))
     const said = problemSentence(theme, own)

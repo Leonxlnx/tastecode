@@ -58,6 +58,7 @@ import {
   threadAccountHome,
   type AccountDirectory,
 } from './account-directory.js'
+import { accountNames, DEFAULT_LABEL } from './account-names.js'
 import { accountPool } from './account-pool.js'
 import { accountRead, type AccountIdentity } from './account-identity.js'
 import { checkpointLabel } from './slice-code-units.js'
@@ -280,7 +281,7 @@ import { StepTimes } from './step-times.js'
 import { isDiskFull, isStorageFailure } from './sqlite.js'
 import { NotSavedError, UnsavedEvents } from './unsaved-events.js'
 import { LatestWrite } from './latest-write.js'
-import { TaskEnds } from './task-ends.js'
+import { TaskEnds, type ReportedTask } from './task-ends.js'
 import {
   affectsInboxProjection,
   applyInboxProjectionEvent,
@@ -453,6 +454,8 @@ function untilEnded(): Ended {
   const done = new Promise<void>((resolve) => (end = resolve))
   return { done, end }
 }
+/** What of a background task can change while it runs: a list that says the same is not told. */
+const TASK_FIELDS = ['id', 'description', 'kind', 'command', 'itemId'] as const
 /** The longest description the contract lets a background task carry (BackgroundTaskSchema). */
 const TASK_DESCRIPTION_MAX = 2000
 /** A background task's description within that bound: cut on a character boundary, with an ellipsis. */
@@ -1007,7 +1010,7 @@ export class Orchestrator {
   >()
   #queuedTurns = new Map<string, QueuedTurnEntry[]>()
   /** Chat -> ids of the engine's own sub-agents that run now (see #noteEngineSubagent). */
-  #engineSubagents = new Map<string, Set<string>>()
+  #engineSubagents = new Map<string, Map<string, ThreadSubagent>>()
   #emptyQueuedTurns = new Set<string>()
   #drainingQueues = new Map<string, QueueDrain>()
   /**
@@ -1370,6 +1373,7 @@ export class Orchestrator {
         holds: (threadId) => this.#holdsAfterCrash(threadId),
         prepare: (threadId) => this.#loadBeforeGoingOn(threadId),
         start: (threadId) => this.#goOnByItself(threadId),
+        changed: (threadId) => this.#chatRowChanged(threadId),
         log: (line) => handlers.onLog(line),
       },
       handlers.goOnLimits,
@@ -3066,8 +3070,8 @@ export class Orchestrator {
     if (this.#store.subagents.get(item.id)) return
     let running = this.#engineSubagents.get(threadId)
     if (subagent.state === 'running') {
-      if (!running) this.#engineSubagents.set(threadId, (running = new Set()))
-      running.add(subagent.id)
+      if (!running) this.#engineSubagents.set(threadId, (running = new Map()))
+      running.set(subagent.id, { itemId: item.id, createdAt: item.createdAt, subagent })
     } else if (running?.delete(subagent.id) && running.size === 0) {
       this.#engineSubagents.delete(threadId)
       this.#moveToPicked(threadId)
@@ -3299,8 +3303,11 @@ export class Orchestrator {
     const accounts: readonly ProviderAccount[] =
       listed.length > 0
         ? listed
-        : [{ id: DEFAULT_ACCOUNT_ID, provider, label: 'Default', managed: false }]
-    const members = accounts.map((account) => {
+        : [{ id: DEFAULT_ACCOUNT_ID, provider, label: DEFAULT_LABEL, managed: false }]
+    // Whoever reads the pool is told which account is meant, not the label it was made with.
+    const names = accountNames(provider, accounts)
+    const members = accounts.map((kept) => {
+      const account = { ...kept, label: names.get(kept.id) ?? kept.label }
       const weights = this.#accounts.planWeights?.(provider, account.plan)
       try {
         const source = this.heldLimitSource(provider, 'background', account.id)
@@ -4542,9 +4549,14 @@ export class Orchestrator {
     }
   }
 
-  /** The sub-agents TasteCode started for a chat, newest first. */
+  /**
+   * The sub-agents TasteCode started for a chat, and those its engine runs itself and that work
+   * now, newest first: a client that has not read the chat knows of the second kind by this only.
+   */
   subagents(threadId: string): ThreadSubagent[] {
-    return this.#subagents.list(threadId)
+    const own = this.#subagents.list(threadId)
+    const engine = [...(this.#engineSubagents.get(threadId)?.values() ?? [])]
+    return engine.length ? [...own, ...engine].sort((a, b) => b.createdAt - a.createdAt) : own
   }
 
   /** What the chat works towards, if anything. */
@@ -5103,8 +5115,8 @@ export class Orchestrator {
         : this.#accounts.active(provider)
     const listed = this.#accounts.accounts?.(provider) ?? []
     if (listed.length < 2) return { accountId: home, movable: false }
-    const label = (accountId: AccountId) =>
-      listed.find((account) => account.id === accountId)?.label
+    const names = accountNames(provider, listed)
+    const label = (accountId: AccountId) => names.get(accountId)
     let pool: ResultOf<'accounts.pool'>
     try {
       pool = this.accountPool(provider)
@@ -8005,8 +8017,18 @@ export class Orchestrator {
     const agents = session?.backgroundAgents?.() ?? []
     this.#setBackgroundTasks(threadId, session?.backgroundTasks?.() ?? [])
     const helpers = new Set(agents.map((one) => one.id))
+    const workflows = new Set(
+      (this.#backgroundTaskLists.get(threadId) ?? []).flatMap((one) =>
+        one.kind === 'workflow' ? [one.id] : [],
+      ),
+    )
     this.#background.set(threadId, 'process', [
-      ...agents.map(({ id, description }) => ({ id, description, kind: 'agent' as const })),
+      ...agents.map(({ id, description }) => ({
+        id,
+        description,
+        kind: 'agent' as const,
+        ...(workflows.has(id) ? { workflow: true as const } : {}),
+      })),
       ...(this.#backgroundTaskLists.get(threadId) ?? []).flatMap(
         ({ id, description, startedAt }) =>
           helpers.has(id) ? [] : [{ id, description, startedAt, kind: 'command' as const }],
@@ -8015,10 +8037,7 @@ export class Orchestrator {
   }
 
   /** A chat's background tasks as its agent now reports them; a known one keeps its start. */
-  #setBackgroundTasks(
-    threadId: string,
-    tasks: ReadonlyArray<{ id: string; description: string }>,
-  ): void {
+  #setBackgroundTasks(threadId: string, tasks: ReadonlyArray<ReportedTask>): void {
     const was = this.#backgroundTaskLists.get(threadId) ?? []
     if (!was.length && !tasks.length) return
     const now = Date.now()
@@ -8030,12 +8049,15 @@ export class Orchestrator {
         id: task.id,
         description: fitTaskDescription(task.description),
         startedAt: was.find((one) => one.id === task.id)?.startedAt ?? now,
+        ...(task.kind ? { kind: task.kind } : {}),
+        ...(task.command ? { command: fitTaskDescription(task.command) } : {}),
+        ...(task.itemId ? { itemId: task.itemId } : {}),
       }
       return BackgroundTaskSchema.safeParse(row).success ? [row] : []
     })
     if (
       next.length === was.length &&
-      next.every((task, i) => task.id === was[i]!.id && task.description === was[i]!.description)
+      next.every((task, i) => TASK_FIELDS.every((field) => task[field] === was[i]![field]))
     )
       return
     if (next.length) this.#backgroundTaskLists.set(threadId, next)
@@ -8112,6 +8134,15 @@ export class Orchestrator {
   /** Whether the chat's last turn was cut when the app closed and none has ended since. */
   isStopped(threadId: string): boolean {
     return this.#inboxProjection(threadId)?.stopped === true
+  }
+
+  /**
+   * Whether the chat goes on by itself in a moment with what a crash or an update cut off, so
+   * that its window offers no Continue meanwhile. Asked of every row of the list: only the few
+   * that wait are looked at closely.
+   */
+  goesOnSoon(threadId: string): boolean {
+    return this.#afterCrash.waits(threadId) && this.#holdsAfterCrash(threadId) === undefined
   }
 
   #inboxProjection(threadId: string): InboxProjection | undefined {

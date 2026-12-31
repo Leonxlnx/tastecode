@@ -62,6 +62,7 @@ import {
 import { NO_AGENT } from '../engine/agents/words'
 import { keepDraft, keptDraft } from '../features/drafts/kept'
 import { deleteLater, openedAgain, undoDelete, useGoing } from '../features/sidechat/later'
+import { showsInPanel, showsInWindow } from '../features/sidechat/shown'
 import { dropSideUp, keepSideUp, sideUp, upKey } from '../features/sidechat/up'
 import { play, QUICK_LEAVE, snapshot, type Snapshot } from '../flip'
 import { Fold } from '../Fold'
@@ -88,6 +89,7 @@ import { defaultModel, modelById, usable } from '../models'
 import { useAgents } from '../agents'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
+import { signInPage } from '../settings/signInPage'
 import { Empty, PaneHead, Tool, useFolder } from './parts'
 import { placeName } from '../workspace'
 import { isGoing, latestChats, listed } from '../chats'
@@ -105,7 +107,8 @@ const STARTERS: { text: string; icon: ReactNode }[] = [
   { text: 'Write a commit message for my changes', icon: <PencilIcon /> },
 ]
 
-type Handoff = { thread: string | null; draft: string; at: number }
+/** `draft`: none where only the chat changes, and the box keeps what is in it. */
+type Handoff = { thread: string | null; draft?: string; at: number }
 const OUT = 'yolren.sidechat.out'
 export const SIDE_BACK = 'yolren.sidechat.back'
 const PINNED = 'yolren.sidechat.pinned'
@@ -127,6 +130,12 @@ function handOff(key: string, thread: string | null, draft: string) {
 
 const returned: { handoff: Handoff | null } = { handoff: null }
 const returns = new EventTarget()
+
+/** This side chat comes up in the panel, for a note of it that was pressed. */
+export function bringSideChat(thread: string) {
+  returned.handoff = { thread, at: Date.now() }
+  returns.dispatchEvent(new Event('return'))
+}
 
 export function sideChatReturned(raw: string | null) {
   returned.handoff = readHandoff(raw)
@@ -218,6 +227,13 @@ export function SideChatPane({
     if (!windowed) keepSideUp(upAs, pane, current, text)
   }, [windowed, upAs, pane, current, text])
 
+  // What the person sees here isn't told as news.
+  const inSight = active && !history ? current : null
+  useEffect(
+    () => (windowed ? showsInWindow(inSight) : showsInPanel(pane, inSight)),
+    [windowed, pane, inSight],
+  )
+
   // A question that wasn't sent comes back to the box, after what was typed there since: this
   // chat's, and that of a new one that didn't start, which leaves nothing else behind.
   useEffect(() => {
@@ -244,7 +260,7 @@ export function SideChatPane({
     setOpened(null)
     setHistory(false)
     setQuery('')
-    setText(handoff.draft)
+    if (handoff.draft !== undefined) setText(handoff.draft)
   }
 
   useEffect(() => {
@@ -349,7 +365,9 @@ export function SideChatPane({
         !roster.complete
           ? AGENTS_LOADING
           : usable(roster.agents, true).length === 0
-            ? `${NO_AGENT} Add one in Settings › Agents.`
+            ? signInPage(roster.agents) === 'accounts'
+              ? `${NO_AGENT} Sign in to one in Settings › Accounts.`
+              : `${NO_AGENT} Add one in Settings › Agents.`
             : `${entry.name || 'This model'} can’t run now. Pick another model to send.`,
       )
       return

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { lettersOf } from '../names'
 import '../styles/swap-text.css'
 import { reducedMotion } from './motion'
 
@@ -29,7 +30,7 @@ const within = (word: Element | null | undefined, room: number) => {
 /** A letter on the move is drawn as a picture of its own in every frame: those that show nothing
     (a space, one past the end of its place) keep still. */
 const letters = (text: string, seen = Infinity) =>
-  [...text].map((ch, i) => (
+  lettersOf(text).map((ch, i) => (
     <span
       key={i}
       className="nd-swap__ch"

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // A turn that failed while its agent's account is signed out: the agent's own hint (/login)
-// has no place here, so the row offers the way to Settings › Agents (QA w15-qa2 F2).
+// has no place here, so the row offers the way to Settings › Accounts (QA w15-qa2 F2).
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -28,7 +28,7 @@ const FAILED = {
   state: 'failed',
   ms: 1200,
   files: [],
-  error: 'Claude Code is signed out. Sign in again in Settings › Agents.',
+  error: 'Claude Code is signed out. Sign in again in Settings › Accounts.',
 } as unknown as TurnItem
 
 let host: HTMLDivElement
@@ -71,13 +71,13 @@ const button = (text: string) =>
   [...host.querySelectorAll('button')].find((one) => one.textContent?.trim() === text)
 
 describe('a failed turn of a signed-out agent', () => {
-  it('offers Accounts, which opens Settings › Agents, beside Try again', () => {
+  it('offers Accounts, which opens Settings › Accounts, beside Try again', () => {
     agents.signedOut = true
     render(FAILED)
     expect(host.textContent).toContain('Claude Code is signed out.')
     expect(button('Try again')).toBeTruthy()
     act(() => button('Accounts')!.click())
-    expect(askSettings).toHaveBeenCalledWith('agents')
+    expect(askSettings).toHaveBeenCalledWith('accounts')
   })
 
   it('offers no Accounts while the account is signed in', () => {

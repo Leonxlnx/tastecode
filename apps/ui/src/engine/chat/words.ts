@@ -7,7 +7,8 @@
  * (apps/desktop/src/host/chat). The few that neither had are marked "new".
  */
 import { shownCommand } from '../../chat/command-words'
-import { shortDetail, verbAndObject } from '../../chat/step-text'
+import { gistOf } from '../../chat/step-gist'
+import { DETAIL_SHORT, firstWords, shortDetail, verbAndObject } from '../../chat/step-text'
 import { PRODUCT_NAME } from '../../product'
 import type { ApprovalMode } from '../core/dev'
 
@@ -185,10 +186,13 @@ export function doingOf(
     title: string
     detail?: string
     full?: string
+    about?: string
     file?: unknown
   },
   cwd = '',
 ): string {
+  // The agent's own words for a command say more than any part of it.
+  if (step.tool === 'run' && step.about) return step.about
   if (!step.detail) {
     // A title that carries its object ("Web search: tide tables") is cut as the row cuts it.
     const { verb, object } = verbAndObject(step.title)
@@ -196,11 +200,24 @@ export function doingOf(
     return `${verb} · ${shortDetail(step.tool, object)}`
   }
   const pathy = step.tool === 'read' || (step.tool === 'edit' && Boolean(step.file))
-  const detail = step.tool === 'run' ? whatRuns(step.detail, step.full, cwd) : step.detail
+  let detail = step.detail
+  if (step.tool === 'run') {
+    const gist = gistOf(whatRuns(detail, step.full, cwd))
+    if (gist.does !== 'run') return LOOKING[gist.does](firstWords(gist.object, DETAIL_SHORT))
+    detail = gist.object
+  }
   const on = shortDetail(step.tool, detail, pathy ? detail : undefined)
   const verb = DOING[step.title]
   if (typeof verb === 'function') return verb(on)
   return verb ? `${verb} ${on}` : `${step.title} · ${on}`
+}
+
+/** A command that only looks, by what it looks at (chat/step-gist.ts): the words of the tools that
+    other agents have for the same. */
+const LOOKING = {
+  read: (on: string) => `Reading ${on}`,
+  search: (on: string) => `Searching for ${on}`,
+  list: (on: string) => `Listing files ${on}`.trim(),
 }
 
 /** A command without going to another folder first ("cd <folder>; npm test"): the folder took all

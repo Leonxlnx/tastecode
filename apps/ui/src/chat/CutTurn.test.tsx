@@ -68,12 +68,13 @@ describe('a turn cut off by quitting', () => {
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Continue')).toBe(
       true,
     )
-    expect(host.textContent).not.toContain('Cut off')
+    expect(host.textContent).not.toMatch(/Cut off|Stopped early/)
   })
 
-  it('keeps the line on an earlier turn, which has no card', () => {
+  it('is one that stopped early, once something else was said: why is of no use then', () => {
     render(false)
-    expect(host.textContent).toContain('Cut off after 7s')
+    expect(host.textContent).toContain('Stopped early after 7s')
+    expect(host.textContent).not.toMatch(/closed|Cut off/)
     expect(host.querySelector('.yl-resume')).toBeNull()
   })
 })

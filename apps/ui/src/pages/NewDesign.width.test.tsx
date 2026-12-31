@@ -501,6 +501,26 @@ describe('a window with no room for the sidebar', () => {
     expect(document.activeElement).toBe(button('Open sidebar'))
   })
 
+  it('stays for an Escape that something in it has used, as a choice of chats does', async () => {
+    await start(640)
+    await press('Open sidebar')
+    await slid()
+    const row = host.querySelector<HTMLElement>('[data-choose="b"]')!
+    const escape = () =>
+      act(async () => {
+        row.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        )
+      })
+    row.addEventListener('keydown', (e) => e.preventDefault(), { once: true })
+    await escape()
+    await slid()
+    expect(over()).toBe(true)
+    await escape()
+    await slid()
+    expect(over()).toBe(false)
+  })
+
   it('folds it for the right panel before that covers the chat', async () => {
     await start(900)
     expect(rail()).toBe('open')

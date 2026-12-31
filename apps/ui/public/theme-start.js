@@ -2,6 +2,8 @@
 // the page's Content-Security-Policy allows no inline script. It puts the theme the user
 // chose (`yolren.theme`, kept by src/theme.ts) on <html> before the first paint, and the sheet of
 // the person's own theme (`yolren.theme.sheet`, kept by src/features/themes) if they use one.
+// With a picture of their own behind the app (src/features/backdrop) its sheet goes on as well, and
+// the picture is asked for: it is there by the time the page is.
 try {
   const saved = localStorage.getItem('yolren.theme')
   const dark =
@@ -13,6 +15,16 @@ try {
     sheet.id = 'yl-theme'
     sheet.textContent = css
     document.head.append(sheet)
+  }
+  const picture = localStorage.getItem('yolren.picture.sheet')
+  const { id, blur, where } = JSON.parse(localStorage.getItem('yolren.picture')) ?? {}
+  if (picture && id && !/^#(side-chat|setup$)/.test(location.hash)) {
+    const sheet = document.createElement('style')
+    sheet.id = 'yl-picture'
+    sheet.textContent = picture
+    document.head.append(sheet)
+    document.documentElement.dataset.backdrop = where === 'app' ? 'app' : 'start'
+    if (window.yolren) new Image().src = `tastecode-attachment://background/${id}-${blur}`
   }
 } catch {}
 // The first start's own window stands on Apple's glass (src/features/onboard/SetupWindow.tsx): its page

@@ -15,16 +15,18 @@ import type {
   HostMessage,
 } from '@yolren/contracts'
 import { draftGoes, settleDraft, settleDrafts } from '../features/drafts/kept'
-import { notifySound, playSound } from '../features/notify/sound'
-import { isMuted, setMuted } from '../features/sidebar/muted'
+import { inFront, onFront } from '../features/notify/front'
+import { watchNews } from '../features/notify/news'
+import { tellNews, untell, untellNews } from '../features/notify/tell'
+import { setMuted } from '../features/sidebar/muted'
 import { clearNote } from '../features/sidechat/left'
+import { onSideShown, sideInWindow, sidesInPanel } from '../features/sidechat/shown'
 import { isTalk } from '../features/subagents/talk'
 import { fileMark, titleWithout } from '../engine/chat/voice-messages'
 import { NOT_READ } from '../engine/chat/words'
+import { cleanName } from '../names'
 import { host, request } from '../host'
-import { PRODUCT_NAME } from '../product'
 import { isMainWindow } from '../windowKind'
-import { finishedWords, helpersAsking, lostWords } from './background-words'
 import { armedNow, CONTINUE, disarmResume } from './resume'
 import { withTier } from './setupTier'
 
@@ -121,24 +123,6 @@ const standIns = new Map<string, { item: Said; replaces: string }>()
 const stillOnes = new Set<string>()
 export const arrivesQuietly = (id: string) => stillOnes.has(id)
 
-export type NotifyLevel = 'all' | 'needs-you' | 'off'
-const NOTIFY_KEY = 'yolren.notify'
-export function notifyLevel(): NotifyLevel {
-  const saved = localStorage.getItem(NOTIFY_KEY)
-  return saved === 'needs-you' || saved === 'off' ? saved : 'all'
-}
-const notifyListeners = new Set<() => void>()
-export const useNotifyLevel = () =>
-  useSyncExternalStore((listener) => {
-    notifyListeners.add(listener)
-    return () => void notifyListeners.delete(listener)
-  }, notifyLevel)
-export function setNotifyLevel(level: NotifyLevel) {
-  localStorage.setItem(NOTIFY_KEY, level)
-  savePreference({ notify: level })
-  for (const listener of notifyListeners) listener()
-}
-
 const FORMAT_KEY = 'yolren.chat.bullets'
 let formatting = localStorage.getItem(FORMAT_KEY) !== 'off'
 const formatListeners = new Set<() => void>()
@@ -157,7 +141,6 @@ export function setBullets(on: boolean) {
   for (const listener of formatListeners) listener()
 }
 addEventListener('storage', (e) => {
-  if (e.key === NOTIFY_KEY) for (const listener of notifyListeners) listener()
   if (e.key === WHILE_KEY) for (const listener of whileListeners) listener()
   if (e.key !== FORMAT_KEY) return
   formatting = e.newValue !== 'off'
@@ -180,113 +163,41 @@ export function setWhileWorking(how: WhileWorking) {
   for (const listener of whileListeners) listener()
 }
 
-const notified = new Set<(chat: string) => void>()
-export function onNotified(listener: (chat: string) => void) {
-  notified.add(listener)
-  return () => void notified.delete(listener)
+/** What else lies over the chat: Settings, or the right panel at full width, which still shows its
+    own side chat. */
+type Cover = 'settings' | 'panel' | null
+let covered: Cover = null
+export function setChatCovered(by: Cover) {
+  if (covered === by) return
+  covered = by
+  if (by !== 'settings') seen()
 }
-const pressed = (tag: string) => {
-  window.focus()
-  if (tag) for (const listener of notified) listener(tag)
+/** The person has this chat before them right now, or this side chat beside it. */
+function watching(id: string): boolean {
+  if (sideInWindow(id)) return true
+  if (!inFront() || covered === 'settings') return false
+  return (state.current === id && covered === null) || sidesInPanel().has(id)
 }
-window.yolren?.onNotificationClick?.((tag) => pressed(tag))
-window.yolren?.onNotificationSound?.(playSound)
+export const chatWatched = watching
 
-export function showNotification(title: string, body: string, tag: string) {
-  const silent = notifySound() ? {} : { silent: true }
-  if (window.yolren?.notify) {
-    window.yolren.notify({ title, body, tag, ...silent })
-    return true
-  }
-  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false
-  const shown = new Notification(title, { body, tag, ...silent })
-  shown.onclick = () => pressed(tag)
-  return true
-}
-
-export async function testNotification() {
-  if (
-    !window.yolren &&
-    typeof Notification !== 'undefined' &&
-    Notification.permission === 'default'
-  )
-    await Notification.requestPermission()
-  return showNotification(
-    PRODUCT_NAME,
-    'Notifications are on. A chat that needs you shows here.',
-    '',
-  )
-}
-
-/** An agent whose helpers end begins a turn of its own within moments, and that one's end is the
-    news: "Finished" waits this long for it. */
-export const HELPERS_SETTLE_MS = 5_000
-/** Chats whose turn ended while helpers went on. "Finished" is owed once those are done, with the
-    end of the turn the agent then begins or, when it begins none, of the timer that runs from
-    there. */
-const finishOwed = new Map<string, ReturnType<typeof setTimeout> | undefined>()
-
-const helping = (chat: ChatSummary) => (chat.background?.agents ?? 0) > 0
-
-/** `asks`: it is told because it waits for you, itself or through a helper of its agent. */
-function tellOf(chat: ChatSummary, asks = chat.state === 'waiting') {
-  if (document.hasFocus() || isMuted(chat.id)) return
-  const level = notifyLevel()
-  if (level === 'off' || (level === 'needs-you' && !asks)) return
-  // What it asks, and what it answered; the bare words where the chat says neither.
-  const asked = chat.waiting?.at(-1)?.text
-  const body = asks
-    ? asked
-      ? `Needs you: ${asked}`
-      : 'Needs you'
-    : chat.state === 'failed'
-      ? 'Stopped on an error'
-      : chat.lost
-        ? lostWords(chat.lost.count)
-        : finishedWords(chat.background, chat.ended?.said)
-  showNotification(chat.title || 'New chat', body, chat.id)
-}
-
-function notify(was: ChatSummary[], now: ChatSummary[]) {
-  // The popped-out side chat holds the same list: the main window says it, once, and knows
-  // whether you are looking at it.
-  if (!isMainWindow()) return
-  if (!state.known) return
-  const held = new Map(was.map((chat) => [chat.id, chat]))
-  for (const chat of now) {
-    if (chat.kind) continue
-    const owed = finishOwed.has(chat.id)
-    if (owed && (chat.state !== 'idle' || helping(chat))) {
-      clearTimeout(finishOwed.get(chat.id))
-      finishOwed.set(chat.id, undefined)
-    }
-    const old = held.get(chat.id)
-    const before = old?.state
-    if (old && helpersAsking(chat) > helpersAsking(old)) {
-      // A helper asks, in a turn of the chat or after it: the chat's own state stays as it is.
-      tellOf(chat, true)
-    } else if (before === 'running' && chat.state !== 'running') {
-      if (chat.state === 'idle' && helping(chat)) finishOwed.set(chat.id, undefined)
-      else {
-        if (chat.state !== 'waiting') finishOwed.delete(chat.id)
-        // A turn the agent began by itself that changed nothing is no news, unless the end of
-        // the one before it was not told yet.
-        if (chat.state !== 'idle' || !chat.ended?.minor || chat.lost || owed) tellOf(chat)
-      }
-    } else if (before === 'idle' && chat.state === 'waiting') {
-      // A helper that goes on after the turn asks for something.
-      tellOf(chat)
-    } else if (owed && chat.state === 'idle' && !finishOwed.get(chat.id) && !helping(chat))
-      finishOwed.set(
-        chat.id,
-        setTimeout(() => {
-          finishOwed.delete(chat.id)
-          const at = state.chats.find((one) => one.id === chat.id)
-          if (at) tellOf(at)
-        }, HELPERS_SETTLE_MS),
-      )
-  }
-}
+/** What of it is news, and who is told (features/notify). The popped-out side chat holds the same
+    list: only the main window says it, once, and knows whether you are looking at it. */
+const news = isMainWindow()
+  ? watchNews({
+      chat: (id) => state.chats.find((one) => one.id === id),
+      watched: watching,
+      tell: tellNews,
+      over: (id) => {
+        const chat = state.chats.find((one) => one.id === id)
+        if (chat) untellNews(chat)
+        else untell(id)
+      },
+    })
+  : undefined
+/** Opened, a side chat has no more to tell, nor what was told of it before a restart. */
+onSideShown((id) => {
+  if (watching(id)) news?.seen(id, true)
+})
 
 /** Whether two values read from the list are the same (plain data: objects, arrays, primitives). */
 function same(a: unknown, b: unknown): boolean {
@@ -321,14 +232,49 @@ function keepSame(was: ChatSummary[], next: ChatSummary[]): ChatSummary[] {
   return changed ? kept : was
 }
 
+/** Chats deleted here whose Undo is up or whose deletion is on its way (features/sidebar/deleting.ts):
+    in no list of the window until it is known what became of them. */
+let leaving: ReadonlySet<string> = new Set()
+/** The chats as they were told last, those included. */
+let told: ChatSummary[] = []
+const staying = () => (leaving.size ? told.filter((chat) => !leaving.has(chat.id)) : told)
+
+/** Which chats are leaving from now on; one that no longer is comes back as it was told last. */
+export function setLeaving(chats: ReadonlySet<string>) {
+  leaving = chats
+  if (!state.known) return
+  const mine = state.chats.filter((chat) => pending.has(chat.id) && !leaving.has(chat.id))
+  const here = keepSame(state.chats, [...mine, ...staying()])
+  if (here !== state.chats) set({ chats: here })
+}
+
+/** A chat as it was told last, also one that is leaving. */
+export const toldChat = (id: string) => told.find((chat) => chat.id === id)
+
+type Told = Extract<HostMessage, { type: 'chat.list' | 'chat.deleted' }>
+const tellings = new Set<(message: Told) => void>()
+/** Hears each list of the chats and what came of each deletion, once the store has them. */
+export function onChatsTold(listener: (message: Told) => void) {
+  tellings.add(listener)
+  return () => void tellings.delete(listener)
+}
+
 function hear(message: HostMessage) {
+  take(message)
+  if (message.type === 'chat.list' || message.type === 'chat.deleted')
+    for (const listener of tellings) listener(message)
+}
+
+function take(message: HostMessage) {
   if (message.type === 'chat.list') {
-    notify(state.chats, message.chats)
-    const theirs = new Set(message.chats.map((chat) => chat.id))
+    told = message.chats
+    const here = staying()
+    news?.heard(state.chats, here, state.known)
+    const theirs = new Set(told.map((chat) => chat.id))
     if (!state.known) settleDrafts(theirs)
     for (const id of pending) if (theirs.has(id)) pending.delete(id)
     const mine = state.chats.filter((chat) => pending.has(chat.id))
-    const chats = keepSame(state.chats, mine.length ? [...mine, ...message.chats] : message.chats)
+    const chats = keepSame(state.chats, mine.length ? [...mine, ...here] : here)
     if (state.known && chats === state.chats) return seen()
     set({ known: true, chats })
     seen()
@@ -395,20 +341,23 @@ if (host.available || host.engine) {
 /**
  * Tells the host the current chat is read. Opening a chat counts as reading it, with or
  * without the window's focus (as 0.5.1 did); otherwise (the list changed, a turn ended in
- * the open chat) only a window with the focus has seen it, and the focus coming back reads it.
+ * the open chat) only a window in front with nothing over the chat has seen it, and its coming
+ * back to the front reads it.
  * A chat opened before the list knows it (the one put back as the window starts) counts as
  * opened when the list first brings it.
  */
 let opening: string | null = null
 function seen() {
+  for (const side of sidesInPanel()) if (watching(side)) news?.seen(side)
   const chat = state.chats.find((one) => one.id === state.current)
   if (!chat) return
   const opened = opening === chat.id
   opening = null
-  if (chat.unread && (opened || document.hasFocus()))
-    send({ type: 'chat.read', chat: chat.id, unread: false })
+  if (!opened && !watching(chat.id)) return
+  news?.seen(chat.id, opened)
+  if (chat.unread) send({ type: 'chat.read', chat: chat.id, unread: false })
 }
-window.addEventListener('focus', seen)
+onFront(seen)
 
 export const useChats = () => useSyncExternalStore(subscribe, () => state.main)
 export const useSideChats = () => useSyncExternalStore(subscribe, () => state.side)
@@ -845,7 +794,7 @@ export function wordsOf(item: Said) {
     .join('')
 }
 
-export function rewindable(items: ChatItem[], at: number) {
+export function rewindable(items: readonly ChatItem[], at: number) {
   for (let i = at - 1; i >= 0; i--) {
     const item = items[i]!
     if (item.kind === 'notice' || item.kind === 'wrap') continue
@@ -962,6 +911,7 @@ export function wholeChat(id: string): Promise<(ChatData & { partial?: boolean }
 // `keep`: a new chat whose agent still starts goes on, as something else follows in it.
 export function stopChat(chat: string, keep = false) {
   disarmResume(chat)
+  if (!keep) news?.stopped(chat)
   send({ type: 'chat.stop', chat, ...(keep ? { keep } : {}) })
 }
 /** Chats told to get ready, and when: an agent nobody writes to for long ends again. */
@@ -1001,7 +951,9 @@ export const dismissWrap = (chat: string, item: string) =>
   send({ type: 'chat.dismiss', chat, item })
 const change = (id: string, to: Partial<ChatSummary>) =>
   set({ chats: state.chats.map((one) => (one.id === id ? { ...one, ...to } : one)) })
-export function renameChat(chat: string, title: string) {
+export function renameChat(chat: string, name: string) {
+  const title = cleanName(name)
+  if (!title) return
   change(chat, { title })
   send({ type: 'chat.rename', chat, title })
 }
@@ -1009,13 +961,23 @@ export function markChat(chat: string, unread: boolean) {
   change(chat, { unread })
   send({ type: 'chat.read', chat, unread })
 }
-export function deleteChat(chat: string) {
+/** The same mark for several, in one step. */
+export function markChats(chats: readonly string[], unread: boolean) {
+  const them = new Set(chats)
+  set({ chats: state.chats.map((one) => (them.has(one.id) ? { ...one, unread } : one)) })
+  for (const chat of chats) send({ type: 'chat.read', chat, unread })
+}
+/** Deletes a chat for good, at once. What a person deletes in the lists goes through
+    features/sidebar/deleting.ts, which offers Undo first. `quiet`: that says itself what was
+    turned down, for all of them together. */
+export function deleteChat(chat: string, quiet = false) {
   disarmResume(chat)
   setMuted(chat, false)
   draftGoes(chat)
-  const { [chat]: _gone, ...open } = state.open
-  set({ chats: state.chats.filter((one) => one.id !== chat), open })
-  send({ type: 'chat.delete', chat })
+  const { [chat]: gone, ...open } = state.open
+  const chats = state.chats.filter((one) => one.id !== chat)
+  if (gone || chats.length < state.chats.length) set({ chats, open })
+  send({ type: 'chat.delete', chat, ...(quiet ? { quiet } : {}) })
 }
 
 /** Opens a link from a chat in your browser (https only). */

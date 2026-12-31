@@ -1,4 +1,5 @@
 import type { ChatItem } from '@yolren/contracts'
+import { doingOf } from '../engine/chat/words'
 
 /**
  * The word of the line over the chat box between steps (a running step names itself:
@@ -10,7 +11,10 @@ import type { ChatItem } from '@yolren/contracts'
  * there and back within a blink.
  * Looks at the last row only, so it costs nothing per delta.
  */
-export function nowWord(items: ChatItem[], thoughts = false): 'Writing' | 'Thinking' | 'Working' {
+export function nowWord(
+  items: readonly ChatItem[],
+  thoughts = false,
+): 'Writing' | 'Thinking' | 'Working' {
   // A message that waits stands under what the agent does.
   const last = items.findLast((item) => !(item.kind === 'user' && item.queued))
   if (last?.kind === 'text' && last.live) return 'Writing'
@@ -31,7 +35,7 @@ export const stepsSaid = (count: number) => `${grouped(count)} ${count === 1 ? '
  * time it prints, so the same rows mean that nothing came, whatever they show: a progress bar
  * that rewrites its line, or a long log cut to its end, stays as long as it was.
  */
-export function awaited(items: ChatItem[]): ChatItem[] {
+export function awaited(items: readonly ChatItem[]): ChatItem[] {
   const steps: ChatItem[] = []
   for (let at = items.length - 1; at >= 0; at--) {
     const item = items[at]!
@@ -39,4 +43,13 @@ export function awaited(items: ChatItem[]): ChatItem[] {
     if (item.kind === 'tool' && item.state === 'running') steps.push(item)
   }
   return steps
+}
+
+/** Since when the step has run that the line over the turn names (`doing`); undefined where it says
+    something else: how many helpers work, that a service is asked again. */
+export function namedSince(items: readonly ChatItem[], doing: string): number | undefined {
+  if (!doing) return undefined
+  for (const step of awaited(items))
+    if (step.kind === 'tool' && doingOf(step) === doing) return step.at
+  return undefined
 }

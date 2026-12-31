@@ -47,6 +47,19 @@ describe("a tray chip's word", () => {
   })
 })
 
+describe('the account and the place beside the box’s other buttons', () => {
+  it('are as high as those in the row of a chat, on their base line', () => {
+    const chip = rule(/\n\.yl-chat__row > \.yl-chat__group > \.yl-chat__chip/)
+    const button = css.match(/\n\.yl-chat__btn \{\s*(height: \d+px);[^}]*(font: [^;]+);/)
+    expect(chip).toContain(button?.[1])
+    expect(chip).toContain(button?.[2])
+  })
+
+  it('have marks as large as the icons on the line under the box', () => {
+    expect(rule(/\n\.yl-chat__tray \.yl-chat__chip > \.yl-logo/)).toMatch(/height: 16px;/)
+  })
+})
+
 describe("the box's row", () => {
   const wordRule = rule(
     /\n\.yl-chat__row > \.yl-chat__group > button > :is\(\.nd-swap, \.yl-chat__word\)/,

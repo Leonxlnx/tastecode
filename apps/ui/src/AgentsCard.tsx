@@ -48,7 +48,8 @@ type Words = {
   logos: AgentId[]
   title: string
   line: string
-  action: { label: string; open: boolean }
+  /** `open`: the page of Settings it leads to; without one it closes the card. */
+  action: { label: string; open?: 'accounts' | 'agents' }
   at?: number
   /** What closing it, by OK or its cross, is remembered as. */
   told?: Told
@@ -111,7 +112,7 @@ function nearFor(agent: Agent, told: Told, now: number): Words | null {
     logos: [agent.id],
     title: `${agent.name} is near its limit`,
     line: `${used} ${limit.resetsAt ? `${resets(limit.resetsAt, now)}.` : ''}`.trim(),
-    action: { label: 'OK', open: false },
+    action: { label: 'OK' },
     told: Object.fromEntries(near.map((one) => [keyOf(one), one.resetsAt ?? now + 24 * HOUR])),
   }
 }
@@ -123,7 +124,7 @@ function wordsFor(state: Agents, seen: number, told: Told, now: number): Words |
     .sort((a, b) => b.moved!.at - a.moved!.at)[0]
   if (moved?.moved) {
     const { at, to } = moved.moved
-    const base = { key: `moved-${at}`, logos: [moved.id], at, action: { label: 'OK', open: false } }
+    const base = { key: `moved-${at}`, logos: [moved.id], at, action: { label: 'OK' } }
     return {
       ...base,
       title: `${moved.name} signed out`,
@@ -148,7 +149,9 @@ function wordsFor(state: Agents, seen: number, told: Told, now: number): Words |
         : have.length
           ? `Sign in to ${namesOf(named, have.length)} to start.`
           : `Install ${namesOf(named, agents.length)}, then sign in here.`,
-      action: { label: have.length ? 'Connect' : 'Set up', open: true },
+      action: have.length
+        ? { label: 'Connect', open: 'accounts' }
+        : { label: 'Set up', open: 'agents' },
     }
   }
 
@@ -165,7 +168,7 @@ function wordsFor(state: Agents, seen: number, told: Told, now: number): Words |
       logos: [agent.id],
       title: `${agent.name} is at its limit`,
       line: `${short(agent, account.id)} has reached its ${limitName(full?.label)}. ${back}`.trim(),
-      action: { label: 'Accounts', open: true },
+      action: { label: 'Accounts', open: 'accounts' },
       told: { [key]: account.until ?? now + 24 * HOUR },
     }
   }
@@ -176,7 +179,7 @@ function wordsFor(state: Agents, seen: number, told: Told, now: number): Words |
   return null
 }
 
-export function AgentsCard({ onOpen }: { onOpen: () => void }) {
+export function AgentsCard({ onOpen }: { onOpen: (page: 'accounts' | 'agents') => void }) {
   const state = useAgents()
   const now = useNow()
   const [seen, setSeen] = useState(loadSeen)
@@ -222,7 +225,7 @@ export function AgentsCard({ onOpen }: { onOpen: () => void }) {
             <button
               className="yl-agents__go"
               data-quiet={shown.action.open ? undefined : ''}
-              onClick={shown.action.open ? onOpen : close}
+              onClick={() => (shown.action.open ? onOpen(shown.action.open) : close())}
             >
               {shown.action.label}
             </button>

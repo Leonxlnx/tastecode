@@ -90,8 +90,8 @@ export class LeftRunningCommands {
     }, LOOK_MS).unref()
   }
 
-  rows(): { id: string; description: string }[] {
-    return [...this.#rows].map(([id, { description }]) => ({ id, description }))
+  rows(): { id: string; description: string; kind: 'command' }[] {
+    return [...this.#rows].map(([id, { description }]) => ({ id, description, kind: 'command' }))
   }
 
   has(id: string): boolean {

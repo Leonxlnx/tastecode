@@ -21,6 +21,10 @@ function shown(item: HTMLElement) {
   return item.getClientRects().length > 0 && !item.closest('.yl-acc:not([data-open])')
 }
 
+/** Whether a row can be seen there. One above or below the window needs no motion: three hundred
+    that leave a long list together took a picture each, and the window stood still for that. */
+const inView = ({ top, bottom }: DOMRect) => bottom >= 0 && top <= window.innerHeight
+
 export function stillCopy(item: HTMLElement) {
   const copy = item.cloneNode(true) as HTMLElement
   for (const el of [copy, ...copy.querySelectorAll<HTMLElement>('[id], [data-flip]')]) {
@@ -61,6 +65,7 @@ export function play(root: HTMLElement, from: Snapshot, leave: KeyframeAnimation
     const key = item.dataset['flip']!
     const was = from.get(key)
     if (!was) {
+      if (!inView(boxes[i]!)) continue
       const before = from.get(beforeKey(key))
       const now = boxes[i]!
       // It stood here before the list came in: it stays.
@@ -92,6 +97,7 @@ export function play(root: HTMLElement, from: Snapshot, leave: KeyframeAnimation
     const dx = was.box.left - now.left
     const dy = was.box.top - now.top
     if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
+    if (!inView(was.box) && !inView(now)) continue
     if (Math.abs(dy) > now.height * 1.5) item.style.zIndex = '2'
     const reset = () => (item.style.zIndex = '')
     item
@@ -99,7 +105,7 @@ export function play(root: HTMLElement, from: Snapshot, leave: KeyframeAnimation
       .finished.then(reset, reset)
   }
   for (const [key, { box, item, copy: made }] of from) {
-    if (used.has(key)) continue
+    if (used.has(key) || !inView(box)) continue
     // React lets go of a row whole, so it still looks as it did when it was listed.
     const copy = made ?? (item && stillCopy(item))
     if (!copy) continue

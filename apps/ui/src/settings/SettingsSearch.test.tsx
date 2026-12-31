@@ -103,14 +103,23 @@ describe('Settings search index', () => {
     const where = (query: string) =>
       searchSettings(query, pages).map((hit) => `${hit.section}:${hit.label}`)
     expect(where('dark')).toContain('appearance:Theme')
-    // The switch between the two looks is a row of its own; the theme menu cannot do that.
+    // The two looks are pictures to press; the theme menu cannot do that.
     expect(where('dark mode')).toEqual(['appearance:Light or dark'])
     expect(where('high contrast')).toContain('appearance:Theme')
     expect(where('clock')).toContain('appearance:Headline')
-    // New chat has no background to set.
-    expect(where('wallpaper')).toEqual([])
+    expect(where('wallpaper')).toEqual(['appearance:Your own picture'])
+    expect(where('monospace')).toEqual(['appearance:Code font'])
     expect(where('mcp')).toContain('connections:Connections')
-    expect(where('sign in')[0]).toMatch(/^(agents:Sign in|github:GitHub)/)
+    expect(where('sign in')[0]).toMatch(/^(accounts:Sign in|github:GitHub)/)
+    // Who is signed in is on a page of its own, whatever a person calls it.
+    for (const said of ['add account', 'sign out', 'rename account', 'api key', 'limits', 'email'])
+      expect(where(said).join(' '), said).toMatch(/accounts:/)
+    expect(where('update')).toContain('agents:Update all')
+    // By the name of one that is not there yet, or of how it is spoken to.
+    for (const said of ['acp', 'devin', 'gemini'])
+      expect(where(said), said).toEqual(['agents:Add agents'])
+    expect(where('select several')).toEqual(['shortcuts:Sidebar'])
+    expect(where('tasks')).toContain('shortcuts:Right panel')
     // What is called that comes before what has only to do with it.
     expect(where('log')[0]).toBe('about:Keep an error log')
     // The newer settings too (t-first, 19 Dec: "reply" found nothing).
@@ -275,6 +284,11 @@ describe('Settings search field', () => {
     const marked = await broughtUp('text size')
     expect(marked?.classList.contains('yl-set')).toBe(false)
     expect(marked?.closest('.yl-set__sheet')?.textContent).toContain('Text size in chats')
+  })
+
+  it('brings up the choice of a theme, whose row is called Dark theme or Light theme', async () => {
+    const marked = await broughtUp('high contrast')
+    expect(marked?.getAttribute('aria-label')).toMatch(/^Theme: /)
   })
 
   it('brings up what hides a setting while that is not on its page', async () => {

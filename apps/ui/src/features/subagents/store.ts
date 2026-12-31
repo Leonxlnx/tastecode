@@ -1,6 +1,6 @@
 /**
  * A chat's helpers as the window knows them: the list the engine keeps current while the
- * Helpers tool watches it (`chat.helpers`), and a helper's conversation, which the engine
+ * Tasks tool watches it (`chat.helpers`), and a helper's conversation, which the engine
  * sends as an ordinary chat under an id of its own (`talkId`), so the chat store holds it
  * and the chat's own parts draw it.
  *
@@ -14,14 +14,14 @@ import { talkId } from './talk'
 // Holds what the engine said: swapped in place by a hot update it would start over empty.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
-const lists = new Map<string, readonly ChatHelper[]>()
+let lists: ReadonlyMap<string, readonly ChatHelper[]> = new Map()
 const listeners = new Set<() => void>()
 const NONE: readonly ChatHelper[] = []
 
 if (host.engine)
   host.on((message) => {
     if (message.type !== 'chat.helpers') return
-    lists.set(message.chat, message.helpers)
+    lists = new Map(lists).set(message.chat, message.helpers)
     for (const listener of listeners) listener()
   })
 
@@ -33,7 +33,7 @@ const subscribe = (listener: () => void) => {
 }
 
 /** How many views of this window follow a list or a conversation. The engine keeps one of each: a
-    view that goes must not end it for another that still shows it (the Helpers tool beside the
+    view that goes must not end it for another that still shows it (the Tasks tool beside the
     page of what needs you). */
 const followed = new Map<string, number>()
 
@@ -63,11 +63,32 @@ export function useHelpers(chat: string | null, watch: boolean): readonly ChatHe
   )
 }
 
+/** The helpers of several chats, by chat: those the engine has told of. */
+export function useHelpersOf(
+  chats: readonly string[],
+  watch: boolean,
+): ReadonlyMap<string, readonly ChatHelper[]> {
+  // The chats come newest first: one that moves up must not end and begin again to follow them all.
+  const key = chats.toSorted().join('\n')
+  useEffect(() => {
+    if (!key || !watch || !host.engine) return
+    const ends = key
+      .split('\n')
+      .map((chat) => follow(chat, (watch) => host.send({ type: 'chat.helpers', chat, watch })))
+    return () => {
+      for (const end of ends) end()
+    }
+  }, [key, watch])
+  const all = useSyncExternalStore(subscribe, () => lists)
+  return new Map(key.split('\n').flatMap((chat) => (all.has(chat) ? [[chat, all.get(chat)!]] : [])))
+}
+
 /**
  * Keeps a helper's conversation coming while `open`, and asks for it again when what can be
  * read of it changes (a helper TasteCode started gets its chat once it starts). Its items
  * are `useChat(talkId(chat, item))`; `chat.answer` and `chat.stop` for that id reach it.
  * `asking` (`ChatHelper.asking`): the conversation of the helper below it that asks instead.
+ * `agent` (`ChatWorkflowAgent.transcript`): that of one agent of a workflow.
  */
 export function useHelperTalk(
   chat: string,
@@ -75,13 +96,14 @@ export function useHelperTalk(
   open: boolean,
   transcript: ChatHelper['transcript'],
   asking?: string,
+  agent?: string,
 ): string {
-  const as = talkId(chat, item, asking)
+  const as = talkId(chat, item, asking ?? agent)
   useEffect(() => {
     if (!open || !transcript || !host.engine) return
-    const asks = asking ? { asks: true as const } : {}
-    return follow(as, (open) => host.send({ type: 'chat.helper', chat, item, as, open, ...asks }))
-  }, [chat, item, as, open, transcript, asking])
+    const which = { ...(asking ? { asks: true as const } : {}), ...(agent ? { agent } : {}) }
+    return follow(as, (open) => host.send({ type: 'chat.helper', chat, item, as, open, ...which }))
+  }, [chat, item, as, open, transcript, asking, agent])
   return as
 }
 

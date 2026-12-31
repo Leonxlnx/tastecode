@@ -303,13 +303,14 @@ describe('reading a saved session again', () => {
     )
   })
 
-  it('leaves a chat alone whose ended commands only have another time limit now', () => {
+  it('leaves a chat alone whose ended commands only have another time limit or purpose now', () => {
     const store = newStore()
-    const read = (timeoutMs?: number, answer = 'ok') => {
+    const read = (timeoutMs?: number, answer = 'ok', purpose?: string) => {
       const steps = [step('ask', 'turn', 'Test it', 'user'), step('test', 'turn', answer)]
       const ran = steps[1]!
       if (timeoutMs && ran.type === 'item.completed') ran.item.timeoutMs = timeoutMs
-      const revision = `${timeoutMs}${answer}`
+      if (purpose && ran.type === 'item.completed') ran.item.purpose = purpose
+      const revision = `${timeoutMs}${answer}${purpose}`
       return store.mergeProviderHistory(
         THREAD,
         revision,
@@ -325,6 +326,8 @@ describe('reading a saved session again', () => {
     const last = store.lastSeq(THREAD)
     // This reader no longer assumes a limit nobody named.
     expect(read()).toBe(false)
+    // This one reads what each command was for.
+    expect(read(undefined, 'ok', 'Run the tests')).toBe(false)
     expect(store.lastSeq(THREAD)).toBe(last)
     expect(store.latestTurnState(THREAD)).toMatchObject({ turnId: 'own', status: 'completed' })
     // What it printed still counts.
@@ -393,6 +396,34 @@ describe('reading a saved session again', () => {
     expect(store.mergeProviderHistory(THREAD, 'now', entries)).toBe(false)
     expect(store.lastSeq(THREAD)).toBe(last)
     expect(store.latestTurnState(THREAD)).toMatchObject({ turnId: 'own', status: 'failed' })
+  })
+
+  it('leaves a chat alone whose signed-out error only names the settings page as it is now', () => {
+    const store = newStore()
+    const read = (text: string) => {
+      const failed: DomainEvent = {
+        type: 'item.completed',
+        item: { id: 'why', turnId: 'turn', type: 'error', status: 'completed', text, createdAt: 1 },
+      }
+      const steps = [step('ask', 'turn', 'Test it', 'user'), failed]
+      return store.mergeProviderHistory(
+        THREAD,
+        text,
+        entriesOf([{ id: 'turn', at: 1, steps, ended: true }]),
+      )
+    }
+    read('Claude Code is signed out. Sign in again in Settings › Agents.')
+    store.append(THREAD, {
+      type: 'turn.started',
+      turn: { id: 'own', threadId: THREAD, status: 'running', createdAt: 2 },
+    })
+    store.append(THREAD, { type: 'turn.completed', turnId: 'own', status: 'failed' })
+    const last = store.lastSeq(THREAD)
+    expect(read('Claude Code is signed out. Sign in again in Settings › Accounts.')).toBe(false)
+    expect(store.lastSeq(THREAD)).toBe(last)
+    expect(store.latestTurnState(THREAD)).toMatchObject({ turnId: 'own', status: 'failed' })
+    // Any other error is news.
+    expect(read('Claude is overloaded right now. Try again in a few minutes.')).toBe(true)
   })
 
   it('counts the tokens a report says now, not those it said before', () => {

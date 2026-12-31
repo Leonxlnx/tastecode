@@ -11,9 +11,7 @@ vi.mock('../host', () => ({
   revealEntry: () => {},
 }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
-vi.mock('./AgentGroups', () => ({ AgentGroups: () => null }))
-vi.mock('./AddAgents', () => ({ AddAgentsTool: () => null }))
-vi.mock('./InstallCard', () => ({ AgentRunRows: () => null }))
+vi.mock('./AgentGroups', () => ({ AgentGroups: () => null, AccountGroups: () => null }))
 
 const account = (id: string, more: Partial<AgentAccount>): AgentAccount => ({
   id,
@@ -58,14 +56,13 @@ beforeEach(() => {
   act(() =>
     root.render(
       <Settings
-        section="agents"
+        section="accounts"
         onClose={() => {
           closed += 1
         }}
       />,
     ),
   )
-  act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -90,8 +87,7 @@ const more = async (row: Element, what: string) => {
 
 describe('Settings: Escape closes what is open inside it first', () => {
   it('closes a Remove confirmation, then Settings', async () => {
-    const work = page.querySelectorAll('.yl-set__account')[1]!
-    act(() => work.querySelector<HTMLButtonElement>('button.yl-set__row')!.click())
+    const work = page.querySelectorAll('.f-acct')[1]!
     await more(work, 'Remove')
     const asked = () => work.querySelector('.yl-room[data-open] .yl-set__ask span')
     expect(asked()).not.toBeNull()
@@ -116,11 +112,10 @@ describe('Settings: Escape closes what is open inside it first', () => {
   })
 })
 
-describe('Settings › Agents: Remove', () => {
+describe('Settings › Accounts: Remove', () => {
   // It said "this account and its settings", but the account's folder and its sign-in stay.
   it('says what stays on the computer', async () => {
-    const work = page.querySelectorAll('.yl-set__account')[1]!
-    act(() => work.querySelector<HTMLButtonElement>('button.yl-set__row')!.click())
+    const work = page.querySelectorAll('.f-acct')[1]!
     await more(work, 'Remove')
     const asked = work.querySelector('.yl-set__ask span')?.textContent ?? ''
     expect(asked).toContain('Its folder and sign-in stay on this computer.')

@@ -42,6 +42,14 @@ const PICTURES: Record<SettingsSection, Picture> = {
     cut: <path d="M12 6.7a5.3 5.3 0 0 0 0 10.6Z" />,
     shape: <circle cx="12" cy="12" r="7.2" />,
   },
+  accounts: {
+    shape: (
+      <>
+        <circle cx="12" cy="8.5" r="3.6" />
+        <path d="M5.2 17.6c.5-3 3.2-4.4 6.8-4.4s6.3 1.4 6.8 4.4c.1.9-.5 1.4-1.3 1.4h-11c-.8 0-1.4-.5-1.3-1.4Z" />
+      </>
+    ),
+  },
   agents: {
     cut: (
       <>

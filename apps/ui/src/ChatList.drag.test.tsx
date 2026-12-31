@@ -18,6 +18,7 @@ const { CHAT_ORDER_KEY, CLASSIC_CHAT_ORDER_KEY } = await import('./features/side
 const ROW = 30
 const proto = HTMLElement.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
+proto['showPopover'] ??= () => {}
 proto['animate'] ??= () => ({
   finished: Promise.resolve(),
   cancel: () => {},
@@ -244,6 +245,30 @@ describe('ordering a project’s chats', () => {
     })
     expect(titlesIn('yolren')).toEqual(FIRST_FOUR)
     expect(localStorage.getItem(CHAT_ORDER_KEY)).toBeNull()
+  })
+
+  it('takes the chosen chats along: they land together, in the order they had', async () => {
+    await show()
+    const choose = (title: string) =>
+      act(async () => {
+        main(title).dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+      })
+    await choose(FIRST_FOUR[2]!)
+    await choose(FIRST_FOUR[0]!)
+    const last = centerOf(FIRST_FOUR[3]!)
+    await drag(FIRST_FOUR[0]!, [
+      { x: 100, y: last.y - 20 },
+      { x: 100, y: last.y + 2 },
+    ])
+    expect(titlesIn('yolren')).toEqual([FIRST_FOUR[1], FIRST_FOUR[3], FIRST_FOUR[0], FIRST_FOUR[2]])
+    // A chat that is not chosen goes alone.
+    await choose(FIRST_FOUR[1]!)
+    const top = centerOf(FIRST_FOUR[1]!)
+    await drag(FIRST_FOUR[3]!, [
+      { x: 100, y: top.y + 10 },
+      { x: 100, y: top.y - 2 },
+    ])
+    expect(titlesIn('yolren')).toEqual([FIRST_FOUR[3], FIRST_FOUR[1], FIRST_FOUR[0], FIRST_FOUR[2]])
   })
 
   it('changes nothing for a drop outside the list', async () => {

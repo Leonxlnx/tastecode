@@ -1,12 +1,21 @@
-import type { Agent, AgentAccount } from '@yolren/contracts'
-import { logoFor, planName, resets, shortNameOf, tightest } from './agents'
+import type { Agent, AgentAccount, AgentLimit } from '@yolren/contracts'
+import { calledByPlan, logoFor, nameOf, planName, shortNameOf, tightest } from './agents'
 import { atLimit } from './chat/accountRoom'
 import type { Choice } from './ChoiceMenu'
-import { showLimit, type LimitDisplay } from './features/usage/limitDisplay'
+import type { LimitDisplay } from './features/usage/limitDisplay'
+import { LimitMeter } from './features/usage/LimitMeter'
 import { ProviderLogo } from './ProviderLogo'
 
-/** The rows of a menu that picks one of an agent's accounts: what each is called, its plan, and
-    how much of its fullest shared limit is used. One at its limit says when it is back. */
+/** The limit an account is told by where there is room for one: its fullest, else the one it waits for. */
+function told(account: AgentAccount, now: number): AgentLimit | undefined {
+  const limit = tightest(account, now)
+  return limit ?? (atLimit(account) ? account.limits[0] : undefined)
+}
+
+/**
+ * The rows of a menu that picks one of an agent's accounts: what each is called, its plan, whether new
+ * chats use it, and how much of its fullest shared limit is used, with when it starts over.
+ */
 export function accountChoices(
   agent: Agent,
   accounts: readonly AgentAccount[],
@@ -14,16 +23,28 @@ export function accountChoices(
   now = Date.now(),
 ): Choice[] {
   return accounts.map((account) => {
-    const limit = tightest(account, now)
-    const back = atLimit(account) ? resets(account.until ?? limit?.resetsAt, now) : ''
+    const limit = told(account, now)
+    const name = shortNameOf(agent, account)
+    const plan = planName(account.plan)
+    const about = [
+      !calledByPlan(account) && plan !== name && plan,
+      agent.accounts.length > 1 && agent.active === account.id && 'New chats',
+    ].filter(Boolean)
+    const whole = nameOf(agent, account)
     return {
       id: account.id,
       icon: <ProviderLogo src={logoFor(agent)} />,
-      label: shortNameOf(agent, account),
-      detail:
-        [!back && planName(account.plan), limit && showLimit(limit, display).text, back]
-          .filter(Boolean)
-          .join(' · ') || 'Signed in',
+      label: name,
+      detail: about.join(' · ') || (whole !== name ? whole : (account.email ?? 'Signed in')),
+      ...(limit
+        ? {
+            end: (
+              <LimitMeter name={name} account={account} limit={limit} display={display} now={now} />
+            ),
+          }
+        : account.metered
+          ? { end: 'Billed by use' }
+          : {}),
     }
   })
 }

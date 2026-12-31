@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerProject, ServerSession } from '../core/types'
-import { renewed, summaryOf, touchesActivity, track, type Live } from './summary'
+import { atWork, renewed, summaryOf, touchesActivity, track, type Live } from './summary'
 
 const project: ServerProject = {
   path: 'E:/work/app',
@@ -18,6 +18,41 @@ const session = (over: Partial<ServerSession> = {}): ServerSession => ({
   ...over,
 })
 const more = { id: 'th-1', live: undefined, unread: false, kind: undefined, archived: false }
+
+describe('summaryOf: a chat the app’s closing cut off', () => {
+  it('says that it goes on by itself, until something is heard of it', () => {
+    const cut = session({ stopped: true, goesOnSoon: true })
+    expect(summaryOf(project, cut, more)).toMatchObject({ stopped: true, goesOnSoon: true })
+    expect(summaryOf(project, session({ stopped: true }), more)).not.toHaveProperty('goesOnSoon')
+    const lives = new Map<string, Live>()
+    const turn = { id: 't2', threadId: 'th-1', status: 'running' as const, createdAt: 5 }
+    track(lives, 'th-1', { type: 'turn.started', turn }, 5)
+    const live = lives.get('th-1')
+    expect(summaryOf(project, cut, { ...more, live })).not.toHaveProperty('goesOnSoon')
+  })
+})
+
+describe('atWork: whether a chat’s agent has its program in use', () => {
+  const now = 10_000_000
+  const behind = (commands: number, newestCommandAt: number, agents = 0) =>
+    session({ status: 'idle', background: { agents, commands, newestCommandAt } as never })
+
+  it('says so while a turn runs or waits for you, whichever of list and events is newer', () => {
+    expect(atWork(session({ status: 'working' }), undefined, now)).toBe(true)
+    expect(atWork(session({ status: 'approval' }), undefined, now)).toBe(true)
+    expect(atWork(session({ status: 'idle' }), undefined, now)).toBe(false)
+    expect(atWork(session({ status: 'idle' }), renewed(undefined, true), now)).toBe(true)
+    expect(atWork(session({ status: 'working', running: true }), renewed(undefined), now)).toBe(
+      false,
+    )
+  })
+
+  it('counts helpers and a young command after the turn, not a server left running', () => {
+    expect(atWork(behind(0, 0, 1), undefined, now)).toBe(true)
+    expect(atWork(behind(1, now - 60_000), undefined, now)).toBe(true)
+    expect(atWork(behind(1, now - 3 * 3_600_000), undefined, now)).toBe(false)
+  })
+})
 
 describe('summaryOf: the folder a chat works in', () => {
   it('names a chat’s own checkout, with its branch, beside the project folder', () => {

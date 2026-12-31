@@ -280,7 +280,8 @@
         is new stands under <a href="#new-1225">New on 25 December 2026</a>. The changes dev took on
         24 December are not gone through line by line. On 2026-12-30 the lines that the work on a
         tester's feedback changed were brought up; what is new stands under
-        <a href="#new-1230">New on 30 December 2026</a>. They come from reading the code, its tests
+        <a href="#new-1230">New on 30 December 2026</a>, and what the round after it brought under
+        <a href="#new-1231">New on 31 December 2026</a>. They come from reading the code, its tests
         and pictures of demo builds, not from a packaged app.
       </p>
       <p class="intro">
@@ -344,7 +345,7 @@
                 >Sign in with real ChatGPT OAuth, shows email and plan in Settings
                 <span
                   class="ui ui-yes"
-                  title="Sign-in and account through the server in Settings › Agents."
+                  title="Sign-in and account through the server in Settings › Accounts."
                   >new UI</span
                 >
                 <span class="d"
@@ -475,7 +476,7 @@
                 >Rate limit windows in the account popup
                 <span
                   class="ui ui-yes"
-                  title="Settings › General › Show plan limits as: Used (default) or Remaining for all accounts on this device. The profile menu, Settings › Agents, the account picker, /status and Chat info follow this choice. Warnings still start at 80% used."
+                  title="Settings › General › Show plan limits as: Used (default) or Remaining for all accounts on this device. The profile menu, Settings › Accounts, the account picker, /status and Chat info follow this choice. Warnings still start at 80% used."
                   >new UI</span
                 >
                 <span class="d"
@@ -516,7 +517,7 @@
                 <span class="d"
                   >while a limit window of a Claude Code account is full (the raw share at 100 % or
                   more, its reset still ahead), the limit card (beside Use a reset) and the
-                  account's row in Settings &gt; Agents offer &quot;Reset in Claude Code&quot;; it
+                  account's row in Settings &gt; Accounts offer &quot;Reset in Claude Code&quot;; it
                   asks first (&quot;Claude Code may reset your 5-hour limit right away, which uses
                   your weekly limit.&quot;, Cancel and Yes, reset now; the second click of a double
                   click is no answer) and only then opens that account's own Claude Code at
@@ -540,7 +541,7 @@
                 >Subagents report their progress
                 <span
                   class="ui ui-yes"
-                  title="Subagent rows in the chat (tools, tokens, a live clock or how it ended) and the Subagents panel, which opens each one (#2714)."
+                  title="Subagent rows in the chat (tools, tokens, a live clock or how it ended) and the Tasks tab, which opens each one (#2714; one list since 31 December 2026)."
                   >new UI</span
                 >
                 <span class="d"
@@ -623,7 +624,7 @@
                 >CLI sign-in, redacted account email and plan, sign out from Settings
                 <span
                   class="ui ui-yes"
-                  title="Sign-in, account rows and sign-out through the server in Settings › Agents."
+                  title="Sign-in, account rows and sign-out through the server in Settings › Accounts."
                   >new UI</span
                 >
                 <span class="d"
@@ -770,7 +771,7 @@
                 >Subagents report their progress
                 <span
                   class="ui ui-yes"
-                  title="Subagent rows in the chat (tools, tokens, a live clock or how it ended) and the Subagents panel, which opens each one (#2714)."
+                  title="Subagent rows in the chat (tools, tokens, a live clock or how it ended) and the Tasks tab, which opens each one (#2714; one list since 31 December 2026)."
                   >new UI</span
                 >
                 <span class="d"
@@ -797,17 +798,16 @@
                   ordinary prompt in this server session tells the agent which tasks lost their
                   completion reports. The note lists up to ten task names and stays out of the chat
                   history. The shell commands and monitors still running (a local server a turn
-                  started, for instance) are listed in the right panel's Background tasks tool, what
-                  runs now on top (in the order told under New on 30 December 2026), with Stop,
-                  which asks Claude Code to stop that task (backgroundTasks.list, .changed and
-                  .stop; subagents stay in the Subagents panel). The first two also say how a task
-                  ended: failed, stopped or done, its exit code and its last output (2,000
-                  characters at most), joined from what the agent says and the list by
-                  <code>task-ends.ts</code>. The server keeps the last 50 ends across a restart and
-                  removes them with their chat. Codex and agents over ACP tell the same; other
-                  agents report no background tasks. The list is read again after a reconnect and
-                  after Stop, and a row says that its task is stopping or why it could not be
-                  stopped</span
+                  started, for instance) are listed in the right panel's Tasks tab, what runs now on
+                  top (in the order told under New on 31 December 2026), with Stop, which asks
+                  Claude Code to stop that task (backgroundTasks.list, .changed and .stop; subagents
+                  stand in the same list). The first two also say how a task ended: failed, stopped
+                  or done, its exit code and its last output (2,000 characters at most), joined from
+                  what the agent says and the list by <code>task-ends.ts</code>. The server keeps
+                  the last 50 ends across a restart and removes them with their chat. Codex and
+                  agents over ACP tell the same; other agents report no background tasks. The list
+                  is read again after a reconnect and after Stop, and a row says that its task is
+                  stopping or why it could not be stopped</span
                 ></span
               ></label
             >
@@ -884,7 +884,7 @@
                 >Plan limits in the account popup and the Usage page
                 <span
                   class="ui ui-yes"
-                  title="Plan limits in the profile menu and Settings › Agents; Settings › Usage by agent and model (#2716)."
+                  title="Plan limits in the profile menu and Settings › Accounts; Settings › Usage by agent and model (#2716)."
                   >new UI</span
                 >
                 <span class="d"
@@ -1162,7 +1162,7 @@
                 >Subagents report their progress
                 <span
                   class="ui ui-yes"
-                  title="Subagent rows in the chat (tools, tokens, a live clock or how it ended) and the Subagents panel, which opens each one (#2714)."
+                  title="Subagent rows in the chat (tools, tokens, a live clock or how it ended) and the Tasks tab, which opens each one (#2714; one list since 31 December 2026)."
                   >new UI</span
                 >
                 <span class="d"
@@ -1203,7 +1203,7 @@
                 >Providers and ACP agents are added, never there by default
                 <span
                   class="ui ui-part"
-                  title="The + menu of Settings › Agents lists or unlists each agent the server can run, ACP agents included, kept in the server’s roster (#2723); until a roster is saved every provider shows, and no ACP agent (engine/agents/setup.ts). One that isn’t installed waits in that menu, see New on 30 December 2026."
+                  title="The + menu of Settings › Agents lists or unlists each agent the server can run, ACP agents included, kept in the server’s roster (#2723); until a roster is saved every provider shows, and no ACP agent (engine/agents/setup.ts). One that isn’t installed waits in that menu, see New on 31 December 2026."
                   >new UI: partial, gap 54</span
                 >
                 <span class="d"
@@ -1212,16 +1212,19 @@
                   Add providers (its way back, ← Providers, sits in the content's top-left corner
                   where a chat's title sits in its header, and Escape there returns to Providers;
                   Added turns into Remove under the pointer), with the providers that have their own
-                  integration and the ACP library (19 agents: Devin, GitHub Copilot, Droid, Cline,
-                  goose, Junie, Auggie, Mistral Vibe, Kilo, Qoder, CodeBuddy, Kimi Code and, since
-                  2026-12-30, Kiro, IBM Bob, Muse Code, MiniMax Code, GitLab Duo, Poolside and
-                  Stakpak) in separate sections, each with its mark, maker and state; only added
-                  providers are checked for an account, listed in the model picker or chosen for a
-                  new chat, and a new chat with nothing added asks for a provider; the list is saved
-                  per profile (localStorage), starts empty on a first run, and for someone who used
-                  the app before starts from every installed provider and every source that already
-                  has chats; an added ACP agent installs with the vendor's own script or npm package
-                  and signs in with its own command</span
+                  integration and the ACP library (35 agents, 34 on Windows: Devin, GitHub Copilot,
+                  Droid, Cline, goose, Junie, Auggie, Mistral Vibe, Kilo, Qoder, CodeBuddy, Kimi
+                  Code, since 2026-12-30 Kiro, IBM Bob, Muse Code, MiniMax Code, GitLab Duo,
+                  Poolside and Stakpak, and since 2026-12-31 Gemini CLI, Qwen Code, Amp, Crush,
+                  Hermes, OpenHands (not on Windows), Cortex Code, Command Code, Autohand Code,
+                  Kimchi, Dirac, Nova, siGit Code, VT Code, fast-agent and Deep Agents) in separate
+                  sections, each with its mark, maker and state; only added providers are checked
+                  for an account, listed in the model picker or chosen for a new chat, and a new
+                  chat with nothing added asks for a provider; the list is saved per profile
+                  (localStorage), starts empty on a first run, and for someone who used the app
+                  before starts from every installed provider and every source that already has
+                  chats; an added ACP agent installs with the vendor's own script or npm package and
+                  signs in with its own command</span
                 ></span
               ></label
             >
@@ -1269,25 +1272,27 @@
                   running chat is sent through the agent's session config option before the next
                   turn, and a rejected switch fails before the turn opens; an approval card always
                   names what is asked; an edit counts and shows only the lines it changed; the
-                  answers of 11 of the 19 agents were read while writing the adapter, while Cline,
-                  goose, Junie, Kiro, Muse Code, GitLab Duo, Poolside and Stakpak stand on their
-                  makers' documentation alone; an agent that says nothing while a chat starts is
-                  ended, after 60 s for its first answer and 120 s for opening the chat; a chat
-                  closed during a restart for another model or effort is not started again; an agent
-                  without session/load goes on after a restart, a crash or a Stop that ended it in a
-                  new session that gets the conversation, and the chat says so; its own commands are
-                  in the / menu; a command it leaves running is a background task with Stop (looked
-                  for 3 s after a turn that ran one, then every 5 s; the agent itself, a shell it
-                  keeps open and its tool servers are not taken for one), a Stop that could not be
-                  done says so and leaves the task there, and the agent is not ended while it runs,
-                  all of it for Antigravity too; Always this session is kept by the app where the
-                  agent has no such answer, for exactly that command or file, until the session ends
-                  or the access level changes; a question that crosses a Stop is refused at once;
-                  steps and questions of an unknown kind are shown and can be answered; an answer
-                  cut by a length limit stands, with a line under it; an agent that ends says its
-                  last line; of a picture it sends the chat says that one came, or links it
-                  (2026-12-30, with stand-ins, also in a packaged test build on Windows, and
-                  captured frames; no real agent)</span
+                  answers of 12 of the 35 agents were read while writing the adapter, while the
+                  other 23 stand on their makers' documentation alone; questions an agent asks as a
+                  form show in the chat, an old chat opens through session/resume where session/load
+                  is missing, changed options (config_option_update) and requests taken back are
+                  followed; an agent that says nothing while a chat starts is ended, after 60 s for
+                  its first answer and 120 s for opening the chat; a chat closed during a restart
+                  for another model or effort is not started again; an agent without session/load
+                  goes on after a restart, a crash or a Stop that ended it in a new session that
+                  gets the conversation, and the chat says so; its own commands are in the / menu; a
+                  command it leaves running is a background task with Stop (looked for 3 s after a
+                  turn that ran one, then every 5 s; the agent itself, a shell it keeps open and its
+                  tool servers are not taken for one), a Stop that could not be done says so and
+                  leaves the task there, and the agent is not ended while it runs, all of it for
+                  Antigravity too; Always this session is kept by the app where the agent has no
+                  such answer, for exactly that command or file, until the session ends or the
+                  access level changes; a question that crosses a Stop is refused at once; steps and
+                  questions of an unknown kind are shown and can be answered; an answer cut by a
+                  length limit stands, with a line under it; an agent that ends says its last line;
+                  of a picture it sends the chat says that one came, or links it (2026-12-30, with
+                  stand-ins, also in a packaged test build on Windows, and captured frames; no real
+                  agent)</span
                 ></span
               ></label
             >
@@ -1450,7 +1455,7 @@
                 >Provider update buttons and release notifications
                 <span
                   class="ui ui-part"
-                  title="An agent with a newer release says so in its Settings › Agents sheet, with Update run by the server (#2723); no update toast."
+                  title="An agent with a newer release says so in one line at the top of Settings › Agents, with Update all, run by the server (#2723); no update toast."
                   >new UI: partial, gap 55</span
                 >
                 <span class="d"
@@ -1514,7 +1519,7 @@
                 >Expanded setup terminal card
                 <span
                   class="ui ui-part"
-                  title="Installs and updates show their last line in the agent’s sheet (#2723). A sign-in through the agent’s own CLI (Grok, OpenCode, Antigravity, Pi, ACP agents) shows that server terminal under the account’s row while it runs, taking keys and sized to the row, with the code and the page it gave over it (settings2, 18 Dec); no workspace setup card."
+                  title="Installs and updates show their last line in the agent’s sheet (#2723). A sign-in through the agent’s own CLI (Grok, OpenCode, Antigravity, Pi, ACP agents) shows that server terminal under the account’s row in Settings › Accounts while it runs, taking keys and sized to the row, with the code and the page it gave over it (settings2, 18 Dec); no workspace setup card."
                   >new UI: partial, gap 55</span
                 >
                 <span class="d"
@@ -1540,7 +1545,7 @@
                 bar above the composer; contextual dialogs retain their local feedback
                 <span
                   class="ui ui-part"
-                  title="Errors show as notices in the chat; the error a turn ended on shows once, on the failed turn&#8217;s line with Try again (and Accounts, to Settings › Agents, when the chat&#8217;s account reads signed out; a run Claude Code refuses as signed out makes the server read that account&#8217;s sign-in again at once, past its held answer, and tell every window; Claude Code&#8217;s &#8220;Please run /login&#8221; reads &#8220;Claude Code is signed out. Sign in again in Settings › Agents.&#8221;, fix4); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
+                  title="Errors show as notices in the chat; the error a turn ended on shows once, on the failed turn&#8217;s line with Try again (and Accounts, to Settings › Accounts, when the chat&#8217;s account reads signed out; a run Claude Code refuses as signed out makes the server read that account&#8217;s sign-in again at once, past its held answer, and tell every window; Claude Code&#8217;s &#8220;Please run /login&#8221; reads &#8220;Claude Code is signed out. Sign in again in Settings › Accounts.&#8221;, fix4); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
                   >new UI: partial, gap 11</span
                 ></span
               ></label
@@ -1664,7 +1669,7 @@
                 >Multiple accounts per provider
                 <span
                   class="ui ui-part"
-                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); an account goes by the name its user gave it (0.5.1&#8217;s labels, or one given with Rename on its row in Settings &gt; Agents, where nothing typed takes the name away) in its row, the account chip and the limit notes, the e-mail then in its row&#8217;s detail (S07-01, S07-07); no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799). Remove keeps the account&#8217;s folder and sign-in on disk and its confirmation says so (settings2); no Delete folder."
+                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); an account goes by the name its user gave it (0.5.1&#8217;s labels, or one given in its row in Settings &gt; Accounts, where nothing typed takes the name away) in its row, the account chip and the limit notes, the e-mail then in its row&#8217;s detail (S07-01, S07-07); no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799). Remove keeps the account&#8217;s folder and sign-in on disk and its confirmation says so (settings2); no Delete folder."
                   >new UI: partial, gap 59</span
                 >
                 <span class="d"
@@ -2661,7 +2666,7 @@
                 >Subagent rows for Claude Code, Codex and Grok
                 <span
                   class="ui ui-yes"
-                  title="Subagent rows with name, task, tools, tokens, a live clock or how it ended; each opens in the Subagents panel (#2714)."
+                  title="Subagent rows with name, task, tools, tokens, a live clock or how it ended; each opens in the Tasks tab (#2714)."
                   >new UI</span
                 >
                 <span class="d"
@@ -2819,18 +2824,19 @@
                 <span class="d"
                   >each completed model reply folds thoughts, work notes, and tool activity into one
                   closed disclosure while the final answer stays visible (in the new interface a
-                  turn reads as your message, one quiet "Worked for 44s · 4.3k tokens" line,
-                  "Stopped after …" for a stopped one, and the final answer; opened, the line shows
-                  the short texts the agent wrote on the way and its steps in order; a turn that
-                  ends while the reader is scrolled up folds once the view is back at the end, and
-                  the work of a chat read from another app folds the same way); the summary can be
-                  opened and closed again; a command the agent leaves running when its turn ends,
-                  such as a server Codex started, folds with the turn and takes its real result when
-                  its process exits; repeated settled reasoning-only histories with no answer do the
-                  same; everything between two work notes, thoughts included, folds into one batch
-                  with a counted summary such as Ran 3 commands, read 2 files and edited 1 file, a
-                  hammer for mixed work, with failures marked on the batch; open, it lists one line
-                  per step under the same icons, a command as itself and a thought by its first
+                  turn reads as your message, one quiet "Worked for 6m 3s · 3 files changed" line
+                  (the tokens stand in its hint), "Stopped after …" for a stopped one, and the final
+                  answer; opened, the line shows the short texts the agent wrote on the way and its
+                  steps in order; a turn that ends while the reader is scrolled up folds once the
+                  view is back at the end, and the work of a chat read from another app folds the
+                  same way); the summary can be opened and closed again; a command the agent leaves
+                  running when its turn ends, such as a server Codex started, folds with the turn
+                  and takes its real result when its process exits; repeated settled reasoning-only
+                  histories with no answer do the same; everything between two work notes, thoughts
+                  included, folds into one batch with a counted summary such as Ran 3 commands, read
+                  2 files and edited 1 file, a hammer for mixed work, with failures marked on the
+                  batch; open, it lists one line per step (without icons in the new interface), a
+                  command by what it is for there, elsewhere as itself and a thought by its first
                   line, each opening on its own to show its exact command, arguments, output or
                   whole thought; a lone call is its own row; Design turns keep their phases and
                   notes in view with the same batches between them; an arrow beside the label opens
@@ -2852,11 +2858,12 @@
                   not &quot;made 1 edit&quot;; a batch's header counts only the steps that ended,
                   never one that still runs or waits for approval, and no look at a command that
                   still runs; a long turn under way keeps its newest two stretches in sight and
-                  folds the rest into one line, Earlier work with its steps, also a turn the agent
-                  began by itself, as after a crash or an update, and once opened it stays open as
-                  older rows come in; a question reads Asked you a question there, and a step nobody
-                  allowed is counted as not allowed, and reads so after a restart too, but never one
-                  that printed something or ended by itself</span
+                  folds the rest into one line, Earlier with its steps (only the newest stretch in
+                  the new interface), also a turn the agent began by itself, as after a crash or an
+                  update, and once opened it stays open as older rows come in; a question reads
+                  Asked you a question there, and a step nobody allowed is counted as not allowed,
+                  and reads so after a restart too, but never one that printed something or ended by
+                  itself</span
                 ></span
               ></label
             >
@@ -3611,7 +3618,7 @@
                 >Add project by folder, multiple projects at once
                 <span
                   class="ui ui-part"
-                  title="Open folder, New project, and folders dropped on the sidebar (each becomes a project, one already listed is chosen, then New chat in the first; typed files only are refused; files dropped anywhere on a chat page attach to its box)."
+                  title="Open folder, New project, and folders dropped anywhere in the window (each becomes a project, one already listed is chosen, then New chat in the first; over the chat box they are attached instead; files dropped anywhere on a chat page attach to its box)."
                   >new UI: partial, gap 47</span
                 >
                 <span class="d"
@@ -4068,7 +4075,7 @@
                 >Start subagents on another provider
                 <span
                   class="ui ui-na"
-                  title="The server gives agents the tools; the Subagents tab is gap 30."
+                  title="The server gives agents the tools; the Tasks tab lists them."
                   >server or adapter</span
                 >
                 <span class="d"
@@ -4120,7 +4127,7 @@
                 >Subagents on other accounts
                 <span
                   class="ui ui-yes"
-                  title="The Subagents row ends with the account&#8217;s address when a subagent runs on the chat&#8217;s agent as another account, and on another agent with two or more accounts whichever it runs as; Settings &gt; Agents &gt; How they work has a switch for it, Hand work to your other accounts, off until turned on, shown when an agent has two or more accounts (#2729, #2757, feat/helpers-overview)."
+                  title="The row in the Tasks tab says the account&#8217;s name, as the switcher does, when a subagent runs on the chat&#8217;s agent as another account, and on another agent with two or more accounts whichever it runs as; Settings &gt; Accounts has a switch for it, Hand work to your other accounts, off until turned on, shown when an agent has two or more accounts (#2729, #2757, feat/helpers-overview)."
                   >new UI</span
                 >
                 <span class="d"
@@ -4158,23 +4165,23 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Subagents tab lists native and cross-provider subagents
-                <span class="ui ui-yes" title="panel/Agents.tsx">new UI</span>
+                >The Tasks tab lists native and cross-provider subagents
+                <span class="ui ui-yes" title="panel/Tasks.tsx, features/work">new UI</span>
                 <span class="d"
                   >Those at work stand on top, one that needs you first, then the newest, each with
                   what it does now, its steps, its model and its time; many of them scroll in a part
-                  of their own. Under them those that ended, by the message of yours they were
-                  started for, with how many failed; one that was given more work after a pause says
-                  when it really ended; only the newest message is open, ten rows and Show N more.
-                  Pointing at a row shows Stop and Show in the chat, which opens the turn and goes
-                  to that very row, also of one that a script started or that was asked about first;
-                  one you stopped reads Stopped in the chat too and is not counted as failed; Stop
-                  all stands in the head. Claude Code's and Codex's own subagents can be stopped too
-                  (thread.stopSubagent, capability subagentStop); one that doesn't end within 20 s
-                  says so and can be stopped again. Claude Code's workflows are listed with their
-                  steps; rows on transcript pages not loaded yet come from thread.subagents; a
-                  hidden tab neither subscribes nor asks, and streamed text never rescans the
-                  list</span
+                  of their own. Those that ended stand under it by day; four or more of one message
+                  are one row that says how many failed and opens in place; one that was given more
+                  work after a pause says when it really ended. Pointing at a row shows Stop and
+                  Show in the chat, which opens the turn and goes to that very row, also of one that
+                  a script started or that was asked about first; one you stopped reads Stopped in
+                  the chat too and is not counted as failed; Stop subagents stands in the head from
+                  two on; servers and other commands go on. Claude Code's and Codex's own subagents
+                  can be stopped too (thread.stopSubagent, capability subagentStop); one that
+                  doesn't end within 20 s says so and can be stopped again. Claude Code's workflows
+                  are one row each and open to their phases and single agents; rows on transcript
+                  pages not loaded yet come from thread.subagents; a hidden tab neither subscribes
+                  nor asks, and streamed text never rescans the list</span
                 ></span
               ></label
             >
@@ -4182,10 +4189,10 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Open a subagent from the Subagents tab
+                >Open a subagent from the Tasks tab
                 <span
                   class="ui ui-yes"
-                  title="Pressing a subagent in the Subagents panel opens what it was asked and its conversation (#2714)."
+                  title="Pressing a subagent in the Tasks tab opens what it was asked and its conversation (#2714)."
                   >new UI</span
                 >
                 <span class="d"
@@ -4216,7 +4223,7 @@
                 >Subagents on another provider follow their chat
                 <span
                   class="ui ui-yes"
-                  title="The server stops, ends and deletes them with their chat and asks through the approval card; the Subagents panel shows them, and Stop ends one TasteCode started (#2714)."
+                  title="The server stops, ends and deletes them with their chat and asks through the approval card; the Tasks tab shows them, and Stop ends one TasteCode started (#2714)."
                   >new UI</span
                 >
                 <span class="d"
@@ -4272,7 +4279,7 @@
                 >Subagents wait for room instead of being refused
                 <span
                   class="ui ui-yes"
-                  title="The Subagents panel and the chat's row say Waiting its turn."
+                  title="The Tasks tab and the chat's row say Waiting its turn."
                   >new UI</span
                 >
                 <span class="d"
@@ -5108,13 +5115,13 @@
                 >Theme preview: System, Light, Dark
                 <span
                   class="ui ui-part"
-                  title="apps/ui/src/theme.ts; no accent or background per mode"
+                  title="apps/ui/src/theme.ts, settings/Appearance.tsx, features/looks; no accent per mode"
                   >new UI: partial</span
                 >
                 <span class="d"
                   >The designer's dark mode (yolren 551b32f): Settings &gt; Appearance &gt; Light or
                   dark offers Same as Windows or your Mac (the default, following it as it changes),
-                  Light and Dark, each a small preview of the window, and search has Dark or Light
+                  Light and Dark, each the app in small to press, and search has Dark or Light
                   appearance; the choice is kept in the window (<code>yolren.theme</code>) and by
                   the desktop shell (<code>interface-theme.json</code>), put on the page before its
                   first paint, and the window's own colour follows it. Classic: three previews
@@ -5766,7 +5773,7 @@
                 >Usage › Plan limits in each provider's sheet
                 <span
                   class="ui ui-yes"
-                  title="Plan limits per agent in the profile menu’s Usage card and Settings › Agents; the Usage sheet is gap 61."
+                  title="Plan limits per agent in the profile menu’s Usage card and Settings › Accounts; the Usage sheet is gap 61."
                   >new UI</span
                 >
                 <span class="d"
@@ -6712,13 +6719,15 @@
                   then Needs your approval, Has a question or Failed; Finished too under Also
                   finished); never for changes while the window is in front, one per chat state
                   change, a newer state replaces the old one, a launch or reload repeats nothing;
-                  clicking opens the chat; coming back to the window clears them. The badge counts
-                  chats that started waiting while away: an amber dot with a thin dark ring on the
-                  Windows taskbar button (the count in its tooltip), app.setBadgeCount on macOS and
-                  Linux. The sound is the system's own on Windows and macOS and can be switched off
-                  (Settings › General › Play a sound); a Linux desktop gets none from Electron, so
-                  there the window plays two soft notes made in code once the notification shows.
-                  Reads the sidebar status, so it works for every provider</span
+                  clicking opens the chat, an older one too and after a restart; one goes once its
+                  chat was seen (in the new interface; before, all went with coming back to the
+                  window). The badge counts chats that started waiting while away: an amber dot with
+                  a thin dark ring on the Windows taskbar button (the count in its tooltip),
+                  app.setBadgeCount on macOS and Linux. The sound is the system's own on Windows and
+                  macOS and can be switched off (Settings › General › Play a sound); a Linux desktop
+                  gets none from Electron, so there the window plays two soft notes made in code
+                  once the notification shows. Reads the sidebar status, so it works for every
+                  provider</span
                 ></span
               ></label
             >
@@ -7173,7 +7182,7 @@
                 >Vendor sign-in and setup live in Settings, never a launch gate
                 <span
                   class="ui ui-yes"
-                  title="Sign-in in Settings › Agents (#2723) and in Agents, the first question of the first start; it comes up whether an agent is signed in or not, and can be skipped (#3157)."
+                  title="Sign-in in Settings › Accounts (#2723) and in Agents, the first question of the first start; it comes up whether an agent is signed in or not, and can be skipped (#3157)."
                   >new UI</span
                 ></span
               ></label
@@ -7479,11 +7488,13 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Notification level, a sound, and a notification to try
+                >Choose which notifications you get, a sound, and one to try
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
-                  >Settings › General › Notifications: Every time, Only when it needs you or Never;
-                  Play a sound, on until switched off; Send shows one</span
+                  >Settings › General › Notifications: When a chat is done, needs you or hits an
+                  error, each on or off; Play a sound; Send a test, which says what came of it; and
+                  a line with Open while the system holds notifications back (Do not disturb, or
+                  switched off for the app)</span
                 ></span
               ></label
             >
@@ -8028,10 +8039,12 @@
                 <span class="ui ui-yes" title="settings/AddAgents.tsx, Settings.tsx">new UI</span>
                 <span class="d"
                   >The + of Settings › Agents lists every agent this build offers with half a line
-                  on what it is, a search and Set up at its end (How to install where there is only
-                  a guide). On the page such an agent stands only once it was asked for, and can be
-                  taken off again; with nothing installed at all they stand there under Set one up
-                  to begin. An install that could not even start says why</span
+                  on who makes it and a search: what is on this computer first, then what installs
+                  in one press, then what needs a few steps. A press shows the line that will run
+                  and waits for Install; a small sign marks one that opens its maker's page. On the
+                  page such an agent stands only once it was asked for, and can be taken off again;
+                  with nothing installed at all they stand there under Set one up to begin. An
+                  install that could not even start says why</span
                 ></span
               ></label
             >
@@ -8167,20 +8180,21 @@
                   >When the server ended by itself, the app or the computer went down, or Update now
                   or an installer ended the app, the chats that were cut off in an answer, or whose
                   agent lost work in the background, go on about 15 seconds after the server is
-                  back, one after the other, each at most twice an hour; the chat says Went on after
-                  the app restarted. Messages that wait in a chat cut off in an answer follow when
-                  that turn ends, but not those that waited for you already, after a Stop or at a
-                  plan limit. When the whole app was gone it has to be open again within 12 hours.
-                  Nothing goes on after a quit, also one that installs a waiting update, or after a
-                  normal shutdown or sign-out of the computer. Left as it is: a chat that was
-                  stopped, one with a question open, one that was put away, moved, written to or
-                  taken up in the agent’s own program meanwhile, and one whose account is signed out
-                  or at its limit; one that only lost background work also when messages wait in it.
-                  The app ended in the Task Manager counts as a crash. A message the agent refused
-                  still waits for you afterwards; its chat goes on around it. A Stop, Stop all or
-                  closing a chat also reaches the subagents the last server left, before they go on.
-                  On unless the setting is off; its line there says Chats go on after a crash or an
-                  update, subagents after any restart</span
+                  back, one after the other, each at most twice an hour; the chat reads as one turn
+                  with one clock (chat/one-turn.ts), without a word of the cut. Messages that wait
+                  in a chat cut off in an answer follow when that turn ends, but not those that
+                  waited for you already, after a Stop or at a plan limit. When the whole app was
+                  gone it has to be open again within 12 hours. Nothing goes on after a quit, also
+                  one that installs a waiting update, or after a normal shutdown or sign-out of the
+                  computer. Left as it is: a chat that was stopped, one with a question open, one
+                  that was put away, moved, written to or taken up in the agent’s own program
+                  meanwhile, and one whose account is signed out or at its limit; one that only lost
+                  background work also when messages wait in it. The app ended in the Task Manager
+                  counts as a crash. A message the agent refused still waits for you afterwards; its
+                  chat goes on around it. A Stop, Stop all or closing a chat also reaches the
+                  subagents the last server left, before they go on. On unless the setting is off;
+                  its line there says Chats go on after a crash or an update, subagents after any
+                  restart</span
                 ></span
               ></label
             >
@@ -8235,19 +8249,20 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Background tasks stand in the order of time
+                >What works beside a chat stands in the order of time
                 <span class="ui ui-yes" title="panel/Tasks.tsx, tasks.ts">new UI</span>
                 <span class="d"
-                  >What runs now is on top, the newest first, also a command of the open chat’s own
-                  turn once it has run for ten seconds, with the panel open or closed; then the
-                  chat’s to-do list; then what ended by day, this chat before the others, with how
-                  it ended, how long it took and when. Every task of every chat says how it went as
-                  its agent told it: Failed with the reason, Stopped, or Took with a check mark.
-                  Where the agent did not say, it has no mark and reads Ended after 48s, and one
-                  that ended while the app was closed says so, also where its chat goes on by
-                  itself. A row opens to its last output, with the exit code of one that failed, and
-                  leads to its step. The newest 200 that ended are kept over a restart. A command
-                  inside a turn has no Stop of its own</span
+                  >What runs now is on top, by chat, the open one first and one that needs you right
+                  after it, also a command of the open chat’s own turn once it has run for ten
+                  seconds, with the panel open or closed; then the chat’s to-do list; then what
+                  ended by day, this chat before the others, with how it ended, how long it took and
+                  when. Every task of every chat says how it went as its agent told it: Failed with
+                  the reason, Stopped, or Took with a check mark. Where the agent did not say, it
+                  has no mark and reads Ended after 48s, and one that ended while the app was closed
+                  says so, also where its chat goes on by itself. A row opens to its last output,
+                  with the exit code of one that failed, and leads to its step. The newest 200 that
+                  ended are kept over a restart. A command inside a turn has no Stop of its
+                  own</span
                 ></span
               ></label
             >
@@ -8297,11 +8312,10 @@
                 <span class="ui ui-yes" title="when.ts">new UI</span>
                 <span class="d"
                   >now, 2m, 3h, Yesterday, Tue, Dec 12, and the year where the day alone would leave
-                  it open: in side chats, Waiting, schedules, pull requests, the import, Subagents,
-                  Background tasks and the Browser’s history, which has each day once. The sidebar
-                  says days in a letter or two, 1d, 2w, 3mo, 1y, so that the names keep their room;
-                  the day and the hour are in the hint. Never rounded up, by the calendar’s own
-                  days</span
+                  it open: in side chats, Waiting, schedules, pull requests, the import, the Tasks
+                  tab and the Browser’s history, which has each day once. The sidebar says days in a
+                  letter or two, 1d, 2w, 3mo, 1y, so that the names keep their room; the day and the
+                  hour are in the hint. Never rounded up, by the calendar’s own days</span
                 ></span
               ></label
             >
@@ -8417,6 +8431,240 @@
                   somebody only went on with in Codex, or gave a name there, is left out too. Those
                   that an earlier version had brought in leave the sidebar when nobody opened or
                   used them; the session's own file is not touched. Seen with made-up sessions</span
+                ></span
+              ></label
+            >
+          </li>
+        </ul>
+        <h3 id="new-1231">New on 31 December 2026</h3>
+        <ul class="check">
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A finished turn is one line and its answer
+                <span class="ui ui-yes" title="chat/one-turn.ts, chat/step-gist.ts, chat/items.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >A turn that ended is your message, Worked for with the files changed and the
+                  subagents (the steps where there are none), and the answer. The line opens in
+                  three steps: the agent’s short texts with one line per stretch of steps, then a
+                  line per step that says what it is for, then the exact command and its output.
+                  While the agent works only the newest stretch is in sight, the rest under Earlier.
+                  A turn’s changed files fold to one line once the next begins. A turn cut off by a
+                  restart that went on is one turn, in old chats too; the card with Continue stands
+                  only where it did not go on. Undo and Check are not offered on such a turn when a
+                  part before the last changed files. Find reads closed places, also what a failed
+                  step said</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Agents end with a summary that stands alone
+                <span class="ui ui-na" title="server">server or adapter</span>
+                <span class="d"
+                  >Every agent is asked to end with a few words that are understood without reading
+                  anything above them</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >One list for everything that works beside a chat
+                <span
+                  class="ui ui-yes"
+                  title="panel/Tasks.tsx, panel/Workflow.tsx, panel/Helper.tsx, features/work"
+                  >new UI</span
+                >
+                <span class="d"
+                  >The Tasks tab (Agents and tasks in the panel’s menu, Ctrl Shift T, ⇧⌘T on a Mac)
+                  lists subagents, workflows, commands, watches and running schedules; the Subagents
+                  tab is gone. A row says what it is, its type, model, effort, account and steps
+                  where the agent told them, what it does now and how it ended. A workflow is one
+                  row with its agents counted and the phase it is in, and opens to its phases and
+                  single agents, each with what it was asked and its result. Clear finished takes
+                  what ended off the list. The rows in the chat and the line over the chat box use
+                  the same words, marks and counts</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Accounts have a page of their own
+                <span class="ui ui-yes" title="settings/Accounts.tsx">new UI</span>
+                <span class="d"
+                  >Settings › Accounts lists every sign-in by its agent, with name, address, plan,
+                  both limits as bars with their reset, and the one new chats use. Add, sign in and
+                  out, rename in the row, API connections and sign-ins found on this computer are
+                  there too. Without a name an account goes by the first part of its address, else
+                  by its plan, the same in the switcher, Usage, the limit card, Tasks, notifications
+                  and what agents read about limits. Settings › Agents keeps on and off, version,
+                  update, models, connections, skills and agents of your own</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Switch a chat’s account from the chat box
+                <span class="ui ui-yes" title="features/accounts/AccountMenu.tsx, InfoAccount.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >A press on the account opens a list with plan, bar and reset time; also in the
+                  chat’s info and the limit card, where the account with room stands first. While
+                  the agent works the choice takes over after the turn, and the menu says so.
+                  Nothing switches by itself</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Update all agents
+                <span class="ui ui-yes" title="settings/AgentUpdates.tsx">new UI</span>
+                <span class="d"
+                  >One line on top of Settings › Agents, with progress and result in place. One
+                  agent after the other, each once its running chats are done. Looking for updates
+                  without a network says so</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >One sheet for every form in Settings
+                <span class="ui ui-yes" title="settings/Form.tsx">new UI</span>
+                <span class="d"
+                  >Saved prompts, schedules and their steps, shares, checks, linking a device,
+                  workflows, API connections, own agents, MCP servers and a phone’s name: what is
+                  written first, what is chosen as small buttons under it, Cancel and Add at the
+                  end. Names are optional for prompts, schedules, shares and API connections. Enter
+                  goes on to what is missing, Ctrl or ⌘ Enter saves, Escape puts the form away and
+                  asks for a second press once something was written. A share is one command line
+                  instead of a program and arguments</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A preview, and light and dark as pictures
+                <span class="ui ui-yes" title="settings/Appearance.tsx, features/looks"
+                  >new UI</span
+                >
+                <span class="d"
+                  >Settings › Appearance shows the app in small with everything chosen there, and it
+                  stays in sight while the page scrolls. System, Light and Dark are pictures to
+                  press. The font for code can be chosen. Reset puts the page back, with Undo</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A picture of your own behind the app
+                <span class="ui ui-yes" title="features/backdrop">new UI</span>
+                <span class="d"
+                  >Chosen, dropped or pasted; behind New chat or everywhere (chats and the sidebar),
+                  with Dim, Blur and the part that stays in view. The app covers it just enough for
+                  the quietest words. Pull requests, the right panel, menus and Settings stay plain.
+                  It is kept on this computer and is on the page before the first paint; not in a
+                  plain browser window</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Notes inside the window for other chats
+                <span class="ui ui-yes" title="features/notify">new UI</span>
+                <span class="d"
+                  >While you are in the app, a small silent note at the top right says that another
+                  chat is done, needs you or failed; over Settings at the bottom right. A press
+                  opens the chat, a side chat beside the current one, a limit Settings › Accounts.
+                  At most three, for 6 or 12 seconds, longer under the pointer or the focus.
+                  Stopping a chat yourself, or a turn that goes on by itself after a restart, is no
+                  news</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Choose several chats in the sidebar
+                <span
+                  class="ui ui-yes"
+                  title="ChatList.tsx, features/sidebar/SelectBar.tsx, choose.ts, deleting.ts"
+                  >new UI</span
+                >
+                <span class="d"
+                  >Ctrl or ⌘ click, Shift click, Select in a menu, Ctrl or ⌘ A, or Shift and the
+                  arrows. A bar at the foot has Pin, Archive, Mark as read and Delete, its menu the
+                  rest; the group is dragged together. Deleting has one Undo for ten seconds, for a
+                  single chat too, and asks first only where a chat is at work or has unsaved work
+                  in its own folder. Escape ends the selection before it stops an agent. Ctrl or ⌘
+                  click used to open a new tab, which the middle click and the menu still do</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Rename where the name stands
+                <span class="ui ui-yes" title="NameField.tsx">new UI</span>
+                <span class="d"
+                  >In the sidebar (F2 or the menu), on the tab (double click) and at the top of the
+                  chat. A name given while a chat is still starting stays</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Drop folders anywhere in the window
+                <span class="ui ui-yes" title="features/sidebar/FolderDropArea.tsx, folderDrop.ts"
+                  >new UI</span
+                >
+                <span class="d"
+                  >Every folder opens as a project, in the order given, and the window says
+                  beforehand what will happen; over the chat box they are attached. Open folder and
+                  New project take several at once</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >More agents to add, with their makers’ logos
+                <span
+                  class="ui ui-yes"
+                  title="adapter-acp agents.ts, settings/AddAgents.tsx, InstallAsk.tsx, brands.ts"
+                  >new UI</span
+                >
+                <span class="d"
+                  >35 agents that speak the Agent Client Protocol, 34 on Windows. Every install from
+                  Settings shows the line it will run and waits for Install; the first start still
+                  installs in one press. The browser connections, MCP servers, code editors and API
+                  connections carry their real logos, a quiet first letter where none could be had.
+                  Not one of the agents was started for this, nor an install run</span
                 ></span
               ></label
             >

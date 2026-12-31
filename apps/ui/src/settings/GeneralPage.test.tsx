@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from 'react'
+import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,14 +12,24 @@ vi.mock('../host', () => ({
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../system', () => ({ WINDOWS: true }))
 vi.mock('../features/sidebar/ArchiveSetting', () => ({ ArchiveSetting: () => null }))
-vi.mock('../chat/store', async (original) => ({
-  ...(await original<object>()),
-  testNotification: () => Promise.resolve(true),
+const system = vi.hoisted(() => ({
+  state: 'on',
+  tried: { sent: true, state: 'on' },
+  opened: 0,
+}))
+vi.mock('../features/notify/system', () => ({
+  notificationState: async () => system.state,
+  testNotification: async () => system.tried,
+  canOpenNotificationSettings: () => true,
+  openNotificationSettings: () => (system.opened += 1),
+  showNotification: () => true,
+  takeBack: () => {},
 }))
 
 const { Settings } = await import('../Settings')
 const { notifySound } = await import('../features/notify/sound')
-const { setNotifyLevel } = await import('../chat/store')
+const { notifyAbout, setNotifyLevel } = await import('../features/notify/choices')
+const { heldWords, triedWords } = await import('./Notifications')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 HTMLElement.prototype.showPopover ??= () => {}
@@ -60,36 +70,79 @@ describe('Settings › General: Play a sound', () => {
   })
 })
 
+const press = (name: string) =>
+  act(async () =>
+    [...page.querySelectorAll('button')]
+      .find((one) =>
+        (one.getAttribute('aria-label') ?? one.textContent ?? '').trim().startsWith(name),
+      )!
+      .click(),
+  )
+
+describe('Settings › General: what you are told about', () => {
+  it('has a switch for each, and asks about no sound once all are off', async () => {
+    expect(notifyAbout()).toEqual({ done: true, needs: true, failed: true })
+    await press('When a chat is done')
+    expect(notifyAbout()).toEqual({ done: false, needs: true, failed: true })
+    await press('When a chat needs you')
+    await press('When a chat hits an error')
+    expect(notifyAbout()).toEqual({ done: false, needs: false, failed: false })
+    act(() => setNotifyLevel('all'))
+  })
+})
+
 describe('Settings › General: Try a notification', () => {
-  it('says where Windows shows the notification', async () => {
-    await act(async () =>
-      [...page.querySelectorAll('button')]
-        .find((one) => one.textContent?.trim() === 'Send')!
-        .click(),
-    )
+  it('says where Windows shows it', async () => {
+    await press('Send a test')
     expect(page.querySelector('[role="status"]')?.textContent).toBe(
       'Sent, at the bottom right of your screen.',
     )
   })
+
+  it('says that Windows keeps it quiet, and leads to where that is set', async () => {
+    system.tried = { sent: true, state: 'quiet' }
+    await press('Send a test')
+    system.tried = { sent: true, state: 'on' }
+    expect(page.querySelector('[role="status"]')?.textContent).toBe(
+      'Sent, quietly: look in the list of notifications.',
+    )
+    expect(page.textContent).toContain('Do not disturb is on')
+    await press('Open the notification settings of Windows')
+    expect(system.opened).toBe(1)
+  })
 })
 
-describe('Settings › General: Try a notification on a Mac', () => {
-  it('says in one line where to allow it', async () => {
+describe('Settings › General: a system that holds notifications back', () => {
+  it('is read as the page opens, and again when the window comes back from the system’s page', async () => {
     act(() => root.unmount())
-    vi.resetModules()
-    vi.stubGlobal('navigator', { ...navigator, userAgent: 'Mozilla/5.0 (Macintosh) Mac OS X' })
-    const again = (await import('../Settings')).Settings
-    vi.unstubAllGlobals()
+    system.state = 'app-off'
     root = createRoot(page)
-    await act(async () => root.render(createElement(again, { section: 'general', onClose() {} })))
-    await act(async () =>
-      [...page.querySelectorAll('button')]
-        .find((one) => one.textContent?.trim() === 'Send')!
-        .click(),
+    await act(async () => root.render(<Settings section="general" onClose={() => {}} />))
+    expect(page.textContent).toContain('Windows blocks notifications from')
+    system.state = 'on'
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    await act(async () => void window.dispatchEvent(new Event('focus')))
+    const line = [...page.querySelectorAll('.yl-room')].find((one) =>
+      one.textContent?.includes('Windows blocks'),
     )
-    const said = page.querySelector('[role="status"]')?.textContent ?? ''
-    expect(said).toBe('Sent. Not there? Allow it in System Settings.')
-    // The room the row has for it, in one line.
-    expect(said.length).toBeLessThan(50)
+    expect(!line || !line.hasAttribute('data-open')).toBe(true)
+    vi.restoreAllMocks()
+  })
+
+  it('is said in one short line for each way, and not where nobody can say', () => {
+    for (const state of ['quiet', 'list-only', 'app-off', 'all-off', 'unasked'] as const) {
+      const said = heldWords(state, 'Windows')!
+      expect(said.label.length).toBeLessThan(50)
+      expect(said.info.length).toBeLessThan(60)
+      expect(triedWords({ sent: true, state }, 'Windows', false).length).toBeLessThan(52)
+    }
+    expect(heldWords('on')).toBeNull()
+    expect(heldWords('unknown')).toBeNull()
+  })
+
+  it('may be a Focus on a Mac, which tells no app', () => {
+    expect(triedWords({ sent: true, state: 'on' }, 'macOS', true)).toBe(
+      'Sent. Not there? A Focus may hold it back.',
+    )
   })
 })

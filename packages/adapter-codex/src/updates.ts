@@ -21,6 +21,7 @@ export function codexInstallCommand(platform: NodeJS.Platform = process.platform
 export const CODEX_UPDATES: CliUpdateSource = {
   command: 'codex',
   url: 'https://developers.openai.com/codex/cli',
+  notes: 'https://github.com/openai/codex/releases',
   async check(currentVersion) {
     const tag = currentVersion.includes('-alpha') ? 'alpha' : 'latest'
     const executable = await cliPath('codex')

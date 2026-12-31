@@ -12,7 +12,7 @@
  */
 import { Fold, FoldEach } from '../Fold'
 import { Acts } from './Acts'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AgentMcpAction, AgentMcpServer, AgentMcpState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
 import { SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
@@ -29,12 +29,15 @@ import {
   useAgentMcp,
   watchMcp,
 } from '../features/mcp/store'
+import { connectionMark } from '../brands'
 import { host } from '../host'
 import { PRODUCT_NAME } from '../product'
-import { FailedIcon, PlusIcon, RefreshIcon, RunningIcon } from '../icons'
+import { ProviderLogo } from '../ProviderLogo'
+import { FailedIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
-import { Field, PageTop } from '../Settings'
-import { Nothing, useInSight } from './parts'
+import { PageTop } from '../Settings'
+import { AddRow, Form, Line, Title } from './Form'
+import { Nothing } from './parts'
 import { Tip } from '../Tip'
 import { useEscapeCloses } from './escape'
 import { whenCut } from './cut'
@@ -46,13 +49,8 @@ const NONE: AgentMcpServer[] = []
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
 
-/** His dot's states (`.yl-set__status[data-status]`): ink when connected, amber ring when it
-    needs you. */
-function dotOf(server: AgentMcpServer): string {
-  if (!server.on) return 'disabled'
-  if (server.auth === 'needed') return 'needs-auth'
-  return server.state === 'ready' ? 'connected' : server.state
-}
+/** Where it answers; nothing for one that runs on this computer. */
+const addressOf = (server: AgentMcpServer) => (server.kind === 'http' ? server.detail : undefined)
 
 function stateOf(server: AgentMcpServer, waiting: boolean): { text: string; high?: boolean } {
   if (waiting) return { text: 'Waiting for your browser' }
@@ -143,19 +141,28 @@ function ServerRow({
             setAgain(false)
           }}
         >
-          <span className="yl-set__icon yl-set__status" data-status={dotOf(server)}>
+          <span
+            className="yl-set__icon yl-set__status f-mcp-mark"
+            data-off={!server.on || undefined}
+          >
             {server.on && server.state === 'failed' ? (
               <FailedIcon />
             ) : waiting || (server.on && server.state === 'starting') ? (
               <RunningIcon kind="chase" />
             ) : (
-              <span className="yl-set__dot" />
+              <ProviderLogo
+                src={connectionMark({ name: server.name, address: addressOf(server) })}
+              />
             )}
           </span>
           <span className="yl-set__name" {...whenCut(server.name)}>
             {server.name}
           </span>
-          {server.detail && <span className="yl-set__plan">{server.detail}</span>}
+          {server.detail && (
+            <span className="yl-set__plan f-mcp-at" {...whenCut(server.detail)}>
+              {server.detail}
+            </span>
+          )}
           <span className="yl-set__state" data-high={end.high || undefined}>
             {end.text}
           </span>
@@ -363,8 +370,6 @@ function AddServer({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEscapeCloses(adding, () => setAdding(false))
-  const box = useRef<HTMLFormElement>(null)
-  useInSight(box, adding)
   const nameOk = /^[\w.-]{1,64}$/.test(form.name.trim())
   // "My tools" only left Add gray, and nothing said why.
   const wrong = nameOk
@@ -379,7 +384,6 @@ function AddServer({
   const kind = /^https?:\/\//i.test(target) ? 'http' : 'stdio'
   const targetOk = kind === 'http' ? /^https?:\/\/\S+$/i.test(target) : target !== ''
   const add = async () => {
-    if (!nameOk || !targetOk || busy) return
     setBusy(true)
     setError('')
     const done = await addServer(state.agent, state.cwd, form.name.trim(), kind, form.target)
@@ -390,71 +394,41 @@ function AddServer({
     setForm({ name: '', target: '' })
   }
   return (
-    <>
-      <button
-        className="yl-set__add"
-        aria-expanded={adding}
-        onClick={() => {
-          setAdding(!adding)
-          setError('')
-        }}
+    <AddRow
+      label="Add a connection"
+      open={adding}
+      onOpen={() => {
+        setAdding(true)
+        setError('')
+      }}
+    >
+      <Form
+        name={`Add a connection for ${agentName}`}
+        verb="Add"
+        ok={nameOk && targetOk}
+        busy={busy}
+        error={error}
+        note={`For ${agentName}${project ? `, in ${project}` : ''}`}
+        onSubmit={() => void add()}
+        onCancel={() => setAdding(false)}
       >
-        <span className="yl-set__icon yl-set__plus" data-open={adding || undefined}>
-          <PlusIcon />
-        </span>
-        Add a connection
-      </button>
-      <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
-        <div className="yl-acc__inner">
-          <form
-            ref={box}
-            className="yl-set__form"
-            aria-label={`Add a connection for ${agentName}`}
-            onSubmit={(e) => {
-              e.preventDefault()
-              void add()
-            }}
-          >
-            <Field
-              label="Name"
-              value={form.name}
-              placeholder="For example: github"
-              focus={adding}
-              onChange={(value) => setForm({ ...form, name: value })}
-            />
-            <Field
-              label="Address or command"
-              value={form.target}
-              mono
-              placeholder="https://mcp.example.com/mcp"
-              onChange={(value) => setForm({ ...form, target: value })}
-            />
-            <div className="yl-set__form-row yl-set__form-row--foot">
-              <span className="f-mcp-for">
-                For {agentName}
-                {project ? `, in ${project}` : ''}
-              </span>
-              <button
-                className="yl-set__btn yl-set__submit"
-                data-ink=""
-                type="submit"
-                disabled={!nameOk || !targetOk || busy}
-              >
-                {busy && <RunningIcon kind="chase" />}
-                Add
-              </button>
-            </div>
-            <Fold>
-              {(wrong || error) && (
-                <p className="yl-set__note yl-set__note--error" role="alert">
-                  {wrong || error}
-                </p>
-              )}
-            </Fold>
-          </form>
-        </div>
-      </div>
-    </>
+        <Title
+          value={form.name}
+          placeholder="Name, like github"
+          need
+          focus
+          error={wrong}
+          onChange={(value) => setForm({ ...form, name: value })}
+        />
+        <Line
+          label="Address or command"
+          value={form.target}
+          mono
+          placeholder="https://mcp.example.com/mcp"
+          onChange={(value) => setForm({ ...form, target: value })}
+        />
+      </Form>
+    </AddRow>
   )
 }
 
@@ -474,11 +448,8 @@ function TurnOffByName({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEscapeCloses(open, () => setOpen(false))
-  const box = useRef<HTMLFormElement>(null)
-  useInSight(box, open)
   const ok = !!name.trim()
   const turnOff = async () => {
-    if (!ok || busy) return
     setBusy(true)
     setError('')
     const done = await serverDo(state.agent, state.cwd, name.trim(), 'turnOff')
@@ -491,54 +462,33 @@ function TurnOffByName({
     setName('')
   }
   return (
-    <>
-      <button
-        className="yl-set__add f-mcp-add2"
-        aria-expanded={open}
-        onClick={() => {
-          setOpen(!open)
-          setError('')
-        }}
+    <AddRow
+      label={`Turn off one of ${possessive(agentName)} own`}
+      open={open}
+      onOpen={() => {
+        setOpen(true)
+        setError('')
+      }}
+    >
+      <Form
+        name={`Turn off one of ${possessive(agentName)} own`}
+        verb="Turn off"
+        ok={ok}
+        busy={busy}
+        error={error}
+        note="Only in this project"
+        onSubmit={() => void turnOff()}
+        onCancel={() => setOpen(false)}
       >
-        <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
-          <PlusIcon />
-        </span>
-        Turn off one of {possessive(agentName)} own
-      </button>
-      <div className="yl-acc" data-open={open || undefined} inert={!open}>
-        <div className="yl-acc__inner">
-          <form
-            ref={box}
-            className="yl-set__form"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void turnOff()
-            }}
-          >
-            <Field
-              label={`Its name in ${possessive(agentName)} settings`}
-              value={name}
-              placeholder="For example: github"
-              focus={open}
-              onChange={setName}
-            />
-            <div className="yl-set__form-row yl-set__form-row--foot">
-              <span className="f-mcp-for">Only in this project</span>
-              <button
-                className="yl-set__btn yl-set__submit"
-                data-ink=""
-                type="submit"
-                disabled={!ok || busy}
-              >
-                {busy && <RunningIcon kind="chase" />}
-                Turn off
-              </button>
-            </div>
-            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
-          </form>
-        </div>
-      </div>
-    </>
+        <Line
+          label={`Its name in ${possessive(agentName)} settings`}
+          value={name}
+          placeholder="github"
+          focus
+          onChange={setName}
+        />
+      </Form>
+    </AddRow>
   )
 }
 

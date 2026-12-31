@@ -39,15 +39,27 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   general: [
     { label: 'Close button on tabs', words: 'close tab x cross left right side' },
     {
-      label: 'Notify me when a chat stops',
-      words: 'tell me notifications alerts finished needs you off never',
+      label: 'When a chat is done',
+      words: 'notify me tell me notifications alerts finished stops off never',
+    },
+    {
+      label: 'When a chat needs you',
+      words: 'notify me tell me notifications alerts question approval waits off never',
+    },
+    {
+      label: 'When a chat hits an error',
+      words: 'notify me tell me notifications alerts failed stopped usage limit off never',
     },
     {
       label: 'Play a sound',
       words: 'notification sounds alert audio chime mute silent quiet',
-      behind: 'Notify me when a chat stops',
+      behind: 'When a chat is done',
     },
-    { label: 'Try a notification', words: 'send a test' },
+    {
+      label: 'Try a notification',
+      words: 'send a test do not disturb focus blocked missing',
+      behind: 'When a chat is done',
+    },
     { label: 'Model', words: 'new chats default start last used provider' },
     {
       label: 'Effort',
@@ -86,6 +98,11 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       label: 'Color',
       words: 'colour models picker effort slider ultracode tint violet accent send',
     },
+    { label: 'Code font', words: 'monospace typeface letters diff files' },
+    {
+      label: 'Your own picture',
+      words: 'background wallpaper image photo backdrop picture dim blur position start page',
+    },
     { label: 'Headline', words: 'clock dots braces time greeting new chat home drawing' },
     {
       label: 'Edit the headline',
@@ -93,29 +110,35 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       behind: 'Headline',
     },
   ],
-  agents: [
-    { label: 'Agents', words: 'accounts providers claude codex grok plan' },
-    {
-      label: 'Sign in, or add an account',
-      words: 'login log in sign out switch rename new second account',
-    },
+  accounts: [
+    { label: 'Accounts', words: 'plan email address limits claude codex grok which new chats use' },
+    { label: 'Sign in', words: 'login log in sign out switch account' },
+    { label: 'Add another account', words: 'login new second account work private' },
+    { label: 'Rename an account', words: 'name label work private' },
     { label: 'Read limits again', words: 'usage plan refresh quota' },
-    { label: 'Add agents', words: 'install provider new agent' },
+    {
+      label: 'Hand work to your other accounts',
+      words: 'subagents sub-agents helpers delegate',
+      behind: 'Add another account',
+    },
+    { label: 'API connections', words: 'api key address endpoint service' },
+  ],
+  agents: [
+    { label: 'Agents', words: 'providers claude codex grok turn on off switch' },
+    { label: 'Update all', words: 'updates newer version upgrade claude codex' },
+    {
+      label: 'Add agents',
+      words: 'install provider new agent acp protocol devin gemini copilot kimi qwen goose cline',
+    },
     {
       label: 'Say what they’ll do first',
       words: 'replies reply before working short answer tools',
     },
     { label: 'Hand work to your other agents', words: 'subagents sub-agents helpers delegate' },
     {
-      label: 'Hand work to your other accounts',
-      words: 'subagents sub-agents helpers delegate',
-      behind: 'Hand work to your other agents',
-    },
-    {
       label: 'Continue after a restart',
       words: 'chats subagents sub-agents helpers hand work finish resume closed crash update go on',
     },
-    { label: 'API connections', words: 'api key address endpoint service' },
     { label: 'Let agents use this computer', words: 'computer use screen mouse keyboard control' },
   ],
   import: [
@@ -197,7 +220,8 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Everywhere', words: 'keys hotkeys keyboard shortcut zoom' },
     { label: 'Tabs', words: 'new tab close tab next tab' },
     { label: 'Chat', words: 'send new line stop commands find' },
-    { label: 'Right panel', words: 'files changes terminal browser' },
+    { label: 'Sidebar', words: 'choose select several chats all delete rename project' },
+    { label: 'Right panel', words: 'files changes tasks terminal browser' },
     { label: 'Files', words: 'go to file save rename find line' },
   ],
   about: [
@@ -309,7 +333,10 @@ function bringUp({ label, behind }: Pick<Hit, 'label' | 'behind'>) {
     const called = (name: string) =>
       all.find(
         (one) => one.textContent?.trim() === name || one.getAttribute('aria-label') === name,
-      ) ?? all.find((one) => one.textContent?.trim().startsWith(name))
+      ) ??
+      all.find((one) => one.textContent?.trim().startsWith(name)) ??
+      // A choice that isn't called like its row says what it is, and what is chosen: "Theme: Dawn".
+      all.find((one) => one.getAttribute('aria-label')?.startsWith(`${name}: `))
     const found = called(label) ?? (behind && tries >= GIVEN_UP ? called(behind) : undefined)
     if (found && found === last) steady += 1
     else steady = 0

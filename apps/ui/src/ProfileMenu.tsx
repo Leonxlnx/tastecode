@@ -40,6 +40,7 @@ import {
   useAgents,
   useNow,
 } from './agents'
+import { signInPage } from './settings/signInPage'
 import { openLink } from './chat/store'
 import { accountCanReadLimits, lastReset } from './engine/agents/limits'
 import { helpLinkOf, helpRows } from './help'
@@ -50,7 +51,7 @@ import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { Tip } from './Tip'
 import { light } from './menu'
 import { useShortcutCloses } from './menuKeys'
-import { toneOf } from './logo-tones'
+import { ProviderLogo } from './ProviderLogo'
 import { profilePick, profileRows } from './features/entries'
 import { useCanSendFeedback } from './features/feedback/feedback'
 import { LimitBars } from './features/usage/LimitBar'
@@ -65,17 +66,6 @@ const USE = 'use:'
 export const menuWidth = (mac: boolean) => (mac ? 216 : 232)
 const WIDTH = menuWidth(MAC)
 const ICON_MID = 4 + 10 + 8
-
-function Logo({ src }: { src: string }) {
-  const image = `url("${src}")`
-  return (
-    <span
-      className="yl-logo"
-      data-tone={toneOf(src)}
-      style={{ maskImage: image, WebkitMaskImage: image }}
-    />
-  )
-}
 
 export function ProfileMenu({
   open,
@@ -233,7 +223,11 @@ export function ProfileMenu({
       } else if (active === 'settings' || active === 'connect' || active === 'shortcuts') {
         onClose(false)
         onSettings(
-          active === 'shortcuts' ? 'shortcuts' : active === 'connect' ? 'agents' : undefined,
+          active === 'shortcuts'
+            ? 'shortcuts'
+            : active === 'connect'
+              ? signInPage(agents)
+              : undefined,
         )
       } else if (active === 'me' || active === 'profile') {
         onClose(false)
@@ -368,7 +362,7 @@ export function ProfileMenu({
             onClick={() => {
               onClose(false)
               // TasteCode's: where the agents are connected, not the section last shown.
-              onSettings('agents')
+              onSettings(signInPage(agents))
             }}
           >
             <span className="yl-dd__icon">
@@ -388,7 +382,7 @@ export function ProfileMenu({
               key,
               <>
                 <span className="yl-dd__icon">
-                  <Logo src={logoFor(agent)} />
+                  <ProviderLogo src={logoFor(agent)} />
                 </span>
                 <span className="yl-dd__label yl-dd__who">
                   <span className="yl-dd__who-name">{name}</span>

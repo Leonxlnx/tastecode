@@ -647,6 +647,8 @@ describe('S060 and plan-mode steering guard', () => {
     })
     await settle()
     expect(f.sent[0]).toEqual({ threadId: 'child-1', task: 'Draft plan for part 1', plan: true })
+    // How deeply it was told to think is said with its row.
+    expect(f.broker.list('parent')[0]!.subagent.effort).toBe('high')
 
     f.broker.childEvent('child-1', turnStarted('child-1', 'c1'))
     f.broker.childEvent('child-1', turnCompleted('c1'))

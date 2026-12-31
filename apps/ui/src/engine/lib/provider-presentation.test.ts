@@ -77,7 +77,7 @@ describe('provider presentation', () => {
   })
 
   it('says in a few words what every agent of the library is', () => {
-    for (const id of [...AGENT_MARK_IDS, 'kimi']) {
+    for (const id of AGENT_MARK_IDS) {
       const about = sourceAbout('acp', id)
       expect(about, id).toBeTruthy()
       // It stands on one line of the menu.

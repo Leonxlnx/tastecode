@@ -22,6 +22,19 @@ function nullish<T extends z.ZodType>(schema: T) {
     .optional()
 }
 
+/** Every entry this decoder knows; one of another shape does not take the others with it. */
+function known<T extends z.ZodType>(schema: T) {
+  return z.array(z.unknown()).transform((entries) =>
+    entries.flatMap((entry): z.infer<T>[] => {
+      const one = schema.safeParse(entry)
+      return one.success ? [one.data] : []
+    }),
+  )
+}
+
+/** A capability said by an object, empty or not: `{}` is a yes, null and nothing a no. */
+const Offered = z.unknown().transform((value) => typeof value === 'object' && value !== null)
+
 export const ContentBlockSchema = z.object({
   type: z.string().optional(),
   text: z.string().optional(),
@@ -34,84 +47,95 @@ export const ContentBlockSchema = z.object({
 
 export const InitializeResultSchema = z.object({
   protocolVersion: z.number().optional(),
-  agentInfo: z.object({ name: z.string().optional(), version: z.string().optional() }).optional(),
-  agentCapabilities: z
-    .object({
-      loadSession: z.boolean().optional(),
+  agentInfo: nullish(z.object({ name: nullish(z.string()), version: nullish(z.string()) })),
+  agentCapabilities: nullish(
+    z.object({
+      loadSession: nullish(z.boolean()),
+      /** What it does with a session beside opening and loading it. */
+      sessionCapabilities: nullish(
+        z.object({
+          resume: Offered.optional(),
+          close: Offered.optional(),
+          delete: Offered.optional(),
+        }),
+      ),
+      /** `status`: it says whether it is signed in without a session (`auth/status`). */
+      auth: nullish(z.object({ status: Offered.optional() })),
       /** MCP transports beyond stdio the agent accepts in session/new; absent means stdio only. */
-      mcpCapabilities: z
-        .object({ http: z.boolean().optional(), sse: z.boolean().optional() })
-        .optional(),
-      promptCapabilities: z
-        .object({
-          image: z.boolean().optional(),
-          audio: z.boolean().optional(),
-          embeddedContext: z.boolean().optional(),
-        })
-        .optional(),
-      _meta: z.record(z.string(), z.unknown()).optional(),
-    })
-    .optional(),
-  authMethods: z
-    .array(
+      mcpCapabilities: nullish(z.object({ http: nullish(z.boolean()), sse: nullish(z.boolean()) })),
+      promptCapabilities: nullish(
+        z.object({
+          image: nullish(z.boolean()),
+          audio: nullish(z.boolean()),
+          embeddedContext: nullish(z.boolean()),
+        }),
+      ),
+      _meta: nullish(z.record(z.string(), z.unknown())),
+    }),
+  ),
+  authMethods: nullish(
+    known(
       z.object({
         id: z.string().optional(),
         name: z.string().optional(),
         description: z.string().nullable().optional(),
       }),
-    )
-    .optional(),
+    ),
+  ),
 })
+
+/** The answer to `auth/status`; a state it doesn't name yet counts as unknown. */
+export const AuthStatusSchema = z.object({ state: z.string().optional() })
 
 const ConfigOptionValueSchema = z.object({
   value: z.string().optional(),
-  name: z.string().optional(),
+  name: nullish(z.string()),
   description: z.string().nullable().optional(),
 })
 
 export const SessionConfigOptionSchema = z.object({
   id: z.string().optional(),
-  name: z.string().optional(),
+  name: nullish(z.string()),
   /** `model` marks the select that picks the session's model (Devin, Mistral Vibe). */
   category: z.string().nullable().optional(),
-  type: z.string().optional(),
-  currentValue: z.union([z.string(), z.boolean()]).optional(),
+  type: nullish(z.string()),
+  currentValue: nullish(z.union([z.string(), z.boolean()])),
   /** A select lists its values flat, or in named groups that each hold some. */
-  options: z
-    .array(
+  options: nullish(
+    known(
       ConfigOptionValueSchema.extend({
-        group: z.string().optional(),
-        options: z.array(ConfigOptionValueSchema).optional(),
+        group: nullish(z.string()),
+        options: nullish(known(ConfigOptionValueSchema)),
       }),
-    )
-    .optional(),
+    ),
+  ),
 })
 
 export const NewSessionResultSchema = z.object({
   sessionId: z.string().optional(),
   modes: z
     .object({
-      currentModeId: z.string().optional(),
-      availableModes: z
-        .array(z.object({ id: z.string().optional(), name: z.string().optional() }))
-        .optional(),
+      currentModeId: nullish(z.string()),
+      availableModes: nullish(
+        known(z.object({ id: z.string().optional(), name: nullish(z.string()) })),
+      ),
     })
     .nullable()
     .optional(),
-  configOptions: z.array(SessionConfigOptionSchema).nullable().optional(),
+  configOptions: known(SessionConfigOptionSchema).nullable().optional(),
   /** The draft model list some agents still send beside the config options. */
   models: z
     .object({
-      currentModelId: z.string().optional(),
-      availableModels: z
-        .array(
+      currentModelId: nullish(z.string()),
+      availableModels: nullish(
+        known(
           z.object({
             modelId: z.string().optional(),
-            name: z.string().optional(),
+            name: nullish(z.string()),
             description: z.string().nullable().optional(),
           }),
-        )
-        .optional(),
+        ),
+      ),
     })
     .nullable()
     .optional(),
@@ -165,13 +189,7 @@ export const ToolCallContentSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('terminal'), terminalId: z.string().optional() }),
 ])
 
-/** Every entry of a kind known here; one of another kind does not take the others with it. */
-const ToolCallContentsSchema = z.array(z.unknown()).transform((entries) =>
-  entries.flatMap((entry) => {
-    const known = ToolCallContentSchema.safeParse(entry)
-    return known.success ? [known.data] : []
-  }),
-)
+const ToolCallContentsSchema = known(ToolCallContentSchema)
 
 const ToolCallFields = {
   toolCallId: z.string().optional(),
@@ -203,6 +221,8 @@ export const SessionUpdateSchema = z.object({
   /** Read entry by entry in commands.ts, so one malformed command drops only itself. */
   availableCommands: z.array(z.unknown()).optional(),
   currentModeId: z.string().optional(),
+  /** Of a `config_option_update`: every option as it stands now. */
+  configOptions: nullish(known(SessionConfigOptionSchema)),
   used: z.number().optional(),
   size: z.number().optional(),
   cost: z
@@ -234,7 +254,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * What SessionNotificationSchema returns for a streamed text chunk, without
  * the schema: an answer is hundreds of these a second, and each carries two of
- * the fourteen fields the schema decodes. A frame with any other field the
+ * the many fields the schema decodes. A frame with any other field the
  * schema knows, or a field of the wrong type, is declined and left to the
  * schema, so this has to be right only about the frames it takes.
  */

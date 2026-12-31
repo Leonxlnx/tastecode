@@ -1,0 +1,83 @@
+/* ---------- Folders dragged over the window (features/sidebar/FolderDropArea.tsx) ----------
+   A line around what they would be dropped on, and what the drop does. Nothing under it moves. */
+
+.f-drop {
+  --nd-rail-now: inherit;
+  --nd-card-left: inherit;
+  --yl-said-h: inherit;
+
+  position: absolute;
+  z-index: 40;
+  inset: calc(var(--nd-head-h) + 6px) 14px 14px
+    calc(var(--nd-rail-now, var(--nd-rail-w)) + var(--nd-card-left, 0px) + 6px);
+  display: flex;
+  justify-content: center;
+  border: 1.5px solid var(--yl-accent);
+  border-radius: calc(18px * var(--th-round, 1));
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 140ms ease,
+    border-color 140ms ease;
+}
+
+.f-drop[data-attach] {
+  border-color: transparent;
+}
+
+.f-drop[data-on] {
+  opacity: 1;
+}
+
+.f-drop[data-side] {
+  right: auto;
+  bottom: 6px;
+  left: 6px;
+  width: calc(var(--nd-rail-now, var(--nd-rail-w)) - 12px);
+  border-radius: calc(12px * var(--th-round, 1));
+  /* The rows are close together and would run into the words. */
+  background: color-mix(in srgb, var(--yl-ground) 78%, transparent);
+}
+
+.f-drop__words {
+  --yl-said-h: inherit;
+
+  position: absolute;
+  /* Below what is said at the page's top while the sidebar is closed. */
+  top: calc(14px + var(--yl-said-h));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 20px);
+  height: 34px;
+  padding: 0 13px 0 11px;
+  border: 0.5px solid var(--yl-card-line);
+  border-radius: calc(var(--yl-r-control) + 2px);
+  corner-shape: squircle;
+  background: var(--nd-main-bg);
+  background-clip: padding-box;
+  box-shadow: var(--yl-card-float);
+  color: var(--nd-text);
+  font: 500 14px / 18px var(--font-ui);
+  white-space: nowrap;
+}
+
+.f-drop__words > :first-child {
+  flex: none;
+  color: var(--yl-accent);
+}
+
+.f-drop__more {
+  color: var(--nd-text-3);
+  font-weight: 400;
+}
+
+.f-drop[data-side] > .f-drop__words {
+  top: calc(50% - 17px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-drop {
+    transition: none;
+  }
+}

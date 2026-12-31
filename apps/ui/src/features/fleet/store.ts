@@ -20,7 +20,10 @@ function subscribe(fn: () => void) {
     listeners.delete(fn)
   }
 }
-export const useFleet = () => useSyncExternalStore(subscribe, () => current)
+export const fleetNow = () => current
+/** Hears each new state, for what is no component. */
+export const onFleet = subscribe
+export const useFleet = () => useSyncExternalStore(subscribe, fleetNow)
 export async function fleetAction(action: FleetAction): Promise<FleetAnswer> {
   if (!host.engine) throw new Error('Open Syntax on the desktop to manage devices.')
   const response = await request((id) => ({ type: 'fleet.act', id, action }), 'fleet.answer')

@@ -1,0 +1,141 @@
+/* ---------- The story of a turn (chat/items.tsx, chat/Earlier.tsx, chat/rows.ts) ----------
+   What an agent did for one message of yours, in one language of three levels, each a press:
+
+   - One line for all of it: "Worked for 6m 3s · 4 files changed" over the answer, "Earlier ·
+     22 steps" while the turn goes on.
+   - Opened, its short texts, smaller and quieter than an answer, and between them one line for
+     each stretch of steps: "Read 3 files, ran 5 commands, 1 failed".
+   - A stretch opened, a line for each step; a step opened, the exact command and its output.
+
+   All of the words stand on the column's one edge. No line has a sign of its own: a chevron after
+   the words says that it opens, and only the line that says what happens now has the moving mark,
+   hung into the margin. Told apart by ink, not by boxes. */
+
+/* What happens now: its mark in the margin, its words on the edge, and room for them to the other
+   edge: as wide as the column alone, they were cut 24 px before it. */
+.yl-thread__now > .yl-now {
+  margin-left: -24px;
+  max-width: calc(100% + 24px);
+}
+
+/* A line that opens lights up its words under the pointer; there is nothing behind it. */
+.yl-tl__row :is(.yl-tl__title, .yl-tl__detail),
+.yl-tl__row > .yl-tl__chev {
+  transition:
+    color var(--dur-hover) ease,
+    opacity 140ms ease,
+    rotate 200ms var(--nd-glide);
+}
+
+.yl-tl__row .yl-tl__title {
+  color: var(--nd-text-2);
+}
+
+.yl-tl[data-state='running'] .yl-tl__title,
+.yl-tl__row:is(:hover, :focus-visible):not(:disabled) .yl-tl__title {
+  color: var(--nd-text);
+}
+
+.yl-tl__row > .yl-tl__chev {
+  margin-left: -2px;
+  rotate: -90deg;
+}
+
+.yl-tl__row[aria-expanded='true'] > .yl-tl__chev {
+  rotate: 0deg;
+}
+
+/* A subagent's mark, and the sign on a card that asks: what opens under them starts under the
+   words beside it. */
+.yl-tl[data-mark] {
+  --yl-tl-in: 32px;
+}
+
+/* The lines that stand for many: a stretch of steps, a turn's work. */
+.yl-steps__sum .yl-tl__detail {
+  color: var(--nd-text-3);
+}
+
+.yl-steps__sum > .yl-tl__chev {
+  opacity: 0.8;
+}
+
+.yl-steps__sum:is(:hover, :focus-visible, [aria-expanded='true']) .yl-tl__detail {
+  color: var(--nd-text-2);
+}
+
+/* A step that asks is a card: under other lines it needs more air than a line does. */
+.yl-steps > :not(:first-child) .yl-tl[data-card] {
+  margin-top: 12px;
+}
+
+/* In the panel (a side chat, a subagent's page) the box around the steps takes back the 8 px of
+   their rows already: with no sign before them the words then stood out to the left of the text. */
+.yl-side__steps > .yl-steps {
+  margin-inline: 0;
+}
+
+/* The steps of an opened stretch, a little in: what is under the line is in it. */
+.yl-acc[data-within] > .yl-acc__inner > .yl-tl {
+  padding-left: 16px;
+}
+
+/* And closer together than the lines and texts around them, so that they read as one group. */
+.yl-acc[data-within] > .yl-acc__inner > .yl-tl:not([data-mark]) > .yl-tl__paper > .yl-tl__row {
+  height: 24px;
+}
+
+/* How a step ended, where that is worth a word: said, not shouted. The agent went on, and what
+   ended the turn stands at its end. */
+.yl-tl__row > .yl-tl__note {
+  color: var(--nd-text-3);
+}
+
+/* Opened: the turn's story beside a hairline, apart from the answer that comes after it. */
+.yl-work__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 8px 6px;
+  padding: 2px 0 2px 8px;
+  border-left: 1px solid var(--yl-th-edge);
+}
+
+.yl-work__body .yl-steps {
+  margin: -2px 0;
+}
+
+.yl-work__said {
+  padding: 0 8px;
+}
+
+.yl-work__said .yl-md {
+  color: var(--nd-text-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* The files an older turn changed, one line until it is pressed (Turn in items.tsx). */
+button.yl-files__head {
+  width: 100%;
+  text-align: left;
+}
+
+button.yl-files__head > .yl-files__title {
+  color: var(--nd-text-2);
+  transition: color var(--dur-hover) ease;
+}
+
+button.yl-files__head:is(:hover, :focus-visible, [aria-expanded='true']) > .yl-files__title {
+  color: var(--nd-text);
+}
+
+button.yl-files__head > .yl-tl__chev {
+  margin-left: -2px;
+  opacity: 0.8;
+  rotate: -90deg;
+}
+
+button.yl-files__head[aria-expanded='true'] > .yl-tl__chev {
+  rotate: 0deg;
+}

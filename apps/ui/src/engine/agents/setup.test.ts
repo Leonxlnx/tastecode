@@ -24,7 +24,13 @@ type Extra = {
   /** `agentNotes.settings`' `replyFirst`; absent: a server without the method. */
   replyFirst?: boolean
   connections: boolean
-  updates: { provider: string; updateAvailable: boolean; canUpdate: boolean }[]
+  updates: {
+    provider: string
+    updateAvailable: boolean
+    canUpdate: boolean
+    besideRunning?: true
+    notesUrl?: string
+  }[]
   exits: number
   /** Claude Code's model ids, in place of the test server's. */
   claude?: string[]
@@ -207,8 +213,22 @@ function start(change: Partial<Extra> = {}) {
   const connection = createConnection(transport)
   const roster = createRosterStore(connection)
   const heard: HostMessage[] = []
+  /** The agents of the chats that work (`work`). */
+  let working: string[] = []
+  const chatsHeard = new Set<() => void>()
+  const chats = {
+    working: (provider: string) => working.filter((one) => one === provider).length,
+    onWork: (listener: () => void) => {
+      chatsHeard.add(listener)
+      return () => void chatsHeard.delete(listener)
+    },
+  }
+  const work = (...at: string[]) => {
+    working = at
+    for (const listener of chatsHeard) listener()
+  }
   const emit = (one: HostMessage) => heard.push(one)
-  const setup = createSetupService({ connection, roster, emit })
+  const setup = createSetupService({ connection, roster, emit, chats, doneMs: 400 })
   const agents = createAgentsService({ connection, roster, emit: setup.decorate(emit) })
   const last = (): AgentsSetup => {
     const one = heard.filter((message) => message.type === 'agents.setup').at(-1)
@@ -221,7 +241,7 @@ function start(change: Partial<Extra> = {}) {
   }
   const asked = (method: string) =>
     transport.requests.filter((request) => request.method === method).map((one) => one.params)
-  return { transport, extra, setup, agents, heard, last, agent, asked }
+  return { transport, extra, setup, agents, heard, last, agent, asked, work }
 }
 
 afterEach(() => resetInstalls())
@@ -246,6 +266,8 @@ describe('agents setup', () => {
       installed: true,
     })
     expect(roster.find((one) => one.id === 'claude-code')?.canInstall).toBe(true)
+    // What an install would run is said with it, to be read before it does.
+    expect(roster.find((one) => one.id === 'claude-code')?.install).toMatch(/\S/)
     expect(roster.find((one) => one.id === 'codex')?.canInstall).toBeUndefined()
   })
 
@@ -255,7 +277,7 @@ describe('agents setup', () => {
     await settle()
     const one = (id: string) => last().roster.find((choice) => choice.id === id)
     expect(one('claude-code')?.about).toBe('Claude models, with your Claude plan')
-    expect(one('acp:copilot')?.about).toBe('Models from many makers, with your Copilot plan')
+    expect(one('acp:copilot')?.about).toBe('GitHub’s agent, with your Copilot plan')
     // None of the library is asked for until somebody does; the app's own never are.
     expect(last().roster.some((choice) => choice.asked)).toBe(false)
     setup.handle({ type: 'agents.list', agent: 'acp:copilot', on: true })
@@ -427,6 +449,101 @@ describe('agents setup', () => {
     await settle()
     expect(asked('providers.update')).toEqual([{ provider: 'codex', columns: 100, rows: 30 }])
     expect(last().runs[0]).toMatchObject({ agent: 'codex', kind: 'update', phase: 'running' })
+  })
+
+  it('takes no files away from a chat that works: the update waits for it', async () => {
+    const { setup, last, asked, work } = start({
+      updates: [{ provider: 'codex', updateAvailable: true, canUpdate: true }],
+    })
+    setup.handle({ type: 'agents.setup.watch' })
+    work('codex', 'codex', 'claude-code')
+    await settle()
+    setup.handle({ type: 'agents.update', agent: 'codex' })
+    await settle()
+    expect(last().runs).toEqual([
+      { agent: 'codex', kind: 'update', phase: 'waiting', version: '0.81.0', chats: 2 },
+    ])
+    expect(asked('providers.update')).toEqual([])
+    work('codex')
+    await settle()
+    expect(last().runs[0]).toMatchObject({ phase: 'waiting', chats: 1 })
+    work('claude-code')
+    await settle()
+    expect(asked('providers.update')).toHaveLength(1)
+    expect(last().runs[0]).toMatchObject({ phase: 'running', version: '0.81.0' })
+  })
+
+  it('takes back an update that still waits', async () => {
+    const { setup, last, asked, work } = start({
+      updates: [{ provider: 'codex', updateAvailable: true, canUpdate: true }],
+    })
+    setup.handle({ type: 'agents.setup.watch' })
+    work('codex')
+    await settle()
+    setup.handle({ type: 'agents.update', agent: 'codex' })
+    await settle()
+    setup.handle({ type: 'agents.stopRun', agent: 'codex' })
+    await settle()
+    expect(last().runs).toEqual([])
+    work()
+    await settle()
+    expect(asked('providers.update')).toEqual([])
+  })
+
+  it('updates at once where the new version is put beside the one in use', async () => {
+    const { setup, asked, work } = start({
+      updates: [
+        { provider: 'claude-code', updateAvailable: true, canUpdate: true, besideRunning: true },
+      ],
+    })
+    setup.handle({ type: 'agents.setup.watch' })
+    work('claude-code')
+    await settle()
+    setup.handle({ type: 'agents.update', agent: 'claude-code' })
+    await settle()
+    expect(asked('providers.update')).toHaveLength(1)
+  })
+
+  it('runs updates one after another, and says for a moment that one is done', async () => {
+    const { setup, extra, last, asked, transport } = start({
+      updates: [
+        { provider: 'claude-code', updateAvailable: true, canUpdate: true },
+        {
+          provider: 'codex',
+          updateAvailable: true,
+          canUpdate: true,
+          notesUrl: 'https://x.example/n',
+        },
+      ],
+    })
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last().updates[1]).toMatchObject({ notes: 'https://x.example/n' })
+    setup.handle({ type: 'agents.update', agent: 'claude-code' })
+    setup.handle({ type: 'agents.update', agent: 'codex' })
+    await settle()
+    expect(asked('providers.update')).toMatchObject([{ provider: 'claude-code' }])
+    expect(last().runs).toMatchObject([{ phase: 'running' }, { agent: 'codex', phase: 'waiting' }])
+    extra.updates = extra.updates.map((one) =>
+      one.provider === 'claude-code' ? { ...one, updateAvailable: false } : one,
+    )
+    transport.emit('terminal.exit', { terminalId: 't1', exitCode: 0 })
+    await settle()
+    expect(asked('providers.update')).toMatchObject([
+      { provider: 'claude-code' },
+      { provider: 'codex' },
+    ])
+    expect(last().runs).toMatchObject([
+      { agent: 'claude-code', phase: 'done', version: '0.81.0' },
+      { agent: 'codex', phase: 'running' },
+    ])
+    await new Promise((gone) => setTimeout(gone, 450))
+    await settle()
+    expect(last().runs.map((run) => run.agent)).toEqual(['codex'])
+    // One that fails stops nobody behind it, and stays until it is put away.
+    transport.emit('terminal.exit', { terminalId: 't2', exitCode: 1 })
+    await settle()
+    expect(last().runs).toMatchObject([{ agent: 'codex', phase: 'failed' }])
   })
 
   it('stops a run under way by closing its terminal', async () => {

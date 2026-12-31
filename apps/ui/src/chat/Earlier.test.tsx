@@ -80,7 +80,7 @@ describe('the line over the earlier work of a running turn', () => {
 
   it('folds what leaves in front of the reader, and only that', async () => {
     await show(2, false)
-    expect(page.querySelector('button')?.textContent).toBe('Earlier work · 2 steps')
+    expect(page.querySelector('button')?.textContent).toBe('Earlier · 2 steps')
     expect(said()).toEqual([])
     await show(3, true)
     expect(said()).toEqual(['stood 2'])

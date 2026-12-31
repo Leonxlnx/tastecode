@@ -11,9 +11,7 @@ vi.mock('../host', () => ({
   revealEntry: () => {},
 }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
-vi.mock('./AgentGroups', () => ({ AgentGroups: () => null }))
-vi.mock('./AddAgents', () => ({ AddAgentsTool: () => null }))
-vi.mock('./InstallCard', () => ({ AgentRunRows: () => null }))
+vi.mock('./AgentGroups', () => ({ AgentGroups: () => null, AccountGroups: () => null }))
 
 const renamed = vi.hoisted(() => [] as [string, string, string][])
 const refusal = vi.hoisted(() => ({ error: undefined as string | undefined }))
@@ -70,16 +68,15 @@ beforeEach(() => {
   page.className = 'nd'
   document.body.append(page)
   root = createRoot(page)
-  act(() => root.render(<Settings section="agents" onClose={() => {}} />))
-  act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
+  act(() => root.render(<Settings section="accounts" onClose={() => {}} />))
 })
 afterEach(() => {
   act(() => root.unmount())
   page.remove()
 })
 
-const rows = () => [...page.querySelectorAll('.yl-set__account')] as HTMLElement[]
-const names = () => rows().map((row) => row.querySelector('.yl-set__name')?.textContent)
+const rows = () => [...page.querySelectorAll('.f-acct')] as HTMLElement[]
+const names = () => rows().map((row) => row.querySelector('.f-acct__name')?.textContent)
 const field = () => page.querySelector<HTMLInputElement>('input[aria-label="Account name"]')
 /** Picks something from the menu at an account's end. */
 const more = async (row: Element, what: string) => {
@@ -97,10 +94,11 @@ const type = (input: HTMLInputElement, value: string, key: string) => {
   input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
 }
 
-describe('Settings › Agents: account names', () => {
-  it('names each account by its label, else its address or plan, and two Pros apart', () => {
-    expect(names()).toEqual(['me@example.com', 'Work', 'Ultra2', 'Pro'])
-    // The address of a named account stays under its name.
+describe('Settings › Accounts: account names', () => {
+  it('names each account by its label, else what its address begins with or its plan, never a number alone', () => {
+    expect(names()).toEqual(['me', 'Work', 'Ultra2', 'Pro'])
+    // The whole address stands under the name, whether it was given or not.
+    expect(rows()[0]!.querySelector('.yl-set__about')?.textContent).toBe('me@example.com · Pro')
     expect(rows()[1]!.querySelector('.yl-set__about')?.textContent).toContain('work@example.com')
   })
 
@@ -117,20 +115,31 @@ describe('Settings › Agents: account names', () => {
 
     // Escape, or the same name again, changes nothing; the default account can be named too.
     await more(rows()[0]!, 'Rename')
-    expect(field()?.placeholder).toBe('me@example.com')
+    expect(field()?.placeholder).toBe('me')
     await act(async () => type(field()!, 'Personal', 'Escape'))
     await more(rows()[1]!, 'Rename')
     await act(async () => type(field()!, 'Work', 'Enter'))
     expect(renamed).toHaveLength(2)
   })
 
-  it('opens the row to say why it was refused', async () => {
-    const row = () => rows()[1]!.closest('.yl-set__account')!
-    expect(row().hasAttribute('data-open')).toBe(false)
+  it('opens with one press on the name or F2, and shows the new name before it is saved', async () => {
+    const name = () => rows()[0]!.querySelector<HTMLElement>('.f-acct__name')!
+    act(() => name().click())
+    expect(document.activeElement).toBe(field())
+    await act(async () => type(field()!, 'Private', 'Enter'))
+    // The agents have not said it yet.
+    expect(name().textContent).toBe('Private')
+    act(() => {
+      name().dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }))
+    })
+    expect(field()?.value).toBe('Private')
+  })
+
+  it('says under the row why a name was refused, and has the old one back', async () => {
     refusal.error = 'Another account has this name.'
     await more(rows()[1]!, 'Rename')
     await act(async () => type(field()!, 'Ultra2', 'Enter'))
-    expect(row().hasAttribute('data-open')).toBe(true)
-    expect(row().textContent).toContain('Another account has this name.')
+    expect(rows()[1]!.querySelector('[role="alert"]')?.textContent).toBe(refusal.error)
+    expect(names()[1]).toBe('Work')
   })
 })

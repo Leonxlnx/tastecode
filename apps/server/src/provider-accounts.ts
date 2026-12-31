@@ -45,6 +45,7 @@ import {
   type AccountDirectory,
   type PlanWeights,
 } from './account-directory.js'
+import { DEFAULT_LABEL } from './account-names.js'
 import { accountRead } from './account-identity.js'
 import { currentPlanName } from './plan-names.js'
 import type { Store, StoredProviderAccount } from './store.js'
@@ -98,8 +99,6 @@ export const ACCOUNT_OVERALL_LIMITS = {
   codex: codexOverallLimit,
 } as const satisfies Partial<Record<ProviderId, (limitId: string) => boolean>>
 
-/** What the default account is called until the user renames it. */
-const DEFAULT_LABEL = 'Default'
 /** The label's first letters make a managed folder recognisable on disk. */
 const ID_SLUG_LENGTH = 40
 

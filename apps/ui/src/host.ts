@@ -284,6 +284,13 @@ export function readGit(path: string): Promise<GitInfo> {
   })
 }
 
+/** Asks for folders, any number in one go; none: it was cancelled. */
+export async function pickFolders(): Promise<string[]> {
+  if (window.yolren?.openFolders) return window.yolren.openFolders()
+  const one = await pickFolder()
+  return one ? [one] : []
+}
+
 export async function pickFolder(): Promise<string | null> {
   if (window.yolren) return window.yolren.openFolder()
   const browser = window as Window & { showDirectoryPicker?: () => Promise<{ name: string }> }

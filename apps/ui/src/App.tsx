@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react'
+import { BackdropLayer } from './features/backdrop/Backdrop'
 import { NewDesign } from './pages/NewDesign'
 import { SideChatWindow } from './SideChatWindow'
 import { isSetupWindow } from './windowKind'
@@ -14,5 +15,11 @@ export function App() {
         <SetupWindow />
       </Suspense>
     )
-  return location.hash.startsWith('#side-chat') ? <SideChatWindow /> : <NewDesign />
+  if (location.hash.startsWith('#side-chat')) return <SideChatWindow />
+  return (
+    <>
+      <BackdropLayer />
+      <NewDesign />
+    </>
+  )
 }

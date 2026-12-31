@@ -42,11 +42,11 @@ describe('readableApiError', () => {
     // Signed out, or the sign-in ran out: there is no /login here, so the way back in is told.
     [
       'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired. Please obtain a new token or refresh your existing token."}} · Please run /login',
-      'Claude Code is signed out. Sign in again in Settings › Agents.',
+      'Claude Code is signed out. Sign in again in Settings › Accounts.',
     ],
     [
       'Invalid API key · Please run /login',
-      'Claude Code is signed out. Sign in again in Settings › Agents.',
+      'Claude Code is signed out. Sign in again in Settings › Accounts.',
     ],
     // The CLI's hint after the JSON stays.
     [
@@ -65,7 +65,7 @@ describe('readableApiError', () => {
     ],
     [
       'API Error: 401 {"type":"error",',
-      'Claude Code is signed out. Sign in again in Settings › Agents.',
+      'Claude Code is signed out. Sign in again in Settings › Accounts.',
     ],
   ])('says %s in a sentence', (raw, sentence) => {
     expect(readableApiError(raw)).toBe(sentence)

@@ -74,7 +74,6 @@ import {
   Notice,
   Question,
   Steps,
-  summary as didWhat,
   Turn,
   useOpen,
   UserMessage,
@@ -85,7 +84,9 @@ import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
 import { QueueRowActs, useQueue, useWaiting, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
+import { asOneTurn, partsBefore } from './one-turn'
 import { CONTINUE } from './resume'
+import { useRunsLong } from './StepSays'
 import { chatFolder } from './folder'
 import { ContextChip } from '../features/context/ContextChip'
 import { FolderChip } from '../features/editors/FolderChip'
@@ -115,12 +116,11 @@ import { ComputerRow } from '../features/computer/ComputerRow'
 import { ChatFleetJobs } from '../features/fleet/FleetJobs'
 import { Earlier, useSight } from './Earlier'
 import {
-  chatRowsOf,
+  chatRowsKeeper,
   foldEarlier,
   lineAfter,
   lineOver,
   sightOf,
-  stepsOfTurn,
   TURN_TOP,
   turnKey,
   type ChatRowOf,
@@ -144,10 +144,11 @@ import {
   type Mark,
 } from './navigator'
 import { ChatRail } from './ChatRail'
+import { ChatTitle } from './ChatTitle'
 import { SayRow } from './smooth'
 import { useThoughtsShown } from './thoughts'
 import { VisualAnswer, type VisualReply } from './visualKit'
-import { awaited, nowWord, stepsSaid } from './words'
+import { awaited, grouped, namedSince, nowWord, stepsSaid } from './words'
 import { useLineGlide } from './lineGlide'
 import { usePlaceName } from '../workspace'
 
@@ -273,8 +274,22 @@ const DoingWords = memo(function DoingWords({ text }: { text: string }) {
     has begun: quick steps in a row read as words, not as a line that flickers. */
 const HOLD_MS = 900
 
-/** What the agent does now: `doing` while something runs, else `word` (Thinking, Writing). */
-function NowWords({ doing, word }: { doing: string; word: string }) {
+/** What the agent does now: `doing` while something runs, else `word` (Thinking, Writing). `since`:
+    when that began. Once it has run for a while it stands in a row of its own at the end of the
+    column, with its own time (Steps in items.tsx): said here as well, it read as if all of the
+    turn's time were its. */
+function NowWords({
+  doing: runs,
+  word: between,
+  since,
+}: {
+  doing: string
+  word: string
+  since: number | undefined
+}) {
+  const long = useRunsLong(since)
+  const doing = long ? '' : runs
+  const word = long ? 'Working' : between
   const [held, setHeld] = useState(() => ({ doing, at: Date.now() }))
   useEffect(() => {
     if (doing === held.doing) return
@@ -401,11 +416,10 @@ const heftOf = (row: Row) =>
     ? row.items.length
     : 1 + Math.floor((row.item.kind === 'text' ? row.item.text.length : 0) / 200)
 
-/** One row inside a finished turn's work: its steps (each its own row) and its short texts.
+/** One row inside a finished turn's work: a stretch of its steps, or one of its short texts.
     `stood`: as it stood in the column, while it folds up in front of the reader. */
 function WorkRowView({ row, chat, stood }: { row: Row; chat: string; stood?: boolean }) {
-  if (row.kind === 'steps')
-    return <Steps chat={chat} items={row.items} live={false} flat={!stood} />
+  if (row.kind === 'steps') return <Steps chat={chat} items={row.items} live={false} />
   const item = row.item
   if (item.kind === 'question') return <Question chat={chat} item={item} />
   if (item.kind === 'notice') return <Notice item={item} />
@@ -438,8 +452,34 @@ function keepChunkOf(rows: Row[], item: string | undefined): { from: number; to:
   return chunks[index]!
 }
 
+/** The most useful things about a finished turn's work, for its line: the files it changed and the
+    subagents it had, else how many steps it took. */
+function factsOf(row: WorkRow) {
+  const files = row.end.files.length
+  const helpers = row.from.reduce(
+    (sum, one) =>
+      one.kind === 'steps'
+        ? sum +
+          one.items.filter(
+            (step) =>
+              step.kind === 'tool' &&
+              step.tool === 'agent' &&
+              step.name !== 'Workflow' &&
+              !step.parent &&
+              step.state !== 'denied',
+          ).length
+        : sum,
+    0,
+  )
+  const facts = [
+    files > 0 && `${grouped(files)} ${files === 1 ? 'file' : 'files'} changed`,
+    helpers > 0 && `${grouped(helpers)} ${helpers === 1 ? 'subagent' : 'subagents'}`,
+  ].filter(Boolean)
+  return facts.length > 0 ? facts.join(' · ') : row.steps > 0 ? stepsSaid(row.steps) : ''
+}
+
 /** A finished turn's work. It folds up from what the reader had of the turn as it ended: what
-    had folded by then (`under`) stays away, and with that opened ("Earlier work"), all of it
+    had folded by then (`under`) stays away, and with that opened ("Earlier"), all of it
     stands. Taken once: the next turn may begin while they still read here. */
 function WorkView({
   row,
@@ -461,15 +501,11 @@ function WorkView({
   if (keep && pinned !== keep) setPinned(keep)
   const stood = row.rows.filter((one) => !away.has(rowKey(one)))
   const kept = keepChunkOf(row.rows, pinned)
-  // What the line says it did; a helper's own steps are the helper's.
-  const tools = row.from.flatMap((one) =>
-    one.kind === 'steps' ? one.items.filter((step) => step.kind === 'tool' && !step.parent) : [],
-  )
   return (
     <Work
       id={row.id}
       end={row.end}
-      did={didWhat(tools as Parameters<typeof didWhat>[0])}
+      did={factsOf(row)}
       gather={gather}
       stood={whole ? undefined : rowViews(stood, chat, true)}
     >
@@ -533,6 +569,7 @@ const ChatRow = memo(function ChatRow({
   live,
   back,
   last,
+  past,
   forkable,
   patches,
   said,
@@ -558,8 +595,10 @@ const ChatRow = memo(function ChatRow({
   live: boolean
   /** A message of yours: one the agent can go back to before. */
   back: boolean
-  /** A turn: the chat's newest. */
+  /** A turn: the chat's newest that has ended. */
   last: boolean
+  /** A turn: another has begun since. */
+  past: boolean
   /** A turn: the chat can be forked from its end. */
   forkable: boolean
   /** A turn: its changes, by file. */
@@ -581,7 +620,7 @@ const ChatRow = memo(function ChatRow({
   keep?: string | undefined
 }) {
   const flow = chatflow({ chat: id, working, queue, points })
-  if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
+  if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} out />
   if (row.kind === 'work')
     return <WorkView row={row} chat={id} gather={gather} under={under} keep={keep} />
   if (row.kind === 'earlier')
@@ -636,6 +675,7 @@ const ChatRow = memo(function ChatRow({
           item={item}
           patches={patches ?? new Map()}
           last={last}
+          past={past}
           busy={working}
           pr={info?.pr}
           said={said ?? ''}
@@ -644,7 +684,7 @@ const ChatRow = memo(function ChatRow({
           onSay={say}
           onAgain={() => again(item.id)}
           more={flow.turn(item, info?.setup.agent)}
-          undo={flow.undo(item.id)}
+          undo={flow.undo(item)}
           undone={points.undone === item.id}
           checks={flow.checks(item, (text) => say(text, true))}
           folded={folded}
@@ -743,19 +783,24 @@ export function ChatView({
   const moves = active !== false || fading === true
   const data = useHeldChat(id, active !== false, working)
   const info = data.info
+  // A turn that went on after a restart is one turn (one-turn.ts). `soon`: the app opened again, and
+  // the turn that was cut goes on by itself in a moment.
+  const soon = summary?.goesOnSoon === true && !working
+  const { items, worked } = asOneTurn(data.items, working || soon)
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).
   const [sawWorking, setSawWorking] = useState<string | null>(null)
   if (working && sawWorking !== id) setSawWorking(id)
   // What the agent thought leaves the rows with its setting: a turn that only thought has
   // nothing to open then.
   const thoughts = useThoughtsShown()
+  const [rowsNow] = useState(chatRowsKeeper)
   const {
     rows: every,
     patches,
     said,
     starts,
-  } = chatRowsOf(
-    data.items.filter((item) =>
+  } = rowsNow(
+    items.filter((item) =>
       item.kind === 'user' ? !item.queued : thoughts || item.kind !== 'thinking',
     ),
     working,
@@ -775,22 +820,32 @@ export function ChatView({
   const queue = useQueue(id)
   const { queued, held, goesOn } = useWaiting(data.items, queue, working)
   const points = useCheckpoints(id, working, data.items[0]?.id)
-  const lastEnd = data.items.findLast((item) => item.kind === 'turn')
+  const lastEnd = items.findLast((item) => item.kind === 'turn')
   const lastTurn = lastEnd?.id
+  // Whether a turn has begun since the last one that ended: stops at the first sign of one.
+  let begun = false
+  for (let at = lastEnd ? items.lastIndexOf(lastEnd) + 1 : items.length; at < items.length; at++) {
+    const item = items[at]!
+    if (item.kind === 'notice' || item.kind === 'wrap') continue
+    // One that still waits has begun nothing yet.
+    if (item.kind === 'user' && item.queued) continue
+    begun = true
+    break
+  }
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
-  const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
+  const lastUserAt = items.findLastIndex((item) => item.kind === 'user')
   const look = runningLook(id)
-  const last = data.items[data.items.length - 1]
+  const last = items[items.length - 1]
   const overdue = info?.overdue ?? 0
   // The row the working line stood under last (it stays a moment past the turn's end).
   const [lineFor, setLineFor] = useState<string | null>(null)
-  // What the agent is doing now, in the column right under the message it answers, or under its
-  // reply to that once it set to work (rows.ts): the page is never empty while it works. A turn
-  // that began with no message of yours (it went on by itself) has it over its rows.
+  // What the agent is doing now, in the column right under the message it answers (rows.ts): the
+  // page is never empty while it works. A turn that began with no message of yours has it over its
+  // rows.
   // Between the turn's state ending and its last item arriving the line stays (at most a moment):
   // it gives its place to the turn's own line in the same frame, so the answer does not jump.
   const nowAfter =
-    (working || lineFor !== null) && last && last.kind !== 'turn'
+    (working || soon || lineFor !== null) && last && last.kind !== 'turn'
       ? lineAfter(rows, starts.at(-1) ?? 0)
       : undefined
   useEffect(() => {
@@ -1057,7 +1112,14 @@ export function ChatView({
     const said = hit.item ? itemEl(col, hit.item) : null
     if (said || !hit.turn) return said
     const { rows: all, starts: firsts } = nav.current
-    const end = all.find((row) => row.kind === 'item' && row.item.id === `turn:${hit.turn}`)
+    // One that went on after a restart ends in its last part's row, whichever part the hit is in.
+    const name = `turn:${hit.turn}`
+    const end = all.find(
+      (row) =>
+        row.kind === 'item' &&
+        row.item.kind === 'turn' &&
+        (row.item.id === name || partsBefore(row.item).includes(name)),
+    )
     const first = end ? firsts[end.turn] : working ? firsts.at(-1) : undefined
     return first === undefined
       ? null
@@ -1264,19 +1326,16 @@ export function ChatView({
     if (made) onFork(made)
     return made ?? undefined
   }
-  const placeOf = (item: ChatItem) => data.items.indexOf(item)
+  const placeOf = (item: ChatItem) => items.indexOf(item)
   const forkable = (turn: Extract<ChatItem, { kind: 'turn' }>) =>
     (turn.state === 'done' && Boolean(turn.point)) ||
     (turn.id === lastTurn &&
       !working &&
       Boolean(info?.session) &&
-      data.items
-        .slice(placeOf(turn) + 1)
-        .every((one) => one.kind === 'notice' || one.kind === 'wrap'))
+      items.slice(placeOf(turn) + 1).every((one) => one.kind === 'notice' || one.kind === 'wrap'))
   // The chat box's fork: from the newest turn. Worked out here, so the box keeps the same
   // handler while an answer streams and isn't drawn again with every batch.
-  const ended = data.items.findLast((item) => item.kind === 'turn')
-  const forkLast = ended && forkable(ended) ? ended.id : undefined
+  const forkLast = lastEnd && forkable(lastEnd) ? lastEnd.id : undefined
   const waiting = summary.state === 'waiting'
   const lastWork = rows.findLast(
     (row) =>
@@ -1286,8 +1345,7 @@ export function ChatView({
   const flow = chatflow({ chat: id, working, queue, points })
   if (working && nowAfter && lineFor !== nowAfter) setLineFor(nowAfter)
   if (!working && lineFor !== null && nowAfter !== lineFor) setLineFor(null)
-  const lined = working || nowAfter === lineFor
-  const steps = lined ? stepsOfTurn(rows, newest) : 0
+  const lined = working || soon || nowAfter === lineFor
   const nowLine = lined ? (
     <div key="now" className="yl-thread__now">
       <div className="yl-now" role="status">
@@ -1295,10 +1353,24 @@ export function ChatView({
           {waiting ? <WaitingIcon /> : moves && <RunningIcon {...look} />}
         </span>
         <span className="yl-now__doing">
-          {waiting ? 'Waiting for you' : <NowWords doing={info?.doing ?? ''} word={word} />}
+          {soon ? (
+            'Going on in a moment'
+          ) : waiting ? (
+            'Waiting for you'
+          ) : (
+            <NowWords
+              doing={info?.doing ?? ''}
+              word={word}
+              since={namedSince(data.items, info?.doing ?? '')}
+            />
+          )}
         </span>
-        {info?.since && moves ? <Clock since={info.since} /> : null}
-        {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
+        {/* The time at work, all of the turn's: none of it while the app was closed. */}
+        {soon ? (
+          <span className="yl-now__time">{took(worked)}</span>
+        ) : info?.since && moves ? (
+          <Clock since={info.since - worked} />
+        ) : null}
         {working && !waiting && stops && overdue > 0 && (
           <Late limit={overdue} steps={awaited(data.items)} onStop={() => stopChat(id)} />
         )}
@@ -1308,8 +1380,8 @@ export function ChatView({
   // TasteCode's: the plan that can be built or changed, the newest with nothing said since.
   // Looked for only at rest, among the rows after your last message: nothing while it streams.
   let readyPlan: string | undefined
-  for (let at = data.items.length - 1; !working && at > lastUserAt; at--) {
-    const one = data.items[at]!
+  for (let at = items.length - 1; !working && at > lastUserAt; at--) {
+    const one = items[at]!
     if (one.kind === 'text' && one.plan) {
       readyPlan = one.id
       break
@@ -1321,7 +1393,7 @@ export function ChatView({
     if (item.kind !== 'text' || !item.text.includes('```visual')) return undefined
     const at = placeOf(item)
     if (at < 0 || at > lastUserAt) return undefined
-    const next = data.items.slice(at + 1).find((one) => one.kind === 'user')
+    const next = items.slice(at + 1).find((one) => one.kind === 'user')
     return next?.kind === 'user'
       ? next.parts.map((part) => ('text' in part ? part.text : '')).join('')
       : undefined
@@ -1347,14 +1419,15 @@ export function ChatView({
         }
         // Where the agent can go back to before it: sent again in other words (not
         // while it works), or forked from.
-        back={item?.kind === 'user' && !item.queued && rewindable(data.items, placeOf(item))}
+        back={item?.kind === 'user' && !item.queued && rewindable(items, placeOf(item))}
         last={item?.kind === 'turn' && item.id === lastTurn}
+        past={item?.kind === 'turn' && begun}
         forkable={item?.kind === 'turn' && forkable(item)}
         patches={item?.kind === 'turn' ? patches.get(item.id) : undefined}
         said={item?.kind === 'turn' ? said.get(item.id) : undefined}
         early={
           item?.kind === 'wrap'
-            ? data.items.indexOf(item) < lastUserAt
+            ? placeOf(item) < lastUserAt
             : item?.kind === 'text' && !!item.plan && item.id !== readyPlan
         }
         answer={item?.kind === 'text' ? answerTo(item) : undefined}
@@ -1420,7 +1493,7 @@ export function ChatView({
       }}
     >
       <header className="yl-thread__head">
-        <h1 className="yl-thread__title">{summary.title}</h1>
+        <ChatTitle key={id} chat={id} title={summary.title} />
         <div className="yl-thread__where">
           {!summary.cwd ? (
             <span className="yl-thread__chip">

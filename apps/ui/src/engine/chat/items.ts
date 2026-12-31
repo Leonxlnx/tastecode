@@ -21,6 +21,7 @@ import { globWords, grepWords } from './search-words'
 import { servedPage } from './served'
 import { withoutT3Marks } from './t3-text'
 import { fileMark } from './voice-messages'
+import { plainName } from '../../features/work/names'
 import { HOME_WORDS, TOOL, turnSiteOf } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
@@ -99,6 +100,13 @@ export function commandWords(
   if (!whole || NO_COMMAND.test(whole)) return {}
   const detail = oneLine(shownCommand(whole, cwd))
   return { detail, ...(whole !== detail ? { full: whole } : {}) }
+}
+
+/** What an agent says a command is for, as its row says it: its first line, without the full stop
+    a line of the chat has not got. */
+const purposeOf = (said: string | undefined): { about?: string } => {
+  const about = oneLine(said ?? '', 120).replace(/([^.])\.$/, '$1')
+  return about ? { about } : {}
 }
 
 /** An address without its scheme. */
@@ -427,7 +435,7 @@ export function describe(
   name: string,
   args: Record<string, unknown> | unknown[] | undefined,
   cwd: string,
-): { tool: ChatToolKind; title: string; detail?: string; full?: string } {
+): { tool: ChatToolKind; title: string; detail?: string; full?: string; about?: string } {
   const fields: Record<string, unknown> = args && !Array.isArray(args) ? args : {}
   const path = label(str(fields['file_path'] || fields['notebook_path'] || fields['path']), cwd)
   const some = (detail: string) => (detail ? { detail } : {})
@@ -496,7 +504,12 @@ export function describe(
   }
   const call = name.replace(/^functions\./, '')
   if (SHELL.test(call))
-    return { tool: 'run', title: TOOL.run, ...commandWords(commandIn(fields), cwd) }
+    return {
+      tool: 'run',
+      title: TOOL.run,
+      ...commandWords(commandIn(fields), cwd),
+      ...purposeOf(str(fields['description'])),
+    }
   const say = {
     cwd,
     file: (path: string) => label(path, cwd),
@@ -635,7 +648,9 @@ const saidInScript = (script: string, key: string) =>
     .trim() ?? ''
 
 function helper(id: string, item: Item, agent: Subagent): ToolRow {
-  const about = agent.description || agent.name
+  // A workflow goes by its own name, as in the Tasks tab.
+  const flow = agent.workflow?.name
+  const about = flow ? plainName(flow) : agent.description || agent.name
   const output = clip(agent.summary)
   const name = parseToolCall(item.text).name || 'agent'
   return {
@@ -764,6 +779,7 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
       name: 'shell',
       title: TOOL.run,
       ...commandWords(item.command, cwd),
+      ...purposeOf(item.purpose),
       state: failed ? 'failed' : stateOf(item),
       ...clipEnd(item.exitCode ? item.text?.replace(EXIT_LINE, '') : item.text),
       ...(page ? { page } : {}),

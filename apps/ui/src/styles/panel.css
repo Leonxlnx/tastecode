@@ -504,6 +504,37 @@
   visibility: hidden;
 }
 
+/* The chat's name being changed on its tab: where the name stood, letter over letter, and clear of
+   the tab's round corner. */
+.yl-ptab__field {
+  position: absolute;
+  z-index: 3;
+  top: 4px;
+  right: 5px;
+  left: 28px;
+  box-sizing: border-box;
+  height: 20px;
+  margin: 0;
+  padding: 0 5px;
+  border: 0;
+  border-radius: calc(7px * var(--th-round, 1));
+  corner-shape: squircle;
+  outline: none;
+  background: var(--nd-main-bg);
+  box-shadow: 0 0 0 1px var(--yl-edge);
+  color: var(--nd-text);
+  font: 500 13px / 18px var(--font-ui);
+}
+
+/* Wide enough to write in, also with a short name among many tabs. */
+.yl-ptab[data-naming] {
+  flex-shrink: 0;
+}
+
+.yl-ptab[data-naming] :is(.yl-ptab__label, .yl-ptab__close) {
+  visibility: hidden;
+}
+
 .yl-ptab[data-leaving] {
   pointer-events: none;
 }
@@ -1555,12 +1586,19 @@
   padding-left: calc(10px + var(--depth, 0) * 14px);
 }
 
+/* The light of a row ends short of the next one's: two of them beside each other stay two. */
+.yl-tree__row,
+.yl-hist {
+  border-block: 1px solid transparent;
+  background-clip: padding-box;
+}
+
 .yl-tree__row[data-ignored] {
   color: var(--nd-text-3);
 }
 
 .yl-tree__row[data-current] {
-  background: var(--yl-menu-hover);
+  background-color: var(--yl-menu-hover);
 }
 
 .yl-tree__row .nd-icon {
@@ -2355,7 +2393,7 @@
 }
 
 .yl-hist[data-current] {
-  background: var(--yl-soft);
+  background-color: var(--yl-soft);
 }
 
 .yl-hist,
@@ -2861,31 +2899,6 @@
   flex: none;
   margin-left: auto;
   font-variant-numeric: tabular-nums;
-}
-
-.yl-task__stop {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  margin-right: 6px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  color: var(--nd-text-2);
-  opacity: 0;
-  transition:
-    opacity 100ms ease,
-    background-color var(--dur-hover) ease;
-}
-
-.yl-task__row:hover .yl-task__stop,
-.yl-task__stop:focus-visible {
-  opacity: 1;
-}
-
-.yl-task__stop:hover {
-  color: var(--nd-text);
 }
 
 .yl-task__out {
@@ -3870,7 +3883,7 @@
 }
 
 .yl-tree__row[data-selected]:not([data-current]):not(:hover) {
-  background: rgb(var(--yl-fg) / 2.5%);
+  background-color: rgb(var(--yl-fg) / 2.5%);
 }
 
 .yl-tree__row:focus-visible {
@@ -4046,7 +4059,7 @@
 }
 
 .yl-tree__dir[data-drop] > .yl-tree__row {
-  background: transparent;
+  background-color: transparent;
 }
 
 .yl-files__notice {

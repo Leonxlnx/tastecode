@@ -7,8 +7,10 @@ import type {
   IpcMainInvokeEvent,
   WebContents,
 } from 'electron'
+import { parseDroppedPaths, type DroppedThing } from './dropped-folder-paths.js'
 import { LUNERI_CHANNELS as C } from './luneri-channels.js'
 import { parseLuneriGrounds, type LuneriGrounds } from './luneri-window.js'
+import type { NotificationState } from './notification-state.js'
 
 /**
  * Main's side of the luneri bridge (luneri-bridge.ts). Every handler first checks the sender:
@@ -202,6 +204,17 @@ export function parseLuneriNote(value: unknown): LuneriNote | undefined {
   }
 }
 
+/** The most chats one word may be about. */
+const MOST_TAGS = 5_000
+
+/** The chats that were seen; anything malformed is ignored whole. */
+export function parseSeenTags(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length > MOST_TAGS) return undefined
+  return value.every((tag): tag is string => typeof tag === 'string' && tag.length <= 256)
+    ? value
+    : undefined
+}
+
 /**
  * Whether the page plays the sound of a notification. Windows and macOS play the system's own
  * with every one that isn't silent; Electron hands a Linux desktop none, so there it is the page's.
@@ -220,7 +233,10 @@ export type LuneriIpcDependencies = {
   isAllowedSender: (event: IpcMainEvent | IpcMainInvokeEvent) => boolean
   windowOf: (contents: WebContents) => BrowserWindow | null
   connectHost: (contents: WebContents) => void
-  pickFolder: (window: BrowserWindow | null) => Promise<string | null>
+  /** The system's dialog for a folder, or (`several`) for any number of them; none: cancelled. */
+  pickFolders: (window: BrowserWindow | null, several: boolean) => Promise<string[]>
+  /** What each dropped path is. */
+  dropped: (paths: string[]) => Promise<DroppedThing[]>
   trash: (path: string) => Promise<boolean>
   reveal: (path: string) => void
   protectedDirectory: string
@@ -231,6 +247,13 @@ export type LuneriIpcDependencies = {
   popOut: (from: BrowserWindow | null) => void
   isSideChatWindow: (window: BrowserWindow) => boolean
   notify: (note: LuneriNote, sender: WebContents) => void
+  notificationsSeen: (tags: string[]) => void
+  notificationState: (fresh: boolean) => Promise<NotificationState>
+  testNotification: (
+    note: LuneriNote,
+    sender: WebContents,
+  ) => Promise<{ sent: boolean; state: NotificationState }>
+  openNotificationSettings: () => void
   terminalMenu: (sender: WebContents, selected: boolean) => void
   /**
    * The page's light or dark choice (the designer's `app:theme`): sets what
@@ -238,6 +261,8 @@ export type LuneriIpcDependencies = {
    * asks.
    */
   setTheme: (theme: LuneriTheme | undefined) => boolean
+  /** A picture only the system can open, as a data URL (background-picture.ts). */
+  picture: (path: unknown) => Promise<string | undefined>
   /** The ground each look's theme gives the windows, kept for the next start. */
   setGrounds: (grounds: LuneriGrounds) => void
 }
@@ -252,7 +277,17 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
   on(C.hostConnect, (event) => deps.connectHost(event.sender))
   ipcMain.handle(C.openFolder, async (event) => {
     if (!deps.isAllowedSender(event)) return null
-    return deps.pickFolder(deps.windowOf(event.sender))
+    return (await deps.pickFolders(deps.windowOf(event.sender), false))[0] ?? null
+  })
+  ipcMain.handle(C.openFolders, async (event) => {
+    if (!deps.isAllowedSender(event)) return []
+    return deps.pickFolders(deps.windowOf(event.sender), true)
+  })
+  // The channel cannot tell a real drop from a made-up list, so it answers no more than what is
+  // a folder and what is not, for a bounded number of paths.
+  ipcMain.handle(C.dropped, async (event, value: unknown) => {
+    if (!deps.isAllowedSender(event)) return []
+    return deps.dropped(parseDroppedPaths(value))
   })
   ipcMain.handle(C.trash, async (event, value: unknown) => {
     if (!deps.isAllowedSender(event)) return false
@@ -263,6 +298,10 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
       deps.worktreeDirectory,
     )
     return target ? deps.trash(target) : false
+  })
+  ipcMain.handle(C.picture, async (event, value: unknown) => {
+    if (!deps.isAllowedSender(event)) return null
+    return (await deps.picture(value)) ?? null
   })
   on(C.reveal, (_event, value) => {
     const target = revealablePagePath(value)
@@ -277,6 +316,19 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
     const note = parseLuneriNote(value)
     if (note) deps.notify(note, event.sender)
   })
+  on(C.notificationsSeen, (_event, value) => {
+    const tags = parseSeenTags(value)
+    if (tags) deps.notificationsSeen(tags)
+  })
+  ipcMain.handle(C.notificationState, async (event, fresh: unknown) =>
+    deps.isAllowedSender(event) ? deps.notificationState(fresh === true) : 'unknown',
+  )
+  ipcMain.handle(C.notificationTest, async (event, value: unknown) => {
+    const note = parseLuneriNote(value)
+    if (!note || !deps.isAllowedSender(event)) return { sent: false, state: 'unknown' }
+    return deps.testNotification(note, event.sender)
+  })
+  on(C.notificationSettings, () => deps.openNotificationSettings())
   on(C.terminalMenu, (event, selected) => deps.terminalMenu(event.sender, selected === true))
   ipcMain.handle(C.theme, (event, value: unknown) => {
     if (!deps.isAllowedSender(event)) return false

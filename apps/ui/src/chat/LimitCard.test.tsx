@@ -127,7 +127,7 @@ describe('LimitCard', () => {
     set([account('default', true, { resets: 2 }), account('work', false)])
     render()
     expect(host.textContent).toContain('2 resets left on this account.')
-    expect(button('Switch account')).toBeTruthy()
+    expect(button('Continue in work')).toBeTruthy()
     expect(button('Continue at')).toBeTruthy()
     expect(button(RESET_WORDS.use)).toBeTruthy()
     await act(async () => {
@@ -142,24 +142,28 @@ describe('LimitCard', () => {
   it('offers another account only when it is signed in and has room', () => {
     set([account('default', true), account('work', true)])
     render()
-    expect(button('Switch account')).toBeUndefined()
+    expect(button('Continue in')).toBeUndefined()
     set([account('default', true), account('work', false, { signedIn: false, standing: 'off' })])
     render()
-    expect(button('Switch account')).toBeUndefined()
+    expect(button('Continue in')).toBeUndefined()
   })
 
   it('moves this chat to the other account and carries on, only on the click', () => {
     set([account('default', true), account('work', false)])
     render()
-    expect(button('Switch account')!.title).toBe('work@example.com')
-    click('Switch account')
+    // By name, with what it has left; it is the one thing to do next.
+    expect(button('Continue in work')!.title).toBe('work@example.com')
+    expect(button('Continue in work')!.hasAttribute('data-ink')).toBe(true)
+    expect(host.querySelectorAll('[data-ink]')).toHaveLength(1)
+    expect(host.textContent).toContain('work has 80% left.')
+    click('Continue in work')
     expect(setChatSetup).toHaveBeenCalledTimes(1)
     expect(setChatSetup).toHaveBeenCalledWith('chat-1', { account: 'work' })
     expect(onSay).toHaveBeenCalledTimes(1)
     expect(onSay).toHaveBeenCalledWith(CONTINUE)
   })
 
-  it('asks which one where there are several, those with room first', () => {
+  it('offers the first in line of several, and all of them behind Accounts, those with room first', () => {
     set([
       account('default', true),
       account('full', true, { plan: 'max' }),
@@ -168,14 +172,15 @@ describe('LimitCard', () => {
       account('away', false, { signedIn: false, standing: 'off' }),
     ])
     render()
-    click('Switch account')
+    expect(button('Continue in work')).toBeTruthy()
+    click('Accounts')
     expect(setChatSetup).not.toHaveBeenCalled()
     expect(onSay).not.toHaveBeenCalled()
     const rows = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
     expect(rows().map((row) => row.textContent)).toEqual([
-      'workMax · 20% used',
-      'team20% used',
-      'full100% used · Resets in 1 min',
+      'workMax20% used5h',
+      'teamteam@example.com20% used5h',
+      expect.stringMatching(/^fullMax100% used5h · back /),
     ])
     act(() => rows()[1]!.click())
     expect(setChatSetup).toHaveBeenCalledTimes(1)

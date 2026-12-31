@@ -103,7 +103,7 @@ function ChatCard({ entry, answers, onOpen }: CardProps) {
   )
 }
 
-/** What a helper asks, answered in its conversation as the Helpers tool shows it, or in that of
+/** What a helper asks, answered in its conversation as the Tasks tab shows it, or in that of
     a helper of its own that asks. */
 function HelperCard({ entry, answers, onOpen, item }: CardProps & { item: string }) {
   const chat = entry.chat.id

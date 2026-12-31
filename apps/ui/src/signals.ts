@@ -9,7 +9,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { createChatSignals, modeOf, type ChatSignals } from './attention'
-import { notifyLevel } from './chat/store'
+import { notifyLevel } from './features/notify/choices'
 import { host, request } from './host'
 import { shellBridge } from './shell'
 import { createUpdates, type UpdateGate } from './updates'

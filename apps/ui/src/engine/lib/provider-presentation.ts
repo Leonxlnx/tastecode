@@ -1,7 +1,10 @@
 import type { ProviderId } from '@harness/contracts'
 
-/** ACP agents drawn with the mark the ACP registry publishes for them (ui/agent-marks.ts). */
+/** The agents of the library (packages/adapter-acp) with a mark of their own in assets/brands. */
 export const AGENT_MARK_IDS = [
+  'gemini',
+  'kimi',
+  'qwen',
   'devin',
   'copilot',
   'droid',
@@ -20,6 +23,20 @@ export const AGENT_MARK_IDS = [
   'gitlab-duo',
   'poolside',
   'stakpak',
+  'amp',
+  'crush',
+  'hermes',
+  'openhands',
+  'cortex',
+  'command-code',
+  'autohand',
+  'kimchi',
+  'dirac',
+  'nova',
+  'sigit',
+  'vtcode',
+  'fast-agent',
+  'deepagents',
 ] as const
 export type AgentMark = (typeof AGENT_MARK_IDS)[number]
 
@@ -30,9 +47,6 @@ export type ProviderMark =
   | 'cursor'
   | 'opencode'
   | 'openrouter'
-  | 'kimi'
-  | 'gemini'
-  | 'qwen'
   | 'zai'
   | 'antigravity'
   | 'pi'
@@ -81,6 +95,20 @@ const ACP_AGENTS = {
   'gitlab-duo': { label: 'GitLab Duo', mark: 'gitlab-duo' },
   poolside: { label: 'Poolside', mark: 'poolside' },
   stakpak: { label: 'Stakpak', mark: 'stakpak' },
+  amp: { label: 'Amp', mark: 'amp' },
+  crush: { label: 'Crush', mark: 'crush' },
+  hermes: { label: 'Hermes', mark: 'hermes' },
+  openhands: { label: 'OpenHands', mark: 'openhands' },
+  cortex: { label: 'Cortex Code', mark: 'cortex' },
+  'command-code': { label: 'Command Code', mark: 'command-code' },
+  autohand: { label: 'Autohand Code', mark: 'autohand' },
+  kimchi: { label: 'Kimchi', mark: 'kimchi' },
+  dirac: { label: 'Dirac', mark: 'dirac' },
+  nova: { label: 'Nova', mark: 'nova' },
+  sigit: { label: 'siGit Code', mark: 'sigit' },
+  vtcode: { label: 'VT Code', mark: 'vtcode' },
+  'fast-agent': { label: 'fast-agent', mark: 'fast-agent' },
+  deepagents: { label: 'Deep Agents', mark: 'deepagents' },
 } satisfies Record<string, ProviderPresentation>
 
 /** What each one is and what it is for, in half a line: said where one can be chosen or set up, to
@@ -99,14 +127,14 @@ const ABOUT = {
 
 const AGENT_ABOUT = {
   devin: 'Cognition’s agent, with your Devin account',
-  copilot: 'Models from many makers, with your Copilot plan',
+  copilot: 'GitHub’s agent, with your Copilot plan',
   droid: 'Factory’s agent, models from many makers',
-  cline: 'Open source, models from many makers',
-  goose: 'Open source, with your own keys',
+  cline: 'By Cline, open source, models from many makers',
+  goose: 'From Block, open source, with your own keys',
   junie: 'JetBrains’ agent, with your JetBrains account',
   auggie: 'Augment Code’s agent, made for large projects',
   vibe: 'Mistral’s models, with your Mistral account',
-  kilo: 'Open source, some models are free',
+  kilo: 'By Kilo Code, open source, some models are free',
   qoder: 'Qoder’s agent, with your Qoder account',
   codebuddy: 'Tencent’s agent, with your CodeBuddy account',
   kimi: 'Moonshot AI’s Kimi models, with your Kimi plan',
@@ -116,7 +144,23 @@ const AGENT_ABOUT = {
   minimax: 'MiniMax’s models, with your MiniMax plan',
   'gitlab-duo': 'GitLab’s agent, with your GitLab account',
   poolside: 'Poolside’s models, with your Poolside account',
-  stakpak: 'Open source, for servers and deployments',
+  stakpak: 'By Stakpak, open source, for servers',
+  gemini: 'Google’s Gemini models, with a paid key',
+  qwen: 'Alibaba’s Qwen models, with your plan or a key',
+  amp: 'Amp’s agent, with your Amp account',
+  crush: 'Charm’s agent, open source, with your own keys',
+  hermes: 'Nous Research’s agent, open source',
+  openhands: 'By OpenHands, who no longer work on it',
+  cortex: 'Snowflake’s agent, for your data there',
+  'command-code': 'Command Code’s agent, with your account there',
+  autohand: 'Autohand’s agent, with your account or own keys',
+  kimchi: 'CAST AI’s agent, picks a model for each task',
+  dirac: 'By Dirac Delta Labs, open source, your own keys',
+  nova: 'Compass AI’s agent, with your own keys',
+  sigit: 'smbCloud’s agent, its models can run right here',
+  vtcode: 'By vinhnx, open source, with your own keys',
+  'fast-agent': 'By the fast-agent project, for agents you build',
+  deepagents: 'LangChain’s agent, open source, with your own key',
 } satisfies Partial<Record<keyof typeof ACP_AGENTS, string>>
 
 /**
@@ -168,7 +212,6 @@ export function sourcePresentation(input: {
 }
 
 export function agentMark(agentId: string): ProviderMark {
-  if (agentId === 'gemini' || agentId === 'kimi' || agentId === 'qwen') return agentId
   if ((AGENT_MARK_IDS as readonly string[]).includes(agentId)) return agentId as AgentMark
   return 'acp'
 }

@@ -25,12 +25,15 @@ const lastLine = (output: string) => {
   return end.slice(end.lastIndexOf('\n') + 1).trim()
 }
 
-/** Whether a step has run for a while: only then its newest line shows, so a quick command
-    never opens and shuts one under the reader's eyes. */
-function useRunsLong(since: number | undefined): boolean {
-  const [long, setLong] = useState(false)
+const longSince = (since: number | undefined) =>
+  since !== undefined && Date.now() - since >= TIME_FROM_MS
+
+/** Whether a step has run for a while: only then it shows, so a quick command never opens and shuts
+    a line under the reader's eyes. */
+export function useRunsLong(since: number | undefined): boolean {
+  const [long, setLong] = useState(() => longSince(since))
   useEffect(() => {
-    setLong(false)
+    setLong(longSince(since))
     if (since === undefined) return
     const timer = setTimeout(() => setLong(true), Math.max(0, since + TIME_FROM_MS - Date.now()))
     return () => clearTimeout(timer)
@@ -39,19 +42,13 @@ function useRunsLong(since: number | undefined): boolean {
 }
 
 /**
- * One quiet line under a closed step: why it failed, and while a command runs the newest line it
- * printed (whether it still does anything can be seen without opening it).
+ * One quiet line under a closed step, while a command runs: the newest line it printed (whether it
+ * still does anything can be seen without opening it).
  */
 export function StepSays({ item, open }: { item: Tool; open: boolean }) {
   const running = item.tool === 'run' && item.state === 'running'
   const long = useRunsLong(running ? item.at : undefined)
-  const now = open
-    ? undefined
-    : item.state === 'failed'
-      ? item.why
-      : running && long && item.output
-        ? lastLine(item.output)
-        : undefined
+  const now = !open && running && long && item.output ? lastLine(item.output) : undefined
   // Kept while the line folds away, so it doesn't go blank first.
   const [says, setSays] = useState(now)
   if (now && now !== says) setSays(now)

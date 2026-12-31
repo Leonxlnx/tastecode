@@ -2461,6 +2461,7 @@ export class SubagentBroker implements AgentToolsBroker {
       provider: run.provider,
       ...(run.agent ? { agent: run.agent } : {}),
       ...(live.displayModel ? { model: live.displayModel } : {}),
+      ...(run.options?.effort ? { effort: run.options.effort } : {}),
       ...(run.accountId && run.accountId !== DEFAULT_ACCOUNT_ID
         ? { accountId: run.accountId }
         : {}),
@@ -2555,7 +2556,7 @@ export class SubagentBroker implements AgentToolsBroker {
 const ACCOUNT_FAILURE_TEXT = {
   limit: (label: string) => `The account ${label} reached its plan limit.`,
   signed_out: (label: string) =>
-    `The account ${label} is signed out; sign in to it in Settings > Agents.`,
+    `The account ${label} is signed out; sign in to it in Settings > Accounts.`,
   missing: (label: string) => `The folder of the account ${label} is missing.`,
 } satisfies Record<SubagentAccountFailure, (label: string) => string>
 

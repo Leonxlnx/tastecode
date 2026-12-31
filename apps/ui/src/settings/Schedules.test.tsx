@@ -3,6 +3,7 @@ import type { ScheduledChat, ScheduleDraft, SchedulesState } from '@yolren/contr
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fieldIn } from './Form.test-support'
 
 const fake = vi.hoisted(() => ({
   schedules: undefined as unknown,
@@ -61,7 +62,7 @@ vi.mock('../models', async (real) => {
     model: 'gpt-5.5',
     name: 'GPT-5.5',
     efforts: [],
-    provider: { id: 'codex', name: 'Codex', models: [] },
+    provider: { id: 'codex', name: 'Codex', logo: '', models: [] },
   }
   return {
     ...actual,
@@ -96,6 +97,8 @@ const { Schedules } = await import('./Schedules')
 const { closeInnermost } = await import('./escape')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+HTMLElement.prototype.showPopover ??= () => {}
+HTMLElement.prototype.hidePopover ??= () => {}
 
 // The menus glide their highlight, which the test page can't.
 Element.prototype.animate ??= (() => ({ cancel: () => {}, finished: Promise.resolve() })) as never
@@ -129,7 +132,7 @@ const choose = async (row: string, option: string) => {
   await act(async () => el.querySelector<HTMLElement>(`form [aria-label^="${row}: "]`)!.click())
   await act(async () =>
     [...document.querySelectorAll<HTMLElement>('[role="option"]')]
-      .find((one) => one.textContent === option)!
+      .find((one) => one.textContent?.startsWith(option))!
       .click(),
   )
   // The menu fades before the next one can be told from it.
@@ -386,13 +389,22 @@ describe('Settings › Schedules', () => {
       }),
     ])
     await draw()
-    expect(text()).toContain('Then Fix, Ship (asks first)')
+    expect([...el.querySelectorAll('.f-sched-steps > li')].map((one) => one.textContent)).toEqual([
+      'Run the tests.',
+      'Fix it.In a new chat with sonnet-4 · Cursor',
+      'Push it.Asks you first',
+    ])
     await act(async () => button('Edit').click())
     const step = (number: number) =>
       el.querySelector<HTMLElement>(`[role="group"][aria-label="Step ${number}"]`)!
-    expect(step(2).textContent).toContain('New, on sonnet-4 · Cursor')
-    expect(step(3).textContent).toContain('The same one')
-    expect(step(3).querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('true')
+    expect(step(2).textContent).toContain('In a new chat with sonnet-4 · Cursor')
+    expect(step(3).textContent).toContain('In the same chat')
+    expect(step(3).textContent).toContain('Asks me first')
+
+    // Its own words are the first of the steps.
+    const numbers = () =>
+      [...el.querySelectorAll('form .f-form__number')].map((one) => one.textContent)
+    expect(numbers()).toEqual(['1', '2', '3'])
 
     await act(async () => button('Add a step').click())
     // A step without words can't be saved.
@@ -424,12 +436,57 @@ describe('Settings › Schedules', () => {
     })
   })
 
+  it('takes no name or prompt that is longer than the server keeps, and says why', async () => {
+    await draw()
+    await act(async () => button('New schedule').click())
+    expect(fieldIn(el, 'Name').maxLength).toBe(120)
+    const words = el.querySelector<HTMLTextAreaElement>('form textarea')!
+    await typeInto(words, 'word '.repeat(4_001))
+    expect(el.querySelector('form [role="alert"]')?.textContent).toBe(
+      'A prompt can have at most 20,000 letters.',
+    )
+    await submit()
+    expect(fake.saved).toEqual([])
+    await typeInto(words, 'word '.repeat(4_000))
+    await submit()
+    expect(fake.saved).toHaveLength(1)
+  })
+
+  it('says in one sentence when, where and with what it runs, and what it is asked', async () => {
+    await draw()
+    expect(el.querySelector('.f-sched-says')!.textContent).toMatch(
+      /^Every day at .+ in site, with GPT-5\.5 · Codex\. Ask first\.$/,
+    )
+    expect(el.querySelector('.f-sched-words')!.textContent).toBe('Run the tests.')
+  })
+
+  // It came at the end of the list, far from the one it was about.
+  it('changes one where it stands, and gives the keyboard back to its row', async () => {
+    fake.schedules = state([schedule(), schedule({ id: 's2', name: 'API checks' })])
+    await draw()
+    await act(async () => button('Nightly').click())
+    await act(async () => button('Edit').click())
+    const [first, second] = [...el.querySelectorAll('.yl-set__card > *')]
+    expect(first!.querySelector('form')).not.toBeNull()
+    expect(second!.querySelector('form')).toBeNull()
+    expect(button('New schedule').closest('[inert]')).toBeNull()
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
+    // The row is gone meanwhile, and there again once the form is.
+    expect(first!.querySelector('.yl-set__row')).toBeNull()
+    await act(async () => button('Cancel').click())
+    expect(first!.querySelector('form')!.closest('[inert]')).not.toBeNull()
+    expect(document.activeElement).toBe(first!.querySelector('.yl-set__row'))
+  })
+
   it('says where a run stands, and takes it on or ends it', async () => {
     const progress = { step: 3, of: 3, chat: 't1' }
     fake.schedules = state([schedule({ progress: { ...progress, state: 'asking' } })])
     await draw()
     expect(text()).toContain('Needs you')
     expect(text()).toContain('Waits for you before step 3 of 3')
+    // In the colour of what waits for you, as in every other list.
+    const high = () => document.querySelector('.yl-set__state')!.hasAttribute('data-high')
+    expect(high()).toBe(true)
     await act(async () => button('Go on').click())
     fake.schedules = state([
       schedule({ progress: { ...progress, state: 'stopped', detail: 'step 3 of 3 failed: no' } }),
@@ -446,6 +503,7 @@ describe('Settings › Schedules', () => {
     fake.schedules = state([schedule({ progress: { ...progress, state: 'running' } })])
     await draw()
     expect(text()).toContain('Working on step 3 of 3')
+    expect(high()).toBe(false)
     expect(button('Go on')).toBeUndefined()
   })
 
@@ -533,9 +591,8 @@ describe('Settings › Schedules', () => {
     expect(fake.asked.at(-1)).toEqual(['webhook', 's1', true])
 
     await act(async () => button('Edit').click())
-    expect(
-      [...el.querySelectorAll('form label')].some((one) => one.textContent?.startsWith('Time')),
-    ).toBe(false)
+    expect(el.querySelector('form [aria-label="Mode: Ask first"]')).not.toBeNull()
+    expect(el.querySelector('form [aria-label="Time"]')).toBeNull()
     await submit()
     expect((fake.saved as ScheduleDraft[])[0]?.when).toEqual({ kind: 'webhook' })
   })

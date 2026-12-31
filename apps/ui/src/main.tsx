@@ -13,8 +13,11 @@ import { App } from './App'
 import { startResumes } from './chat/resumeWatch'
 import { startRenderMark } from './engine/core/render'
 import { startAppAnswers } from './features/appctl/answer'
+import { startBackdrop } from './features/backdrop/store'
+import { startDeviceNews } from './features/notify/devices'
 import { startThemes } from './features/themes/store'
 import { startCloseSide } from './features/tabs/closeSide'
+import { startDeleting } from './features/sidebar/deleting'
 import { finishDeletions } from './features/sidechat/later'
 import { Recover } from './Recover'
 import { startTasks } from './tasks'
@@ -27,6 +30,8 @@ document.documentElement.dataset['platform'] = window.yolren?.platform ?? 'web'
 document.documentElement.dataset['material'] = window.yolren?.material ?? 'none'
 startTheme()
 startThemes()
+// The person's own picture behind the page, over the theme's colours.
+startBackdrop()
 // The side tabs' close buttons are on, before anything is drawn.
 startCloseSide()
 // Drawing in software (no GPU): styles that redraw large areas step aside (engine/core/render.ts).
@@ -35,10 +40,14 @@ startRenderMark()
 if (isMainWindow()) startResumes()
 // The agent tools app_read and app_change are answered by the main window only (features/appctl).
 if (isMainWindow()) startAppAnswers()
+// Steps between devices that ask here are told by the main window only (features/notify).
+if (isMainWindow()) startDeviceNews()
 // What agents leave running, and a turn's long commands, are listed from the start (tasks.ts).
 if (isMainWindow()) startTasks()
 // A side chat deleted just before its window closed is deleted by the main window (sidechat/later.ts).
 if (isMainWindow()) finishDeletions()
+// What a window that closed had still to delete of the sidebar's chats (sidebar/deleting.ts).
+if (isMainWindow()) startDeleting()
 window.yolren?.onFullScreen?.((full) => {
   if (full) document.documentElement.dataset['fullscreen'] = ''
   else delete document.documentElement.dataset['fullscreen']

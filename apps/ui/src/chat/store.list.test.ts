@@ -92,12 +92,17 @@ describe('the notification of a finished chat', () => {
   async function away() {
     vi.useFakeTimers()
     vi.spyOn(document, 'hasFocus').mockReturnValue(false)
-    const store = await import('./store')
+    await import('./store')
+    const { HELPERS_SETTLE_MS, SETTLE_MS } = await import('../features/notify/news')
     const said: string[] = []
     ;(window as unknown as { yolren?: unknown }).yolren = {
       notify: ({ body }: { body: string }) => said.push(body),
     }
-    return { said, settle: () => vi.advanceTimersByTime(store.HELPERS_SETTLE_MS) }
+    return {
+      said,
+      soon: () => vi.advanceTimersByTime(SETTLE_MS.done),
+      settle: () => vi.advanceTimersByTime(HELPERS_SETTLE_MS),
+    }
   }
   afterEach(() => {
     vi.useRealTimers()
@@ -122,7 +127,7 @@ describe('the notification of a finished chat', () => {
   })
 
   it('leaves the word to the turn the agent begins once its helpers are done', async () => {
-    const { said, settle } = await away()
+    const { said, soon, settle } = await away()
     list(chat('a', running))
     list(chat('a', helpers))
     list(chat('a'))
@@ -130,13 +135,14 @@ describe('the notification of a finished chat', () => {
     settle()
     expect(said).toEqual([])
     list(chat('a'))
+    soon()
     expect(said).toEqual(['Finished'])
     settle()
     expect(said).toEqual(['Finished'])
   })
 
   it('is still owed when the turn the agent begins then changes nothing', async () => {
-    const { said, settle } = await away()
+    const { said, soon, settle } = await away()
     const minor = { ended: { said: 'Both reviews are in.', minor: true } }
     list(chat('a', running))
     list(chat('a', helpers))
@@ -147,6 +153,7 @@ describe('the notification of a finished chat', () => {
     expect(said).toEqual([])
     list(chat('a', running))
     list(chat('a', minor))
+    soon()
     expect(said).toEqual(['Both reviews are in.'])
     // Told once: the next such turn says nothing.
     list(chat('a', running))
@@ -156,10 +163,11 @@ describe('the notification of a finished chat', () => {
   })
 
   it('comes at once when only a command goes on, and names it', async () => {
-    const { said } = await away()
+    const { said, soon } = await away()
     list(chat('a', running))
     list(chat('a', { background: { agents: 0, commands: 1, since: 1, busy: true } }))
-    expect(said).toEqual(['Finished, 1 background task still running'])
+    soon()
+    expect(said).toEqual(['Finished, 1 command still running'])
   })
 
   it('says that the helpers stopped when they were lost before they finished', async () => {
@@ -168,24 +176,26 @@ describe('the notification of a finished chat', () => {
     list(chat('a', helpers))
     list(chat('a', { lost: { count: 2, names: ['Read the parser', 'Review the tests'] } }))
     settle()
-    expect(said).toEqual(['2 background tasks stopped before they finished'])
+    expect(said).toEqual(['2 tasks stopped before they finished'])
   })
 
   it('says that a helper needs you after the turn', async () => {
     const { said, settle } = await away()
     list(chat('a', running))
     list(chat('a', helpers))
-    list(chat('a', { ...helpers, state: 'waiting' }))
+    // A host that doesn't say what for.
+    list(chat('a', { ...helpers, state: 'waiting', waiting: undefined }))
     settle()
     expect(said).toEqual(['Needs you'])
   })
 
   it('says what a helper asks, in a turn of the chat and after it, once each', async () => {
-    const { said, settle } = await away()
+    const { said, soon, settle } = await away()
     const asks = (id: string) => ({ kind: 'approval', id, text: `Beans: ${id}`, helper: id })
     list(chat('a', running))
     list(chat('a', { ...running, waiting: [asks('one')] }))
     list(chat('a', { ...running, waiting: [asks('one')], updated: 2 }))
+    soon()
     expect(said).toEqual(['Needs you: Beans: one'])
     list(chat('a', running))
     list(chat('a', helpers))

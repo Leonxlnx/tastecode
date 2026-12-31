@@ -169,8 +169,8 @@ export function WorkflowRun({
           {failed ?? `At most ${MOST_FILES} files can go along.`}
         </p>
       )}
-      <div className="yl-set__form-row yl-set__form-row--foot">
-        <span className="yl-set__about">
+      <div className="f-form__acts" data-note="">
+        <span className="f-form__note">
           {why ?? 'Nothing is sent until you press Run. Your files here are never changed.'}
         </span>
         <button

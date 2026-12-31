@@ -44,28 +44,33 @@ describe('the light of a row in Settings', () => {
   })
 })
 
-describe('an unfolded form in Settings', () => {
-  const form = css.slice(css.indexOf('.f-set__body .yl-set__form {'))
+describe('a row beside the one that is chosen', () => {
+  const sheet = (file: string) =>
+    readFileSync(path.join(here, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const of = (text: string, selector: string) =>
+    text.split(`\n${selector} {`)[1]?.split('\n}')[0] ?? ''
 
-  it('does not light the row it hangs under, nor a field that is typed into', () => {
-    expect(form).toMatch(
-      /\.yl-set__add\[aria-expanded='true'\]:has\(\+ \* \.yl-set__form\)[^{]*\{\s*--f-set-lit: 0;/,
-    )
-    const lit = css.slice(0, css.indexOf('--f-set-lit: 1;'))
-    expect(lit.slice(lit.lastIndexOf('}'))).toContain('.yl-np__field:has(> select)')
-    expect(form).toMatch(/&:focus-within::before \{\s*border-color: var\(--f-set-type-now\);/)
+  it('stands clear of it in Settings, both with the same corners in every state', () => {
+    expect(of(sheet('features/settings-sheet.css'), '.f-set__group')).toMatch(/gap: 4px;/)
+    expect(of(sheet('features/settings-sheet.css'), '.f-set__tabs')).toMatch(/gap: 4px;/)
+    // What lights up is one and the same box, chosen or under the pointer: no rule gives it other corners.
+    const states = [...css.matchAll(/\.f-set__page[^{},]*::before[^{]*\{([^}]*)\}/g)]
+    expect(states.length).toBeGreaterThan(1)
+    expect(states.filter(([, body]) => body!.includes('border-radius'))).toHaveLength(1)
   })
 
-  it('gives its boxes and its lights the same two edges', () => {
-    expect(form).toMatch(
-      /:is\(\.yl-np__field, \.yl-set__option, \.yl-set__toggle, \.yl-set__add\) \{[^}]*margin-right: var\(--f-set-pad\);\s*margin-left: var\(--f-set-lead\);\s*&::before \{\s*inset-inline: 0;/,
+  it('stands clear of it in the lists of the panel, whose rows touch', () => {
+    const panel = sheet('panel.css')
+    expect(panel).toMatch(
+      /\.yl-tree__row,\s*\.yl-hist \{\s*border-block: 1px solid transparent;\s*background-clip: padding-box;/,
     )
+    // The short form would lay the ground under the edge again.
+    for (const chosen of ['.yl-tree__row[data-current]', '.yl-hist[data-current]'])
+      expect(of(panel, chosen)).toMatch(/background-color:/)
   })
 
-  it('has the same box in an open row, as wide as its words', () => {
-    expect(rule('.f-set__body .yl-set__detail .yl-np__field')).toMatch(
-      /flex: 1;[^}]*inset-inline: 0;/,
-    )
+  it('is as large as it in the sidebar', () => {
+    expect(of(sheet('desktop.css'), '.nd .nd-nav__item')).toMatch(/border-width: 0;/)
   })
 })
 

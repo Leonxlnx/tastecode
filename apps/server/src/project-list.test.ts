@@ -212,10 +212,18 @@ describe('projects.list projector', () => {
     state = {
       background: (id) => (id === 'a' ? background : undefined),
       lostBackground: (id) => (id === 'a' ? lostBackground : undefined),
+      goesOnSoon: (id) => id === 'a',
       writingBeside: (id) => (id === 'a' ? ['b'] : undefined),
     }
     const [told, other] = row()
-    expect(told).toMatchObject({ id: 'a', background, lostBackground, writingBeside: ['b'] })
+    expect(told).toMatchObject({
+      id: 'a',
+      background,
+      lostBackground,
+      writingBeside: ['b'],
+      goesOnSoon: true,
+    })
+    expect(other).not.toHaveProperty('goesOnSoon')
     expect(other).not.toHaveProperty('background')
     revision += 1
     state = {}

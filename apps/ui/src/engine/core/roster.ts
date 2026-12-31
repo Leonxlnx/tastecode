@@ -12,6 +12,7 @@
 import type { Capabilities, Model, ProviderId, ResultOf } from './dev'
 import { agentMark, DEFAULT_ACCOUNT_ID, providerMark } from './dev-agents'
 import { sourceId } from './sources'
+import { companyOf } from '../lib/company-marks'
 import type { Connection, RosterStore, Source, SourceId, SourceRef } from './types'
 
 export type ProviderStatus = ResultOf<'providers.list'>['providers'][number]
@@ -273,7 +274,11 @@ export function createRosterStore(connection: Connection): Roster {
             kind: 'connection',
             // The service it reaches (OpenAI, Anthropic, OpenRouter...) names its mark, as in the
             // classic client.
-            mark: entry.preset,
+            // One of your own at an address of a company it knows wears that one's.
+            mark:
+              (entry.preset === 'custom' &&
+                companyOf({ name: entry.displayName, address: entry.baseUrl })) ||
+              entry.preset,
             ...(entry.problem ? { problem: entry.problem } : {}),
           },
         )

@@ -1246,7 +1246,8 @@ describe('the account pool', () => {
       expect(orchestrator.accountPool('claude-code')).toMatchObject({
         recommended: 'work',
         accounts: [
-          { accountId: 'default', plan: 'Pro', weights: { session: 1, weekly: 1 } },
+          // Nobody named it: its plan tells it, where "Default" would not.
+          { accountId: 'default', label: 'Pro', plan: 'Pro', weights: { session: 1, weekly: 1 } },
           { accountId: 'work', plan: 'Max x5', weights: { session: 5, weekly: 5 } },
         ],
         windows: [{ id: 'weekly', kind: 'weekly', accounts: 2, capacity: 6, remaining: 3.4 }],

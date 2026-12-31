@@ -44,6 +44,13 @@ const drawn = (chats: Chat[], as: View, ...rest: [held?: ReturnType<typeof place
   organize(chats, [], as, NOW, null, projectsOf(chats, false, null, [], as.sort), {}, ...rest)
 const ids = (chats: readonly { id: string }[]) => chats.map((one) => one.id)
 
+describe('a chat the app’s closing cut off', () => {
+  it('reads as stopped, but as at work where it goes on by itself in a moment', () => {
+    expect(chat('cut', M, { stopped: true }).status).toBe('stopped')
+    expect(chat('cut', M, { stopped: true, goesOnSoon: true }).status).toBe('running')
+  })
+})
+
 describe('what goes on now', () => {
   const long = chat('long', 10 * H, { state: 'running' })
   const asks = chat('asks', 95 * M, {
@@ -201,4 +208,22 @@ it('puts the projects of one moment by name, the pinned first', () => {
     { path: '/z', name: 'z', pinned: true },
   ] as Place[]
   expect(ids(projectsOf([], false, places))).toEqual(['/z', '/a', '/b'])
+})
+
+it('puts folders just opened first, in the order given, until they have chats', () => {
+  const places = [
+    { path: '/pinned', name: 'pinned', pinned: true },
+    { path: '/a', name: 'a' },
+    { path: '/new-b', name: 'new-b' },
+    { path: '/new-a', name: 'new-a' },
+  ] as Place[]
+  const fresh = ['/new-b', '/new-a']
+  const listed = (chats: Chat[], order: string[] = []) =>
+    ids(projectsOf(chats, false, places, order, 'updated', null, fresh))
+  expect(listed([])).toEqual(['/pinned', '/new-b', '/new-a', '/a'])
+  // With a chat in it a folder stands where its chats put it, as any other.
+  const chat = { id: 'c', title: 'c', project: '/new-a', updated: NOW } as Chat
+  expect(listed([chat])).toEqual(['/pinned', '/new-b', '/new-a', '/a'])
+  expect(listed([{ ...chat, project: '/a' }])).toEqual(['/pinned', '/new-b', '/new-a', '/a'])
+  expect(listed([{ ...chat, project: '/new-b' }])).toEqual(['/pinned', '/new-a', '/new-b', '/a'])
 })

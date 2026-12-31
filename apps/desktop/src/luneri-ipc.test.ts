@@ -186,7 +186,8 @@ describe('registerLuneriIpc', () => {
       isAllowedSender: () => allowed,
       windowOf: () => null,
       connectHost: vi.fn(),
-      pickFolder: vi.fn(async () => 'C:\\picked'),
+      pickFolders: vi.fn(async () => ['C:\\picked']),
+      dropped: vi.fn(async () => []),
       trash: vi.fn(async () => true),
       reveal: vi.fn(),
       protectedDirectory: path.resolve('app-data'),
@@ -194,9 +195,14 @@ describe('registerLuneriIpc', () => {
       popOut: vi.fn(),
       isSideChatWindow: () => false,
       notify: vi.fn(),
+      notificationsSeen: vi.fn(),
+      notificationState: vi.fn(async () => 'quiet' as const),
+      testNotification: vi.fn(async () => ({ sent: true, state: 'on' as const })),
+      openNotificationSettings: vi.fn(),
       terminalMenu: vi.fn(),
       setTheme: vi.fn(() => true),
       setGrounds: vi.fn(),
+      picture: vi.fn(async () => 'data:image/jpeg;base64,AAAA'),
     }
     registerLuneriIpc(deps)
     const sender = { id: 1 }
@@ -217,6 +223,42 @@ describe('registerLuneriIpc', () => {
     expect(refused.deps.terminalMenu).not.toHaveBeenCalled()
   })
 
+  it('says what the system does with notifications, tries one and forgets seen ones', async () => {
+    const allowed = setup(true)
+    const note = { title: 'a', body: 'b', tag: '' }
+    expect(await allowed.call(LUNERI_CHANNELS.notificationState, true)).toBe('quiet')
+    expect(allowed.deps.notificationState).toHaveBeenLastCalledWith(true)
+    expect(await allowed.call(LUNERI_CHANNELS.notificationTest, note)).toEqual({
+      sent: true,
+      state: 'on',
+    })
+    expect(allowed.deps.testNotification).toHaveBeenCalledWith(note, allowed.sender)
+    allowed.call(LUNERI_CHANNELS.notificationsSeen, ['a', 'b'])
+    expect(allowed.deps.notificationsSeen).toHaveBeenCalledExactlyOnceWith(['a', 'b'])
+    allowed.call(LUNERI_CHANNELS.notificationSettings)
+    expect(allowed.deps.openNotificationSettings).toHaveBeenCalledOnce()
+
+    // Anything malformed is ignored whole.
+    for (const bad of ['a', [1], ['x'.repeat(300)], Array.from({ length: 5001 }, () => 'a')])
+      allowed.call(LUNERI_CHANNELS.notificationsSeen, bad)
+    expect(allowed.deps.notificationsSeen).toHaveBeenCalledOnce()
+    expect(await allowed.call(LUNERI_CHANNELS.notificationTest, { title: 1 })).toEqual({
+      sent: false,
+      state: 'unknown',
+    })
+
+    const refused = setup(false)
+    expect(await refused.call(LUNERI_CHANNELS.notificationState)).toBe('unknown')
+    expect(await refused.call(LUNERI_CHANNELS.notificationTest, note)).toMatchObject({
+      sent: false,
+    })
+    refused.call(LUNERI_CHANNELS.notificationSettings)
+    refused.call(LUNERI_CHANNELS.notificationsSeen, ['a'])
+    expect(refused.deps.testNotification).not.toHaveBeenCalled()
+    expect(refused.deps.openNotificationSettings).not.toHaveBeenCalled()
+    expect(refused.deps.notificationsSeen).not.toHaveBeenCalled()
+  })
+
   it('hands the host port only to an allowed sender', () => {
     const allowed = setup(true)
     allowed.call(LUNERI_CHANNELS.hostConnect)
@@ -230,6 +272,12 @@ describe('registerLuneriIpc', () => {
   it('answers refused invokes with nothing', async () => {
     const refused = setup(false)
     expect(await refused.call(LUNERI_CHANNELS.openFolder)).toBeNull()
+    expect(await refused.call(LUNERI_CHANNELS.picture, path.resolve('a.heic'))).toBeNull()
+    expect(refused.deps.picture).not.toHaveBeenCalled()
+    expect(await refused.call(LUNERI_CHANNELS.openFolders)).toEqual([])
+    expect(await refused.call(LUNERI_CHANNELS.dropped, ['C:\\x'])).toEqual([])
+    expect(refused.deps.pickFolders).not.toHaveBeenCalled()
+    expect(refused.deps.dropped).not.toHaveBeenCalled()
     expect(await refused.call(LUNERI_CHANNELS.trash, path.resolve('elsewhere', 'a.txt'))).toBe(
       false,
     )
@@ -238,6 +286,29 @@ describe('registerLuneriIpc', () => {
     refused.call(LUNERI_CHANNELS.notify, { title: 'a', body: 'b', tag: 't' })
     expect(refused.deps.reveal).not.toHaveBeenCalled()
     expect(refused.deps.notify).not.toHaveBeenCalled()
+  })
+
+  it('asks for one folder or for several with one dialog', async () => {
+    const allowed = setup(true)
+    vi.mocked(allowed.deps.pickFolders).mockResolvedValue(['C:\\a', 'C:\\b'])
+    expect(await allowed.call(LUNERI_CHANNELS.openFolder)).toBe('C:\\a')
+    expect(await allowed.call(LUNERI_CHANNELS.openFolders)).toEqual(['C:\\a', 'C:\\b'])
+    expect(vi.mocked(allowed.deps.pickFolders).mock.calls.map((call) => call[1])).toEqual([
+      false,
+      true,
+    ])
+    vi.mocked(allowed.deps.pickFolders).mockResolvedValue([])
+    expect(await allowed.call(LUNERI_CHANNELS.openFolder)).toBeNull()
+  })
+
+  it('looks at dropped paths only when they are paths, and not too many', async () => {
+    const allowed = setup(true)
+    vi.mocked(allowed.deps.dropped).mockResolvedValue([])
+    await allowed.call(LUNERI_CHANNELS.dropped, ['C:\\a', ''])
+    await allowed.call(LUNERI_CHANNELS.dropped, ['C:\\a', 3])
+    await allowed.call(LUNERI_CHANNELS.dropped, 'C:\\a')
+    await allowed.call(LUNERI_CHANNELS.dropped, Array(200).fill('C:\\a'))
+    expect(vi.mocked(allowed.deps.dropped).mock.calls).toEqual([[['C:\\a', '']], [[]], [[]], [[]]])
   })
 
   it('trashes only checked paths for an allowed sender', async () => {
@@ -331,7 +402,8 @@ describe('registerLuneriIpc', () => {
         isAllowedSender: () => true,
         windowOf: () => null,
         connectHost: vi.fn(),
-        pickFolder: vi.fn(async () => null),
+        pickFolders: vi.fn(async () => []),
+        dropped: vi.fn(async () => []),
         trash,
         reveal: vi.fn(),
         protectedDirectory: dataDir,
@@ -339,9 +411,14 @@ describe('registerLuneriIpc', () => {
         popOut: vi.fn(),
         isSideChatWindow: () => false,
         notify: vi.fn(),
+        notificationsSeen: vi.fn(),
+        notificationState: vi.fn(async () => 'quiet' as const),
+        testNotification: vi.fn(async () => ({ sent: true, state: 'on' as const })),
+        openNotificationSettings: vi.fn(),
         terminalMenu: vi.fn(),
         setTheme: vi.fn(() => true),
         setGrounds: vi.fn(),
+        picture: vi.fn(),
       })
       const callTrash = (value: string) =>
         listeners.get(LUNERI_CHANNELS.trash)!({ sender: { id: 1 }, senderFrame: {} }, value)

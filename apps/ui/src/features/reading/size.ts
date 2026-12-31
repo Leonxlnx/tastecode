@@ -57,4 +57,5 @@ const subscribe = (listener: () => void) => {
     listeners.delete(listener)
   }
 }
+export const readSize = () => size
 export const useReadSize = () => useSyncExternalStore(subscribe, () => size)

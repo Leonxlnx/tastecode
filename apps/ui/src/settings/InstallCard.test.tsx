@@ -52,42 +52,49 @@ afterEach(() => {
   act(() => root.unmount())
   page.remove()
 })
-const show = (brief: boolean) =>
-  act(() => root.render(<AgentRunRows agent={agent} brief={brief} />))
-const running = (phase: AgentRun['phase']) => {
-  setup.now = { ...blank, runs: [{ agent: 'any', kind: 'update', phase, line: 'added 1 package' }] }
+const show = () => act(() => root.render(<AgentRunRows agent={{ ...agent }} />))
+const running = (phase: AgentRun['phase'], more: Partial<AgentRun> = {}) => {
+  setup.now = {
+    ...blank,
+    runs: [{ agent: 'any', kind: 'update', phase, line: 'added 1 package', ...more }],
+  }
 }
+const buttons = () => [...page.querySelectorAll('button')].map((one) => one.textContent)
 
-describe('a newer version of an agent', () => {
-  it('is a quiet line of the agent’s own row in the list, no second row with a loud button', () => {
-    show(true)
-    const line = page.querySelector('.f-agentset-line')!
-    expect(line.textContent).toBe('Version 1.1 is outUpdate')
-    expect(page.querySelector('.yl-set__btn, [data-ink], [data-big]')).toBeNull()
-    act(() => line.querySelector('button')!.click())
-    expect(done).toEqual(['update'])
-  })
-
-  it('is a row like every other on the agent’s own page, with what is here now under it', () => {
-    show(false)
+describe('a newer version of an agent, on its own page', () => {
+  it('is a row like every other, with what is here now under it', () => {
+    show()
     const row = page.querySelector('.f-agentset-run[data-big]')!
     expect(row.querySelector('.f-set__sign svg')).not.toBeNull()
     expect(row.querySelector('.yl-set__label')?.textContent).toBe('Version 1.1 is out')
     expect(row.querySelector('.yl-set__about')?.textContent).toBe('You have 1.0')
     expect(row.querySelector('[data-ink]')).toBeNull()
+    act(() => row.querySelector('button')!.click())
+    expect(done).toEqual(['update'])
+  })
+
+  it('says where its makers tell what is new, where that is known', () => {
+    setup.now.updates[0]!.notes = 'https://example.com/news'
+    show()
+    expect(page.querySelector('.yl-set__about')?.textContent).toBe('You have 1.0 · What’s new')
   })
 
   it('says how the update goes in the same place, and how it ended', () => {
     running('running')
-    show(true)
-    expect(page.querySelector('.f-agentset-line__said')?.textContent).toBe('added 1 package')
-    expect([...page.querySelectorAll('button')].map((one) => one.textContent)).toEqual(['Stop'])
+    show()
+    expect(page.querySelector('.yl-set__about')?.textContent).toBe('added 1 package')
+    expect(buttons()).toEqual(['Stop'])
     running('failed')
-    act(() => root.render(<AgentRunRows agent={{ ...agent }} brief />))
-    expect(page.textContent).toContain('The update didn’t finish.')
-    expect([...page.querySelectorAll('button')].map((one) => one.textContent)).toEqual([
-      'OK',
-      'Try again',
-    ])
+    show()
+    expect(page.textContent).toContain('The update didn’t finish')
+    expect(buttons()).toEqual(['OK', 'Try again'])
+  })
+
+  it('says which chats it waits for, and can be taken back until then', () => {
+    running('waiting', { line: undefined, chats: 1 })
+    show()
+    expect(page.querySelector('.yl-set__label')?.textContent).toBe('Waits for 1 chat to finish')
+    act(() => page.querySelector('button')!.click())
+    expect(done).toEqual(['stop'])
   })
 })

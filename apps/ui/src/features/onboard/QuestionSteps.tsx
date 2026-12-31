@@ -1,10 +1,11 @@
 /** How it looks, and when agents call: each the app's own setting. */
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
-import { notifyLevel, setNotifyLevel, testNotification, type NotifyLevel } from '../../chat/store'
 import { QuestionIcon } from '../../icons'
 import { PRODUCT_NAME } from '../../product'
 import { setThemeChoice, useThemeChoice, type ThemeChoice } from '../../theme'
 import { setTint, TINTS, useTint, wornBy } from '../agentset/tint'
+import { notifyLevel, setNotifyLevel, type NotifyLevel } from '../notify/choices'
+import { testNotification, type Tried } from '../notify/system'
 import { BellIcon } from '../sidebar/icons'
 import { Rows, type Row } from './Rows'
 import { onward, type StepMoves, type StepView } from './view'
@@ -155,9 +156,18 @@ const LEVELS: readonly (Row & { id: NotifyLevel })[] = [
   { id: 'off', label: 'Never', icon: <BellIcon off /> },
 ]
 
+/** Why nothing was seen of the one it just sent. */
+const missing = ({ sent, state }: Tried) =>
+  state === 'quiet'
+    ? 'Do not disturb is on, so they stay quiet'
+    : !sent || state === 'app-off' || state === 'all-off'
+      ? 'Turned off in your system settings'
+      : null
+
 export function useNotifyStep(moves: StepMoves): StepView {
   const [level, setLevel] = useState(notifyLevel)
-  const [sent, setSent] = useState<boolean | null>(null)
+  const [tried, setTried] = useState<Tried | null>(null)
+  const why = tried && missing(tried)
   return {
     word: 'Notifications',
     asks: `When should ${PRODUCT_NAME} notify you?`,
@@ -165,11 +175,9 @@ export function useNotifyStep(moves: StepMoves): StepView {
       <Rows
         label="Notifications"
         rows={
-          sent === false
+          why
             ? LEVELS.map((one) =>
-                one.id === level && level !== 'off'
-                  ? { ...one, detail: 'Turned off in your system settings' }
-                  : one,
+                one.id === level && level !== 'off' ? { ...one, detail: why } : one,
               )
             : LEVELS
         }
@@ -179,7 +187,7 @@ export function useNotifyStep(moves: StepMoves): StepView {
           setLevel(picked)
           setNotifyLevel(picked)
           // Asked for now, while it is clear why.
-          if (picked !== 'off' && sent === null) void testNotification().then(setSent)
+          if (picked !== 'off' && !tried) void testNotification().then(setTried)
         }}
       />
     ),

@@ -10,7 +10,7 @@ import {
   useAgents,
   useNow,
 } from './agents'
-import { toneOf } from './logo-tones'
+import { ProviderLogo } from './ProviderLogo'
 import { limitGroups } from './engine/agents/limit-words'
 import { accountCanReadLimits, isElapsed, lastReset } from './engine/agents/limits'
 import { sameSource } from './engine/core/sources'
@@ -86,18 +86,13 @@ export function StatusBand({
   }, [source, readable, reset])
   const context = info?.context
   const full = context && context.max ? Math.round((context.used / context.max) * 100) : null
-  const logo = `url("${logoFor(agent)}")`
   return (
     <div className="yl-chat__top" role="status" aria-label="Status">
       <span
         className="yl-top__item yl-top__who"
         title={on && agent && on.id !== agent.active ? 'This chat only' : 'Account in use'}
       >
-        <span
-          className="yl-logo"
-          data-tone={toneOf(logoFor(agent))}
-          style={{ maskImage: logo, WebkitMaskImage: logo }}
-        />
+        <ProviderLogo src={logoFor(agent)} />
         <span className="yl-top__name">{on && agent ? shortNameOf(agent, on) : 'No account'}</span>
         {on?.plan && <span className="yl-top__plan">{planName(on.plan)}</span>}
       </span>

@@ -17,7 +17,8 @@ import { ImportOffer } from '../features/imports/ImportOffer'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { CHAT_LEFT_OUT } from '../features/sidebar/server-start'
 import { sayNotice } from '../features/sidebar/store'
-import { useFolderDrop } from '../features/sidebar/folderDrop'
+import { FolderDropArea } from '../features/sidebar/FolderDropArea'
+import { giveFiles, useFolderDrop } from '../features/sidebar/folderDrop'
 import { Welcome } from '../Welcome'
 import { useOnboardAsked } from '../features/onboard/state'
 import {
@@ -36,8 +37,8 @@ import {
   askFind,
   leaveChatsAhead,
   leaveCrashedChat,
-  onNotified,
   searchMessages,
+  setChatCovered,
   setCurrentChat,
   stopChat,
   useChats,
@@ -47,6 +48,9 @@ import { Composer } from '../Composer'
 import { host } from '../host'
 import { onMenuCommand, shownProjectChip, steppedTab } from '../desktopMenu'
 import { toggleFast } from '../features/agentset/fast'
+import { NotesInWindow } from '../features/notify/InWindow'
+import { openPlace, sideOf, WAITING_TAG } from '../features/notify/places'
+import { onNotified } from '../features/notify/system'
 import {
   AppearanceIcon,
   BrowserIcon,
@@ -141,7 +145,7 @@ import { askRun, useScripts } from '../panel/scripts'
 import { EDITOR_KEYS, openInEditor, useEditors } from '../features/editors/editors'
 import { EditorIcon } from '../features/editors/EditorIcon'
 import { MenuBar } from '../features/menubar/MenuBar'
-import { SIDE_BACK, sideChatReturned } from '../panel/SideChat'
+import { bringSideChat, SIDE_BACK, sideChatReturned } from '../panel/SideChat'
 import { Tip } from '../Tip'
 import { WindowControls } from '../WindowControls'
 import { bezier, reducedMotion, tween } from './motion'
@@ -709,7 +713,7 @@ export function NewDesign() {
   useEffect(() => {
     if (!peek) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || peekBusy()) return
+      if (e.key !== 'Escape' || e.defaultPrevented || peekBusy()) return
       // Spent on the sidebar: it stops no agent (ChatView).
       e.preventDefault()
       // The focus doesn't go with it.
@@ -767,10 +771,24 @@ export function NewDesign() {
   // The shown page's chat box; none while the first-run sheet is up on it (it keeps the focus).
   const focusBox = () =>
     requestAnimationFrame(() => shownChatBox(shell.current)?.focus({ preventScroll: true }))
-  // A folder dropped on the sidebar became a project (or was one): a new chat in it.
-  const folderDrop = useFolderDrop(() => {
-    go('new-chat')
-    focusBox()
+  // Folders dropped on the window became projects (or were some): a new chat in the first one.
+  // The files among them go to the chat box that is up then, once it is drawn.
+  const attachShown = (files: File[], frames = 12): void => {
+    if (giveFiles(shownChatBox(shell.current), files) || !frames) return
+    requestAnimationFrame(() => attachShown(files, frames - 1))
+  }
+  const folderDrop = useFolderDrop((project, files) => {
+    if (project !== undefined) {
+      // At once: until New chat is drawn, the box that is up is the last page's, and the files
+      // would be put into that chat.
+      flushSync(() => {
+        closeSettings()
+        go('new-chat')
+      })
+      focusBox()
+    } else if (!shownChatBox(shell.current)) return false
+    if (files.length) attachShown(files)
+    return true
   })
   // What a page opened from the palette or as a new tab types into (a Browser tab's address
   // field, a chat's box) takes the focus once it is drawn, which can take a few frames; the
@@ -1256,7 +1274,7 @@ export function NewDesign() {
           label: `Open in ${editor.name}`,
           detail: placeName(folderPath),
           keys: keys('editor', EDITOR_KEYS),
-          icon: <EditorIcon />,
+          icon: <EditorIcon editor={editor} />,
           run: () => void openInEditor({ root: folderPath }),
         },
       {
@@ -1581,9 +1599,26 @@ export function NewDesign() {
     leaveCrashedChat(left)
     sayNotice(CHAT_LEFT_OUT)
   }, [])
+  // Behind Settings, or the right panel at full width, the chat isn't seen: what happens in it is
+  // told, and it isn't read.
+  const chatCovered = settingsOpen ? 'settings' : panel.open && panel.wide ? 'panel' : null
+  useEffect(() => setChatCovered(chatCovered), [chatCovered])
   const showChat = useRef<(id: string) => void>(() => {})
   useEffect(() => {
-    showChat.current = (id) => go(`chat:${id}`)
+    // A pressed note: of a page in Settings, of what waits, of a side chat, or of a chat.
+    showChat.current = (id) => {
+      const waits = id === WAITING_TAG
+      if (!waits && openPlace(id)) return
+      if (settingsOpen) closeSettings()
+      if (waits) return inTab('waiting')
+      const side = sideOf(id)
+      if (side) {
+        bringSideChat(side)
+        return openTool('chat')
+      }
+      go(`chat:${id}`)
+      focusShown(shownChatBox)
+    }
   })
   useEffect(() => onNotified((id) => showChat.current(id)), [])
   // The server did, with this window up: a chat in front is left as at a start, and unmounted (its
@@ -1612,20 +1647,17 @@ export function NewDesign() {
       className="nd"
       ref={shell}
       data-rail={railOpen ? 'open' : 'closed'}
+      // What the person's own picture may be seen through (styles/features/backdrop.css).
+      data-shows={active === 'new-chat' ? 'home' : chat ? 'chat' : undefined}
       data-peek={peek || undefined}
       data-panel={panel.open ? 'open' : 'closed'}
       data-wide={wideShown || undefined}
       data-cramped={cramped || undefined}
       data-chat={panel.open && panel.wide ? 'hidden' : undefined}
       style={{ '--yl-panel-w': `${panel.width}px` } as CSSProperties}
+      {...folderDrop.handlers}
     >
-      <aside
-        className="nd-rail"
-        aria-label="Sidebar"
-        ref={rail}
-        inert={!railOpen && !peek}
-        {...folderDrop.handlers}
-      >
+      <aside className="nd-rail" aria-label="Sidebar" ref={rail} inert={!railOpen && !peek}>
         <div
           className="nd-rail__inner"
           onPointerEnter={() => {
@@ -1686,7 +1718,6 @@ export function NewDesign() {
           />
           <ChatList
             selected={chat}
-            folderOver={folderDrop.over}
             onSelect={(id, another) => {
               if (another) inTab(`chat:${id}`)
               else go(`chat:${id}`)
@@ -1710,8 +1741,7 @@ export function NewDesign() {
           {/* Once, on a first start: the chats other agents saved here (features/imports). */}
           <ImportOffer />
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
-          {/* Its Accounts button: the agents' accounts (Settings › Agents). */}
-          <AgentsCard onOpen={() => openSettings('agents')} />
+          <AgentsCard onOpen={(page) => openSettings(page)} />
           {/* TasteCode's: Settings at the sidebar's foot, with the update over it while there's
               news (features/sidebar/SettingsRow.tsx, UpdateRow.tsx). */}
           <SettingsRow
@@ -1761,8 +1791,6 @@ export function NewDesign() {
                   }}
                 />
               )}
-              {/* TasteCode's: the quiet wallpaper behind a chat (Settings › Appearance › Behind chats too,
-                  off by default), mounted only when on: off, nothing of it runs. */}
               {id && (
                 <ChatView
                   key={id}
@@ -1875,6 +1903,8 @@ export function NewDesign() {
         onMove={(id, to) => setPages((was) => moveTab(was, id, to))}
       />
       <ZoomPill />
+      {/* What happened in another chat meanwhile (features/notify). */}
+      <NotesInWindow low={settingsOpen} onOpen={(id) => showChat.current(id)} />
       {/* TasteCode's: what the window can do now, in the Mac's menu bar. */}
       <MenuBar
         settingsOpen={settingsOpen}
@@ -1932,7 +1962,11 @@ export function NewDesign() {
           if (returnFocus) switcher.current?.focus({ preventScroll: true })
         }}
         onSettings={(section) =>
-          openSettings(section === 'shortcuts' || section === 'agents' ? section : undefined)
+          openSettings(
+            section === 'shortcuts' || section === 'accounts' || section === 'agents'
+              ? section
+              : undefined,
+          )
         }
         onProfile={openProfile}
       />
@@ -2034,6 +2068,7 @@ export function NewDesign() {
           }}
         />
       )}
+      <FolderDropArea over={folderDrop.over} />
       {search && (
         <Palette
           key={searchRun}

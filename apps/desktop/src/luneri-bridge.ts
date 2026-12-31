@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
+import type { DroppedThing } from './dropped-folder-paths.js'
 import {
   HOST_PORT_MESSAGE,
   LUNERI_CHANNELS as C,
@@ -6,6 +7,7 @@ import {
   OPEN_TAB_MESSAGE,
 } from './luneri-channels.js'
 import { isLuneriKeyChord, isLuneriPageCommand, type LuneriKeyChord } from './luneri-menu.js'
+import type { NotificationState } from './notification-state.js'
 
 /**
  * `window.yolren`: what the designer's interface asks of the desktop shell (its
@@ -21,15 +23,30 @@ export type LuneriBridge = {
   material: LuneriMaterial
   connect(): void
   openFolder(): Promise<string | null>
+  openFolders?(): Promise<string[]>
+  dropped?(files: File[]): Promise<DroppedThing[]>
   onFullScreen(listener: (full: boolean) => void): void
   trash(path: string): Promise<boolean>
   reveal(path: string): void
   pathForFile(file: File): string
+  pictureOf?(file: File): Promise<string | null>
   popOut(): void
   setPinned(pinned: boolean): void
   notify(note: { title: string; body: string; tag: string; silent?: boolean }): void
   onNotificationClick(listener: (tag: string) => void): void
   onNotificationSound?(listener: () => void): void
+  notifications?: {
+    seen(tags: string[]): void
+    state(fresh?: boolean): Promise<NotificationState>
+    test(note: {
+      title: string
+      body: string
+      tag: string
+      silent?: boolean
+    }): Promise<{ sent: boolean; state: NotificationState }>
+    openSettings(): void
+    onFront(listener: (front: boolean) => void): void
+  }
   terminalMenu(selected: boolean): void
   theme(source: LuneriTheme): Promise<boolean>
   grounds?(colours: { dark?: string; light?: string }): void
@@ -87,6 +104,18 @@ export function pressKey(chord: LuneriKeyChord, mac = process.platform === 'darw
   )
 }
 
+/** As many as main looks at (dropped-folder-paths.ts, which a preload can't load). */
+const MOST_DROPPED = 128
+
+/** The path of a file the page was handed by the system; empty for one that has none. */
+function pathOf(file: File): string {
+  try {
+    return webUtils.getPathForFile(file)
+  } catch {
+    return ''
+  }
+}
+
 export function createLuneriBridge(): LuneriBridge {
   ipcRenderer.on(C.key, (_event, chord: unknown) => {
     if (isLuneriKeyChord(chord)) pressKey(chord)
@@ -112,6 +141,13 @@ export function createLuneriBridge(): LuneriBridge {
 
   // Whether the window is maximised: main says so after each load and on every change.
   let maximized = false
+  // What holds now is said to whoever comes later: the first word lands before the page listens.
+  let front: boolean | undefined
+  const frontListeners = new Set<(front: boolean) => void>()
+  ipcRenderer.on(C.front, (_event, now: unknown) => {
+    front = now === true
+    for (const listener of frontListeners) listener(front)
+  })
   const maximizedListeners = new Set<(maximized: boolean) => void>()
   ipcRenderer.on(C.maximized, (_event, value: unknown) => {
     maximized = value === true
@@ -127,17 +163,26 @@ export function createLuneriBridge(): LuneriBridge {
       const folder: unknown = await ipcRenderer.invoke(C.openFolder)
       return typeof folder === 'string' ? folder : null
     },
+    openFolders: async () => {
+      const folders: unknown = await ipcRenderer.invoke(C.openFolders)
+      return Array.isArray(folders) ? folders.filter((one) => typeof one === 'string') : []
+    },
+    dropped: async (files) => {
+      const paths = Array.from(files).slice(0, MOST_DROPPED).map(pathOf)
+      const things: unknown = await ipcRenderer.invoke(C.dropped, paths)
+      return Array.isArray(things) ? (things as DroppedThing[]) : []
+    },
     onFullScreen: (listener) => {
       ipcRenderer.on(C.fullScreen, (_event, full: unknown) => listener(full === true))
     },
     trash: async (path) => (await ipcRenderer.invoke(C.trash, path)) === true,
     reveal: (path) => ipcRenderer.send(C.reveal, path),
-    pathForFile: (file) => {
-      try {
-        return webUtils.getPathForFile(file)
-      } catch {
-        return ''
-      }
+    pathForFile: pathOf,
+    // The page hands over the file itself, never a path: only what the person dropped or picked.
+    pictureOf: async (file) => {
+      const path = pathOf(file)
+      const picture: unknown = path && (await ipcRenderer.invoke(C.picture, path))
+      return typeof picture === 'string' && picture.startsWith('data:image/') ? picture : null
     },
     popOut: () => ipcRenderer.send(C.popOut),
     setPinned: (pinned) => ipcRenderer.send(C.pin, pinned === true),
@@ -149,6 +194,21 @@ export function createLuneriBridge(): LuneriBridge {
     },
     onNotificationSound: (listener) => {
       ipcRenderer.on(C.notificationSound, () => listener())
+    },
+    notifications: {
+      seen: (tags) => ipcRenderer.send(C.notificationsSeen, tags),
+      state: async (fresh) =>
+        (await ipcRenderer.invoke(C.notificationState, fresh === true)) as NotificationState,
+      test: async (note) =>
+        (await ipcRenderer.invoke(C.notificationTest, note)) as {
+          sent: boolean
+          state: NotificationState
+        },
+      openSettings: () => ipcRenderer.send(C.notificationSettings),
+      onFront: (listener) => {
+        frontListeners.add(listener)
+        if (front !== undefined) listener(front)
+      },
     },
     terminalMenu: (selected) => ipcRenderer.send(C.terminalMenu, selected === true),
     theme: async (source) => (await ipcRenderer.invoke(C.theme, source)) === true,

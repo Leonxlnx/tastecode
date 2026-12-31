@@ -8,6 +8,8 @@ import {
   isNewerVersion,
   latestBrewVersion,
   latestNpmVersion,
+  missingForInstall,
+  readableInstall,
   vendorInstallCommand,
 } from './updates.js'
 
@@ -99,6 +101,32 @@ describe('vendor installers', () => {
       )
     },
   )
+
+  it.each([
+    ['win32', 'irm https://vendor.example/install.ps1 | iex'],
+    ['darwin', 'curl -fsSL https://vendor.example/install.sh | bash'],
+    ['linux', 'curl -fsSL https://vendor.example/install.sh | bash'],
+  ] as const)('reads as the line of the docs on %s', (platform, line) => {
+    expect(readableInstall(vendorInstallCommand(INSTALLER, platform))).toBe(line)
+  })
+
+  it('leaves a command that is short already, and never hides one it does not know', () => {
+    expect(readableInstall('npm install -g cline')).toBe('npm install -g cline')
+    const other = Buffer.from('Remove-Item x', 'utf16le').toString('base64')
+    expect(readableInstall(`powershell.exe -NoProfile -EncodedCommand ${other}`)).toBe(
+      'Remove-Item x',
+    )
+  })
+
+  it('names Node.js only for a command that runs through npm where there is none', async () => {
+    const has = async () => false
+    await expect(missingForInstall('npm install -g cline', has)).resolves.toBe('Node.js')
+    await expect(missingForInstall('npm install -g cline', async () => true)).resolves.toBe(
+      undefined,
+    )
+    await expect(missingForInstall('/bin/sh -c x', has)).resolves.toBeUndefined()
+    await expect(missingForInstall(undefined, has)).resolves.toBeUndefined()
+  })
 
   it.each([
     "https://vendor.example/install'; calc; '",

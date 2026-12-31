@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const made = vi.hoisted(() => ({ value: {} as { path?: string; error?: string; note?: string } }))
 const closeNewProject = vi.hoisted(() => vi.fn())
 const addFolder = vi.hoisted(() => vi.fn(async () => undefined))
+const openFolders = vi.hoisted(() => vi.fn(async (_paths: string[]) => undefined))
 const cloneProject = vi.hoisted(() =>
   vi.fn<
     (
@@ -33,9 +34,15 @@ vi.mock('./connect', () => ({
   cloneProject,
   projectsHome: vi.fn(async () => 'E:/code'),
 }))
-vi.mock('./workspace', () => ({ addFolder }))
+vi.mock('./workspace', () => ({ addFolder, openFolders }))
 const pickFolder = vi.hoisted(() => vi.fn<() => Promise<string | null>>(async () => null))
-vi.mock('./host', () => ({ pickFolder }))
+const pickFolders = vi.hoisted(() => vi.fn<() => Promise<string[]>>(async () => []))
+vi.mock('./host', () => ({ pickFolder, pickFolders }))
+const foldersOf = vi.hoisted(() => vi.fn<() => Promise<string[]>>(async () => []))
+vi.mock('./features/sidebar/folderDrop', () => ({
+  foldersIn: (transfer: DataTransfer) => transfer.files.length,
+  foldersOf,
+}))
 vi.mock('./projectDialog', () => ({ closeNewProject }))
 // happy-dom has no popovers, and no workers for the busy spinner.
 vi.mock('./Tip', () => ({ Tip: () => null }))
@@ -65,6 +72,7 @@ describe('New project', () => {
     root = createRoot(page)
     closeNewProject.mockReset()
     addFolder.mockClear()
+    openFolders.mockClear()
     createProject.mockReset().mockImplementation(async () => made.value)
     cloneProject.mockReset()
   })
@@ -320,14 +328,14 @@ describe('New project', () => {
     )!
 
   it('asks for the folder as soon as an existing one is wanted, and is then one press from done', async () => {
-    pickFolder.mockClear().mockResolvedValue('D:/work/site')
+    pickFolders.mockClear().mockResolvedValue(['D:/work/site'])
     await act(async () => root.render(<NewProject start="empty" onDone={vi.fn()} />))
     await settle()
-    expect(pickFolder).not.toHaveBeenCalled()
+    expect(pickFolders).not.toHaveBeenCalled()
     await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__kind')!.click())
     await act(async () => menuItem('Existing folder').click())
     await settle()
-    expect(pickFolder).toHaveBeenCalledOnce()
+    expect(pickFolders).toHaveBeenCalledOnce()
     const go = page.querySelector<HTMLButtonElement>('.yl-np__go')!
     expect(document.activeElement).toBe(go)
     await act(async () => go.click())
@@ -335,6 +343,40 @@ describe('New project', () => {
     expect(addFolder).toHaveBeenCalledWith('D:/work/site', undefined, '')
     // The next one is most likely such a folder too.
     expect(lastKind()).toBe('folder')
+  })
+
+  it('makes a project of each of several folders picked in one go', async () => {
+    pickFolders.mockClear().mockResolvedValue(['D:/work/site', 'D:/work/api', 'D:/docs'])
+    await act(async () => root.render(<NewProject start="folder" onDone={vi.fn()} />))
+    await settle()
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__choose')!.click())
+    await settle()
+    expect(page.querySelector('.yl-np__title')!.textContent).toBe('3 folders')
+    expect(page.querySelector('.yl-np__path')!.textContent).toBe('site, api, docs')
+    // One icon for all of them would tell none apart.
+    expect(page.querySelector<HTMLButtonElement>('.yl-np__glyph')!.disabled).toBe(true)
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__go')!.click())
+    await settle()
+    expect(openFolders).toHaveBeenCalledExactlyOnceWith(['D:/work/site', 'D:/work/api', 'D:/docs'])
+    expect(addFolder).not.toHaveBeenCalled()
+    expect(closeNewProject).toHaveBeenCalledOnce()
+  })
+
+  it('takes folders dropped on the sheet, and says when there is none among them', async () => {
+    await act(async () => root.render(<NewProject start="empty" onDone={vi.fn()} />))
+    await settle()
+    const drop = async () => {
+      const event = new Event('drop', { bubbles: true, cancelable: true })
+      Object.assign(event, { dataTransfer: { files: [new File([''], 'x')] } })
+      await act(async () => void page.querySelector('.yl-np')!.dispatchEvent(event))
+      await settle()
+      return event.defaultPrevented
+    }
+    expect(await drop()).toBe(true)
+    expect(page.textContent).toContain('That isn’t a folder that can be opened.')
+    foldersOf.mockResolvedValueOnce(['D:/work/site', 'D:/work/api'])
+    await drop()
+    expect(page.querySelector('.yl-np__title')!.textContent).toBe('2 folders')
   })
 
   it('closes at once when there is nothing to say', async () => {

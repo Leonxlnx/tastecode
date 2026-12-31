@@ -49,6 +49,24 @@ describe('Settings › Browser › Your own browser', () => {
     expect(host.textContent).toBe('')
   })
 
+  it('gives each its maker’s own mark', () => {
+    draw({
+      ways: ['chrome', 'playwright', 'browse', 'aside'].map((id) => ({
+        id,
+        on: false,
+        state: 'off',
+      })),
+    })
+    const marks = [...host.querySelectorAll('.yl-set__icon .yl-logo')]
+    expect(marks.map((one) => one.getAttribute('data-tone'))).toEqual([
+      'brand',
+      'brand',
+      'opencode',
+      'ink',
+    ])
+    expect(host.querySelector('.yl-set__icon svg')).toBeNull()
+  })
+
   it('connects one, says what agents see then, and disconnects it', () => {
     draw({ ways: [{ id: 'chrome', on: false, state: 'off' }] })
     expect(host.textContent).toContain('with your sign-ins')

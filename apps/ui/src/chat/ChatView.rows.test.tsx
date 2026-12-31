@@ -63,9 +63,12 @@ vi.mock('./rows', async (original) => {
   const rows = await original<typeof import('./rows')>()
   return {
     ...rows,
-    chatRowsOf: (...list: Parameters<typeof rows.chatRowsOf>) => {
-      whole.chat++
-      return rows.chatRowsOf(...list)
+    chatRowsKeeper: () => {
+      const rowsNow = rows.chatRowsKeeper()
+      return (...list: Parameters<typeof rowsNow>) => {
+        whole.chat++
+        return rowsNow(...list)
+      }
     },
   }
 })

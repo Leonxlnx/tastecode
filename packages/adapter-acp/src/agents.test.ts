@@ -8,8 +8,9 @@ import {
   ACP_AGENTS,
   LISTED_AGENTS,
   acpCanSignOut,
-  discoverAgentModels,
+  detectAgents,
   findAgentSpec,
+  listedAgents,
   parseKimiModels,
 } from './agents.js'
 
@@ -28,11 +29,21 @@ describe('ACP persisted sessions', () => {
     })
   })
 
-  it('hides retired agents from listings but keeps them resumable', () => {
-    // Gemini CLI is superseded by Antigravity; old threads must still resume.
-    expect(LISTED_AGENTS.some((agent) => agent.id === 'gemini')).toBe(false)
-    expect(LISTED_AGENTS.some((agent) => agent.id === 'qwen')).toBe(false)
-    expect(findAgentSpec('gemini')).toMatchObject({ command: 'gemini', retired: true })
+  it('lists Gemini CLI and Qwen Code again, and says what Gemini still takes', () => {
+    expect(findAgentSpec('gemini')).toMatchObject({ command: 'gemini', args: ['--acp'] })
+    expect(findAgentSpec('gemini')?.problem).toContain('paid API key')
+    expect(findAgentSpec('qwen')).toMatchObject({ command: 'qwen', args: ['--acp'] })
+    const ids = LISTED_AGENTS.map((agent) => agent.id)
+    expect(ids).toEqual(expect.arrayContaining(['gemini', 'qwen']))
+  })
+
+  it('lists an agent only on the systems its maker has it for, and still finds it elsewhere', () => {
+    const on = (platform: NodeJS.Platform) => listedAgents(platform).map((agent) => agent.id)
+    expect(on('darwin')).toContain('openhands')
+    expect(on('linux')).toContain('openhands')
+    expect(on('win32')).not.toContain('openhands')
+    // A chat from another computer names it all the same.
+    expect(findAgentSpec('openhands')?.command).toBe('openhands')
   })
 
   it('reports Kimi signed in only once the login left its credential file', async () => {
@@ -42,9 +53,6 @@ describe('ACP persisted sessions', () => {
       mkdirSync(join(home, '.kimi-code', 'credentials'), { recursive: true })
       writeFileSync(join(home, '.kimi-code', 'credentials', 'kimi-code.json'), '{}')
       expect(await acpAccount('kimi', home)).toEqual({ signedIn: true })
-      // No check declared for Qwen: state is unknown, reported signed-out so
-      // the sign-in flow stays reachable.
-      expect(await acpAccount('qwen', home)).toEqual({ signedIn: false })
       // Sign-out deletes exactly the file the login left, and nothing else.
       await acpSignOut('kimi', home)
       expect(await acpAccount('kimi', home)).toEqual({ signedIn: false })
@@ -180,8 +188,42 @@ describe('ACP agent library', () => {
     }
   })
 
-  it('starts Muse Code with the setting that turns its ACP on', () => {
+  it('starts Muse Code and VT Code with the settings that turn their ACP on', () => {
     expect(findAgentSpec('muse')?.env).toEqual({ MUSE_EXPERIMENTAL_ACP: 'on' })
+    // VT Code trusts every folder by itself unless it is told to ask.
+    expect(findAgentSpec('vtcode')?.env).toMatchObject({
+      VT_ACP_ENABLED: '1',
+      VT_ACP_ZED_WORKSPACE_TRUST: 'tools_policy',
+    })
+  })
+
+  it('never starts an agent by a name another program has on Windows', () => {
+    // Command Code's short name is `cmd`.
+    for (const agent of ACP_AGENTS) expect(agent.command, agent.id).not.toMatch(/^(cmd|agent)$/)
+  })
+
+  it('gives one that takes over another program, or takes more than a command, its guide', () => {
+    for (const id of ['autohand', 'amp', 'hermes', 'fast-agent', 'deepagents'])
+      expect(findAgentSpec(id)?.setup.installCommand, id).toBeUndefined()
+  })
+
+  it('says what an npm install lacks, and nothing of one that is here or brings its own', async () => {
+    const found = async (here: string[]) =>
+      new Map(
+        (await detectAgents(async (command) => here.includes(command))).map((agent) => [
+          agent.id,
+          agent,
+        ]),
+      )
+    const without = await found(['copilot'])
+    expect(without.get('cline')).toMatchObject({
+      installed: false,
+      setup: { installNeeds: 'Node.js' },
+    })
+    expect(without.get('copilot')?.installed).toBe(true)
+    expect(without.get('copilot')?.setup.installNeeds).toBeUndefined()
+    expect(without.get('devin')?.setup.installNeeds).toBeUndefined()
+    expect((await found(['npm'])).get('cline')?.setup.installNeeds).toBeUndefined()
   })
 
   it('checks a sign-in for every listed agent, so none shows a sign-in it cannot know', () => {
@@ -208,16 +250,6 @@ describe('ACP agent library', () => {
 })
 
 describe('ACP model discovery', () => {
-  it('offers the concrete Gemini model names the CLI accepts', async () => {
-    expect(await discoverAgentModels('gemini')).toMatchObject([
-      { id: 'gemini-3-pro-preview', displayName: 'Gemini 3 Pro (Preview)', isDefault: true },
-      { id: 'gemini-3-flash-preview', displayName: 'Gemini 3 Flash (Preview)' },
-      { id: 'gemini-2.5-pro', displayName: 'Gemini 2.5 Pro' },
-      { id: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash' },
-      { id: 'gemini-2.5-flash-lite', displayName: 'Gemini 2.5 Flash Lite' },
-    ])
-  })
-
   it('normalizes the models reported by Kimi itself', () => {
     expect(
       parseKimiModels(
@@ -273,7 +305,7 @@ describe('ACP model discovery', () => {
 describe('ACP registered launches', () => {
   it('constructs registered agents and rejects unknown ids', async () => {
     const adapter = new AcpAdapter('gemini')
-    expect(await adapter.listModels()).toEqual(await discoverAgentModels('gemini'))
+    expect(adapter.capabilities.approvals).toBe(true)
     expect(() => new AcpAdapter('not-a-registered-agent')).toThrow('unknown ACP agent')
     await adapter.dispose()
   })

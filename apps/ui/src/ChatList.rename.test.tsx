@@ -71,4 +71,47 @@ describe('renaming a chat', () => {
     expect(host.textContent).toContain('日本')
     expect(host.textContent).not.toContain('にほん')
   })
+
+  const text = () => first().querySelector('.yl-crow__text')!.textContent
+  const twice = (el: Element) =>
+    act(async () => {
+      el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }))
+    })
+
+  it('begins with a double click, and Enter keeps the name', async () => {
+    await twice(first().querySelector('.yl-crow__main')!)
+    const input = field()!
+    expect(document.activeElement).toBe(input)
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length])
+    input.value = '  Mein 🎉\u00a0Chat '
+    await press(input, { key: 'Enter' })
+    expect(text()).toBe('Mein 🎉 Chat')
+    expect(document.activeElement).toBe(first().querySelector('.yl-crow__main'))
+  })
+
+  it('keeps the old name on Escape and with nothing written', async () => {
+    const before = text()
+    for (const [typed, key] of [
+      ['Another', 'Escape'],
+      ['   ', 'Enter'],
+      ['\u200b', 'Enter'],
+    ] as const) {
+      await press(first().querySelector('button')!, { key: 'F2' })
+      field()!.value = typed
+      await press(field()!, { key })
+      expect(field()).toBeNull()
+      expect(text()).toBe(before)
+    }
+  })
+
+  it('keeps what is written when the person goes elsewhere, and does not take them back', async () => {
+    const box = document.createElement('textarea')
+    host.append(box)
+    await press(first().querySelector('button')!, { key: 'F2' })
+    field()!.value = 'x'.repeat(300)
+    await act(async () => box.focus())
+    expect(field()).toBeNull()
+    expect(text()).toBe('x'.repeat(120))
+    expect(document.activeElement).toBe(box)
+  })
 })

@@ -54,6 +54,8 @@ function statusOf(chat: ChatSummary): ChatStatus {
   if (helpersAsking(chat) > 0) return 'waiting'
   if (chat.state !== 'idle') return chat.state
   if (chat.background?.agents || (chat.background?.busy && !chat.unread)) return 'running'
+  // Cut off with the app, it is at work again in a moment: it never stopped for the person.
+  if (chat.goesOnSoon) return 'running'
   if (chat.stopped) return 'stopped'
   if (chat.unread) return 'ready'
   return chat.lost ? 'stopped' : 'idle'
@@ -118,8 +120,9 @@ export const isPutAway = (chat: Pick<Chat, 'archived' | 'snoozed'>) =>
 /** The projects the chats are in: a folder for each place the host's chats run, the one with
     the first chat by the `sort` first (`rankOf`), No folder for those that have none, then
     the examples' projects. With the server's projects (`places`), those too (with no
-    chats as well, at the end by name), the pinned ones first. Once you've moved one,
-    each group keeps your `order` (features/sidebar/order). */
+    chats as well, at the end by name), the pinned ones first. A folder just opened (`fresh`,
+    workspace.ts) stands before them until it has chats, where a new project is looked for. Once
+    you've moved one, each group keeps your `order` (features/sidebar/order). */
 export function projectsOf(
   chats: Chat[],
   examples: boolean,
@@ -127,6 +130,7 @@ export function projectsOf(
   order: readonly string[] = [],
   sort: Sort = 'updated',
   held: Places | null = null,
+  fresh: readonly string[] = [],
 ): Project[] {
   const folders = new Map<string, Project>()
   for (const place of places ?? [])
@@ -157,8 +161,13 @@ export function projectsOf(
   for (const chat of chats)
     if (!isPutAway(chat))
       newest.set(chat.project, Math.max(newest.get(chat.project) ?? 0, rankOf(chat, sort, held)))
+  const justOpened = new Map(fresh.filter((id) => !newest.has(id)).map((id, at) => [id, at]))
+  const freshAt = (project: Project) => justOpened.get(project.id) ?? justOpened.size
   const named = [...folders.values()].sort(
-    (a, b) => (newest.get(b.id) ?? 0) - (newest.get(a.id) ?? 0) || a.name.localeCompare(b.name),
+    (a, b) =>
+      freshAt(a) - freshAt(b) ||
+      (newest.get(b.id) ?? 0) - (newest.get(a.id) ?? 0) ||
+      a.name.localeCompare(b.name),
   )
   return [
     ...applyProjectOrder(

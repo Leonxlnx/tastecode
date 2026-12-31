@@ -205,7 +205,7 @@ describe('ACP session probe', () => {
       // Its own words can hold a code for its own window; a chat names the way in the app.
       const adapter = new AcpAdapter(id)
       await expect(adapter.startThread('/tmp/project', {})).rejects.toThrow(
-        /^[\w ]+ is not signed in\. Sign in under Settings › Agents, or run `\w+(?: login)?` in a terminal\.$/,
+        /^[\w ]+ is not signed in\. Sign in under Settings › Accounts, or run `\w+(?: login)?` in a terminal\.$/,
       )
       await adapter.dispose()
     },

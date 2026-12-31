@@ -1569,7 +1569,7 @@ describe('sub-agents on other accounts', () => {
     expect(await report(full)).toMatchObject({
       status: 'failed',
       error:
-        'Not logged in. The account Work is signed out; sign in to it in Settings > Agents. No Codex account can take a sub-agent now.',
+        'Not logged in. The account Work is signed out; sign in to it in Settings > Accounts. No Codex account can take a sub-agent now.',
     })
   })
 

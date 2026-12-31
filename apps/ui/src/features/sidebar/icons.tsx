@@ -128,3 +128,12 @@ export function RemoveFolderIcon({ size = 16 }: { size?: number }) {
     </svg>
   )
 }
+
+/** An arrow up to a line: to the top of its list. */
+export function ToTopIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <path d="M3.25 1.75h9.5a.75.75 0 0 1 0 1.5h-9.5a.75.75 0 0 1 0-1.5ZM7.47 5.22a.75.75 0 0 1 1.06 0l3.25 3.25a.75.75 0 1 1-1.06 1.06L8.75 7.56v6.19a.75.75 0 0 1-1.5 0V7.56L5.28 9.53a.75.75 0 0 1-1.06-1.06l3.25-3.25Z" />
+    </svg>
+  )
+}

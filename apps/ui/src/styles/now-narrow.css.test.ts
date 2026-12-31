@@ -43,14 +43,8 @@ describe('the working line in a low window', () => {
 })
 
 describe('the working line in a narrow chat', () => {
-  it('drops the steps before it cuts what is happening', () => {
-    expect(css).toMatch(/\.yl-thread__now \{[^}]*container:\s*yl-now \/ inline-size scroll-state;/)
-    expect(css).toMatch(
-      /@container yl-now \(width < 420px\) \{\s*\.yl-now__steps \{\s*display:\s*none;/,
-    )
-  })
-
   it('keeps the word for what happens beside a command past its time limit', () => {
+    expect(css).toMatch(/\.yl-thread__now \{[^}]*container:\s*yl-now \/ inline-size scroll-state;/)
     expect(css).toMatch(
       /@container yl-now \(width < 300px\) \{\s*\.yl-now__late > button \{\s*display:\s*none;/,
     )
