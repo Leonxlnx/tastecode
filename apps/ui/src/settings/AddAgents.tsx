@@ -20,8 +20,8 @@ import '../styles/features/agentset.css'
 const REGISTRY = 'https://agentclientprotocol.com/get-started/registry'
 
 const HERE = 'On this computer'
-const PRESS = 'Installed in one press'
-const STEPS = 'A few steps to install'
+const PRESS = 'Install in one press'
+const STEPS = 'Install in a few steps'
 const groupOf = (choice: AgentChoice) =>
   choice.installed !== false ? HERE : canInstallNow(choice) ? PRESS : STEPS
 

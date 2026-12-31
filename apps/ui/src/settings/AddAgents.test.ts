@@ -37,10 +37,10 @@ describe('the menu of all agents', () => {
     })
     expect(rows.map((row) => [row.group, row.label, row.end ?? row.on])).toEqual([
       ['On this computer', 'Here', true],
-      ['Installed in one press', 'alpha', undefined],
-      ['Installed in one press', 'Zeta', 'Installing'],
-      ['A few steps to install', 'Guide', undefined],
-      ['A few steps to install', 'Waits', 'Needs Node.js'],
+      ['Install in one press', 'alpha', undefined],
+      ['Install in one press', 'Zeta', 'Installing'],
+      ['Install in a few steps', 'Guide', undefined],
+      ['Install in a few steps', 'Waits', 'Needs Node.js'],
     ])
     // Nothing is asked of one that is here, is on its way, or is only installed by its page.
     expect(rows.filter((row) => row.ask).map((row) => row.label)).toEqual(['alpha', 'Waits'])

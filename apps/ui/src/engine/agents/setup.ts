@@ -34,7 +34,7 @@ import type {
   HostMessage,
   OwnAgent,
 } from '@yolren/contracts'
-import type { ProviderId, ProviderStatus, ResultOf } from '../core/dev'
+import type { ProviderId, ResultOf } from '../core/dev'
 import { agentMark, providerMark, sourceAbout } from '../core/dev-agents'
 import {
   beginInstall,
