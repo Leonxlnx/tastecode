@@ -49,14 +49,12 @@ describe('the veil over a background picture', () => {
         const paper = PAPER[look]
         const veil = veilOf(look, toneOf(pixels, WIDE), paper, 0)
         const ground = (pixel: Rgb) => laid(paper.ground, veil.ground, pixel)
-        // A hair under the line is what rounding a colour to 8 bits costs.
-        const least = READABLE - 0.12
         for (const ink of [veil.faint, veil.soft, paper.text]) {
-          expect(worst(pixels, ink, ground)).toBeGreaterThanOrEqual(least)
+          expect(worst(pixels, ink, ground)).toBeGreaterThanOrEqual(READABLE)
           for (const page of [veil.home, veil.chat])
             expect(
               worst(pixels, ink, (pixel) => laid(paper.page, page, ground(pixel))),
-            ).toBeGreaterThanOrEqual(least)
+            ).toBeGreaterThanOrEqual(READABLE)
         }
       })
 
@@ -89,11 +87,31 @@ describe('the veil over a background picture', () => {
       }
   })
 
-  it('is quieter behind words than around them, and quieter over a restless picture', () => {
-    const calm = veilOf('dark', toneOf(PICTURES['dusk']!, WIDE), PAPER.dark, 0)
-    expect(calm.chat).toBeGreaterThan(calm.home)
-    const tone = toneOf(PICTURES['dusk']!, WIDE)
-    expect(veilOf('dark', { ...tone, busy: 1 }, PAPER.dark, 0).chat).toBeGreaterThan(calm.chat)
+  it('is quieter behind words in a chat than on New chat', () => {
+    for (const look of LOOKS) {
+      const veil = veilOf(look, toneOf(PICTURES['dusk']!, WIDE), PAPER[look], 0)
+      expect(veil.chat).toBeGreaterThan(veil.home)
+    }
+  })
+
+  it('leaves little of a picture’s own print to be read behind words, whatever its light is', () => {
+    // Dark grey words on black: light enough for a dark page, and no place to read on.
+    const lines = picture((x, y) =>
+      y % 8 < 5 && (x * 7 + y * 3) % 5 < 2 ? [150, 150, 150] : [0, 0, 0],
+    )
+    const still = picture((x, y) => (x + y < WIDE ? [150, 150, 150] : [0, 0, 0]))
+    const veil = (pixels: Uint8ClampedArray) =>
+      veilOf('dark', toneOf(pixels, WIDE), PAPER.dark, 0).ground
+    expect(veil(lines)).toBeGreaterThan(veil(still) + 0.15)
+    for (const look of LOOKS)
+      expect(
+        (1 - veilOf(look, toneOf(PICTURES['print']!, WIDE), PAPER[look], 0).ground) * 255,
+      ).toBeLessThan(26)
+    // A few leaves in a corner take nothing from all the rest.
+    const corner = picture((x, y) =>
+      x < 16 && y < 16 && (x + y) % 2 ? [90, 90, 90] : [40, 40, 40],
+    )
+    expect(toneOf(corner, WIDE).busy).toBe(0)
   })
 
   it('counts a see-through place as the page it lets through', () => {

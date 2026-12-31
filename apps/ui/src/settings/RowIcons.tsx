@@ -138,13 +138,6 @@ export const DropIcon = () => (
   </Solid>
 )
 
-/** Two looks in one: a disc, half of it open. */
-export const LookIcon = () => (
-  <Solid cut={<path d="M8 3.6a4.4 4.4 0 0 0 0 8.8Z" fill="#000" stroke="none" />}>
-    <Disc />
-  </Solid>
-)
-
 /** Something on its way. */
 export const MotionIcon = () => (
   <Solid cut={<path d="M5 5.6 7.4 8 5 10.4M8.8 5.6 11.2 8l-2.4 2.4" />}>
@@ -169,29 +162,6 @@ export const LettersIcon = () => (
 export const HandsetIcon = () => (
   <Solid cut={<path d="M7 11.9h2" />}>
     <rect x="3.6" y="1.2" width="8.8" height="13.6" rx="2.4" />
-  </Solid>
-)
-
-export const SunIcon = () => (
-  <Solid>
-    <circle cx="8" cy="8" r="3.3" />
-    {[0, 45, 90, 135, 180, 225, 270, 315].map((angle) => (
-      <rect
-        key={angle}
-        x="7.2"
-        y="0.9"
-        width="1.6"
-        height="2.5"
-        rx=".8"
-        transform={`rotate(${angle} 8 8)`}
-      />
-    ))}
-  </Solid>
-)
-
-export const MoonIcon = () => (
-  <Solid>
-    <path d="M6.7 1.6a.6.6 0 0 1 .5.9 5 5 0 0 0 6.3 6.3.6.6 0 0 1 .8.7A6.6 6.6 0 1 1 6.7 1.6Z" />
   </Solid>
 )
 

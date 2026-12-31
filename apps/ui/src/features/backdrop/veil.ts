@@ -14,7 +14,7 @@ export interface Tone {
   bright: number
   /** The grey its darkest places count as under a light veil; all but one in 200 are lighter. */
   dark: number
-  /** How restless it is, 0 a clear sky to 1 a page of print. */
+  /** How restless it is behind words, 0 a clear sky to 1 a chessboard. */
   busy: number
   /** What it looks like from far away. */
   mean: Rgb
@@ -59,46 +59,116 @@ export function greyUnder(look: Look, pixel: Rgb): number {
   return Math.min(255, Math.max(0, worst))
 }
 
-/** Measures a small copy of the picture (RGBA, row by row). See-through places show `REFERENCE`. */
-export function toneOf(pixels: ArrayLike<number>, width: number): Tone {
-  const bright = new Uint32Array(256)
-  const dark = new Uint32Array(256)
-  const sum = [0, 0, 0]
-  const count = Math.floor(pixels.length / 4)
-  let steps = 0
-  let compared = 0
-  let before = 0
-  for (let i = 0; i < count; i++) {
-    const at = i * 4
-    const share = pixels[at + 3]! / 255
-    const own: Rgb = [pixels[at]!, pixels[at + 1]!, pixels[at + 2]!]
-    bright[Math.round(greyUnder('dark', laid(own, share, REFERENCE.dark)))]!++
-    dark[Math.round(greyUnder('light', laid(own, share, REFERENCE.light)))]!++
-    for (const c of [0, 1, 2] as const) sum[c]! += own[c] * share + 128 * (1 - share)
-    const grey = (own[0] + own[1] + own[2]) / 3
-    if (i % width > 0) {
-      steps += Math.abs(grey - before)
-      compared++
-    }
-    before = grey
+/** Colours are counted in steps of four, which no eye tells apart; so each is worked out only once. */
+const STEP = 2
+const BITS = 8 - STEP
+const COLOURS = 1 << (BITS * 3)
+const spotOf = (c: number) => Math.min(255, Math.round(c)) >> STEP
+const middleOf = (spot: number) => (spot << STEP) + (1 << (STEP - 1))
+
+/** The grey all but one in 200 of the counted colours are on the easy side of, under `look`'s veil. */
+function furthest(look: Look, counted: Uint32Array, count: number): number {
+  const greys = new Uint32Array(256)
+  const mask = (1 << BITS) - 1
+  for (let at = 0; at < COLOURS; at++) {
+    const there = counted[at]!
+    if (!there) continue
+    const pixel: Rgb = [
+      middleOf(at >> (BITS * 2)),
+      middleOf((at >> BITS) & mask),
+      middleOf(at & mask),
+    ]
+    greys[Math.round(greyUnder(look, pixel))]! += there
   }
   const allowed = count * LEFT_OUT
-  let high = 255
-  for (let left = bright[high]!; left <= allowed && high > 0; left += bright[high]!) high--
-  let low = 0
-  for (let left = dark[low]!; left <= allowed && low < 255; left += dark[low]!) low++
-  const mean = (c: number) => Math.round(sum[c]! / Math.max(1, count))
+  let grey = look === 'dark' ? 255 : 0
+  const [step, last] = look === 'dark' ? [-1, 0] : [1, 255]
+  for (let left = greys[grey]!; left <= allowed && grey !== last; left += greys[grey]!) grey += step
+  return grey
+}
+
+/**
+ * How bright the brightest places of a picture (RGBA) are and how dark its darkest. Asked of its own
+ * pixels, never of a smoothed copy: in one, the black and the white of a fine pattern are both grey.
+ * See-through places show `REFERENCE`.
+ */
+export function endsOf(pixels: ArrayLike<number>): Pick<Tone, 'bright' | 'dark'> {
+  const bright = new Uint32Array(COLOURS)
+  const dark = new Uint32Array(COLOURS)
+  const count = Math.floor(pixels.length / 4)
+  for (let at = 0; at < count * 4; at += 4) {
+    const share = pixels[at + 3]! / 255
+    const spot = (under: number) =>
+      (spotOf(pixels[at]! * share + under) << (BITS * 2)) |
+      (spotOf(pixels[at + 1]! * share + under) << BITS) |
+      spotOf(pixels[at + 2]! * share + under)
+    bright[spot(REFERENCE.dark[0] * (1 - share))]!++
+    dark[spot(REFERENCE.light[0] * (1 - share))]!++
+  }
+  return { bright: furthest('dark', bright, count), dark: furthest('light', dark, count) }
+}
+
+/** A place about as large as two letters, and the unrest there is at most: every other pixel black. */
+const PLACE = 8
+const MOST_UNREST = 128
+/** A quarter of the places may be more restless than what is counted. */
+const RESTLESS = 0.25
+
+/**
+ * How restless a picture (RGBA, row by row) is behind words: how far the greys of one small place are
+ * from each other. A sky is still however bright it is; print is not, and words are lost in it even
+ * where each of them has contrast enough. And the picture's colour from far away.
+ */
+export function moodOf(pixels: ArrayLike<number>, width: number): Pick<Tone, 'busy' | 'mean'> {
+  const total = [0, 0, 0]
+  const height = Math.floor(pixels.length / 4 / width)
+  const unrest = new Uint32Array(MOST_UNREST + 1)
+  let places = 0
+  for (let top = 0; top < height; top += PLACE)
+    for (let left = 0; left < width; left += PLACE) {
+      let sum = 0
+      let squares = 0
+      let count = 0
+      for (let y = top; y < Math.min(top + PLACE, height); y++)
+        for (let x = left; x < Math.min(left + PLACE, width); x++) {
+          const at = (y * width + x) * 4
+          const share = pixels[at + 3]! / 255
+          const under = 128 * (1 - share)
+          const r = pixels[at]! * share + under
+          const g = pixels[at + 1]! * share + under
+          const b = pixels[at + 2]! * share + under
+          total[0]! += r
+          total[1]! += g
+          total[2]! += b
+          const grey = 0.3 * r + 0.59 * g + 0.11 * b
+          sum += grey
+          squares += grey * grey
+          count++
+        }
+      const spread = Math.sqrt(Math.max(0, squares / count - (sum / count) ** 2))
+      unrest[Math.min(MOST_UNREST, Math.round(spread))]!++
+      places++
+    }
+  let busy = MOST_UNREST
+  for (let left = unrest[busy]!; left <= places * RESTLESS && busy > 0; left += unrest[busy]!)
+    busy--
+  const mean = (c: number) => Math.round(total[c]! / Math.max(1, width * height))
   return {
-    bright: high,
-    dark: low,
-    // A photo of leaves has steps of about 20 at this size, print of 60 and more.
-    busy: Math.min(1, Math.round((steps / Math.max(1, compared) / 40) * 100) / 100),
+    busy: Math.round((busy / MOST_UNREST) * 100) / 100,
     mean: [mean(0), mean(1), mean(2)],
   }
 }
 
+/** All of it: a copy of the picture's own pixels, about as many as the screen has points. */
+export const toneOf = (pixels: ArrayLike<number>, width: number): Tone => ({
+  ...endsOf(pixels),
+  ...moodOf(pixels, width),
+})
+
 /** Small words are read at this (WCAG AA). */
 export const READABLE = 4.5
+/** What is aimed at: a colour is rounded twice on its way to the screen. */
+const AIM = 4.62
 /** Never fully closed: a picture somebody chose can be seen, if only just. */
 export const MOST = 0.96
 
@@ -125,11 +195,11 @@ export interface Veil {
 
 /** The least share of `veil` that lets `ink` be read on `under`, whatever lies `below` it. */
 function least(ink: Rgb, veil: Rgb, under: (share: number) => Rgb): number {
-  if (contrastOf(ink, under(0)) >= READABLE) return 0
+  if (contrastOf(ink, under(0)) >= AIM) return 0
   let [low, high] = [0, 1]
   for (let i = 0; i < 12; i++) {
     const half = (low + high) / 2
-    if (contrastOf(ink, under(half)) >= READABLE) high = half
+    if (contrastOf(ink, under(half)) >= AIM) high = half
     else low = half
   }
   return high
@@ -140,8 +210,8 @@ const FLOOR: Record<Look, { ground: number; home: number; chat: number }> = {
   dark: { ground: 0.28, home: 0.08, chat: 0.5 },
   light: { ground: 0.34, home: 0.12, chat: 0.55 },
 }
-/** A restless picture is quieter behind words than its light alone asks for. */
-const QUIETER = 0.16
+/** What may be left of a picture's unrest behind words, in grey levels: seen, but not read. */
+const LEFT_OF_IT = 12
 
 const up = (value: number) => Math.min(MOST, Math.ceil(value * 100) / 100)
 
@@ -155,14 +225,12 @@ export function veilOf(look: Look, tone: Tone, paper: Paper, dim: number): Veil 
   const more = (value: number) => value + (MOST - value) * further
 
   const over = (share: number) => laid(paper.ground, share, worst)
-  const ground = up(
-    more(Math.max(least(faint, paper.ground, over), FLOOR[look].ground + tone.busy * QUIETER)),
-  )
+  const quiet = 1 - LEFT_OF_IT / Math.max(LEFT_OF_IT, tone.busy * MOST_UNREST)
+  const ground = up(more(Math.max(least(faint, paper.ground, over), FLOOR[look].ground, quiet)))
   const seen = laid(paper.ground, ground, worst)
   const onPage = (share: number) => laid(paper.page, share, seen)
   const needed = least(faint, paper.page, onPage)
-  const page = (floor: number) =>
-    up(more(Math.max(needed, Math.min(0.9, floor + tone.busy * QUIETER))))
+  const page = (floor: number) => up(more(Math.max(needed, floor)))
   return {
     ground,
     home: page(FLOOR[look].home),

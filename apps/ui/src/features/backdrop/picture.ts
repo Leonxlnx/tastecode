@@ -21,6 +21,8 @@ export const KEPT_EDGE = 8000
 const SHORTEST = 64
 /** The placeholder's longest edge: a few hundred bytes that are there before the picture is. */
 const SMALL_EDGE = 48
+/** The copy that is measured for the veil. */
+const MEASURED_EDGE = 1000
 /** Settings draws it this large in its small windows. */
 export const PREVIEW_EDGE = 900
 
@@ -130,10 +132,12 @@ async function written(source: OffscreenCanvas, quality: number): Promise<Blob> 
   return webp.type === 'image/webp' ? webp : source.convertToBlob({ type: 'image/png' })
 }
 
-/** What a small copy of `source` says about it. */
+/** What there is to know about `source` for the veil over it (veil.ts). */
 export function measured(source: ImageBitmap | OffscreenCanvas): Tone {
-  const size = inside(source, 260)
+  const size = inside(source, MEASURED_EDGE)
   const { context } = canvas(size)
+  // Not smoothed: each pixel is one of the picture's own, so a fine pattern stays black and white.
+  context.imageSmoothingEnabled = false
   context.drawImage(source, 0, 0, size.width, size.height)
   return toneOf(context.getImageData(0, 0, size.width, size.height).data, size.width)
 }
