@@ -88,6 +88,8 @@ export function watchNews(deps: {
     if (kind === 'failed') return chat.state === 'failed' ? 'failed' : undefined
     if (chat.state !== 'idle' || helping(chat)) return undefined
     if (planOf(chat)) return 'needs'
+    // Cut by a restart, and about to go on by itself: its end is still to come.
+    if (chat.goesOnSoon) return undefined
     if (chat.lost) return 'done'
     // Stopped by a person, here or elsewhere, or cut as the app closed: whoever did it knows.
     const stopped = Date.now() - (stops.get(chat.id) ?? -Infinity) < STOP_MS

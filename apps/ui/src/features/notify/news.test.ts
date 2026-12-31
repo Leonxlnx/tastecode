@@ -86,6 +86,18 @@ describe('a turn that ends', () => {
     expect(told).toEqual(['a done'])
   })
 
+  it('says nothing of a part cut by a restart that is about to go on, whatever was lost with it', () => {
+    const lost = { count: 1, names: ['Tests'] }
+    list(chat('running'))
+    list(chat('idle', { stopped: true, goesOnSoon: true, lost }))
+    wait(5_000)
+    expect(told).toEqual([])
+    list(chat('running', { lost }))
+    list(chat('idle', { ended: { said: 'Done.' } }))
+    wait()
+    expect(told).toEqual(['a done'])
+  })
+
   it('is news again once it goes on by itself after the app was closed over it', () => {
     list(chat('idle', { stopped: true, ended: { cut: true } }))
     list(chat('running'))
