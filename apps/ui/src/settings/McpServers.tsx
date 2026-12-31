@@ -157,7 +157,11 @@ function ServerRow({
           <span className="yl-set__name" {...whenCut(server.name)}>
             {server.name}
           </span>
-          {server.detail && <span className="yl-set__plan">{server.detail}</span>}
+          {server.detail && (
+            <span className="yl-set__plan f-mcp-at" {...whenCut(server.detail)}>
+              {server.detail}
+            </span>
+          )}
           <span className="yl-set__state" data-high={end.high || undefined}>
             {end.text}
           </span>
