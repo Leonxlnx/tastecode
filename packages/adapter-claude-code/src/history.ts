@@ -1213,6 +1213,10 @@ type SubagentCache = {
 
 // Rows without their screenshots stay small, but a session can start hundreds of agents.
 const SIDECHAIN_FILES = 8
+/** How far below the session's folder an agent's file is looked for, and in how many folders of a
+    level: the last ones, as each run of a workflow has its own. */
+const SIDECHAIN_DEPTH = 3
+const SIDECHAIN_FOLDERS = 100
 const SIDECHAIN_AGENT_IDS = 256
 const AGENT_ID = /^[a-zA-Z0-9_-]+$/
 const META_FILE = /^agent-([a-zA-Z0-9_-]+)\.meta\.json$/
@@ -1427,6 +1431,25 @@ async function readSidechain(
   }
 }
 
+/**
+ * Where an agent's conversation is, from the session's folder. One the chat's agent started lies in
+ * `subagents` itself; one a workflow started a few folders further down, in its run's.
+ */
+async function sidechainPath(folder: string, agentId: string): Promise<string | undefined> {
+  const name = `agent-${agentId}.jsonl`
+  let level = ['subagents']
+  for (let depth = 0; depth < SIDECHAIN_DEPTH && level.length; depth += 1) {
+    const below: string[] = []
+    for (const at of level) {
+      const entries = await readdir(path.join(folder, at), { withFileTypes: true }).catch(() => [])
+      if (entries.some((entry) => entry.name === name)) return path.join(at, name)
+      for (const entry of entries) if (entry.isDirectory()) below.push(path.join(at, entry.name))
+    }
+    level = below.slice(-SIDECHAIN_FOLDERS)
+  }
+  return undefined
+}
+
 /** Native agents live beside the parent: <session>/subagents/agent-<agentId>.jsonl. */
 async function subagentTranscript(
   session: ProviderHistorySession,
@@ -1449,7 +1472,9 @@ async function subagentTranscript(
       subagent.transcriptId ?? (await cachedAgentId(cache, parent, sessionId, subagent.id))
     if (!agentId || !AGENT_ID.test(agentId)) return []
     const project = await realpath(path.dirname(parent))
-    const relative = path.join(sessionId, 'subagents', `agent-${agentId}.jsonl`)
+    const found = await sidechainPath(path.join(project, sessionId), agentId)
+    if (!found) return []
+    const relative = path.join(sessionId, found)
     const file = await realpath(path.join(project, relative))
     // A saved reference must never turn into a path outside this session, including
     // through a symlink or junction in the sidechain directory.

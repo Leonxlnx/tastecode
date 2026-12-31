@@ -1,6 +1,6 @@
 /**
  * A chat's helpers (the sub-agents its agent starts), as the window shows them: on the row of
- * the call that started each (`ChatItem.helper`), and as the Helpers tool lists them.
+ * the call that started each (`ChatItem.helper`), and as the Tasks tab lists them.
  *
  * The server sends a helper's whole snapshot again on its call's item whenever it changes (a
  * tool step at most, never per streamed piece), so a helper is made anew from its snapshot
@@ -8,11 +8,20 @@
  *
  * Pure: the service that keeps the lists current is `engine/helpers/service.ts`.
  */
-import type { ChatEvent, ChatHelper, ChatItem } from '@yolren/contracts'
+import type {
+  ChatEvent,
+  ChatHelper,
+  ChatItem,
+  ChatWorkflow,
+  ChatWorkflowAgent,
+} from '@yolren/contracts'
 import type { DomainEvent, Item, Subagent } from '../core/dev'
 import { sourceId } from '../core/sources'
 import { describe } from './items'
 import { doingOf } from './words'
+
+type Workflow = NonNullable<Subagent['workflow']>
+type Told = NonNullable<Workflow['agents']>[number]
 
 export type ToolRowWithHelper = Extract<ChatItem, { kind: 'tool' }> & { helper: ChatHelper }
 
@@ -21,6 +30,52 @@ const STATES: Record<Subagent['state'], ChatHelper['state']> = {
   completed: 'done',
   failed: 'failed',
   interrupted: 'stopped',
+}
+
+const AGENT_STATES: Record<Told['state'], ChatWorkflowAgent['state']> = {
+  ...STATES,
+  queued: 'queued',
+}
+
+/** What an agent of a workflow is at, in the words a step of the chat has. It is told as the tool's
+    name and what that was called with ("Read · src/rows.ts"), or in words already. */
+function nowOf(doing: string): string {
+  const [, tool, on] = /^([a-z][\w:-]*)(?: · (.+))?$/i.exec(doing) ?? []
+  if (!tool) return doing
+  const step = describe(tool, undefined, '')
+  return doingOf(on ? { ...step, detail: on } : step)
+}
+
+/** One agent of a workflow. What nobody said stays absent. */
+const agentOf = ({ startedAt, durationMs, doing, ...agent }: Told): ChatWorkflowAgent => ({
+  id: agent.id,
+  ...(agent.label ? { label: agent.label } : {}),
+  ...(agent.phase === undefined ? {} : { phase: agent.phase }),
+  state: AGENT_STATES[agent.state],
+  ...(agent.type ? { type: agent.type } : {}),
+  ...(agent.model ? { model: agent.model } : {}),
+  ...(agent.effort ? { effort: agent.effort } : {}),
+  ...(startedAt === undefined ? {} : { at: startedAt }),
+  ...(durationMs === undefined ? {} : { ms: durationMs }),
+  ...(agent.toolUses ? { tools: agent.toolUses } : {}),
+  ...(agent.tokens ? { tokens: agent.tokens } : {}),
+  ...(doing ? { now: nowOf(doing) } : {}),
+  ...(agent.task ? { task: agent.task } : {}),
+  ...(agent.summary ? { report: agent.summary } : {}),
+  ...(agent.transcriptId ? { transcript: agent.transcriptId } : {}),
+})
+
+/** A workflow as the window shows it. Its counts are its agents' where only those were told. */
+function workflowOf({ name, phases, agents, ...told }: Workflow): ChatWorkflow {
+  const over = agents?.filter((one) => one.state !== 'queued' && one.state !== 'running') ?? []
+  return {
+    ...(name ? { name } : {}),
+    ...(phases?.length ? { phases: [...phases] } : {}),
+    ...(agents?.length ? { agents: agents.map(agentOf) } : {}),
+    total: told.total ?? agents?.length ?? 0,
+    ended: told.ended ?? over.length,
+    failed: told.failed ?? over.filter((one) => one.state === 'failed').length,
+  }
 }
 
 /**
@@ -37,8 +92,11 @@ export function helperOf(item: Pick<Item, 'id' | 'createdAt'>, agent: Subagent):
       ? { source: sourceId({ provider: agent.provider, agent: agent.agent }) }
       : {}),
     ...(agent.model ? { model: agent.model } : {}),
+    ...(agent.effort ? { effort: agent.effort } : {}),
     ...(agent.name ? { name: agent.name } : {}),
+    ...(agent.type ? { type: agent.type } : {}),
     ...(task ? { task } : {}),
+    ...(agent.workflow ? { workflow: workflowOf(agent.workflow) } : {}),
     state,
     ...(agent.background ? { background: true } : {}),
     ...(agent.toolUses ? { tools: agent.toolUses } : {}),
@@ -135,12 +193,18 @@ export class HelperRows {
   }
 }
 
-/** Two helpers that would be drawn the same. Small objects of plain values. */
+/** Two helpers that would be drawn the same. Small objects of plain values, but for a workflow's
+    agents, which are told every other second at most. */
 function same(a: ChatHelper | undefined, b: ChatHelper): boolean {
   if (!a) return false
   const keys = Object.keys(b) as (keyof ChatHelper)[]
-  return keys.length === Object.keys(a).length && keys.every((key) => a[key] === b[key])
+  return (
+    keys.length === Object.keys(a).length &&
+    keys.every((key) => a[key] === b[key] || (key === 'workflow' && alike(a[key], b[key])))
+  )
 }
+
+const alike = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
  * One list from two: what the chat's rows say, and what the server lists of the helpers it

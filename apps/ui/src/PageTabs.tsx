@@ -8,7 +8,7 @@ import { CloseIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { MoreTabs } from './MoreTabs'
 import { NameField } from './NameField'
-import { isTab, type PanelState } from './RightPanel'
+import { savedTabs, type PanelState } from './RightPanel'
 import { shellBridge } from './shell'
 import { LABEL_MAX, moved, useTabDrag, useTabStrip } from './tabs'
 import { Tip } from './Tip'
@@ -60,8 +60,7 @@ const valid = (page: unknown): page is string => typeof page === 'string' && !!k
 function panelOf(value: unknown): TabPanel | undefined {
   if (!value || typeof value !== 'object') return undefined
   const raw = value as Partial<TabPanel>
-  const tabs = Array.isArray(raw.tabs) ? [...new Set(raw.tabs.filter(isTab))] : []
-  const pane = raw.pane && tabs.includes(raw.pane) ? raw.pane : (tabs[0] ?? null)
+  const { tabs, pane } = savedTabs(raw)
   return { open: raw.open === true, tabs, pane, wide: raw.open === true && raw.wide === true }
 }
 

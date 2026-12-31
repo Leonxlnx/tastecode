@@ -7,6 +7,12 @@ import {
   type EndedBackgroundTask,
 } from '@harness/contracts'
 
+/** A background task as its agent reports it. */
+export type ReportedTask = Pick<
+  BackgroundTask,
+  'id' | 'description' | 'kind' | 'command' | 'itemId'
+>
+
 /** What an agent tells of the end of one of its background tasks: only what it knows. */
 export type BackgroundTaskEnd = {
   id: string

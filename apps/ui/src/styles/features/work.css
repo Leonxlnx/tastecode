@@ -1,0 +1,458 @@
+/* ---------- What works beside a chat (features/work, panel/Tasks.tsx, panel/Workflow.tsx) ----------
+   One row for a subagent, a workflow and a command left running, in the tasks' columns: the mark of
+   what it is, its name and at the end its time; under that what is known of it, in one quiet line;
+   then a line for what it does now, or why it failed. While it works its mark breathes
+   (.yl-working); nothing else on it moves but its clock. */
+
+.f-work__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--nd-text-3);
+}
+
+.f-work__mark[data-works] {
+  color: var(--nd-text);
+}
+
+.f-work__mark > .yl-logo {
+  width: 14px;
+  height: 14px;
+}
+
+/* A logo at rest steps back as the other marks do. */
+.f-work__mark:not([data-works]) > .yl-logo {
+  opacity: 0.6;
+}
+
+/* ---------- A row ---------- */
+
+.f-work .yl-task__main {
+  align-items: flex-start;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.f-work .yl-task__command {
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.f-work[data-status='running'] .yl-task__command {
+  font-weight: 500;
+}
+
+.f-work:not([data-status='running']) .yl-task__command {
+  color: var(--nd-text-2);
+}
+
+.f-work .yl-task__when {
+  white-space: nowrap;
+}
+
+.yl-task.f-work .yl-task__when[data-end='failed'],
+.f-work__state[data-end='failed'],
+.f-work__line[data-bad] {
+  color: var(--yl-error);
+}
+
+.yl-task.f-work .yl-task__when[data-end='needs'],
+.f-work__state[data-end='needs'] {
+  color: var(--yl-warn);
+}
+
+.f-work__facts,
+.f-work__line {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12px / 15px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.f-work__kind {
+  color: var(--nd-text-2);
+}
+
+.f-work__facts code {
+  font: 400 11.5px / 15px var(--font-mono);
+}
+
+/* A long command leaves room for the chat it runs for. */
+.f-work__facts:has(> .f-work__of) {
+  display: flex;
+}
+
+.f-work__facts > span {
+  flex: none;
+  max-width: 60%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.f-work__facts > .f-work__of {
+  flex: 0 1 auto;
+  max-width: none;
+  white-space: pre;
+}
+
+.f-work__of > svg {
+  margin-bottom: -2px;
+}
+
+/* How far a workflow is, and where it is now. */
+.f-work__line--bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.f-work__line--bar > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.f-work__bar {
+  display: block;
+  flex: none;
+  width: 72px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--yl-soft);
+}
+
+.f-work__bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--nd-text-2);
+  transition: width 320ms var(--nd-glide);
+}
+
+/* On a workflow's page it has the page's width. */
+.f-subagents-talk > .f-work__bar {
+  width: 100%;
+}
+
+/* A row that opens in place: its mark gives way to the arrow under the pointer. */
+.f-work__fold {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--nd-text-3);
+}
+
+.f-work__fold > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity 120ms ease,
+    rotate 220ms var(--nd-glide);
+}
+
+.f-work__fold > .yl-row__chevron {
+  opacity: 0;
+}
+
+.f-work .yl-task__main:is(:hover, :focus-visible) .f-work__fold > .f-work__mark {
+  opacity: 0;
+}
+
+.f-work .yl-task__main:is(:hover, :focus-visible) .f-work__fold > .yl-row__chevron {
+  opacity: 1;
+}
+
+/* What can be done with it stands where its time does, while it is pointed at. */
+.f-work__tools {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  display: flex;
+  opacity: 0;
+}
+
+.f-work .yl-task__row:is(:hover, :has(> .f-work__tools :focus-visible)) > .f-work__tools {
+  opacity: 1;
+}
+
+.f-work
+  .yl-task__row:is(:hover, :has(> .f-work__tools :focus-visible)):has(> .f-work__tools)
+  .yl-task__when {
+  opacity: 0;
+}
+
+.f-work__tool {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+}
+
+.f-work__tool:hover {
+  color: var(--nd-text);
+}
+
+.f-work .yl-task__main:focus-visible,
+.f-work__chatline:focus-visible,
+.f-work__tool:focus-visible,
+.f-flow :is(.f-flow__head, .f-flow__row):focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
+}
+
+/* With no pointer to hover, both are there. */
+@media (hover: none) {
+  .f-work__tools {
+    opacity: 1;
+  }
+
+  .f-work .yl-task__row:has(> .f-work__tools) > .yl-task__main {
+    padding-right: 66px;
+  }
+
+  .f-work .yl-task__row:has(> .f-work__tools) .yl-task__when {
+    opacity: 1 !important;
+  }
+}
+
+/* The subagents of one row stand under its words. */
+.f-work > .yl-acc .f-work .yl-task__main {
+  padding-left: 36px;
+}
+
+/* ---------- A chat over what runs beside it ---------- */
+
+.f-work__chat {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.f-work__chat:not(.yl-tasks__head + .f-work__chat) {
+  margin-top: 6px;
+}
+
+/* Its words end where the times under it do. */
+.f-work__chat > .yl-tasks__clear {
+  margin-right: 3px;
+}
+
+.f-work__chat > h4 {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.f-work__chatline {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  text-align: left;
+}
+
+.f-work__chatline > .yl-tasks__note {
+  margin-left: -4px;
+}
+
+.f-work__chatname {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+button.f-work__chatline:hover {
+  color: var(--nd-text);
+}
+
+/* ---------- The page of one ---------- */
+
+.f-work__status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.f-work__status > p {
+  margin: 0;
+}
+
+.f-work__state {
+  color: var(--nd-text);
+}
+
+/* The agents of a workflow, by phase. */
+.f-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -10px;
+  container-type: inline-size;
+}
+
+.f-flow__phase {
+  margin: 0;
+  font: inherit;
+}
+
+.f-flow__head,
+.f-flow__row {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  text-align: left;
+}
+
+.f-flow__head {
+  align-items: center;
+  height: 30px;
+  color: var(--nd-text);
+  font: 500 12.5px / 16px var(--font-ui);
+}
+
+.f-flow__head:disabled {
+  color: var(--nd-text-3);
+  font-weight: 400;
+}
+
+.f-flow__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--nd-text-3);
+}
+
+.f-flow__agent[data-state='running'] .f-flow__mark {
+  color: var(--nd-text);
+}
+
+.f-flow__chevron {
+  rotate: -90deg;
+  transition: rotate 160ms var(--nd-glide);
+}
+
+.f-flow__head[aria-expanded='true'] .f-flow__chevron {
+  rotate: none;
+}
+
+.f-flow__name,
+.f-flow__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.f-flow__when,
+.f-flow__model {
+  flex: none;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.f-flow__when {
+  min-width: 44px;
+  text-align: right;
+}
+
+.f-flow__agent[data-state='failed'] .f-flow__when,
+.f-flow__failed {
+  color: var(--yl-error);
+}
+
+.f-flow__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.f-flow__first {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.f-flow__title {
+  color: var(--nd-text-2);
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.f-flow__agent:is([data-state='running'], [data-state='failed']) .f-flow__title {
+  color: var(--nd-text);
+}
+
+.f-flow__more {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 2px 10px 12px 36px;
+}
+
+.f-flow__more .f-subagents-words {
+  font-size: 12.5px;
+}
+
+/* An error as it was sent, under what it says. */
+.f-flow__own {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.f-flow__talk {
+  height: 24px;
+  margin-left: -7px;
+  padding: 0 7px;
+  font-size: 12px;
+}
+
+/* A narrow panel leaves the model to the opened agent. */
+@container (max-width: 340px) {
+  .f-flow__model {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-work__bar > span,
+  .f-work__fold > *,
+  .f-flow__chevron {
+    transition: none;
+  }
+}

@@ -60,6 +60,24 @@ function tasks(listed: (typeof task)[], stop?: () => Promise<unknown>, made?: st
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('background tasks for the Tasks tool', () => {
+  it('passes on what kind each is, its command and the row it belongs to', async () => {
+    const more = { kind: 'workflow', command: 'gh run watch', itemId: 'call-1' }
+    const { told, service } = tasks([{ ...task, ...more }, task])
+    service.handle({ type: 'tasks.watch' })
+    await flush()
+    const { itemId: item, ...rest } = more
+    const chat = 'Small game'
+    expect(told).toEqual([
+      {
+        type: 'tasks.list',
+        tasks: [
+          { ...task, chat, ...rest, item },
+          { ...task, chat },
+        ],
+      },
+    ])
+  })
+
   it('lists the server’s tasks by their chat once watched, and after each change', async () => {
     const { told, service, push, rename } = tasks([task])
     push({ tasks: [task] })

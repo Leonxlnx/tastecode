@@ -183,6 +183,7 @@ describe('Codex subagents', () => {
         id: CHILD,
         name: 'read_first_line',
         model: 'gpt-6-luna',
+        effort: 'low',
         state: 'completed',
         toolUses: 1,
         lastTool: 'shell',
@@ -363,12 +364,17 @@ describe('Codex subagents', () => {
         receiverThreadIds: ['child-1'],
         prompt: tool === 'spawnAgent' ? 'Audit the reducer' : null,
         model: null,
-        reasoningEffort: null,
+        reasoningEffort: tool === 'spawnAgent' ? 'high' : null,
         agentsStates,
       },
     })
     rpc.emitNotification('thread/started', {
-      thread: { id: 'child-1', parentThreadId: PARENT, agentNickname: 'Scout', agentRole: null },
+      thread: {
+        id: 'child-1',
+        parentThreadId: PARENT,
+        agentNickname: 'Scout',
+        agentRole: 'explorer',
+      },
     })
     rpc.emitNotification(
       'item/completed',
@@ -384,6 +390,8 @@ describe('Codex subagents', () => {
       subagent: {
         id: 'child-1',
         name: 'Scout',
+        type: 'explorer',
+        effort: 'high',
         description: 'Audit the reducer',
         state: 'completed',
         summary: 'All clear',

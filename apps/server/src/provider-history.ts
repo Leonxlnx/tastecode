@@ -98,6 +98,14 @@ const CALLED_OFF_WAIT_MS = 500
 /** An agent writes a session a little later than the last message another app shows of it. */
 const COPIED_SLACK_MS = 60 * 60_000
 
+/** The row of a workflow as that of one of its agents. */
+function ofWorkflow(item: Item, agentId: string): Item {
+  const agent = item.subagent?.workflow?.agents?.find((one) => one.transcriptId === agentId)
+  if (!agent) throw new Error('Agent not found in this workflow')
+  const state = agent.state === 'queued' ? 'running' : agent.state
+  return { ...item, subagent: { id: agentId, transcriptId: agentId, state } }
+}
+
 /** Metadata is refreshed in the background; transcripts are read only when opened. */
 export class ProviderHistory {
   #entries = new Map<string, Imported>()
@@ -631,19 +639,24 @@ export class ProviderHistory {
     }
   }
 
-  /** Native child history is read on demand; it never starts or resumes an engine. */
-  /** `leftOut` is told how many older items a very long conversation has. */
+  /**
+   * Native child history is read on demand; it never starts or resumes an engine. `leftOut` is
+   * told how many older items a very long conversation has. `agentId`: one agent of the workflow
+   * the item shows, which must name it (`WorkflowAgent.transcriptId`).
+   */
   async readSubagentTranscript(
     threadId: string,
     itemId: string,
     leftOut?: (items: number) => void,
+    agentId?: string,
   ): Promise<Item[]> {
     const thread = this.store.thread(threadId)
     if (!thread) throw new Error('Thread not found')
-    const item = this.store.itemSnapshot(threadId, itemId)
-    if (!item?.subagent || item.type !== 'tool_call' || item.subagent.threadId) {
+    const stored = this.store.itemSnapshot(threadId, itemId)
+    if (!stored?.subagent || stored.type !== 'tool_call' || stored.subagent.threadId) {
       throw new Error('Native subagent not found in this thread')
     }
+    const item = agentId === undefined ? stored : ofWorkflow(stored, agentId)
     const registered = this.sources.find(({ provider }) => provider === thread.provider)
     if (this.#closed || !registered?.history.readSubagentTranscript) return []
     const namedAccount = thread.accountId !== undefined && thread.accountId !== DEFAULT_ACCOUNT_ID

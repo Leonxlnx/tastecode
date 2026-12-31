@@ -436,6 +436,28 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     ])
   })
 
+  it('lists the sub-agents an engine runs itself for as long as they run', async () => {
+    const h = harness()
+    const parent = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
+    const item = {
+      id: 'call-1',
+      turnId: 'turn-0',
+      type: 'tool_call' as const,
+      status: 'in_progress' as const,
+      createdAt: 5,
+      subagent: { id: 'native-1', name: 'Review the parser', state: 'running' as const },
+    }
+    h.sessions[0]!.emit({ type: 'item.started', item })
+    expect(h.orchestrator.subagents(parent.id)).toEqual([
+      { itemId: 'call-1', createdAt: 5, subagent: item.subagent },
+    ])
+    h.sessions[0]!.emit({
+      type: 'item.completed',
+      item: { ...item, subagent: { ...item.subagent, state: 'completed' } },
+    })
+    expect(h.orchestrator.subagents(parent.id)).toEqual([])
+  })
+
   it.each([
     ['at once beside a server its agent knows nothing of', false, 'completed'],
     ['only with the turn its agent starts when its own work ends', undefined, 'running'],

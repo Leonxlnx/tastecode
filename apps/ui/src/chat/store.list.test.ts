@@ -167,7 +167,7 @@ describe('the notification of a finished chat', () => {
     list(chat('a', running))
     list(chat('a', { background: { agents: 0, commands: 1, since: 1, busy: true } }))
     soon()
-    expect(said).toEqual(['Finished, 1 background task still running'])
+    expect(said).toEqual(['Finished, 1 command still running'])
   })
 
   it('says that the helpers stopped when they were lost before they finished', async () => {

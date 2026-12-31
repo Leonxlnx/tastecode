@@ -34,6 +34,9 @@ export function createTasksService(deps: {
       description: task.description,
       chat: projects.session(task.threadId)?.session.title || 'A chat',
       startedAt: task.startedAt,
+      ...(task.kind ? { kind: task.kind } : {}),
+      ...(task.command ? { command: task.command } : {}),
+      ...(task.itemId ? { item: task.itemId } : {}),
     }))
 
   const endRow = ({ threadId, id, endedAt, how, exitCode, output }: ServerEnd): EndedTaskRow => {

@@ -2461,6 +2461,7 @@ export class SubagentBroker implements AgentToolsBroker {
       provider: run.provider,
       ...(run.agent ? { agent: run.agent } : {}),
       ...(live.displayModel ? { model: live.displayModel } : {}),
+      ...(run.options?.effort ? { effort: run.options.effort } : {}),
       ...(run.accountId && run.accountId !== DEFAULT_ACCOUNT_ID
         ? { accountId: run.accountId }
         : {}),

@@ -1,8 +1,8 @@
 /**
  * What a chat's agent goes on with outside its turn, at the column's end while the chat rests:
- * one line for the helpers and background tasks that still run, which opens the panel's list of
- * them, and says first when one of them waits for you; and a card for work that was lost (the app closed, the agent's process ended), with
- * Continue, as a turn cut off has.
+ * one line for the subagents, workflows and commands that still run, which opens the panel's list of
+ * them, and says first when one of them waits for you; and a card for work that was lost (the app
+ * closed, the agent's process ended), with Continue, as a turn cut off has.
  */
 import { useEffect, useState } from 'react'
 import type { ChatItem, ChatSummary } from '@yolren/contracts'
@@ -58,10 +58,7 @@ export function GoesOn({
       )}
       {background && (
         <div className="yl-thread__now">
-          <button
-            className="yl-now yl-now--rest"
-            onClick={() => askPanel({ tool: background.agents > 0 ? 'helpers' : 'tasks' })}
-          >
+          <button className="yl-now yl-now--rest" onClick={() => askPanel({ tool: 'tasks' })}>
             <span className="yl-now__mark">
               {asking > 0 ? (
                 <WaitingIcon />

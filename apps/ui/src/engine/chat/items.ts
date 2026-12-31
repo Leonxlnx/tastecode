@@ -21,6 +21,7 @@ import { globWords, grepWords } from './search-words'
 import { servedPage } from './served'
 import { withoutT3Marks } from './t3-text'
 import { fileMark } from './voice-messages'
+import { plainName } from '../../features/work/names'
 import { HOME_WORDS, TOOL, turnSiteOf } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
@@ -647,7 +648,9 @@ const saidInScript = (script: string, key: string) =>
     .trim() ?? ''
 
 function helper(id: string, item: Item, agent: Subagent): ToolRow {
-  const about = agent.description || agent.name
+  // A workflow goes by its own name, as in the Tasks tab.
+  const flow = agent.workflow?.name
+  const about = flow ? plainName(flow) : agent.description || agent.name
   const output = clip(agent.summary)
   const name = parseToolCall(item.text).name || 'agent'
   return {

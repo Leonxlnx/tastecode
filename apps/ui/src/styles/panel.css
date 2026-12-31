@@ -2900,31 +2900,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.yl-task__stop {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  margin-right: 6px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  color: var(--nd-text-2);
-  opacity: 0;
-  transition:
-    opacity 100ms ease,
-    background-color var(--dur-hover) ease;
-}
-
-.yl-task__row:hover .yl-task__stop,
-.yl-task__stop:focus-visible {
-  opacity: 1;
-}
-
-.yl-task__stop:hover {
-  color: var(--nd-text);
-}
-
 .yl-task__out {
   max-height: 200px;
   margin: 2px 8px 8px 36px;

@@ -71,7 +71,7 @@ import type {
 import { lostTasksNotice, StartupCleanupError } from './provider-session.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { DatabaseSync } from './sqlite.js'
-import type { BackgroundTaskEnd } from './task-ends.js'
+import type { BackgroundTaskEnd, ReportedTask } from './task-ends.js'
 import { unlistCheckoutProjects } from './checkout-owner.js'
 import { createProjectListProjector } from './project-list.js'
 import { addProjectFolder } from './provider-history.js'
@@ -285,11 +285,11 @@ class FakeSession implements AgentSession {
     this.emitBackgroundWorkChanged = listener
   }
 
-  shownTasks: Array<{ id: string; description: string }> = []
+  shownTasks: ReportedTask[] = []
   stoppedTasks: string[] = []
   emitBackgroundTasksChanged: () => void = () => {}
   emitBackgroundTaskEnded: (end: BackgroundTaskEnd) => void = () => {}
-  backgroundTasks(): ReadonlyArray<{ id: string; description: string }> {
+  backgroundTasks(): ReadonlyArray<ReportedTask> {
     return this.shownTasks
   }
   onBackgroundTasksChanged(listener: () => void): () => void {
@@ -1873,6 +1873,26 @@ describe('idle thread runtime retention', () => {
     }
   })
 
+  it('passes on what a background task is, the command behind it and the call it came from', async () => {
+    const { orchestrator, sessions, backgroundTaskPushes } = harness()
+    try {
+      const thread = await orchestrator.startThread('codex', process.cwd())
+      const session = sessions[0]!
+      const task = { id: 'b1', description: 'Start the dev server' }
+      session.showTasks([task])
+      expect(orchestrator.backgroundTasks()[0]).not.toHaveProperty('kind')
+      const told = { ...task, kind: 'command' as const, command: 'pnpm dev', itemId: 'call-1' }
+      session.showTasks([told])
+      expect(orchestrator.backgroundTasks()).toEqual([
+        { ...told, threadId: thread.id, startedAt: expect.any(Number) },
+      ])
+      session.showTasks([{ ...told }])
+      expect(backgroundTaskPushes).toHaveLength(2)
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it('says what a chat goes on with outside its turn, and tells the list of each change once', async () => {
     const { orchestrator, sessions, chatRowChanges } = harness()
     try {
@@ -1887,11 +1907,12 @@ describe('idle thread runtime retention', () => {
       ]
       session.showTasks([
         { id: 'b1', description: 'pnpm test' },
-        { id: 'w1', description: 'Review everything' },
+        { id: 'w1', description: 'Review everything', kind: 'workflow' },
       ])
       const running = orchestrator.background(thread.id)
       expect(running).toEqual({
         agents: 2,
+        workflows: 1,
         commands: 1,
         since: expect.any(Number),
         newestCommandAt: orchestrator.backgroundTasks()[0]!.startedAt,

@@ -34,7 +34,6 @@ import {
   SideChatIcon,
   TerminalIcon,
   ToolIcon,
-  WaitingIcon,
   WarningIcon,
 } from '../icons'
 import { CheckIcon, ChevronIcon, CloseIcon } from '../pages/NavIcons'
@@ -69,7 +68,7 @@ import {
 } from './step-text'
 import '../styles/features/turn-story.css'
 import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
-import { HelperMeta } from '../features/subagents/parts'
+import { HelperMeta, HelperRowMark } from '../features/work/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
 import { Compacting } from './Compacting'
@@ -391,7 +390,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   }, [card])
   // One column of words: a step has no sign of its own. A subagent keeps its mark, and a step that
   // asks for a yes is a card, with the sign of what it wants.
-  const Icon = card || item.tool === 'agent' ? ICONS[item.tool] : undefined
+  const Icon = card || item.helper || item.tool === 'agent' ? ICONS[item.tool] : undefined
   // A step waiting for your answer is not done: its row says so, its counts wait for the answer.
   const note = asking
     ? 'Needs you'
@@ -406,6 +405,14 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
               isCheck(scriptOf(item.full ?? item.detail ?? ''))
             ? 'Passed'
             : null
+  const ended = note && (
+    <span
+      className="yl-tl__note"
+      title={item.state === 'failed' && item.exit ? `Exit code ${item.exit}` : undefined}
+    >
+      {note}
+    </span>
+  )
   // The file a read or an edit names, in the chat's folder: Ctrl, Shift and the right button
   // open it (features/links); a plain click still folds the row.
   const named = inFolder(
@@ -485,10 +492,10 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
         >
           {Icon && (
             <span className="yl-tl__icon">
-              {item.state !== 'running' ? (
+              {item.helper ? (
+                <HelperRowMark chat={chat} helper={item.helper} />
+              ) : item.state !== 'running' ? (
                 <Icon size={14} />
-              ) : item.helper?.needs || item.helper?.queued ? (
-                <WaitingIcon />
               ) : (
                 <RunningIcon />
               )}
@@ -511,15 +518,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
               </span>
             )}
           </span>
-          {item.helper && <HelperMeta helper={item.helper} />}
           {item.file && !asking && <Counts file={item.file} />}
-          {note && (
-            <span
-              className="yl-tl__note"
-              title={item.state === 'failed' && item.exit ? `Exit code ${item.exit}` : undefined}
-            >
-              {note}
-            </span>
+          {item.helper ? (
+            <HelperMeta chat={chat} helper={item.helper}>
+              {ended}
+            </HelperMeta>
+          ) : (
+            ended
           )}
           <StepTime item={item} />
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
