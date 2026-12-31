@@ -12,16 +12,19 @@ export function InfoAccount({
   agent,
   info,
   working,
+  leaving = false,
 }: {
   chat: string
   agent: Agent
   info: ChatInfo
   working: boolean
+  /** The next message takes the chat to `agent`: the account it is on is none of that one's. */
+  leaving?: boolean
 }) {
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
   const button = useRef<HTMLButtonElement>(null)
   const others = useElsewhere(agent.id)
-  const now = info.account || agent.active
+  const now = (leaving ? info.nextAccount : info.account) || agent.active
   const next = info.nextAccount || now
   const account = accountOf(agent, next)
   if (!account) return null

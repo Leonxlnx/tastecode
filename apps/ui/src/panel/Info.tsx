@@ -180,7 +180,10 @@ export function InfoPane({ open }: PaneProps) {
   const agent = agents.find(
     (one) => one.id === info.setup.agent || sameSource(one.id, info.setup.agent),
   )
-  const account = agent && accountOf(agent, info.account ?? agent.active)
+  // It goes to another agent with the next message: then its account is none of that one's.
+  const leaving = !sameSource(info.setup.agent, chat.agent)
+  const account =
+    agent && accountOf(agent, (leaving ? info.nextAccount : info.account) ?? agent.active)
   const plan = account && planName(account.plan)
   // A chat that names no model runs on its agent's default.
   const model = modelNow(agents, info.setup, info.model)
@@ -213,7 +216,13 @@ export function InfoPane({ open }: PaneProps) {
           </Row>
           {agent && account && (
             <Row name="Account">
-              <InfoAccount chat={chat.id} agent={agent} info={info} working={busy} />
+              <InfoAccount
+                chat={chat.id}
+                agent={agent}
+                info={info}
+                working={busy}
+                leaving={leaving}
+              />
             </Row>
           )}
           {plan && <Row name="Plan">{plan}</Row>}
