@@ -16,6 +16,7 @@ vi.mock('../agents', () => ({
   useAgents: () => ({ agents: agentList.current, known: true }),
   agentsNow: () => ({ agents: agentList.current, known: true }),
   logoFor: () => '',
+  accountOf: (agent: Agent, id: string) => agent.accounts.find((one) => one.id === id),
   nameOf: (_agent: unknown, account: { label?: string; id: string }) => account.label ?? account.id,
   shortNameOf: (_agent: unknown, account: { label?: string; id: string }) =>
     account.label ?? account.id,
@@ -246,6 +247,9 @@ describe('carrying a failed chat on in another agent', () => {
     expect(sent[3]).toBe('E:/repo')
     expect(sent[6]).toEqual({ isolate: true, base: 'tastecode/wt-1' })
     expect(sent[8]).toBe('c-wt')
+
+    // It is one account that is full, not the agent.
+    expect(box.querySelector('.yl-now__doing')?.textContent).toBe('Personal is at its limit')
 
     // Another account of the same agent: this chat itself goes on there.
     const before = sendMessage.mock.calls.length

@@ -10,7 +10,7 @@
  */
 import { useRef, useState } from 'react'
 import type { ChatInfo, ChatItem, ChatSummary } from '@yolren/contracts'
-import { nameOf, shortNameOf, useAgents } from '../agents'
+import { accountOf, nameOf, shortNameOf, useAgents } from '../agents'
 import { ChoiceMenu, type Choice } from '../ChoiceMenu'
 import { ForkIcon } from '../icons'
 import { carryEffort, modelById, modelKey, usable } from '../models'
@@ -58,6 +58,7 @@ export function ContinueRow({
   const others = chat ? usable(agents, known).filter((one) => !sameSource(one.id, chat.agent)) : []
   // The same agent on another of your accounts, where the readings say this one is full.
   const room = chat && info ? roomElsewhere(agents, chat.agent, info.account) : undefined
+  const full = room && accountOf(room.agent, info?.account || room.agent.active)
   // After a restart, a failed chat with a held queue reports status 'queued', which maps to
   // 'idle' in the sidebar summary even though its last turn failed.
   const heldFailed =
@@ -132,7 +133,9 @@ export function ContinueRow({
             <ForkIcon />
           </span>
           <span className="yl-now__doing">
-            {room ? `${room.agent.name} is at its limit` : 'Carry this chat on in another agent'}
+            {room && full
+              ? `${shortNameOf(room.agent, full)} is at its limit`
+              : 'Carry this chat on in another agent'}
           </span>
           <span className="f-agentset-cont__gap" />
           {others.length > 0 && (
