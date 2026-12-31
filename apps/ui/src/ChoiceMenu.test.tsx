@@ -140,6 +140,8 @@ describe('a menu in groups, with a question before one of its choices', () => {
   it('can open with the question, and a no closes it', () => {
     draw('c')
     expect(host.querySelector('.yl-cm__question')?.textContent).toBe('Install Gamma?')
+    // It has found its place: until then it is there, and nobody can see it.
+    expect(host.querySelector<HTMLElement>('.yl-cm')?.style.visibility).toBe('')
     expect(host.querySelector('[role="option"]')).toBeNull()
     act(() => button('Cancel').click())
     expect(onClose).toHaveBeenCalledWith(true)

@@ -316,7 +316,8 @@ export function ChoiceMenu({
     const at = point ? new DOMRect(point.x, point.y, 0, 0) : anchor.current?.getBoundingClientRect()
     const box = sheet.current
     const list = view.current
-    if (!at || !box || !list) return
+    // Opened with its question it has no list yet.
+    if (!at || !box || !(list || showingPrompt)) return
     const from = point
       ? at.left
       : centred
@@ -334,7 +335,7 @@ export function ChoiceMenu({
       `${Math.round(Math.max(NEAR_IN, Math.min(pressed - left, width - NEAR_IN)))}px`,
     )
     const height = box.offsetHeight
-    const frame = height - list.offsetHeight
+    const frame = height - (list?.offsetHeight ?? 0)
     setPlace(placeSheet(at, left, height, frame, innerHeight, !search, listMin))
   })
 
