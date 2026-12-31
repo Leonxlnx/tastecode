@@ -1,12 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { Agent, AgentAccount, AgentId, AgentLimit, ClientMessage } from '@yolren/contracts'
-import antigravityLogo from './assets/providers/antigravity-mono.png'
-import claudeLogo from './assets/providers/claude-mono.png'
-import cursorLogo from './assets/providers/cursor.png'
-import devinLogo from './assets/providers/devin.png'
-import grokLogo from './assets/providers/grok.png'
-import openaiLogo from './assets/providers/openai.png'
-import opencodeLogo from './assets/providers/opencode.png'
+import { markOf } from './brands'
 import { notifyLevel, showNotification } from './chat/store'
 import { limitName } from './engine/agents/limit-words'
 import { isElapsed, planLimits } from './engine/agents/limits'
@@ -92,7 +86,7 @@ if (!host.demo) {
   let shown = Promise.resolve()
   host.on((message) => {
     if (message.type !== 'agents.state') return
-    const marks = message.agents.map((agent) => logoKey(agent)).filter((key) => !LOGOS[key])
+    const marks = message.agents.map((agent) => logoKey(agent)).filter((key) => !markOf(key))
     shown = shown
       .then(() => warmMarks(marks))
       .catch(() => {
@@ -197,24 +191,14 @@ export const isOut = (account: AgentAccount) =>
 
 export const resetsLeft = (count: number) => (count === 1 ? '1 reset' : `${count} resets`)
 
-/** Each agent's logo: only its shape is used, painted in the text's colour. Keyed by the
-    agent's `logo`; one without a picture here gets TasteCode's mark for it (or its generic
-    one). */
-const LOGOS: Record<string, string> = {
-  anthropic: claudeLogo,
-  openai: openaiLogo,
-  grok: grokLogo,
-  cursor: cursorLogo,
-  opencode: opencodeLogo,
-  antigravity: antigravityLogo,
-  devin: devinLogo,
-}
 const LEGACY_LOGO: Record<string, string> = { claude: 'anthropic', codex: 'openai' }
 const logoKey = (agent: Pick<Agent, 'id' | 'logo'> | undefined) =>
   agent?.logo ?? LEGACY_LOGO[agent?.id ?? ''] ?? ''
+/** Each agent's logo (brands.ts), by the agent's `logo`; one without a picture there gets
+    TasteCode's mark for it (or its generic one). */
 export const logoFor = (agent: Pick<Agent, 'id' | 'logo'> | undefined) => {
   const key = logoKey(agent)
-  return LOGOS[key] ?? markUrl(key)
+  return markOf(key) ?? markUrl(key)
 }
 
 export const connected = (agents: Agent[]) =>

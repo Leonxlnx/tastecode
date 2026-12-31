@@ -11,6 +11,7 @@ import { Acts } from './Acts'
 import { useRef, useState, type FormEvent } from 'react'
 import type { ApiConnection as Connection, ApiProtocol, ApiService } from '@yolren/contracts'
 import { logoFor } from '../agents'
+import { connectionMark } from '../brands'
 import { PlusIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { ProviderLogo } from '../ProviderLogo'
@@ -44,6 +45,12 @@ const SERVICES: { id: ApiService; label: string; url: string; protocol: ApiProto
   { id: 'custom', label: 'Other', url: '', protocol: 'openai-compatible' },
 ]
 const serviceOf = (id: ApiService) => SERVICES.find((one) => one.id === id) ?? SERVICES.at(-1)!
+
+/** The mark of the service it calls: the one chosen, or whose address it is. */
+const markOfConnection = ({ id, name, service, url }: Connection) =>
+  service === 'custom'
+    ? connectionMark({ name, address: url })
+    : logoFor({ id: `api:${id}`, logo: service })
 
 /** A key's field: like the form's others, its letters hidden. */
 function KeyField({
@@ -115,7 +122,7 @@ function ConnectionRow({ connection }: { connection: Connection }) {
       <div className="yl-set__line">
         <button className="yl-set__row" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="yl-set__icon">
-            <ProviderLogo src={logoFor({ id: `api:${connection.id}`, logo: connection.service })} />
+            <ProviderLogo src={markOfConnection(connection)} />
           </span>
           <span className="yl-set__name" {...whenCut(connection.name)}>
             {connection.name}

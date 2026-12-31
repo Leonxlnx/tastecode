@@ -49,16 +49,22 @@ The table below is generated from `licenses/direct-runtime-dependencies.json` an
 
 ## Incorporated material
 
-| Project       | Use                                                             | License                                 | Source                                                                      |
-| ------------- | --------------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------- |
-| Codex         | Generated app-server protocol types                             | Apache-2.0                              | [openai/codex](https://github.com/openai/codex)                             |
-| Thinking Orbs | Adapted activity-indicator source                               | [MIT](./licenses/thinking-orbs-MIT.txt) | [Jakubantalik/thinking-orbs](https://github.com/Jakubantalik/thinking-orbs) |
-| cinetic       | Default Agent Skills `cinetic` and `cinetic-studio`, unmodified | [MIT](./licenses/cinetic-MIT.txt)       | [Leonxlnx/cinetic](https://github.com/Leonxlnx/cinetic)                     |
-| svgl          | Brand mark files inside the default skill `cinetic`             | [MIT](./licenses/svgl-MIT.txt)          | [pheralb/svgl](https://github.com/pheralb/svgl)                             |
-| taste-skill   | Default Agent Skill `design-taste-frontend`, with a local patch | [MIT](./licenses/taste-skill-MIT.txt)   | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill)             |
-| taste-skill   | Design app-screen library, rules, `app.css` and `charts.js`     | [MIT](./licenses/taste-skill-MIT.txt)   | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) v2.5        |
-| cook          | Default Agent Skill `cook`, shipped unmodified                  | [MIT](./licenses/cook-MIT.txt)          | [Leonxlnx/cook](https://github.com/Leonxlnx/cook)                           |
-| earshot       | Default Agent Skill `earshot`, shipped unmodified               | [MIT](./licenses/earshot-MIT.txt)       | [Leonxlnx/earshot](https://github.com/Leonxlnx/earshot)                     |
+| Project       | Use                                                                                               | License                                 | Source                                                                          |
+| ------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------- |
+| Codex         | Generated app-server protocol types                                                               | Apache-2.0                              | [openai/codex](https://github.com/openai/codex)                                 |
+| Thinking Orbs | Adapted activity-indicator source                                                                 | [MIT](./licenses/thinking-orbs-MIT.txt) | [Jakubantalik/thinking-orbs](https://github.com/Jakubantalik/thinking-orbs)     |
+| cinetic       | Default Agent Skills `cinetic` and `cinetic-studio`, unmodified                                   | [MIT](./licenses/cinetic-MIT.txt)       | [Leonxlnx/cinetic](https://github.com/Leonxlnx/cinetic)                         |
+| svgl          | Brand mark files inside the default skill `cinetic`, and in the app (`apps/ui/src/assets/brands`) | [MIT](./licenses/svgl-MIT.txt)          | [pheralb/svgl](https://github.com/pheralb/svgl)                                 |
+| LobeHub icons | Brand mark files in the app (`apps/ui/src/assets/brands`)                                         | [MIT](./licenses/lobe-icons-MIT.txt)    | [lobehub/lobe-icons](https://github.com/lobehub/lobe-icons)                     |
+| ACP registry  | Agents' mark files in the app (`apps/ui/src/assets/brands`)                                       | Apache-2.0                              | [agentclientprotocol/registry](https://github.com/agentclientprotocol/registry) |
+| taste-skill   | Default Agent Skill `design-taste-frontend`, with a local patch                                   | [MIT](./licenses/taste-skill-MIT.txt)   | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill)                 |
+| taste-skill   | Design app-screen library, rules, `app.css` and `charts.js`                                       | [MIT](./licenses/taste-skill-MIT.txt)   | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) v2.5            |
+| cook          | Default Agent Skill `cook`, shipped unmodified                                                    | [MIT](./licenses/cook-MIT.txt)          | [Leonxlnx/cook](https://github.com/Leonxlnx/cook)                               |
+| earshot       | Default Agent Skill `earshot`, shipped unmodified                                                 | [MIT](./licenses/earshot-MIT.txt)       | [Leonxlnx/earshot](https://github.com/Leonxlnx/earshot)                         |
+
+The marks of companies and projects in `apps/ui/src/assets/brands` are their owners' trademarks. The
+app shows one only to say whose agent, editor, service or connection a row is; `NOTES.md` beside them
+records whose each is, where it was taken from and what was changed.
 
 The default Agent Skills are pinned to exact commits in `packages/default-skills/skills.json`
 and ship as real files in the app's `resources/default-skills` folder, each with its own

@@ -965,8 +965,19 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background-image: url('../assets/providers/brand/opencode-on-dark.svg');
 }
 
-.yl-logo[data-tone='devin'] {
-  --yl-tone: #3fb68b;
+/* The marks of assets/brands (brands.ts), drawn as pictures too: in their colours, with the one
+   made for a dark ground where there is one, or in one ink that turns with the ground. */
+.yl-logo[data-tone='brand'],
+.yl-logo[data-tone='ink'] {
+  background: var(--mark) center / contain no-repeat;
+}
+
+:root[data-theme='dark'] .yl-logo[data-tone='brand'] {
+  background-image: var(--mark-dark, var(--mark));
+}
+
+:root[data-theme='dark'] .yl-logo[data-tone='ink'] {
+  filter: invert(1);
 }
 
 .yl-dd__end {

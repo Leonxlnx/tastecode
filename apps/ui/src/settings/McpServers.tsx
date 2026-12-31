@@ -29,8 +29,10 @@ import {
   useAgentMcp,
   watchMcp,
 } from '../features/mcp/store'
+import { connectionMark } from '../brands'
 import { host } from '../host'
 import { PRODUCT_NAME } from '../product'
+import { ProviderLogo } from '../ProviderLogo'
 import { FailedIcon, PlusIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, PageTop } from '../Settings'
@@ -46,13 +48,8 @@ const NONE: AgentMcpServer[] = []
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
 
-/** His dot's states (`.yl-set__status[data-status]`): ink when connected, amber ring when it
-    needs you. */
-function dotOf(server: AgentMcpServer): string {
-  if (!server.on) return 'disabled'
-  if (server.auth === 'needed') return 'needs-auth'
-  return server.state === 'ready' ? 'connected' : server.state
-}
+/** Where it answers; nothing for one that runs on this computer. */
+const addressOf = (server: AgentMcpServer) => (server.kind === 'http' ? server.detail : undefined)
 
 function stateOf(server: AgentMcpServer, waiting: boolean): { text: string; high?: boolean } {
   if (waiting) return { text: 'Waiting for your browser' }
@@ -143,13 +140,18 @@ function ServerRow({
             setAgain(false)
           }}
         >
-          <span className="yl-set__icon yl-set__status" data-status={dotOf(server)}>
+          <span
+            className="yl-set__icon yl-set__status f-mcp-mark"
+            data-off={!server.on || undefined}
+          >
             {server.on && server.state === 'failed' ? (
               <FailedIcon />
             ) : waiting || (server.on && server.state === 'starting') ? (
               <RunningIcon kind="chase" />
             ) : (
-              <span className="yl-set__dot" />
+              <ProviderLogo
+                src={connectionMark({ name: server.name, address: addressOf(server) })}
+              />
             )}
           </span>
           <span className="yl-set__name" {...whenCut(server.name)}>

@@ -10,6 +10,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import type { AgentId, AgentsSetup, ApiConnection } from '@yolren/contracts'
+import { markOf } from '../../brands'
 import { warmMarks } from '../../engine/agents/logos'
 import { host } from '../../host'
 
@@ -39,7 +40,9 @@ if (host.engine) {
     if (message.type === 'agents.setup') {
       const setup = message.setup
       shown = shown
-        .then(() => warmMarks(setup.roster.map((one) => one.logo ?? '')))
+        .then(() =>
+          warmMarks(setup.roster.map((one) => one.logo ?? '').filter((key) => !markOf(key))),
+        )
         .catch(() => {
           // Not drawn: those agents go without a mark.
         })

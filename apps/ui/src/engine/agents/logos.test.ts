@@ -6,8 +6,8 @@ const svgOf = (url: string) => decodeURIComponent(url.slice('data:image/svg+xml,
 describe('provider marks', () => {
   it('draws a mark once it has been warmed, and nothing before', async () => {
     expect(svgOf(markUrl('pi'))).toBe('<svg xmlns="http://www.w3.org/2000/svg"/>')
-    await warmMarks(['pi', 'gemini', 'devin', 'no-such-mark', ''])
-    for (const mark of ['pi', 'gemini', 'devin', 'no-such-mark', '']) {
+    await warmMarks(['pi', 'acp', 'no-such-mark', ''])
+    for (const mark of ['pi', 'acp', 'no-such-mark', '']) {
       const svg = svgOf(markUrl(mark))
       expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true)
       expect(svg).toContain('<path')

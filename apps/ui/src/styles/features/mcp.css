@@ -17,6 +17,11 @@
   font: 500 12.5px / 1 var(--font-ui);
 }
 
+/* Whose server it is. One that is off here steps back with its words. */
+.f-mcp-mark[data-off] .yl-logo {
+  opacity: 0.45;
+}
+
 /* A server's tools, once its row is open: each on a line, its name then what it does. */
 .f-mcp-tools {
   display: flex;

@@ -1,8 +1,23 @@
-/** A code editor, whichever: the sheet of the file icons with the two brackets of code in it. */
+/** A code editor: its own mark, by the id the desktop host lists it under
+    (apps/desktop/src/host/editors.ts), its first letter where there is no mark of it to be had, or
+    whichever one: the sheet of the file icons with the two brackets of code in it. */
 import { useId } from 'react'
+import { letterOf, markOf } from '../../brands'
+import { ProviderLogo } from '../../ProviderLogo'
 
-export function EditorIcon({ size = 16 }: { size?: number }) {
+/** The ids that aren't the name of their mark. */
+const MARKS: Record<string, string> = { 'vscode-insiders': 'vscode', 'android-studio': 'android' }
+
+export function EditorIcon({
+  size = 16,
+  editor,
+}: {
+  size?: number
+  editor?: { id: string; name: string }
+}) {
   const cut = useId()
+  if (editor)
+    return <ProviderLogo src={markOf(MARKS[editor.id] ?? editor.id) ?? letterOf(editor.name)} />
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <defs>

@@ -50,7 +50,7 @@ import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { Tip } from './Tip'
 import { light } from './menu'
 import { useShortcutCloses } from './menuKeys'
-import { toneOf } from './logo-tones'
+import { ProviderLogo } from './ProviderLogo'
 import { profilePick, profileRows } from './features/entries'
 import { useCanSendFeedback } from './features/feedback/feedback'
 import { LimitBars } from './features/usage/LimitBar'
@@ -65,17 +65,6 @@ const USE = 'use:'
 export const menuWidth = (mac: boolean) => (mac ? 216 : 232)
 const WIDTH = menuWidth(MAC)
 const ICON_MID = 4 + 10 + 8
-
-function Logo({ src }: { src: string }) {
-  const image = `url("${src}")`
-  return (
-    <span
-      className="yl-logo"
-      data-tone={toneOf(src)}
-      style={{ maskImage: image, WebkitMaskImage: image }}
-    />
-  )
-}
 
 export function ProfileMenu({
   open,
@@ -388,7 +377,7 @@ export function ProfileMenu({
               key,
               <>
                 <span className="yl-dd__icon">
-                  <Logo src={logoFor(agent)} />
+                  <ProviderLogo src={logoFor(agent)} />
                 </span>
                 <span className="yl-dd__label yl-dd__who">
                   <span className="yl-dd__who-name">{name}</span>

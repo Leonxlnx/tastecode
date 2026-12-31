@@ -1256,7 +1256,7 @@ export function NewDesign() {
           label: `Open in ${editor.name}`,
           detail: placeName(folderPath),
           keys: keys('editor', EDITOR_KEYS),
-          icon: <EditorIcon />,
+          icon: <EditorIcon editor={editor} />,
           run: () => void openInEditor({ root: folderPath }),
         },
       {

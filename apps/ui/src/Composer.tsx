@@ -70,7 +70,7 @@ import { commandsFor, midCommands, ownCommand, type CommandContext } from './cha
 import { usePromptCommands } from './features/prompts/prompts'
 import { accountChoices } from './accountChoices'
 import { logoFor, shortNameOf, useAgents } from './agents'
-import { toneOf } from './logo-tones'
+import { ProviderLogo } from './ProviderLogo'
 import {
   goesAsPicture,
   loadChoices,
@@ -1530,14 +1530,7 @@ export function Composer({
       aria-expanded={tray?.which === 'account' || undefined}
       onClick={openTray('account')}
     >
-      <span
-        className="yl-logo"
-        data-tone={toneOf(logoFor(runner))}
-        style={{
-          maskImage: `url("${logoFor(runner)}")`,
-          WebkitMaskImage: `url("${logoFor(runner)}")`,
-        }}
-      />
+      <ProviderLogo src={logoFor(runner)} />
       <SwapText text={shownAccount ? accountName(shownAccount) + later : 'Account in use'} />
     </button>
   )
