@@ -42,6 +42,17 @@ describe('Claude Code update source', () => {
     expect(readFile).not.toHaveBeenCalled()
   })
 
+  it('knows which of its installs keep the running version', async () => {
+    expect((await CLAUDE_UPDATES.check('2.1.226')).beside).toBe(true)
+    // npm replaces the files a running chat still reads.
+    vi.mocked(cliPath).mockResolvedValue(
+      path.join('lib', 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js'),
+    )
+    const npm = await CLAUDE_UPDATES.check('2.1.226')
+    expect(npm.command).toBe('claude update')
+    expect(npm.beside).toBeUndefined()
+  })
+
   it('does not assume an unknown launcher can update itself', async () => {
     vi.mocked(cliPath).mockResolvedValue(path.join('custom', 'claude'))
     expect((await CLAUDE_UPDATES.check('2.1.226')).command).toBeUndefined()

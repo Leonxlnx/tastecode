@@ -69,6 +69,7 @@ export class ProviderUpdateService {
       provider: source.provider,
       displayName: source.displayName,
       updateUrl: source.updater.url,
+      ...(source.updater.notes ? { notesUrl: source.updater.notes } : {}),
       updateAvailable: false,
       canUpdate: false,
     }
@@ -87,6 +88,7 @@ export class ProviderUpdateService {
           latestVersion,
           updateAvailable: isNewerVersion(currentVersion, latestVersion),
           canUpdate: Boolean(result.command),
+          ...(result.command && result.beside ? { besideRunning: true as const } : {}),
         },
         command: result.command,
       }
