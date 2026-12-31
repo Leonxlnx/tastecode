@@ -3627,6 +3627,22 @@ describe('what else the window asks', () => {
     ])
   })
 
+  it('keeps a chat with its agent, also one the list of agents does not have', async () => {
+    const gone = [{ ...PROJECTS[0]!, sessions: [session({ id: 'th-9', provider: 'opencode' })] }]
+    const { service, asked } = engine({
+      'projects.list': () => ({ projects: gone }),
+      'thread.changeProvider': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-9' })
+    await wait()
+    service.handle({ type: 'chat.setup', chat: 'th-9', setup: { account: 'work' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ threadId: 'th-9', provider: 'opencode', accountId: 'work' }),
+    ])
+  })
+
   it('leaves a working chat’s move to the server, which makes it after the turn', async () => {
     const { service, asked } = engine({
       'thread.history': () => ({

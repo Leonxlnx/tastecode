@@ -844,10 +844,16 @@ export function createChatService(deps: {
   ): Pick<ChatInfo, 'nextAccount'> {
     if (chat.account || chat.accountMove) return {}
     // One picked together with another agent goes along with the next message, as that agent does.
-    const to = (chat.move ?? chat.movingMove)?.agent ?? sourceFor(setup)
+    const to = (chat.move ?? chat.movingMove)?.agent ?? shownIn(setup)
     const away = to !== undefined && to !== chat.source
     const next = (away ? thereOf(chat, to).account : chat.settings.nextAccountId) ?? null
     return (chat.mirror.info.nextAccount ?? null) === next ? {} : { nextAccount: next }
+  }
+
+  /** The agent a box shows by its own setup; none for a chat that could not be read. */
+  const shownIn = (setup: ChatSetup): SourceId | undefined => {
+    const ref = parseSourceId(setup.agent)
+    return ref && sourceId(ref)
   }
 
   /** The account picked for `agent`, where the chat is not on that agent yet. */
@@ -3625,7 +3631,7 @@ export function createChatService(deps: {
     const hasAgent = typeof agent === 'string' && agent.length > 0 && !isLegacySource(agent)
     // The box still shows the agent of a move that was refused or taken back: an account picked
     // there is one of that agent's, not of the one the chat is on.
-    const shows = !hasAgent && !chat.move && !chat.movingMove ? sourceFor(before) : undefined
+    const shows = !hasAgent && !chat.move && !chat.movingMove ? shownIn(before) : undefined
     if (change.account && shows !== undefined && shows !== chat.source) {
       const { model, effort, tier } = before
       const box = { agent: shows, model, effort, ...(tier === undefined ? {} : { tier }) }
