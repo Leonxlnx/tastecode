@@ -363,7 +363,7 @@ describe('New project', () => {
   })
 
   it('takes folders dropped on the sheet, and says when there is none among them', async () => {
-    await act(async () => root.render(<NewProject onDone={vi.fn()} />))
+    await act(async () => root.render(<NewProject start="empty" onDone={vi.fn()} />))
     await settle()
     const drop = async () => {
       const event = new Event('drop', { bubbles: true, cancelable: true })

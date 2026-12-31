@@ -443,7 +443,8 @@ describe('folders dropped on the window', () => {
     await drop(host.querySelector('.nd-main')!)
     expect(onLabel()).toBe('New chat')
     expect(projects()).toContain('/work/site')
-    expect(field().textContent).toContain('notes.txt')
+    // The box is drawn first, which takes it a few frames.
+    await act(() => vi.waitFor(() => expect(field().textContent).toContain('notes.txt')))
   })
 
   it('makes no project of one dropped on the chat box', async () => {
