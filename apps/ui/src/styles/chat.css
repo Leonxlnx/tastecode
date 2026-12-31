@@ -5392,7 +5392,6 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* It begins with a button, which stands as far from this side as the last one from the other. */
 .yl-limitc .yl-wrap__tray {
-  justify-content: flex-start;
   padding-left: 8px;
 }
 
