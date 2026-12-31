@@ -25,10 +25,28 @@ const StartedSchema = z.object({
   task_type: z.string().optional(),
 })
 
+const ChildCallSchema = z.object({
+  type: z.literal('tool_use'),
+  id: z.string().min(1),
+  name: z.string().min(1),
+  input: z.record(z.string(), z.unknown()).catch({}),
+})
+const ChildSchema = z.object({ message: z.object({ content: z.array(z.unknown()) }) })
+
+/** The tools a subagent's message calls. */
+export function childCalls(message: unknown): z.infer<typeof ChildCallSchema>[] {
+  const parsed = ChildSchema.safeParse(message)
+  if (!parsed.success) return []
+  return parsed.data.message.content.flatMap((block) => {
+    const call = ChildCallSchema.safeParse(block)
+    return call.success ? [call.data] : []
+  })
+}
+
 /** Calls and tasks kept: a call that starts none, and a task long over, are forgotten with time. */
 const KEPT = 200
 
-type Call = { tool: string; command?: string }
+type Call = { tool: string; command?: string; hidden?: true }
 
 function forgetOldest(map: Map<string, unknown>): void {
   for (const oldest of map.keys()) {
@@ -46,12 +64,16 @@ export class TaskCalls {
   readonly #calls = new Map<string, Call>()
   readonly #tasks = new Map<string, TaskFacts>()
 
-  /** The agent called a tool. */
-  called(toolUseId: string, tool: string, input: Record<string, unknown>): void {
+  /** The agent called a tool. `hidden`: one of its subagents did, which has no row in the chat. */
+  called(toolUseId: string, tool: string, input: Record<string, unknown>, hidden = false): void {
     const command = typeof input['command'] === 'string' ? input['command'].trim() : ''
     if (!command && tool !== MONITOR_TOOL) return
     this.#calls.delete(toolUseId)
-    this.#calls.set(toolUseId, { tool, ...(command ? { command } : {}) })
+    this.#calls.set(toolUseId, {
+      tool,
+      ...(command ? { command } : {}),
+      ...(hidden ? { hidden } : {}),
+    })
     forgetOldest(this.#calls)
   }
 
@@ -65,7 +87,7 @@ export class TaskCalls {
     this.#tasks.set(task_id, {
       ...(kind ? { kind } : {}),
       ...(call?.command ? { command: call.command } : {}),
-      ...(tool_use_id ? { itemId: `${tool_use_id}-call` } : {}),
+      ...(tool_use_id && !call?.hidden ? { itemId: `${tool_use_id}-call` } : {}),
     })
     forgetOldest(this.#tasks)
     return true

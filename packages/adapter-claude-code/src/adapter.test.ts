@@ -5150,6 +5150,44 @@ describe('Claude scheduled wake-ups', () => {
     expect(told).toBe(3)
   })
 
+  it('says what a subagent left running runs, and leads to no row for it', async () => {
+    const { adapter, query } = await looping()
+    const send = async (message: object) => {
+      query.emitMessage({
+        ...message,
+        uuid: crypto.randomUUID(),
+        session_id: 'session-1',
+      } as unknown as SDKMessage)
+      await tick()
+    }
+    const input = { command: 'pnpm dev', description: 'Start the server' }
+    await send({
+      type: 'assistant',
+      message: {
+        id: 'msg_child',
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'toolu_child', name: 'Bash', input }],
+      },
+      parent_tool_use_id: 'toolu_agent',
+    })
+    await send({
+      type: 'system',
+      subtype: 'task_started',
+      task_id: 'b1',
+      tool_use_id: 'toolu_child',
+      task_type: 'local_bash',
+      description: 'Start the server',
+    })
+    await send({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'Start the server' }],
+    })
+    expect(adapter.backgroundTaskList()).toEqual([
+      { id: 'b1', description: 'Start the server', kind: 'command', command: 'pnpm dev' },
+    ])
+  })
+
   it('says what a background task is, what it runs and which call started it', async () => {
     const { adapter, query } = await looping()
     const send = async (message: object) => {

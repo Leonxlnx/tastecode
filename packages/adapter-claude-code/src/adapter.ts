@@ -65,7 +65,7 @@ import type { SavedRecord } from './history-items.js'
 import { PartialPath } from './partial-path.js'
 import { carryClaudeSession } from './session-copy.js'
 import { taskEnd, taskOutput, type ClaudeTaskEnd } from './task-end.js'
-import { TaskCalls, type TaskFacts } from './task-kind.js'
+import { childCalls, TaskCalls, type TaskFacts } from './task-kind.js'
 import {
   claudeSdkSpawner,
   createClaudeQuery,
@@ -2729,6 +2729,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // the live transcript must too, and they must not touch the main plan or model label.
       if (message.parent_tool_use_id) {
         this.#subagents.onChildMessage(message)
+        // What a subagent leaves running is listed as any other, by what its own call runs.
+        for (const call of childCalls(message))
+          this.#taskCalls.called(call.id, call.name, call.input, true)
         return
       }
       this.#savedThrough = message.uuid
