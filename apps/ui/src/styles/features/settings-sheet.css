@@ -206,9 +206,11 @@
   min-height: 0;
 }
 
+/* A clear gap between two pages: the light of one never touches the light of the one that is up. */
 .f-set__group {
   display: flex;
   flex-direction: column;
+  gap: 4px;
 }
 
 /* What a group is, said once and quietly, close to its pages and well clear of the ones before. */
@@ -244,7 +246,7 @@
   flex: none;
   align-items: center;
   gap: 10px;
-  height: 34px;
+  height: 32px;
   padding: 0 10px;
   color: var(--nd-text);
   font: 400 14px / 18px var(--font-ui);
@@ -294,10 +296,11 @@
 .f-set__page:focus-visible::after {
   content: '';
   position: absolute;
-  inset: 1px;
-  border-radius: 11px;
+  inset: 0;
+  border-radius: var(--yl-r-control);
   corner-shape: squircle;
   outline: 1.5px solid var(--nd-text);
+  outline-offset: -1.5px;
 }
 
 .f-set__name {
