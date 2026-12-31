@@ -38,6 +38,11 @@ vi.mock('./workspace', () => ({ addFolder, openFolders }))
 const pickFolder = vi.hoisted(() => vi.fn<() => Promise<string | null>>(async () => null))
 const pickFolders = vi.hoisted(() => vi.fn<() => Promise<string[]>>(async () => []))
 vi.mock('./host', () => ({ pickFolder, pickFolders }))
+const foldersOf = vi.hoisted(() => vi.fn<() => Promise<string[]>>(async () => []))
+vi.mock('./features/sidebar/folderDrop', () => ({
+  foldersIn: (transfer: DataTransfer) => transfer.files.length,
+  foldersOf,
+}))
 vi.mock('./projectDialog', () => ({ closeNewProject }))
 // happy-dom has no popovers, and no workers for the busy spinner.
 vi.mock('./Tip', () => ({ Tip: () => null }))
@@ -355,6 +360,24 @@ describe('New project', () => {
     expect(openFolders).toHaveBeenCalledExactlyOnceWith(['D:/work/site', 'D:/work/api', 'D:/docs'])
     expect(addFolder).not.toHaveBeenCalled()
     expect(closeNewProject).toHaveBeenCalledOnce()
+  })
+
+  it('takes folders dropped on the sheet, and says when there is none among them', async () => {
+    await act(async () => root.render(<NewProject onDone={vi.fn()} />))
+    await settle()
+    const drop = async () => {
+      const event = new Event('drop', { bubbles: true, cancelable: true })
+      Object.assign(event, { dataTransfer: { files: [new File([''], 'x')] } })
+      await act(async () => void page.querySelector('.yl-np')!.dispatchEvent(event))
+      await settle()
+      return event.defaultPrevented
+    }
+    expect(await drop()).toBe(true)
+    expect(page.textContent).toContain('That isn’t a folder that can be opened.')
+    foldersOf.mockResolvedValueOnce(['D:/work/site', 'D:/work/api'])
+    await drop()
+    expect(page.textContent).not.toContain('That isn’t a folder')
+    expect(page.querySelector('.yl-np__title')!.textContent).toBe('2 folders')
   })
 
   it('closes at once when there is nothing to say', async () => {

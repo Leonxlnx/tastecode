@@ -410,6 +410,7 @@ describe('folders dropped on the window', () => {
   const FILES = [new File([''], 'site'), new File(['words'], 'notes.txt', { type: 'text/plain' })]
   const drop = async (on: Element, files = FILES) => {
     bridge.yolren = {
+      pathForFile: () => '',
       dropped: async (all: File[]) =>
         all.map(({ name }) =>
           name === 'site' ? { name, folder: '/work/site' } : { name, why: 'file' },
@@ -433,7 +434,7 @@ describe('folders dropped on the window', () => {
     (JSON.parse(localStorage.getItem('yolren.projects') ?? '[]') as { id: string }[]).map(
       (one) => one.id,
     )
-  const box = () => host.querySelector('.yl-page[data-on] .yl-chat__field')!
+  const field = () => host.querySelector('.yl-page[data-on] .yl-chat__field')!
 
   it('shows a new chat in the project from any page, with the files among them in its box', async () => {
     await start()
@@ -442,12 +443,12 @@ describe('folders dropped on the window', () => {
     await drop(host.querySelector('.nd-main')!)
     expect(onLabel()).toBe('New chat')
     expect(projects()).toContain('/work/site')
-    expect(box().textContent).toContain('notes.txt')
+    expect(field().textContent).toContain('notes.txt')
   })
 
   it('makes no project of one dropped on the chat box', async () => {
     await start()
-    await drop(box().querySelector('[contenteditable]')!)
+    await drop(field())
     expect(projects()).not.toContain('/work/site')
   })
 })
