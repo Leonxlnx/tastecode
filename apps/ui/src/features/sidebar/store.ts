@@ -60,6 +60,8 @@ let state: State = {
 }
 const listeners = new Set<() => void>()
 let notices = 0
+/** Words that wait for an Undo to be over (`show`). */
+let waits: Notice | null = null
 
 function set(change: Partial<State>) {
   const was = state.notice
@@ -190,7 +192,8 @@ function hear(message: HostMessage) {
       return set({ engine: message.state })
     case 'engine.notice':
       // Turned down: what the server says counts again.
-      return set({ notice: { text: message.text, n: ++notices }, wishes: new Map() })
+      set({ wishes: new Map() })
+      return show({ text: message.text, n: ++notices })
     case 'chat.list': {
       const byId = new Map(message.chats.map((chat) => [chat.id, chat]))
       if (!pinsMoved()) movePins(byId)
@@ -341,10 +344,20 @@ export function sayNotice(
   undo?: Notice['undo'],
   more: Pick<Notice, 'stays' | 'left'> = {},
 ) {
-  set({ notice: { text, n: ++notices, ...(undo ? { undo } : {}), ...more } })
+  show({ text, n: ++notices, ...(undo ? { undo } : {}), ...more })
+}
+
+/** Something that can only be taken back while its notice is up (`left`) keeps its place: words
+    that offer nothing themselves come after it. */
+function show(notice: Notice) {
+  if (state.notice?.left && !notice.undo) waits = notice
+  else set({ notice })
 }
 
 /** The notice has been shown: it goes. */
 export function doneNotice(n: number) {
-  if (state.notice?.n === n) set({ notice: null })
+  if (state.notice?.n !== n) return
+  const next = waits
+  waits = null
+  set({ notice: next })
 }

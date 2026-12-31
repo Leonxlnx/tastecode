@@ -47,8 +47,6 @@ const asked = new Map<string, ReturnType<typeof setTimeout>>()
 /** What came of those asked for since the lists last stood still. */
 let kept: { title: string; why: string | undefined }[] = []
 let used: string[] = []
-/** Words that wait for an Undo to be over: said now they would take it away. */
-let owed: string | null = null
 
 function save() {
   try {
@@ -155,9 +153,7 @@ function next() {
   const words = keptWords(kept, used)
   kept = []
   used = []
-  if (!words) return
-  if (offered) owed = words
-  else sayNotice(words)
+  if (words) sayNotice(words)
 }
 
 /** Undo is over for these. */
@@ -215,20 +211,12 @@ export function deleteChats(
     {
       stays: DELETE_UNDO_MS,
       left: () => {
-        if (!mine.over) {
-          over()
-          due(ids)
-        }
-        sayOwed()
+        if (mine.over) return
+        over()
+        due(ids)
       },
     },
   )
-}
-
-function sayOwed() {
-  if (!owed || offered) return
-  sayNotice(owed)
-  owed = null
 }
 
 /** Listens for what comes of each, and deletes what a window that closed had still to delete. */

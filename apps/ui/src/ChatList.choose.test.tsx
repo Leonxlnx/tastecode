@@ -378,6 +378,19 @@ describe('deleting several chats', () => {
     expect(localStorage.getItem('tastecode.chats.deleting')).toBeNull()
   })
 
+  it('words that come meanwhile wait for the Undo, which is the only way back', async () => {
+    list([chat('c1'), chat('c2')])
+    await show()
+    await key(main('c1'), 'Delete')
+    await act(async () => tell({ type: 'engine.notice', text: 'The disk is full.' }))
+    expect(notice()).toBe('Chat deleted')
+    await pass(DELETE_UNDO_MS / 2)
+    expect(sent('chat.delete')).toEqual([])
+    await undo()
+    expect(titles()).toEqual(['c1', 'c2'])
+    expect(notice()).toBe('The disk is full.')
+  })
+
   it('asks once when a chat is at work or has unsaved work in its own folder', async () => {
     list([
       chat('c1'),
