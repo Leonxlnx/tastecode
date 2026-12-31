@@ -72,7 +72,8 @@ describe('detectProviders', () => {
     const prewarmed = prewarmProviders(sharedSystem)
     expect(detectProviders(sharedSystem)).toBe(prewarmed)
     await prewarmed
-    expect(installedChecks).toBe(7)
+    // One look for each CLI, and one for the npm that OpenCode is installed with.
+    expect(installedChecks).toBe(8)
   })
 
   it('re-reads the PATH before looking for binaries after the launch listing', async () => {
