@@ -80,13 +80,16 @@
 }
 
 .f-form .f-form__text {
+  --f-form-end: 12px;
+
   display: block;
   field-sizing: content;
   min-height: 74px;
   max-height: min(320px, 44vh);
-  padding: 2px var(--f-form-pad) 12px;
-  /* More than it shows goes on under the choices, and does not end at them as if that were all. */
-  mask-image: linear-gradient(#000 calc(100% - 12px), transparent);
+  padding: 2px var(--f-form-pad) var(--f-form-end);
+  /* More than it shows goes on under the choices, and does not end at them as if that were all. The
+     last line itself stays clear of it. */
+  mask-image: linear-gradient(#000 calc(100% - var(--f-form-end)), transparent);
   overflow-y: auto;
   overscroll-behavior: contain;
   resize: none;
@@ -357,7 +360,14 @@
 }
 
 .f-form__step > .f-form__text[data-small] {
-  padding: 9px 40px 6px calc(var(--f-form-pad) + 22px);
+  --f-form-end: 6px;
+
+  padding: 9px 40px var(--f-form-end) calc(var(--f-form-pad) + 22px);
+}
+
+/* The first step of a schedule has nothing under its words. */
+.f-form__step > .f-form__text[data-small]:last-child {
+  --f-form-end: 2px;
 }
 
 .f-form__number {
@@ -394,7 +404,9 @@
 }
 
 .f-form__choices ~ .f-form__text[data-small] {
-  padding-block: 4px 2px;
+  --f-form-end: 2px;
+
+  padding-block: 4px var(--f-form-end);
 }
 
 .f-form .f-form__drop {
