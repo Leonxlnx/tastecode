@@ -86,6 +86,27 @@ export function readFrom(el: Element): boolean {
       return !view.follows() && el.getBoundingClientRect().top < box.getBoundingClientRect().bottom
   return false
 }
+/** Whether the reader has something in the column `el` in hand that would be gone once it folds:
+    text they marked, or a step or a stretch they opened there. Until it has left the view at
+    the top. */
+export function inHand(el: Element): boolean {
+  for (const [box] of followers) {
+    if (!box.contains(el)) continue
+    const top = box.getBoundingClientRect().top
+    const marked = document.getSelection()
+    if (marked && !marked.isCollapsed && marked.rangeCount > 0) {
+      const range = marked.getRangeAt(0)
+      if (range.intersectsNode(el) && range.getBoundingClientRect().bottom > top) return true
+    }
+    // One in a fold (Earlier.tsx, a finished turn) stays where it is whatever leaves the column.
+    return [...el.querySelectorAll('.yl-steps .yl-tl__row[aria-expanded="true"]')].some(
+      (row) =>
+        !row.closest('.yl-work, [inert]') &&
+        row.closest('.yl-tl, .yl-steps')!.getBoundingClientRect().bottom > top,
+    )
+  }
+  return false
+}
 
 /** The view was put somewhere else by the app itself (Latest, a step to one of your messages, a
     message sent): a glide of Find's that is still under way gives way to that (FindBar.tsx). */

@@ -78,6 +78,21 @@ function workflowOf({ name, phases, agents, ...told }: Workflow): ChatWorkflow {
   }
 }
 
+/** A workflow that is over: none of its agents works or waits any more. One the app closed under is
+    not told so; its last snapshot has them as they were. */
+const settled = (workflow: ChatWorkflow): ChatWorkflow => ({
+  ...workflow,
+  ...(workflow.agents
+    ? {
+        agents: workflow.agents.map((agent): ChatWorkflowAgent => {
+          if (agent.state !== 'running' && agent.state !== 'queued') return agent
+          const { now: _now, ...rest } = agent
+          return { ...rest, state: 'stopped' }
+        }),
+      }
+    : {}),
+})
+
 /**
  * A helper from its snapshot on the call that started it. What it reported isn't here: the
  * row carries it as its output (`report` is added where the row isn't at hand).
@@ -86,6 +101,7 @@ export function helperOf(item: Pick<Item, 'id' | 'createdAt'>, agent: Subagent):
   const state = STATES[agent.state]
   const running = state === 'running'
   const task = agent.description?.trim()
+  const workflow = agent.workflow && workflowOf(agent.workflow)
   return {
     item: item.id,
     ...(agent.provider
@@ -96,7 +112,7 @@ export function helperOf(item: Pick<Item, 'id' | 'createdAt'>, agent: Subagent):
     ...(agent.name ? { name: agent.name } : {}),
     ...(agent.type ? { type: agent.type } : {}),
     ...(task ? { task } : {}),
-    ...(agent.workflow ? { workflow: workflowOf(agent.workflow) } : {}),
+    ...(workflow ? { workflow: running ? workflow : settled(workflow) } : {}),
     state,
     ...(agent.background ? { background: true } : {}),
     ...(agent.toolUses ? { tools: agent.toolUses } : {}),
@@ -132,7 +148,12 @@ export function endedWithTurn(
 ): ChatHelper {
   if (helper.state !== 'running') return helper
   const { now: _now, needs: _needs, asking: _asking, queued: _queued, ...rest } = helper
-  return { ...rest, state: how, ...(at === undefined ? {} : { ended: Math.max(at, helper.at) }) }
+  return {
+    ...rest,
+    ...(rest.workflow ? { workflow: settled(rest.workflow) } : {}),
+    state: how,
+    ...(at === undefined ? {} : { ended: Math.max(at, helper.at) }),
+  }
 }
 
 const isHelperRow = (item: ChatItem): item is ToolRowWithHelper =>

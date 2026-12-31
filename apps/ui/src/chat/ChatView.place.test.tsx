@@ -401,6 +401,25 @@ describe('a hit of the palette', () => {
     expect(current()?.startContainer.nodeValue).toBe('login two')
   })
 
+  it('starts at the first match of a turn that a restart cut, whichever part a hit is in', async () => {
+    await history([
+      ...turns,
+      asked('u3', 'Go on'),
+      said('m3', 'login three'),
+      { ...ended(3), state: 'stopped', cut: true } as ChatItem,
+      { id: 'went-on-x', kind: 'notice', text: 'Went on after the app restarted' },
+      said('m4', 'login four'),
+      ended(4),
+      asked('u5', 'Thanks'),
+      said('m5', 'login five'),
+      ended(5),
+    ])
+    await draw()
+    await act(async () => askFind('c1', 'login', '', 't3'))
+    await wait(400)
+    expect(current()?.startContainer.nodeValue).toBe('login three')
+  })
+
   it('marks the place in a chat that comes up with it, not only in the one on the screen', async () => {
     await history(turns)
     await act(async () => askFind('c1', 'login', '', 't2'))

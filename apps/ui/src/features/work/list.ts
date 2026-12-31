@@ -5,8 +5,9 @@
  */
 import type { AgentId, ChatHelper, ChatSummary, ScheduledChat } from '@yolren/contracts'
 import { dayHead } from '../../when'
-import type { Task } from '../../tasks'
+import { oneLine, type Task } from '../../tasks'
 import { endOf as helperEnd, type Asks } from '../subagents/asked'
+import { isWorkflow } from './words'
 
 /** A run of a schedule, while it is not over: a chat of its own, which no other one waits for. */
 export type ScheduledRun = {
@@ -78,6 +79,23 @@ export function scheduledRuns(
   })
 }
 
+type Flow = { at: number; words: string }
+const flowsOf = (helpers: readonly ChatHelper[]) =>
+  helpers.flatMap((helper): Flow[] =>
+    helper.task && isWorkflow(helper) ? [{ at: helper.at, words: oneLine(helper.task) }] : [],
+  )
+
+/** Whether a task kept from before the app said what one is (no `kind`, no `item`) is one of these
+    workflows: both have its words, and the task began with the row or after it. */
+function isKeptOf(task: Task, flows: readonly Flow[] = []) {
+  if (!flows.length || task.kind || task.item || !task.live) return false
+  const said = oneLine(task.command).replace(/…$/, '')
+  return (
+    said !== '' &&
+    flows.some(({ at, words }) => at <= task.started + 1000 && words.startsWith(said))
+  )
+}
+
 /** All of it, each once: a workflow is a task of its chat and a row of it as well. */
 export function gather(
   tasks: readonly Task[],
@@ -95,7 +113,9 @@ export function gather(
     run,
   }))
   const known = new Set<string>()
-  for (const [chat, list] of helpers)
+  const flows = new Map<string, Flow[]>()
+  for (const [chat, list] of helpers) {
+    flows.set(chat, flowsOf(list))
     for (const helper of list) {
       const id = helperId(chat, helper.item)
       known.add(id)
@@ -103,8 +123,10 @@ export function gather(
       const end = running ? 0 : helperEnd(helper)
       all.push({ id, chat, from: titleOf(chat), running, at: helper.at, end, helper })
     }
+  }
   for (const task of tasks) {
     if (task.chat && task.item && known.has(helperId(task.chat, task.item))) continue
+    if (task.chat && isKeptOf(task, flows.get(task.chat))) continue
     all.push({
       id: task.id,
       chat: task.chat,

@@ -84,7 +84,7 @@ import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
 import { QueueRowActs, useQueue, useWaiting, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
-import { asOneTurn } from './one-turn'
+import { asOneTurn, partsBefore } from './one-turn'
 import { CONTINUE } from './resume'
 import { useRunsLong } from './StepSays'
 import { chatFolder } from './folder'
@@ -620,7 +620,7 @@ const ChatRow = memo(function ChatRow({
   keep?: string | undefined
 }) {
   const flow = chatflow({ chat: id, working, queue, points })
-  if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
+  if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} out />
   if (row.kind === 'work')
     return <WorkView row={row} chat={id} gather={gather} under={under} keep={keep} />
   if (row.kind === 'earlier')
@@ -1112,7 +1112,14 @@ export function ChatView({
     const said = hit.item ? itemEl(col, hit.item) : null
     if (said || !hit.turn) return said
     const { rows: all, starts: firsts } = nav.current
-    const end = all.find((row) => row.kind === 'item' && row.item.id === `turn:${hit.turn}`)
+    // One that went on after a restart ends in its last part's row, whichever part the hit is in.
+    const name = `turn:${hit.turn}`
+    const end = all.find(
+      (row) =>
+        row.kind === 'item' &&
+        row.item.kind === 'turn' &&
+        (row.item.id === name || partsBefore(row.item).includes(name)),
+    )
     const first = end ? firsts[end.turn] : working ? firsts.at(-1) : undefined
     return first === undefined
       ? null

@@ -116,6 +116,25 @@ describe('the runs of schedules', () => {
 })
 
 describe('what ended', () => {
+  it('has a workflow once that an older version of the app kept without a word of what it is', () => {
+    const at = now - 2 * HOUR
+    const kept = (id: string, command: string, started = at + 4000) =>
+      task(id, 'x', at + HOUR, { command, started, live: { threadId: 'x', taskId: id } })
+    const flow = helper('call-1', at, {
+      state: 'done',
+      ms: HOUR,
+      name: 'Workflow',
+      task: 'Review the whole change',
+    })
+    const ends = (tasks: Task[]) => days(all(tasks, { x: [flow] }), 'x')
+    expect(ends([kept('w1', 'Review the whole change')])).toEqual([
+      ['This chat', 'Today', ['call-1']],
+    ])
+    // A command is none, nor is the run before it.
+    expect(ends([kept('dev', 'pnpm dev')])[0]![2]).toHaveLength(2)
+    expect(ends([kept('w0', 'Review the whole change', at - HOUR)])[0]![2]).toHaveLength(2)
+  })
+
   it('stands by day, the open chat’s first', () => {
     const work = all(
       [

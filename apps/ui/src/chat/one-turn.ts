@@ -35,12 +35,17 @@ const isContinue = (item: ChatItem) =>
   'text' in item.parts[0]! &&
   item.parts[0].text === CONTINUE
 
+/** Nothing the chat has come to yet: a line of the app's own, or a message of yours that waits for
+    the turn to end (it stands where it was sent until it goes). */
+const isNothingYet = (item: ChatItem) =>
+  item.kind === 'notice' || (item.kind === 'user' && item.queued === true)
+
 /** The cut turn's end that something said now goes on from: the last thing in the list, but for
-    lines of the app's own. */
+    lines of the app's own and messages that wait. */
 function cutEnd(list: readonly ChatItem[]): number {
   for (let at = list.length - 1; at >= 0; at--) {
     const item = list[at]!
-    if (item.kind === 'notice') continue
+    if (isNothingYet(item)) continue
     return item.kind === 'turn' && item.cut ? at : -1
   }
   return -1
@@ -69,11 +74,14 @@ function whole(before: TurnEnd, end: TurnEnd): TurnEnd {
   const was = made.get(end)
   if (was?.before === before) return was.whole
   const tokens = (before.tokens ?? 0) + (end.tokens ?? 0)
+  // What another agent found in the first part's changes is said of the turn, too.
+  const checks = [...(before.checks ?? []), ...(end.checks ?? [])]
   const one: TurnEnd = {
     ...end,
     ms: before.ms + end.ms,
     files: filesOf([before, end]),
     ...(tokens > 0 ? { tokens } : {}),
+    ...(checks.length > 0 ? { checks } : {}),
   }
   earlier.set(one, {
     ends: [...partsBefore(before), before.id],
@@ -132,7 +140,7 @@ export function asOneTurn(
   }
   if (goesOn) {
     if (!before && cutEnd(items ?? list) >= 0) join(list.length)
-  } else if (before && byItself && items?.slice(place).every((item) => item.kind === 'notice')) {
+  } else if (before && byItself && items?.slice(place).every(isNothingYet)) {
     // It was to go on and never did: it ends where it was cut, with its card and its Continue.
     items.splice(place, 0, before)
     before = undefined

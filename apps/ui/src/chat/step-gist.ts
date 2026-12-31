@@ -152,7 +152,8 @@ const TAKES = {
   list: /^-(?:depth|maxdepth|mindepth|filter|include|exclude|name|iname|path|type|L|I|not|newer|size|mtime)$/i,
 }
 /** Where something is written or done with what is found: more than a look. */
-const ACTS = /^(?:-exec|-execdir|-delete|-ok|-i(?:\..*)?|--in-place(?:=.*)?|--replace(?:=.*)?|-r)$/
+const ACTS =
+  /^(?:-exec|-execdir|-delete|-ok|-okdir|-f(?:print0?|printf|ls)|-[xX]|--exec(?:-batch)?(?:=.*)?|-i(?:\..*)?|--in-place(?:=.*)?|--replace(?:=.*)?|-r)$/
 
 const isFlag = (word: string) => /^-{1,2}[A-Za-z0-9]/.test(word)
 /** `> out.txt`, `2>&1`, `2>/dev/null`: where its output goes. */

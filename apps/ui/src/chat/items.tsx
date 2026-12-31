@@ -741,21 +741,29 @@ const FOLDING = 8
 /**
  * A stretch of the agent's steps: what it did between two of its texts. Those that have ended are
  * one line that says what they were and opens to them, one short line each; a step alone is its own
- * line. What still runs, or asks for a yes, stands under it.
+ * line. What still runs, or asks for a yes, stands under it, and so does one you opened there as it
+ * ran: it ends under your eyes and stays, until you close it or the line.
  */
 export function Steps({
   chat,
   items,
   live,
+  out,
 }: {
   chat: string
   items: (Tool | Of<'thinking'>)[]
   /** It is the stretch the agent is in now. */
   live: boolean
+  /** It stands in the column itself, not in a fold of its turn's work. */
+  out?: boolean
 }) {
   const fold = `steps:${items[0]?.id ?? ''}`
   const [opened, setOpened] = useOpen(fold)
-  const searching = useContext(Folds)?.searching
+  const column = useContext(Folds)
+  const searching = column?.searching
+  const [tidied, setTidied] = useState(false)
+  const keeps = (item: { id: string }) =>
+    out === true && !tidied && column?.opened.has(item.id) === true
   const tools = items.filter((item): item is Tool => item.kind === 'tool')
   const ids = new Set(tools.map((tool) => tool.id))
   const tops: Tool[] = []
@@ -790,6 +798,7 @@ export function Steps({
   const inSight = Math.min(last + 1 - FOLDING, unfinished < 0 ? last : unfinished)
   const newest = rows.findIndex(({ at }) => at >= inSight)
   const from = folds && !opened && !searching && rows.length > FEW ? Math.max(0, newest) : 0
+  const drawn = from > 0 ? rows.filter(({ item }, nth) => nth >= from || keeps(item)) : rows
   return (
     <div className="yl-steps" data-run={items[0]!.id}>
       <StepFold open={folds}>
@@ -797,7 +806,10 @@ export function Steps({
           className="yl-tl__row yl-steps__sum"
           aria-expanded={opened}
           tabIndex={folds ? undefined : -1}
-          onClick={() => setOpened(!opened)}
+          onClick={() => {
+            if (opened) setTidied(true)
+            setOpened(!opened)
+          }}
         >
           <span className="yl-tl__detail">
             {summary(
@@ -808,9 +820,9 @@ export function Steps({
           <ChevronIcon className="yl-tl__chev" size={14} />
         </button>
       </StepFold>
-      <LongRows count={rows.length - from} within="yl-steps">
+      <LongRows count={drawn.length} within="yl-steps">
         {(nth) => {
-          const { item, at } = rows[from + nth]!
+          const { item, at } = drawn[nth]!
           return item.kind === 'thinking' ? (
             <StepFold
               key={item.id}
@@ -826,7 +838,7 @@ export function Steps({
               id={fold}
               item={item}
               within={folds && isOver(item)}
-              open={!folds || opened || !isOver(item)}
+              open={!folds || opened || !isOver(item) || keeps(item)}
               quick={!opened && !searching}
             >
               <ToolRow chat={chat} item={item} kids={kids.get(item.id) ?? NO_TOOLS} />

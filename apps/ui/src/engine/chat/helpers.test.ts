@@ -139,6 +139,24 @@ describe('helperOf', () => {
     expect(helperOf(at, agent({ workflow: told })).workflow).toMatchObject({ total: 22, ended: 7 })
   })
 
+  it('has no agent of a workflow at work any more once that is over', () => {
+    const at = { id: 'c1', createdAt: 1000 }
+    const agents = [
+      { id: '1', state: 'completed' as const, durationMs: 9 },
+      { id: '2', state: 'running' as const, startedAt: 5, doing: 'Reading a.ts' },
+      { id: '3', state: 'queued' as const },
+    ]
+    // The app closed under it: its last snapshot has them as they were.
+    const cut = helperOf(at, agent({ state: 'interrupted', workflow: { agents, total: 3 } }))
+    expect(cut.workflow!.agents).toEqual([
+      { id: '1', state: 'done', ms: 9 },
+      { id: '2', state: 'stopped', at: 5 },
+      { id: '3', state: 'stopped' },
+    ])
+    const runs = helperOf(at, agent({ workflow: { agents, total: 3 } }))
+    expect(endedWithTurn(runs, 'stopped', 20).workflow).toEqual(cut.workflow)
+  })
+
   it('names the four ways a helper can stand', () => {
     const states = (['running', 'completed', 'failed', 'interrupted'] as const).map(
       (state) => helperOf({ id: 'c', createdAt: 0 }, agent({ state })).state,
