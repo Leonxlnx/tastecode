@@ -47,7 +47,7 @@ export function firstLine(text: string) {
 export function marksOf(items: readonly ChatItem[], working: boolean): Mark[] {
   const marks: Mark[] = []
   let open: Mark | null = null
-  for (const item of withCompactions(asOneTurn(items).items, working)) {
+  for (const item of withCompactions(asOneTurn(items, working).items, working)) {
     if (item.kind === 'user') {
       if (item.queued) continue
       const text = item.parts.map((part) => ('text' in part ? part.text : '')).join('')

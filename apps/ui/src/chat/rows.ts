@@ -476,7 +476,7 @@ function rowsWith(list: readonly ChatItem[], fold: boolean, working: boolean) {
     if (run) rows[rows.length - 1] = keptRun(run)
     run = null
   }
-  for (const item of withCompactions(asOneTurn(list).items, working)) {
+  for (const item of withCompactions(asOneTurn(list, working).items, working)) {
     if (item.kind === 'tool' || item.kind === 'thinking') {
       if (item.kind === 'tool' && item.file && item.hunks?.length && item.state === 'done')
         changed.push(item)

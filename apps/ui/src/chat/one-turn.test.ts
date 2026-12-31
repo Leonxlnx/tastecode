@@ -104,6 +104,17 @@ describe('a turn that went on after a restart', () => {
     expect(asOneTurn(list).items.at(-1)).toMatchObject({ kind: 'turn', cut: true, ms: 4 * M })
   })
 
+  it('keeps it too where the app was to go on and nothing came of it', () => {
+    const list = [user('ask'), ran('one'), cut('t1', 3 * M), went('x')]
+    expect(asOneTurn(list).items).toEqual(list.slice(0, 3))
+    expect(asOneTurn(list).worked).toBe(0)
+    // While it is at work it only has not done anything yet.
+    expect(asOneTurn(list, true)).toMatchObject({ worked: 3 * M })
+    expect(asOneTurn(list, true).items).toEqual(list.slice(0, 2))
+    expect(chatRowsOf(list).rows.at(-1)).toMatchObject({ item: { kind: 'turn', cut: true } })
+    expect(chatRowsOf(list, true).rows.map((row) => row.kind)).toEqual(['item', 'steps'])
+  })
+
   it('is one under way again before anything says that it goes on', () => {
     const list = [user('ask'), ran('one'), cut('t1', 3 * M)]
     expect(asOneTurn(list, true)).toMatchObject({ worked: 3 * M })

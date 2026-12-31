@@ -102,26 +102,40 @@ export function asOneTurn(
 ): { items: readonly ChatItem[]; worked: number } {
   let items: ChatItem[] | undefined
   let before: TurnEnd | undefined
+  // Where the end of that part stood, and whether the app was to go on from it by itself.
+  let place = 0
+  let byItself = false
   const join = (upTo: number, said = items ?? list.slice(0, upTo)) => {
     const cut = cutEnd(said)
     if (cut < 0) return false
     items = said
+    place = cut
     before = items.splice(cut, 1)[0] as TurnEnd
     return true
   }
   for (let at = 0; at < list.length; at++) {
     const item = list[at]!
     if (isWentOn(item)) {
-      if (!join(at)) items ??= list.slice(0, at)
+      if (join(at)) byItself = true
+      else items ??= list.slice(0, at)
       continue
     }
-    if (isContinue(item) && join(at)) continue
+    if (isContinue(item) && join(at)) {
+      byItself = false
+      continue
+    }
     if (!items) continue
     if (item.kind === 'turn' && before) {
       items.push(whole(before, item))
       before = undefined
     } else items.push(item)
   }
-  if (goesOn && !before && cutEnd(items ?? list) >= 0) join(list.length)
+  if (goesOn) {
+    if (!before && cutEnd(items ?? list) >= 0) join(list.length)
+  } else if (before && byItself && items?.slice(place).every((item) => item.kind === 'notice')) {
+    // It was to go on and never did: it ends where it was cut, with its card and its Continue.
+    items.splice(place, 0, before)
+    before = undefined
+  }
   return { items: items ?? list, worked: before?.ms ?? 0 }
 }
