@@ -24,7 +24,7 @@ const choice = (name: string, more: Partial<AgentChoice> = {}): AgentChoice => (
 const npm = { canInstall: true, install: 'npm install -g tool' }
 
 describe('the menu of all agents', () => {
-  it('puts what is here first, then what one press installs, then what takes steps', () => {
+  it('puts what is here first, then what one press installs, then what waits for a program or takes steps', () => {
     const rows = agentRows({
       roster: [
         choice('Zeta', npm),
@@ -39,8 +39,8 @@ describe('the menu of all agents', () => {
       ['On this computer', 'Here', true],
       ['Install in one press', 'alpha', undefined],
       ['Install in one press', 'Zeta', 'Installing'],
+      ['Needs Node.js first', 'Waits', undefined],
       ['Install in a few steps', 'Guide', undefined],
-      ['Install in a few steps', 'Waits', 'Needs Node.js'],
     ])
     // Nothing is asked of one that is here, is on its way, or is only installed by its page.
     expect(rows.filter((row) => row.ask).map((row) => row.label)).toEqual(['alpha', 'Waits'])

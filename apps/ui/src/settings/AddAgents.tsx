@@ -1,8 +1,8 @@
 /**
- * Settings › Agents: every agent there is, behind the tool in the section's heading, in three groups:
- * what is on this computer, with a switch that lists it or stops listing it, the menu left open; what
- * can be installed from here, which shows the line that does it before it runs (InstallAsk.tsx); and
- * what takes a few steps on its makers' page. The line under a name says who makes it. Listed agents
+ * Settings › Agents: every agent there is, behind the tool in the section's heading, in groups: what
+ * is on this computer, with a switch that lists it or stops listing it, the menu left open; what can
+ * be installed from here, which shows the line that does it before it runs (InstallAsk.tsx); what can
+ * be too once a program it needs is here; and what takes a few steps on its makers' page. The line under a name says who makes it. Listed agents
  * are the only ones the model picker and Settings show (the server's provider roster, as the classic
  * client's Settings › Providers keeps it). Shown only where the server can say which.
  */
@@ -23,7 +23,13 @@ const HERE = 'On this computer'
 const PRESS = 'Install in one press'
 const STEPS = 'Install in a few steps'
 const groupOf = (choice: AgentChoice) =>
-  choice.installed !== false ? HERE : canInstallNow(choice) ? PRESS : STEPS
+  choice.installed !== false
+    ? HERE
+    : canInstallNow(choice)
+      ? PRESS
+      : choice.canInstall && choice.needs
+        ? `Needs ${choice.needs} first`
+        : STEPS
 
 /** Under its name: what it is and whose; how it stands where that isn't known. */
 const aboutOf = (choice: AgentChoice) =>
@@ -33,26 +39,26 @@ const aboutOf = (choice: AgentChoice) =>
 
 /** The rows of the menu, group by group; what isn't here in the order of its names. */
 export function agentRows({ roster, runs }: Pick<AgentsSetup, 'roster' | 'runs'>): Choice[] {
-  const byName = (group: string) =>
-    roster
-      .filter((choice) => groupOf(choice) === group)
-      .toSorted((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }))
+  const all = roster.map((choice) => ({ choice, group: groupOf(choice) }))
+  const named = all.toSorted((a, b) =>
+    a.choice.name.localeCompare(b.choice.name, 'en', { sensitivity: 'base' }),
+  )
+  const waits = new Set(named.map(({ group }) => group))
+  for (const group of [HERE, PRESS, STEPS]) waits.delete(group)
   return [
-    ...roster.filter((choice) => groupOf(choice) === HERE),
-    ...byName(PRESS),
-    ...byName(STEPS),
-  ].map((choice) => {
+    ...all.filter(({ group }) => group === HERE),
+    ...[PRESS, ...waits, STEPS].flatMap((one) => named.filter(({ group }) => group === one)),
+  ].map(({ choice, group }) => {
     const running = runs.some((run) => run.agent === choice.id && run.phase === 'running')
     const missing = choice.installed === false
-    const end = running ? 'Installing' : choice.needs ? `Needs ${choice.needs}` : undefined
     const ask = missing && !running ? installAsk(choice) : undefined
     return {
       id: choice.id,
       label: choice.name,
       detail: aboutOf(choice),
       icon: logoOfChoice(choice),
-      group: groupOf(choice),
-      ...(missing ? (end ? { end } : {}) : { on: choice.added }),
+      group,
+      ...(!missing ? { on: choice.added } : running ? { end: 'Installing' } : {}),
       ...(ask ? { ask } : {}),
     }
   })
