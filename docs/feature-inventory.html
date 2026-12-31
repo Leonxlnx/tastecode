@@ -3002,8 +3002,8 @@
                 <span class="d"
                   >the chat box stays on one row at every width: the effort's second word goes
                   first, then the names of the account and the mode and the small arrows, and the
-                  model's name is cut last; the sidebar folds by itself under 720 px (980 px beside
-                  the right panel) and comes back as it was; the right panel covers the chat under
+                  model's name is cut last. The sidebar folds by itself under 768 px (1024 px beside
+                  the right panel) and comes back as it was. The right panel covers the chat under
                   700 px, and the chat keeps its place beside it (#3411)</span
                 ></span
               ></label
@@ -4245,24 +4245,25 @@
                   >new UI</span
                 >
                 <span class="d"
-                  >open and closed groups use the same chevron-free 28 px row rhythm; scrolling the
-                  list reveals a strong divider below the fixed New chat, Waiting, Pull requests and
-                  New project actions (in that order since #3299) without shifting them; a project's
-                  chats follow its row directly and indent under its folder mark with no guide line,
-                  an empty project's No chats starts under its name, and pinned chats keep the outer
-                  gutter; one active pill slides to the newly selected chat in 220 ms (it jumps
-                  under reduced motion); a project lists 5 chats: every chat that is starting,
-                  working, needs the user, is unread or is open, all of them even past 5, then the
-                  first quiet chats in the rows left over, each at its own place; "Show more" lists
-                  15 the same way, a second "Show more" lists every chat, building only the rows
-                  near the visible part of the sidebar as All chats does (#3303), and "Show less"
-                  folds back (no toggle when nothing is folded); a long list scrolls with the rail,
-                  never in a scroll box of its own, and mounts only the rows near the view; the
-                  larger project add action stays clear of the scrollbar; drag-folding moves the
-                  intact rail and grid closed together, even before pointer release; Enter or Escape
-                  in an inline rename returns focus to the row without opening it; opening a chat
-                  counts as reading it, also while the window has no focus (a turn that ends unseen
-                  in the open chat stays new until the focus comes back)</span
+                  >the 288 px sidebar uses 32 px rows and a chevron beside each project name.
+                  Scrolling the list reveals a strong divider below the fixed New chat, Waiting,
+                  Pull requests and New project actions (in that order since #3299) without shifting
+                  them. A project's chats follow its row directly and indent under its folder mark
+                  with no guide line, a new empty project shows No chats yet under its name, and
+                  pinned chats keep the outer gutter. One active pill slides to the newly selected
+                  chat in 220 ms (it jumps under reduced motion); a project lists 5 chats: every
+                  chat that is starting, working, needs the user, is unread or is open, all of them
+                  even past 5, then the first quiet chats in the rows left over, each at its own
+                  place; "Show more" lists 15 the same way, a second "Show more" lists every chat,
+                  building only the rows near the visible part of the sidebar as All chats does
+                  (#3303), and "Show less" folds back (no toggle when nothing is folded); a long
+                  list scrolls with the rail, never in a scroll box of its own, and mounts only the
+                  rows near the view; the larger project add action stays clear of the scrollbar;
+                  drag-folding moves the intact rail and grid closed together, even before pointer
+                  release; Enter or Escape in an inline rename returns focus to the row without
+                  opening it; opening a chat counts as reading it, also while the window has no
+                  focus (a turn that ends unseen in the open chat stays new until the focus comes
+                  back)</span
                 ></span
               ></label
             >
@@ -4275,6 +4276,12 @@
                   class="ui ui-yes"
                   title="Chats and projects pin on the server; pinned ones come first (#2719)."
                   >new UI</span
+                >
+                <span class="d"
+                  >pinning the last visible chat hides its folder from Projects until a chat belongs
+                  there again. Each 48 px pin shows the project name under its title. Select the
+                  name to start a chat in that folder or use its project menu. When only pins
+                  remain, the sort control moves beside Pinned.</span
                 ></span
               ></label
             >

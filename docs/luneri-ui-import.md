@@ -2025,6 +2025,15 @@ hidden; elsewhere, and where that window can't be had, in the main one. In his f
   when its words are gone; in a window under 500 px high the working line scrolls with the chat (it
   stood on the question of the card that waits).
 
+### `apps/ui/src` sidebar and pinned chats (2027-01-01)
+
+- `chats.ts` and `ChatList.tsx` hide a folder when all its visible chats are pinned. The
+  folder keeps its position and fold state. Its name on a pin opens the project menu,
+  including New chat in project. A new empty folder stays in Projects.
+- `ModuleNav.tsx`, `pages/NewDesign.tsx`, `styles/new-design.css` and `styles/desktop.css`
+  use the sizes from `features/sidebar/layout.ts` for the rail, rows, drag targets and scroll
+  window. The taller pins fit the project name on their second line.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
