@@ -97,6 +97,9 @@ export type ChatHelper = {
   effort?: string
   /** The provider, model and, when needed, account as displayed in Subagents. */
   on?: string
+  /** The id of the account it runs as (`AgentAccount.id`), where that says something: another one
+      than its chat's, or one of several of another agent. The window calls it as everywhere. */
+  account?: string
   /** That model by its own name, when it is known, for a row with no room for all of `on`. */
   modelName?: string
   /** It can be stopped by itself (`chat.helperStop`), while the chat's agent goes on. */
