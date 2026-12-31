@@ -88,6 +88,7 @@ import { defaultModel, modelById, usable } from '../models'
 import { useAgents } from '../agents'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
+import { signInPage } from '../settings/signInPage'
 import { Empty, PaneHead, Tool, useFolder } from './parts'
 import { placeName } from '../workspace'
 import { isGoing, latestChats, listed } from '../chats'
@@ -349,7 +350,9 @@ export function SideChatPane({
         !roster.complete
           ? AGENTS_LOADING
           : usable(roster.agents, true).length === 0
-            ? `${NO_AGENT} Add one in Settings › Agents.`
+            ? signInPage(roster.agents) === 'accounts'
+              ? `${NO_AGENT} Sign in to one in Settings › Accounts.`
+              : `${NO_AGENT} Add one in Settings › Agents.`
             : `${entry.name || 'This model'} can’t run now. Pick another model to send.`,
       )
       return

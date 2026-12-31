@@ -348,7 +348,7 @@ describe('chat.helpers', () => {
         agent: 'claude-code',
         model: 'claude-sonnet-5-6',
         modelName: 'Sonnet 5.6',
-        on: 'Claude Code · Sonnet 5.6 · Default',
+        on: 'Claude Code · Sonnet 5.6',
         transcript: 'live',
       },
     ])
@@ -386,7 +386,8 @@ describe('chat.helpers', () => {
       (lists('th-2').at(-1)?.helpers ?? []).map((one) => [one.item, one.on]),
     )
     expect(on).toEqual({
-      elsewhere: 'Claude Code · Sonnet 5.6 · work@example.com',
+      // By the name it was given, not by its address.
+      elsewhere: 'Claude Code · Sonnet 5.6 · Work',
       home: 'Claude Code · Sonnet 5.6',
       'home-named': 'Claude Code · Sonnet 5.6',
       // Another agent with several accounts: which one, whichever it is.

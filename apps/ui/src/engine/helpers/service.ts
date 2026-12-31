@@ -26,6 +26,7 @@ import type {
   HostMessage,
 } from '@yolren/contracts'
 import { sameModel } from '../../listed-as'
+import { givenLabel } from '../agents/words'
 import type { Subagent } from '../core/dev'
 import { DEFAULT_ACCOUNT, type Roster } from '../core/roster'
 import { sourceId } from '../core/sources'
@@ -129,7 +130,7 @@ export function createHelpersService(deps: {
 
   /* ---------- The list ---------- */
 
-  /** The name of the account a helper runs as (its address, else its name here): on its
+  /** The name of the account a helper runs as (the one it was given, else its address): on its
       chat's own agent only when that isn't the chat's account, on another agent whenever that
       agent has several. An ACP agent or a harness signs in by itself, so it has none. */
   function accountOf(agent: Subagent, watch: Watch): string | undefined {
@@ -141,7 +142,8 @@ export function createHelpersService(deps: {
       if (runs === (chat.accountId ?? DEFAULT_ACCOUNT)) return undefined
     } else if (accounts.length < 2) return undefined
     const account = accounts.find((one) => one.id === runs)
-    return account ? (account.email ?? account.label) : undefined
+    // "Default" and "Account 2" would say nothing of which one it is.
+    return account ? (givenLabel(account.id, account.label) ?? account.email) : undefined
   }
 
   function listed(item: string, run: Run): ChatHelper {
