@@ -1249,7 +1249,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 :where(.nd) :where(.yl-ptab__close),
 :where(.nd) :where(.yl-term-tab__close),
 :where(.nd) :where(.yl-hist__delete),
-:where(.nd) :where(.yl-task__stop),
 :where(.nd) :where(.yl-off__device),
 :where(.nd) :where(.yl-set__row),
 :where(.nd) :where(.yl-set__btn:not([data-ink])),
@@ -1273,8 +1272,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 :where(.nd) :where(.yl-crow__act),
 :where(.nd) :where(.yl-mp__pin),
-:where(.nd) :where(.yl-term-tab__close),
-:where(.nd) :where(.yl-task__stop) {
+:where(.nd) :where(.yl-term-tab__close) {
   --yl-hover: rgb(var(--yl-fg) / 6%);
 }
 
@@ -1353,7 +1351,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 :where(.nd) :where(.yl-ptab__close)::before,
 :where(.nd) :where(.yl-term-tab__close)::before,
 :where(.nd) :where(.yl-hist__delete)::before,
-:where(.nd) :where(.yl-task__stop)::before,
 :where(.nd) :where(.yl-off__device)::before,
 :where(.nd) :where(.yl-set__row)::before,
 :where(.nd) :where(.yl-set__btn:not([data-ink]))::before,
@@ -1402,7 +1399,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 :where(.nd) :where(.yl-ptab__close):hover::before,
 :where(.nd) :where(.yl-term-tab__close):hover::before,
 :where(.nd) :where(.yl-hist__delete):hover::before,
-:where(.nd) :where(.yl-task__stop):hover::before,
 :where(.nd) :where(.yl-off__device):hover::before,
 :where(.nd) :where(.yl-set__row):hover::before,
 :where(.nd) :where(.yl-set__btn:not([data-ink])):hover::before,

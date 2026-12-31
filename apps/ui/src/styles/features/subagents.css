@@ -36,6 +36,11 @@
   color: var(--yl-warn);
 }
 
+/* Its mark is its maker's logo, so the word says that it failed, as in the Tasks tab. */
+.yl-tl[data-state='failed'] .f-subagents-meta > .yl-tl__note {
+  color: var(--yl-error);
+}
+
 .f-subagents-clock {
   font-variant-numeric: tabular-nums;
 }

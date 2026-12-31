@@ -1771,7 +1771,7 @@ wants of it). A fixed number at once (too many for a small laptop, too few for a
 
 What an agent leaves running (a server, a watcher, a build) is on one list for all chats,
 `backgroundTasks.list` and `.changed`. The list has what runs, so a task that ended is only gone
-from it. A row says what `kind` it is (`command`, `monitor`, `workflow`, `agent`) where its agent told, the
+from it. A row says what `kind` it is (`command`, `monitor`, `workflow`, `agent`, `tool`) where its agent told, the
 `command` behind an agent's own words, and the `itemId` of the call that started it, by which the
 window knows that a workflow on this list is the one in the chat.
 

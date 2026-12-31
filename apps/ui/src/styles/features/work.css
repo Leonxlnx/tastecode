@@ -92,7 +92,7 @@
 }
 
 .f-work__facts > .f-work__of {
-  flex-shrink: 4;
+  flex-shrink: 40;
   min-width: 40%;
   white-space: pre;
 }
