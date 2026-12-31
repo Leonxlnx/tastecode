@@ -1726,9 +1726,15 @@ did not name. The subagent preference is separate. The first prompt carries
 A chat's agent starts subagents on any provider with the agent tools (`agent-tools-mcp.ts`,
 `subagent-broker.ts`). Each is a hidden chat of its own that belongs to the chat that started it.
 
-The Subagents panel uses the launch choice and the model reported in usage. Native subagents
-can report a different model from the chat. The adapters keep that id on the item so the panel
-can show it after a reload. When no model was reported the panel says so.
+The Tasks tab uses the launch choice and the model reported in usage. Native subagents can report a
+different model from the chat. The adapters keep that id on the item so the tab can show it after a
+reload. What no agent reported (a model, an effort, a type) is absent there, never guessed.
+
+A workflow (Claude Code's `Workflow` tool) is one subagent with `workflow` on it: its name, its
+phases, its agents as far as they were told, and how many are over and failed. The adapter reads
+them from the script's `meta` and from `workflow_progress`, a field no published type has, so each
+part of an entry is taken only where it has the expected shape. One agent's conversation is read by
+`thread.subagentTranscript` with its `agentId`.
 
 - **Results start the chat again.** An agent need not wait: once none of a chat's subagents
   works any more, the results its agent has not read start a turn (`wakeParent`). The prompt holds
@@ -1765,14 +1771,16 @@ wants of it). A fixed number at once (too many for a small laptop, too few for a
 
 What an agent leaves running (a server, a watcher, a build) is on one list for all chats,
 `backgroundTasks.list` and `.changed`. The list has what runs, so a task that ended is only gone
-from it.
+from it. A row says what `kind` it is (`command`, `monitor`, `workflow`, `agent`) where its agent told, the
+`command` behind an agent's own words, and the `itemId` of the call that started it, by which the
+window knows that a workflow on this list is the one in the chat.
 
 - **How it ended comes from the agent.** Claude Code, Codex and agents over ACP tell it in a
   message of their own, before or after the task leaves the list. `task-ends.ts` joins the two
   and sends the end as `ended`: when, and where it is known failed, stopped or done, the exit code
   and the last output (2,000 characters at most). What the person stopped is stopped, also where the
   agent calls that a failure.
-- **Nothing is guessed.** An end nobody spoke of has no `how`, and the panel shows no mark for it.
+- **Nothing is guessed.** An end nobody spoke of has no `how`, and the panel says only that it ended.
   Tasks that go with their agent's process count so too.
 - **The last 50 ends are kept in the store**, so a window that comes later still hears of them. They
   go with a deleted chat.

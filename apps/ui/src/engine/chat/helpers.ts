@@ -1,6 +1,6 @@
 /**
  * A chat's helpers (the sub-agents its agent starts), as the window shows them: on the row of
- * the call that started each (`ChatItem.helper`), and as the Helpers tool lists them.
+ * the call that started each (`ChatItem.helper`), and as the Tasks tab lists them.
  *
  * The server sends a helper's whole snapshot again on its call's item whenever it changes (a
  * tool step at most, never per streamed piece), so a helper is made anew from its snapshot

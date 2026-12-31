@@ -1,4 +1,4 @@
-/* Background tasks in the right panel (panel/Tasks.tsx, panel/Todos.tsx): what runs now, the chat's
+/* Agents and tasks in the right panel (panel/Tasks.tsx, panel/Todos.tsx): what runs now, the chat's
    to-do list, what ended by day. A task's row itself is with the panel's (panel.css, .yl-task). */
 
 /* Rows that come in above what is read are made up for by the list itself. */

@@ -13,7 +13,7 @@ export const asksWords = (count: number) =>
   `${counted(count, 'subagent')} ${count === 1 ? 'needs' : 'need'} you`
 
 /** Stop has something to end: the chat's turn, or the subagents of its agent, which can go on
-    after it. A command left running is no such thing: it is stopped on its own (Background tasks). */
+    after it. A command left running is no such thing: it is stopped on its own (the Tasks tab). */
 export const canStop = (chat: Pick<ChatSummary, 'state' | 'background'> | null | undefined) =>
   chat?.state === 'running' || chat?.state === 'waiting' || (chat?.background?.agents ?? 0) > 0
 

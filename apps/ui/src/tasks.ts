@@ -1,5 +1,5 @@
 /**
- * Background tasks, shared: the Tasks tool lists them, and the panel's launcher and + menu count
+ * What agents left running, shared: the Tasks tab lists it, and the panel's launcher and + menu count
  * the ones running. In the app they are the work agents left running after a turn (a local
  * server, a watcher), as TasteCode's server reports it (`tasks.list`), and the commands the open
  * chat's turn runs for a while already (taskSteps.ts). Stop asks the agent to end one it left

@@ -1,6 +1,6 @@
 /**
  * What a chat's agent goes on with outside its turn, at the column's end while the chat rests:
- * one line for the helpers and background tasks that still run, which opens the panel's list of
+ * one line for the subagents, workflows and commands that still run, which opens the panel's list of
  * them, and says first when one of them waits for you; and a card for work that was lost (the app closed, the agent's process ended), with
  * Continue, as a turn cut off has.
  */
