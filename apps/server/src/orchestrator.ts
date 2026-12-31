@@ -58,6 +58,7 @@ import {
   threadAccountHome,
   type AccountDirectory,
 } from './account-directory.js'
+import { accountNames, DEFAULT_LABEL } from './account-names.js'
 import { accountPool } from './account-pool.js'
 import { accountRead, type AccountIdentity } from './account-identity.js'
 import { checkpointLabel } from './slice-code-units.js'
@@ -3299,8 +3300,11 @@ export class Orchestrator {
     const accounts: readonly ProviderAccount[] =
       listed.length > 0
         ? listed
-        : [{ id: DEFAULT_ACCOUNT_ID, provider, label: 'Default', managed: false }]
-    const members = accounts.map((account) => {
+        : [{ id: DEFAULT_ACCOUNT_ID, provider, label: DEFAULT_LABEL, managed: false }]
+    // Whoever reads the pool is told which account is meant, not the label it was made with.
+    const names = accountNames(provider, accounts)
+    const members = accounts.map((kept) => {
+      const account = { ...kept, label: names.get(kept.id) ?? kept.label }
       const weights = this.#accounts.planWeights?.(provider, account.plan)
       try {
         const source = this.heldLimitSource(provider, 'background', account.id)
@@ -5103,8 +5107,8 @@ export class Orchestrator {
         : this.#accounts.active(provider)
     const listed = this.#accounts.accounts?.(provider) ?? []
     if (listed.length < 2) return { accountId: home, movable: false }
-    const label = (accountId: AccountId) =>
-      listed.find((account) => account.id === accountId)?.label
+    const names = accountNames(provider, listed)
+    const label = (accountId: AccountId) => names.get(accountId)
     let pool: ResultOf<'accounts.pool'>
     try {
       pool = this.accountPool(provider)
