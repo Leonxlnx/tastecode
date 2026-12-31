@@ -9,6 +9,15 @@ import { askSettings } from '../../settingsAsk'
 const PLACES = ['agents', 'phone', 'general'] as const satisfies readonly SettingsSection[]
 type Place = (typeof PLACES)[number]
 
+/** The page of everything that waits for you. */
+export const WAITING_TAG = 'at:waiting'
+
+/** A side chat's note says that it is one: it opens beside the chat, not in its place. */
+const SIDE = 'side:'
+export const sideTag = (chat: string) => `${SIDE}${chat}`
+export const sideOf = (tag: string): string | undefined =>
+  tag.startsWith(SIDE) ? tag.slice(SIDE.length) : undefined
+
 /** `what` keeps two notes of one place apart. */
 export const placeTag = (place: Place, what = '') => `at:${place}${what && `:${what}`}`
 

@@ -122,6 +122,48 @@ describe('a chat that ends while its window is away', () => {
     expect(isMuted('a')).toBe(false)
   })
 
+  it('is told of a side chat too, under a tag that opens it beside the chat', async () => {
+    await import('./store')
+    const side = { kind: 'side' } as const
+    list('running', side)
+    list('idle', { ...side, ended: { said: 'It is in the engine folder.' } })
+    expect(notify).toHaveBeenCalledExactlyOnceWith({
+      title: 'Fix the login',
+      body: 'It is in the engine folder.',
+      tag: 'side:a',
+    })
+  })
+
+  it('says nothing of a side chat you see: in the panel, or in its own window in front', async () => {
+    const store = await import('./store')
+    const { notesHere } = await import('../features/notify/here')
+    const { showsInPanel } = await import('../features/sidechat/shown')
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const side = { kind: 'side' } as const
+    const turn = () => {
+      list('running', side)
+      list('idle', side)
+    }
+    const gone = showsInPanel({}, 'a')
+    // The panel at full width lies over the chat, not over its own side chat.
+    store.setChatCovered('panel')
+    turn()
+    expect(notesHere()).toEqual([])
+    store.setChatCovered('settings')
+    turn()
+    expect(notesHere()).toMatchObject([{ tag: 'side:a' }])
+    store.setChatCovered(null)
+    expect(notesHere()).toEqual([])
+    gone()
+    focused.mockReturnValue(false)
+    localStorage.setItem('yolren.sidechat.front', 'a')
+    turn()
+    expect(notify).not.toHaveBeenCalled()
+    localStorage.removeItem('yolren.sidechat.front')
+    turn()
+    expect(notify).toHaveBeenCalledOnce()
+  })
+
   it('is not announced again by the popped-out side chat, which holds the same list', async () => {
     location.hash = '#side-chat'
     await import('./store')

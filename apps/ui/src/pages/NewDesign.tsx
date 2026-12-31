@@ -48,7 +48,7 @@ import { host } from '../host'
 import { onMenuCommand, shownProjectChip, steppedTab } from '../desktopMenu'
 import { toggleFast } from '../features/agentset/fast'
 import { NotesInWindow } from '../features/notify/InWindow'
-import { openPlace } from '../features/notify/places'
+import { openPlace, sideOf, WAITING_TAG } from '../features/notify/places'
 import { onNotified } from '../features/notify/system'
 import {
   AppearanceIcon,
@@ -144,7 +144,7 @@ import { askRun, useScripts } from '../panel/scripts'
 import { EDITOR_KEYS, openInEditor, useEditors } from '../features/editors/editors'
 import { EditorIcon } from '../features/editors/EditorIcon'
 import { MenuBar } from '../features/menubar/MenuBar'
-import { SIDE_BACK, sideChatReturned } from '../panel/SideChat'
+import { bringSideChat, SIDE_BACK, sideChatReturned } from '../panel/SideChat'
 import { Tip } from '../Tip'
 import { WindowControls } from '../WindowControls'
 import { bezier, reducedMotion, tween } from './motion'
@@ -1586,14 +1586,21 @@ export function NewDesign() {
   }, [])
   // Behind Settings, or the right panel at full width, the chat isn't seen: what happens in it is
   // told, and it isn't read.
-  const chatCovered = settingsOpen || (panel.open && panel.wide)
+  const chatCovered = settingsOpen ? 'settings' : panel.open && panel.wide ? 'panel' : null
   useEffect(() => setChatCovered(chatCovered), [chatCovered])
   const showChat = useRef<(id: string) => void>(() => {})
   useEffect(() => {
-    // A pressed note: of a chat, or of a page in Settings.
+    // A pressed note: of a page in Settings, of what waits, of a side chat, or of a chat.
     showChat.current = (id) => {
-      if (openPlace(id)) return
+      const waits = id === WAITING_TAG
+      if (!waits && openPlace(id)) return
       if (settingsOpen) closeSettings()
+      if (waits) return inTab('waiting')
+      const side = sideOf(id)
+      if (side) {
+        bringSideChat(side)
+        return openTool('chat')
+      }
       go(`chat:${id}`)
       focusShown(shownChatBox)
     }

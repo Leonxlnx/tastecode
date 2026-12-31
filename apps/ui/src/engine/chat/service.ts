@@ -608,7 +608,8 @@ export function createChatService(deps: {
         const waits = kind ? undefined : waiting.of(session.id)
         const until = session.background && commandHoldsUntil(session.background, now)
         if (until !== undefined) ages = Math.min(ages ?? until, until)
-        const ended = kind ? undefined : endings.of(session.id)
+        // A side chat's end is told as a chat's is (features/notify).
+        const ended = kind === 'inline' ? undefined : endings.of(session.id)
         const liveUpdated = activityAt.get(session.id)
         const snoozed = snoozedUntil(session)
         list.push(

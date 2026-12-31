@@ -75,10 +75,10 @@ describe('a chat counts as read', () => {
     focused = true
     list(chat('b', false))
     store.setCurrentChat('b')
-    store.setChatCovered(true)
+    store.setChatCovered('settings')
     list(chat('b', true))
     expect(reads()).toEqual([])
-    store.setChatCovered(false)
+    store.setChatCovered(null)
     expect(reads()).toEqual([{ type: 'chat.read', chat: 'b', unread: false }])
   })
 

@@ -17,9 +17,10 @@ import type {
 import { draftGoes, settleDraft, settleDrafts } from '../features/drafts/kept'
 import { inFront, onFront } from '../features/notify/front'
 import { watchNews } from '../features/notify/news'
-import { tellNews, untell } from '../features/notify/tell'
+import { tellNews, untell, untellNews } from '../features/notify/tell'
 import { setMuted } from '../features/sidebar/muted'
 import { clearNote } from '../features/sidechat/left'
+import { onSideShown, sideInWindow, sidesInPanel } from '../features/sidechat/shown'
 import { isTalk } from '../features/subagents/talk'
 import { fileMark, titleWithout } from '../engine/chat/voice-messages'
 import { NOT_READ } from '../engine/chat/words'
@@ -161,15 +162,22 @@ export function setWhileWorking(how: WhileWorking) {
   for (const listener of whileListeners) listener()
 }
 
-/** Something else lies over the chat (Settings, the right panel at full width). */
-let covered = false
-export function setChatCovered(on: boolean) {
-  if (covered === on) return
-  covered = on
-  if (!on) seen()
+/** What else lies over the chat: Settings, or the right panel at full width, which still shows its
+    own side chat. */
+type Cover = 'settings' | 'panel' | null
+let covered: Cover = null
+export function setChatCovered(by: Cover) {
+  if (covered === by) return
+  covered = by
+  if (by !== 'settings') seen()
 }
-/** The person has this chat before them right now. */
-const watching = (id: string) => !covered && state.current === id && inFront()
+/** The person has this chat before them right now, or this side chat beside it. */
+function watching(id: string): boolean {
+  if (sideInWindow(id)) return true
+  if (!inFront() || covered === 'settings') return false
+  return (state.current === id && covered === null) || sidesInPanel().has(id)
+}
+export const chatWatched = watching
 
 /** What of it is news, and who is told (features/notify). The popped-out side chat holds the same
     list: only the main window says it, once, and knows whether you are looking at it. */
@@ -178,9 +186,17 @@ const news = isMainWindow()
       chat: (id) => state.chats.find((one) => one.id === id),
       watched: watching,
       tell: tellNews,
-      over: untell,
+      over: (id) => {
+        const chat = state.chats.find((one) => one.id === id)
+        if (chat) untellNews(chat)
+        else untell(id)
+      },
     })
   : undefined
+/** Opened, a side chat has no more to tell, nor what was told of it before a restart. */
+onSideShown((id) => {
+  if (watching(id)) news?.seen(id, true)
+})
 
 /** Whether two values read from the list are the same (plain data: objects, arrays, primitives). */
 function same(a: unknown, b: unknown): boolean {
@@ -296,6 +312,7 @@ if (host.available || host.engine) {
  */
 let opening: string | null = null
 function seen() {
+  for (const side of sidesInPanel()) if (watching(side)) news?.seen(side)
   const chat = state.chats.find((one) => one.id === state.current)
   if (!chat) return
   const opened = opening === chat.id

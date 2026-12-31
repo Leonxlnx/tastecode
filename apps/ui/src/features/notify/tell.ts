@@ -12,7 +12,7 @@ import { notifyAbout, type NewsKind } from './choices'
 import { inFront, onFront } from './front'
 import { dropHere, showHere } from './here'
 import type { News } from './news'
-import { placeTag } from './places'
+import { placeTag, sideTag } from './places'
 import { notificationState, showNotification, takeBack } from './system'
 
 export type Note = { tag: string; kind: NewsKind; title: string; body: string }
@@ -57,11 +57,16 @@ export function wordsFor({ chat, kind }: News): string {
   return chat.lost ? lostWords(chat.lost.count) : finishedWords(chat.background, chat.ended?.said)
 }
 
+const tagOf = ({ id, kind }: ChatSummary) => (kind === 'side' ? sideTag(id) : id)
+
 export function tellNews(news: News) {
   const { chat, kind } = news
   if (isMuted(chat.id)) return
-  tellNote({ tag: chat.id, kind, title: chat.title || 'New chat', body: wordsFor(news) })
+  const title = chat.title || (chat.kind === 'side' ? 'Side chat' : 'New chat')
+  tellNote({ tag: tagOf(chat), kind, title, body: wordsFor(news) })
 }
+
+export const untellNews = (chat: ChatSummary) => untell(tagOf(chat))
 
 /*
  * The system can hold notifications back without a word (Do not disturb, or switched off for the
