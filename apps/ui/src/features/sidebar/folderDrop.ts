@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import type { DroppedThing } from '@yolren/contracts'
 import { openFolders } from '../../workspace'
 import { sayNotice } from './store'
@@ -92,6 +92,16 @@ export function useFolderDrop(onDropped: (project: string | undefined, files: Fi
   const [over, setOver] = useState<FolderDrag | null>(null)
   const dropped = useRef(onDropped)
   dropped.current = onDropped
+
+  // A drag that ends without a word (what it was over went away, say) leaves no event. The pointer
+  // tells nothing for as long as one goes on, so its next move says that this one is over.
+  const dragged = over !== null
+  useEffect(() => {
+    if (!dragged) return
+    const gone = () => setOver(null)
+    window.addEventListener('pointermove', gone)
+    return () => window.removeEventListener('pointermove', gone)
+  }, [dragged])
 
   const on = (e: DragEvent): FolderDrag | null => {
     const target = e.target instanceof Element ? e.target : null

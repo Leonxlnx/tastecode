@@ -217,6 +217,13 @@ describe('folders dropped on the window', () => {
     expect(area()).toBeNull()
   })
 
+  it('stops saying so when the drag ended without a word', () => {
+    fire('dragover', at('#words'), transfer([FOLDER]))
+    expect(area()).not.toBeNull()
+    act(() => void window.dispatchEvent(new Event('pointermove')))
+    expect(area()).toBeNull()
+  })
+
   it('refuses a drag of typed files and one while a sheet covers the window', async () => {
     expect(fire('dragover', at('#words'), transfer([PICTURE])).defaultPrevented).toBe(false)
     expect(area()).toBeNull()
