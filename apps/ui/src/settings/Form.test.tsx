@@ -90,6 +90,21 @@ describe('a form of Settings', () => {
     expect(sent).toHaveBeenCalledTimes(2)
   })
 
+  it('is put away by Escape, but by a second one once something was written', async () => {
+    const away = vi.fn()
+    act(() => root.render(<Sheet onCancel={away} />))
+    await pressKey(field('Name'), 'Escape', { isComposing: true })
+    expect(away).not.toHaveBeenCalled()
+    await pressKey(field('Name'), 'Escape')
+    expect(away).toHaveBeenCalledOnce()
+    await typeInto(field('Prompt'), 'A long one')
+    await pressKey(field('Prompt'), 'Escape')
+    expect(away).toHaveBeenCalledOnce()
+    // The next one is Settings' own, which closes the innermost (escape.ts); Enter is a press on it.
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    expect(field('Prompt').value).toBe('A long one')
+  })
+
   it('is not sent twice while it is on its way', async () => {
     act(() => root.render(<Sheet />))
     await typeInto(field('Name'), 'One')

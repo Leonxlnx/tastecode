@@ -8,7 +8,8 @@
  *
  * The keys are the same in all of them: Enter in a line goes on to what is still missing, and does it
  * once nothing is; in words that run on it begins a new line, and Ctrl or ⌘ Enter does it from
- * anywhere. Escape puts the form away (escape.ts).
+ * anywhere. Escape puts the form away; once something was written in it, it asks for a second press,
+ * with the keyboard on Cancel meanwhile.
  */
 import {
   useEffect,
@@ -27,6 +28,10 @@ import '../styles/features/forms.css'
 
 /** What is still to be filled in, or was filled in wrong: where Enter goes on to. */
 const MISSING = '[data-missing], [aria-invalid="true"]'
+
+/** A field of the form itself: a menu's own search comes by here as well. */
+const written = (at: EventTarget) =>
+  (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) && at.closest('.f-form')
 
 export function Form({
   name,
@@ -70,6 +75,13 @@ export function Form({
     else if (!ok) form.current?.querySelector<HTMLElement>(MISSING)?.focus()
   }
   const onKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (e.key === 'Escape' && onCancel && !e.nativeEvent.isComposing && written(e.target)) {
+      // Settings itself would only let go of the field.
+      e.preventDefault()
+      if (form.current?.dataset['touched'] === undefined) onCancel()
+      else form.current.querySelector<HTMLElement>('.f-form__cancel')?.focus()
+      return
+    }
     if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.shiftKey || e.altKey) return
     // Menus are drawn elsewhere, but their keys come by here too.
     if (!(e.target as Element).closest('.f-form')) return
@@ -84,6 +96,7 @@ export function Form({
       aria-label={name}
       noValidate
       onKeyDown={onKeyDown}
+      onInput={(e) => (e.currentTarget.dataset['touched'] = '')}
       onSubmit={(e) => {
         e.preventDefault()
         send()
