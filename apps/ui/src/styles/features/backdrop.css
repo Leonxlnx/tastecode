@@ -98,6 +98,13 @@ html[data-backdrop] .nd[data-shows='home'] .f-home-line {
   --nd-row-text: var(--bd-soft);
 }
 
+/* The counts of added and removed lines stand on the picture too, whose grey is nearer to their two
+   colours than the page's own ground is. */
+html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-main > .yl-page {
+  --yl-add: color-mix(in srgb, rgb(var(--yl-add-rgb)) 65%, var(--nd-text));
+  --yl-del: color-mix(in srgb, rgb(var(--yl-del-rgb)) 65%, var(--nd-text));
+}
+
 html[data-backdrop] .nd > .nd-rail .yl-crow[data-current] {
   --nd-text-3: var(--nd-text);
 }
