@@ -44,9 +44,15 @@ export type OwnAgent = {
 export type AgentRun = {
   agent: AgentId
   kind: 'install' | 'update'
-  phase: 'running' | 'done' | 'failed' | 'stopped'
+  /** `waiting`: asked for, and not begun yet (`chats`). */
+  phase: 'waiting' | 'running' | 'done' | 'failed' | 'stopped'
   /** The last line it printed. */
   line?: string
+  /** The version an update brings. */
+  version?: string
+  /** How many chats of this agent work now: an update that would take their files away begins once
+      they are done. None: it waits for another update to end. */
+  chats?: number
 }
 
 /** A newer release of an agent's tool than the one on this computer. */
@@ -57,6 +63,8 @@ export type AgentUpdate = {
   /** It can be updated from here; else only from its page (`url`). */
   canUpdate: boolean
   url: string
+  /** Where its makers say what is new. */
+  notes?: string
 }
 
 /** The services an API connection can reach, as the backend names them. */
