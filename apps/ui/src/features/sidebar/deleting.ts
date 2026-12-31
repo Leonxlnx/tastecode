@@ -10,6 +10,7 @@
  */
 import type { ChatSummary, HostMessage } from '@yolren/contracts'
 import { deleteChat, onChatsTold, setLeaving, stopChat, toldChat } from '../../chat/store'
+import { quoted } from '../../names'
 import { discardCheckout, real } from '../git/where'
 import { sayNotice } from './store'
 
@@ -84,11 +85,6 @@ function wasUsed(chat: ChatSummary, { pressed, stopped }: Going) {
 
 export const deletedWords = (n: number) => (n === 1 ? 'Chat deleted' : `${n} chats deleted`)
 
-const nameOf = (title: string) => {
-  const letters = [...title]
-  return `“${letters.length > 40 ? `${letters.slice(0, 39).join('').trimEnd()}…` : title}”`
-}
-
 /** What the sidebar says about those that are back. */
 export function keptWords(kept: { title: string; why: string | undefined }[], used: string[]) {
   const words: string[] = []
@@ -97,7 +93,7 @@ export function keptWords(kept: { title: string; why: string | undefined }[], us
     const why = whys.size === 1 ? kept[0]!.why : 'They could not all be deleted.'
     words.push(
       kept.length === 1
-        ? `${nameOf(kept[0]!.title)} wasn’t deleted.`
+        ? `${quoted(kept[0]!.title)} wasn’t deleted.`
         : `${kept.length} chats weren’t deleted.`,
       ...(why ? [why] : []),
     )
@@ -105,7 +101,7 @@ export function keptWords(kept: { title: string; why: string | undefined }[], us
   if (used.length)
     words.push(
       used.length === 1
-        ? `${nameOf(used[0]!)} was used meanwhile, so it stays.`
+        ? `${quoted(used[0]!)} was used meanwhile, so it stays.`
         : `${used.length} chats were used meanwhile, so they stay.`,
     )
   return words.join(' ')

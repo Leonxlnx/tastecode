@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { cleanName, LONGEST_NAME } from './names'
+import { cleanName, lettersOf, LONGEST_NAME, quoted } from './names'
 
 it('is one line with no space around it', () => {
   expect(cleanName('  Fix \n the\tlogin ')).toBe('Fix the login')
@@ -23,4 +23,11 @@ it('is cut between letters, an emoji of several parts as a whole', () => {
   expect(cut.length % '👩‍👩‍👧'.length).toBe(0)
   // A word is not left with the space before the next one.
   expect(cleanName(`${almost} more`)).toBe(almost)
+})
+
+it('counts an emoji of several parts as one letter', () => {
+  expect(lettersOf('Für 2')).toEqual(['F', 'ü', 'r', ' ', '2'])
+  expect(lettersOf('👩‍👩‍👧 u\u0308')).toEqual(['👩‍👩‍👧', ' ', 'u\u0308'])
+  expect(quoted('👩‍👩‍👧'.repeat(41))).toBe(`“${'👩‍👩‍👧'.repeat(39)}…”`)
+  expect(quoted('Fix the login')).toBe('“Fix the login”')
 })

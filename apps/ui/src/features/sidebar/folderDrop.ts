@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import type { DroppedThing } from '@yolren/contracts'
+import { quoted } from '../../names'
 import { openFolders } from '../../workspace'
 import { sayNotice } from './store'
 
@@ -43,11 +44,6 @@ export function dropWords({ folders, attach }: Pick<FolderDrag, 'folders' | 'att
   return folders === 1 ? `${does} folder` : `${does} ${folders} folders`
 }
 
-const called = (name: string) => {
-  const letters = [...name]
-  return `“${letters.length > 40 ? `${letters.slice(0, 39).join('').trimEnd()}…` : name}”`
-}
-
 const ONE: Record<NonNullable<DroppedThing['why']>, string> = {
   file: 'is a file, not a folder.',
   missing: 'isn’t there any more.',
@@ -63,7 +59,7 @@ const MANY: Record<NonNullable<DroppedThing['why']>, string> = {
 export function notOpenedWords(things: readonly DroppedThing[]): string {
   const left = things.filter((thing) => thing.why !== undefined)
   if (!left.length) return ''
-  if (left.length === 1) return `${called(left[0]!.name || 'That')} ${ONE[left[0]!.why!]}`
+  if (left.length === 1) return `${quoted(left[0]!.name || 'That')} ${ONE[left[0]!.why!]}`
   const whys = new Set(left.map((thing) => thing.why!))
   if (whys.size === 1) return `${left.length} of them ${MANY[left[0]!.why!]}`
   return `${left.length} of them couldn’t be opened: they are files, gone or can’t be read.`
