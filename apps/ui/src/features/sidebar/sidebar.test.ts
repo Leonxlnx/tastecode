@@ -150,6 +150,41 @@ describe('projectsOf', () => {
 })
 
 describe('organize', () => {
+  it('omits a folder only while its last visible chat is in Pinned', () => {
+    const chats = [
+      listed(summary({ id: 'first', pinned: true })),
+      listed(summary({ id: 'last', pinned: true })),
+      listed(summary({ id: 'later', snoozed: 500 })),
+      listed(summary({ id: 'old', archived: true })),
+      listed(summary({ id: 'other', cwd: 'E:/other' })),
+    ]
+    const projects = projectsOf(chats, false, [
+      { path: 'E:/work/app', name: 'App', pinned: true, created: 1 },
+      { path: 'E:/new', name: 'New', pinned: false, created: 2 },
+    ])
+    const draw = (pins: string[]) => organize(chats, pins, VIEW, 10, null, projects)
+    const allPinned = draw(['last', 'first'])
+    expect(allPinned.pinned.map((one) => one.id)).toEqual(['last', 'first'])
+    expect(allPinned.sections.map((one) => one.key)).toEqual(['project:E:/other', 'project:E:/new'])
+    expect(allPinned.snoozed.map((one) => one.id)).toEqual(['later'])
+    expect(allPinned.archived.map((one) => one.id)).toEqual(['old'])
+    expect(draw(['first']).sections[0]).toMatchObject({
+      project: { name: 'App' },
+      chats: [{ id: 'last' }],
+    })
+  })
+
+  it('can leave only pins, including a chat with no folder, without a placeholder group', () => {
+    const chats = [listed(summary({ id: 'solo', cwd: '' })), listed(summary({ id: 'work' }))]
+    const projects = projectsOf(chats, false)
+    const drawn = organize(chats, ['solo', 'work'], VIEW, 10, null, projects)
+    expect(drawn.sections).toEqual([])
+    expect(drawn.pinned).toEqual(chats)
+    expect(organize(chats, ['work'], VIEW, 10, null, projects).sections[0]).toMatchObject({
+      project: { name: 'No folder' },
+    })
+  })
+
   it('puts archived chats at the end, out of their project; a pinned one stays pinned', () => {
     const chats = [
       listed(summary({ id: 'live', updated: 5, pinned: false, archived: false })),

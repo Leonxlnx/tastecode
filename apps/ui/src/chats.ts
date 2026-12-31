@@ -402,14 +402,19 @@ export function organize(
       if (list) list.push(chat)
       else byProject.set(chat.project, [chat])
     }
-    sections = projects.map((project) => ({
-      kind: 'project',
-      key: `project:${project.id}`,
-      project,
-      chats: applyChatOrder(byProject.get(project.id) ?? [], order[project.id], (chat) =>
-        timeOf(chat, view.sort),
-      ),
-    }))
+    // A pin stands in for its folder only until another chat belongs under it. Keep a
+    // newly opened folder with no chats available for its first one.
+    const withPins = new Set(pins.map((chat) => chat.project))
+    sections = projects
+      .filter(({ id }) => byProject.has(id) || !withPins.has(id))
+      .map((project) => ({
+        kind: 'project',
+        key: `project:${project.id}`,
+        project,
+        chats: applyChatOrder(byProject.get(project.id) ?? [], order[project.id], (chat) =>
+          timeOf(chat, view.sort),
+        ),
+      }))
   } else if (view.organize === 'activity') {
     sections = ACTIVITY.map(({ key, label, holds }) => ({
       kind: 'group' as const,
