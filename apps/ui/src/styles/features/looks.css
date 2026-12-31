@@ -14,7 +14,10 @@
   .f-scene {
     position: sticky;
     z-index: 4;
-    top: 0;
+    /* Scrolled by part of a pixel, a line of what passes under it would stand over it. */
+    top: -1px;
+    padding-top: 5px;
+    margin-top: -1px;
     background: var(--f-set-ground);
   }
 
