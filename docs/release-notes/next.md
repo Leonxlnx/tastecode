@@ -466,8 +466,13 @@ from the notes if it is not seen working before the release.
   on the screen, on macOS. No real agent was started: whether agents end with a summary that stands
   alone, the 23 added agents known from their makers' pages alone, the lines that install them, a
   real update beside a working chat, how long a switch of the account takes, and the single agents
-  of a Claude Code workflow are still to be seen. So are a picture kept over a restart of the
-  packaged app, a real HEIC picture, and folders dragged from the real Explorer or Finder.
+  of a Claude Code workflow at work are still to be seen; the saved records of 13 real ones were
+  read right. So are a real HEIC picture and folders dragged from the real Explorer or Finder. The
+  packaged Windows app was then driven from start to quit with stand-ins, and updated from the
+  testers' build of 2026-12-30 with a filled data folder: chats at work, accounts with names,
+  prompts, schedules, open tabs, and an own picture over a restart.
+- The form for API connections (2026-12-31) shows in the demo only: the server has had no part for
+  them since 2026-10-20 (71c1d4f57), and the window hides them where the server does.
 - How a background task ended (2026-12-30) was seen in tests and demo builds with made-up tasks,
   for Claude Code, Codex and Grok; Cursor reports no background tasks. No end of a command that a
   real Claude Code left running was recorded, and no live message of Grok's with one. If the real
