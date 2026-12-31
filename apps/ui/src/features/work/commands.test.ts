@@ -18,11 +18,22 @@ it.each([
   ['pnpm install --frozen-lockfile', 'Installing packages'],
   ['docker compose up db', 'Docker services'],
   ['tail -f server.log', 'Following a log'],
+  ['sleep 300', 'Waiting'],
+  ['gh run watch 4711 --exit-status', 'Watching a GitHub run'],
+  ['until [ -f /tmp/build.done ]; do sleep 5; done; echo ready', 'Waiting for build.done'],
+  ['while [ ! -f "out/a.txt" ]; do sleep 1; done', 'Waiting for a.txt'],
+  ['until grep -q "All done" logs/run.log; do sleep 2; done', 'Waiting for run.log'],
+  [
+    'while (-not (Test-Path E:\\work\\done.txt)) { Start-Sleep -Seconds 30 }; Get-Content done.txt',
+    'Waiting for done.txt',
+  ],
 ])('names %s', (line, name) => expect(commandName(line)).toBe(name))
 
 it.each([
   'node scripts/shoot.mjs --scene settings',
   'pnpm build && pnpm test',
+  'sleep 5 && node server.js',
+  'until node check.mjs; do sleep 5; done',
   'pnpm devtools',
   'pnpm tester',
   'git status',

@@ -134,6 +134,54 @@ describe('subagents in the list of what works beside the chats', () => {
     expect(part(row('Review all'), '.f-work__line')).toBe('Phase 2 of 2 · Look')
   })
 
+  it('names a command by what it does, or by itself in short, and has all of it in the hint', () => {
+    state.chats = [chat('x')]
+    const run = (id: string, command: string, more: Partial<Task> = {}): Task => ({
+      id,
+      chat: 'x',
+      command,
+      from: 'Chat x',
+      started: 1,
+      status: 'running',
+      output: [],
+      ...more,
+    })
+    const long = 'node C:/work/app/tools/cloud/full.mjs one/two > full.txt 2>&1'
+    state.tasks = [
+      run('a', 'npx vitest run src/a.test.ts 2>&1 | tail -20', { kind: 'command' }),
+      run('b', long, { kind: 'command' }),
+      run('c', 'mcp__github__list_issues', { kind: 'tool' }),
+    ]
+    const { all, texts } = pane()
+    expect(texts('.yl-task__command').sort()).toEqual([
+      'List issues',
+      'Tests',
+      'node C:/work/…/full.mjs one/two',
+    ])
+    expect(texts('.f-work__facts').sort()).toEqual([
+      'Command',
+      'Command · npx vitest run src/a.test.ts',
+      'Tool',
+    ])
+    expect(all('.yl-task__command').map((one) => one.title)).toContain(long)
+  })
+
+  it('says on the page of a failed one why it failed, where its conversation does not', () => {
+    state.chats = [chat('x', { state: 'idle' })]
+    const failed = { state: 'failed' as const, ms: 9_000, transcript: 'saved' as const }
+    state.helpers.set('x', [helper('a', { ...failed, report: 'Rate limit reached.' })])
+    const text = (words: string) => ({ id: 't', kind: 'text', at: 1, text: words, live: false })
+    state.items = [text('I start with the list.')] as never
+    const first = pane()
+    press(first.row('Task a').querySelector('.yl-task__main'))
+    expect(first.texts('.f-subagents-section')).toEqual(['Why it failedRate limit reached.'])
+    act(() => root!.unmount())
+    state.items = [text('Rate limit reached.')] as never
+    const said = pane()
+    press(said.row('Task a').querySelector('.yl-task__main'))
+    expect(said.texts('.f-subagents-section')).toEqual([])
+  })
+
   it('stops one, or all of a chat’s at once, and shows one in its chat', () => {
     state.chats = [chat('x'), chat('y', { state: 'idle', background: { agents: 2 } as never })]
     state.helpers.set('x', [helper('a', { stops: true }), helper('b')])

@@ -19,7 +19,7 @@ import { useChatInfo, useCurrentChat, useSummary } from '../chat/store'
 import { useAsks } from '../features/subagents/asked'
 import { Clock } from '../features/subagents/parts'
 import { stopHelpers } from '../features/subagents/store'
-import { commandName } from '../features/work/commands'
+import { commandName, withoutPrinting } from '../features/work/commands'
 import {
   endedByDay,
   runningByChat,
@@ -28,6 +28,7 @@ import {
   type ScheduledRun,
   type Work,
 } from '../features/work/list'
+import { toolName } from '../features/work/names'
 import { HelperMark, Progress, RunMark, TaskMark, useModelName } from '../features/work/parts'
 import { clearHelpers, useWork } from '../features/work/store'
 import { useWayBack } from '../features/work/wayBack'
@@ -71,22 +72,25 @@ import '../styles/features/tasks.css'
 const NONE: ReadonlySet<string> = new Set()
 /** How long after the rows moved a press may still be meant for what stood there before. */
 const SETTLED_MS = 800
-/** A line longer than this has its paths by their ends. */
-const LONG = 64
+/** A line longer than this has its paths by their ends: a command as a row's name, and under one. */
+const LONG_NAME = 40
+const LONG_LINE = 64
 
-/** A command in one bounded line: the hint and the opened row carry all of it. */
-function lineOf(command: string, cwd: string): string {
-  const line = oneLine(shownCommand(command, cwd, true))
-  return shownLine(line.length > LONG ? shortPaths(line) : line)
-}
+const shorter = (line: string, most: number) =>
+  shownLine(line.length > most ? shortPaths(line) : line)
 
 /** What a task is called, and its command where that says more: its agent's own words, else what
     its command does, else the command itself. */
 function namesOf(task: Task, cwd: string): { title: string; command?: string } {
-  if (task.runs) return { title: shownLine(oneLine(task.command)), command: lineOf(task.runs, cwd) }
-  const command = lineOf(task.command, cwd)
-  const name = commandName(command)
-  return name ? { title: name, command } : { title: command }
+  // In one bounded line, without where its output goes: the hint and the opened row have all of it.
+  const all = oneLine(shownCommand(task.runs ?? task.command, cwd, true))
+  const line = withoutPrinting(all) || all
+  const command = shorter(line, LONG_LINE)
+  if (task.runs) return { title: shownLine(oneLine(task.command)), command }
+  const tool = toolName(line)
+  if (tool) return { title: tool }
+  const name = commandName(all)
+  return name ? { title: name, command } : { title: shorter(line, LONG_NAME) }
 }
 
 const openChat = (chat: string) => askTab({ page: `chat:${chat}` })

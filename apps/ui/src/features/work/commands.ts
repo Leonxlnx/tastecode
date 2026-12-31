@@ -50,17 +50,36 @@ const PROGRAMS: readonly [RegExp, string][] = [
   [/^docker(?:\s+|-)compose\s+(?:-\S+\s+)*up\b/, 'Docker services'],
   [/^(?:pip3?|poetry|uv|bundle|composer|brew)\s+install\b/, 'Installing packages'],
   [/^git\s+clone\b/, 'Cloning a repository'],
+  [/^gh\s+run\s+watch\b/, 'Watching a GitHub run'],
+  [/^(?:sleep|Start-Sleep)\s+[\w\s.-]+$/i, 'Waiting'],
   [/^tail\s+(?:-\S+\s+)*-[a-zA-Z]*[fF]\b/, 'Following a log'],
 ]
 /** What only shapes what is printed: `2>&1 | tail -20`, `> build.log`. */
 const PRINTS =
   /\s*(?:\d?>>?\s*(?:&\d|\S+)|\|\s*(?:tail|head|tee|grep|cat|less|Select-(?:Object|String)|Out-\w+)\b[^|;&]*)\s*$/i
 
-/** `line`: a command as a person would type it (`shownCommand`). */
-export function commandName(line: string): string | undefined {
+/** A loop that sleeps until a file is there, or says something: `until [ -f build.done ]; do sleep
+    5; done`, `while (-not (Test-Path build.done)) { Start-Sleep 5 }`. */
+const WAITS: readonly RegExp[] = [
+  /^until\s+(?:\[\[?|test)\s+-[a-z]\s+(["']?)(?<file>[^"'\s\]]+)\1\s*\]{0,2}\s*;\s*do\s+sleep\b/,
+  /^while\s+(?:\[\[?|test)\s+!\s+-[a-z]\s+(["']?)(?<file>[^"'\s\]]+)\1\s*\]{0,2}\s*;\s*do\s+sleep\b/,
+  /^until\s+grep\s+(?:-\S+\s+)*(?:"[^"]*"|'[^']*'|\S+)\s+(["']?)(?<file>[^"'\s;]+)\1[^;]*;\s*do\s+sleep\b/,
+  /^while\s*\(\s*(?:-not|!)\s*\(?\s*Test-Path\s+(?:-\w+\s+)?(["']?)(?<file>[^"')]+)\1\s*\)*\s*\{\s*(?:Start-Sleep|sleep)\b/i,
+]
+
+/** A command without what only shapes what it prints, or where that goes. */
+export function withoutPrinting(line: string): string {
   let words = line.trim().replace(/\s*&\s*$/, '')
   for (let next = words.replace(PRINTS, ''); next !== words; next = words.replace(PRINTS, ''))
     words = next
+  return words
+}
+
+/** `line`: a command as a person would type it (`shownCommand`). */
+export function commandName(line: string): string | undefined {
+  const waits = WAITS.map((one) => one.exec(line.trim())?.groups?.['file']).find(Boolean)
+  if (waits) return `Waiting for ${waits.trim().split(/[\\/]/).pop()}`
+  let words = withoutPrinting(line)
   if (!words || /&&|\|\||[;|\n]/.test(words)) return undefined
   words = words.replace(/^(?:\w+=\S+\s+)+/, '')
   for (let next = words.replace(RUNNERS, ''); next !== words; next = words.replace(RUNNERS, ''))
