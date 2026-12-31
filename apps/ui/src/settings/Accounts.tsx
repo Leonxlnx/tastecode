@@ -9,6 +9,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } fro
 import type { Agent, AgentAccount, AgentLimit } from '@yolren/contracts'
 import {
   addAccount,
+  calledByPlan,
   cancelSignIn,
   chooseAccount,
   logoFor,
@@ -291,8 +292,7 @@ function Account({
   const plan = planName(account.plan)
   const address = account.email !== name ? (account.email ?? '') : ''
   const about = [
-    // One without a name or an address goes by its plan: that is said once.
-    plan !== nameOf(agent, { ...account, label: undefined }) && plan,
+    !calledByPlan(account) && plan,
     account.org !== account.email && account.org,
   ].filter(Boolean)
   const told = [address, ...about].filter(Boolean).join(' · ')

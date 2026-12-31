@@ -1,5 +1,5 @@
 import type { Agent, AgentAccount, AgentLimit } from '@yolren/contracts'
-import { logoFor, nameOf, planName, shortNameOf, tightest } from './agents'
+import { calledByPlan, logoFor, nameOf, planName, shortNameOf, tightest } from './agents'
 import { atLimit } from './chat/accountRoom'
 import type { Choice } from './ChoiceMenu'
 import type { LimitDisplay } from './features/usage/limitDisplay'
@@ -27,7 +27,7 @@ export function accountChoices(
     const name = shortNameOf(agent, account)
     const plan = planName(account.plan)
     const about = [
-      plan !== name && plan,
+      !calledByPlan(account) && plan !== name && plan,
       agent.accounts.length > 1 && agent.active === account.id && 'New chats',
     ].filter(Boolean)
     const whole = nameOf(agent, account)
