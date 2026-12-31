@@ -19,7 +19,9 @@ function givenName(account: ProviderAccount): string | undefined {
  * What a provider's accounts are called wherever one is spoken of: the name the person gave it,
  * else the first part of its address, else its plan. "Default" and "Account 2" say nothing of
  * which one is meant, so they stand only where nothing else is known. Two accounts are never
- * called the same: an address is then said whole, and a label that is taken stays the label.
+ * called the same: the plan is then said too, and a label that is taken stays the label.
+ *
+ * Agents read these names, each of them those of every provider: a whole address is never one.
  */
 export function accountNames(
   provider: ProviderId,
@@ -27,20 +29,19 @@ export function accountNames(
 ): Map<AccountId, string> {
   const ways = accounts.map((account) => {
     const given = givenName(account)
-    return given !== undefined
-      ? [given]
-      : [
-          ...(account.email ? [account.email.replace(/@.*$/, ''), account.email] : []),
-          ...(account.plan ? [currentPlanName(provider, account.plan)] : []),
-          account.label,
-        ]
+    if (given !== undefined) return [given]
+    const address = account.email?.replace(/@.*$/, '')
+    const plan = account.plan && currentPlanName(provider, account.plan)
+    return [address, address && plan && `${address} (${plan})`, plan, account.label].flatMap(
+      (one) => one || [],
+    )
   })
   const key = (name: string) => name.toLocaleLowerCase()
   return new Map(
     accounts.map((account, at) => {
       const taken = (name: string) =>
         ways.some((others, other) => other !== at && others.some((one) => key(one) === key(name)))
-      const name = ways[at]!.find((one) => one !== '' && !taken(one))
+      const name = ways[at]!.find((one) => !taken(one))
       return [account.id, name ?? account.label]
     }),
   )
