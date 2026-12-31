@@ -265,6 +265,17 @@ describe('choosing several chats', () => {
     expect(picked()).toEqual([])
   })
 
+  it('Escape ends it from the sidebar’s other rows too, and not from the page', async () => {
+    const beside = document.createElement('div')
+    beside.innerHTML = '<aside class="nd-rail"><button></button></aside><main><input /></main>'
+    document.body.append(beside)
+    await click(main('c1'), { ctrlKey: true })
+    await key(beside.querySelector('input')!, 'Escape')
+    expect(picked()).toEqual(['c1'])
+    await key(beside.querySelector('button')!, 'Escape')
+    expect(picked()).toEqual([])
+  })
+
   it('a folded project says how many of its chats are chosen', async () => {
     await click(main('c1'), { ctrlKey: true })
     await click(main('c2'))

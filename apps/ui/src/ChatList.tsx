@@ -976,11 +976,14 @@ export function ChatList({
     e.stopPropagation()
   }
 
-  // A press beside everything leaves no control with the focus: Escape ends it from there too.
+  // A press beside everything leaves no control with the focus, and a look at Settings leaves it on
+  // the sidebar's own row: Escape ends it from there too.
   useEffect(() => {
     if (!choosing) return
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.target !== document.body) return
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      const at = e.target as Element
+      if (at !== document.body && !at.closest?.('.nd-rail')) return
       e.preventDefault()
       endChoosing()
     }
