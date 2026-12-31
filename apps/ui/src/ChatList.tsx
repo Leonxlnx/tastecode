@@ -75,6 +75,7 @@ import {
   UnreadIcon,
   WaitingIcon,
 } from './icons'
+import { eachFew } from './each-few'
 import { NameField } from './NameField'
 import { bezier, reducedMotion, tween } from './pages/motion'
 import { isCut, whenCut } from './settings/cut'
@@ -105,7 +106,6 @@ import { carryOn } from './features/carry/carry'
 import {
   actsFor,
   between,
-  eachFew,
   lossWords,
   putAwayWords,
   toggled,
