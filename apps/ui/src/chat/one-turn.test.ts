@@ -1,4 +1,4 @@
-import type { ChatFile, ChatItem } from '@yolren/contracts'
+import type { ChatCheck, ChatFile, ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import { asOneTurn, changedBefore, partsBefore } from './one-turn'
 import { chatRowsOf } from './rows'
@@ -133,6 +133,32 @@ describe('a turn that went on after a restart', () => {
     expect(last([user('ask'), cut('t1', M, { files }), went('x'), end('t2', M)])).toBe(true)
     expect(last([user('ask'), cut('t1', M), went('x'), end('t2', M, { files })])).toBe(false)
     expect(last([user('ask'), end('t1', M, { files })])).toBe(false)
+  })
+
+  it('is one as well with a message of yours that waited as it was cut', () => {
+    // It stands where it was sent until the turn ends: before the line that says that it went on.
+    const waits: ChatItem = { ...user('later'), queued: true } as ChatItem
+    const list = [user('ask'), ran('one'), cut('t1', 3 * M), waits]
+    expect(asOneTurn(list, true)).toMatchObject({ worked: 3 * M })
+    expect(asOneTurn(list, true).items.map((item) => item.id)).toEqual(['ask', 'one', 'later'])
+    // Nothing came of going on: it has its card back.
+    expect(asOneTurn([...list, went('x')]).items).toContain(list[2])
+    const going = [...list, went('x'), ran('two')]
+    expect(asOneTurn(going, true).worked).toBe(3 * M)
+    const ended = asOneTurn([...going, end('t2', M)]).items
+    expect(ended.map((item) => item.id)).toEqual(['ask', 'one', 'later', 'two', 'turn:t2'])
+    expect(ended.at(-1)).toMatchObject({ ms: 4 * M })
+  })
+
+  it('keeps what another agent found in the changes of its first part', () => {
+    const check: ChatCheck = { id: 'c1', agent: 'codex', state: 'done', at: 1, report: 'Two.' }
+    const list = [
+      user('ask'),
+      cut('t1', M, { files: [file('a.ts', 1)], checks: [check] }),
+      went('x'),
+      end('t2', M),
+    ]
+    expect(asOneTurn(list).items.at(-1)).toMatchObject({ checks: [check] })
   })
 
   it('is the same where Continue was pressed: that is no message', () => {
