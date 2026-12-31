@@ -77,12 +77,14 @@ describe("a step's row says how it went", () => {
     expect(says()).toBeNull()
   })
 
-  it('says why it failed, and its exit code', () => {
+  it('says that it failed, and no more: the agent went on, and why is in the opened step', () => {
     draw(run({ state: 'failed', exit: 1, why: 'AssertionError: no', output: 'AssertionError: no' }))
     expect(host.querySelector('.yl-tl__note')?.textContent).toBe('Failed')
     expect(host.querySelector('.yl-tl__note')?.getAttribute('title')).toBe('Exit code 1')
-    expect(says()?.textContent).toBe('AssertionError: no')
-    draw(run({ state: 'failed' }))
-    expect(host.querySelector('.yl-tl__note')?.textContent).toBe('Failed')
+    expect(says()).toBeNull()
+    act(() => head().click())
+    expect(host.querySelector('.yl-acc[data-open] .yl-tl__out')?.textContent).toBe(
+      'AssertionError: no',
+    )
   })
 })

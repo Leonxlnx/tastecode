@@ -40,7 +40,7 @@ const { ChatView } = await import('./ChatView')
 const { ChatMirror } = await import('../engine/chat/mirror')
 
 const tell = (message: unknown) => act(() => heard.forEach((listener) => listener(message)))
-const state = (now: string) =>
+const state = (now: string, over: object = {}) =>
   tell({
     type: 'chat.list',
     chats: [
@@ -53,6 +53,7 @@ const state = (now: string) =>
         updated: 0,
         state: now,
         unread: false,
+        ...over,
       },
     ],
   })
@@ -138,7 +139,7 @@ const rows = () => {
 }
 
 describe('where the working line stands', () => {
-  it('is under your message, and under the reply to it once work follows', async () => {
+  it('is under your message, over all the agent says and does, and gives its place to the turn’s own', async () => {
     await history([asked('u1', 'Fix it')])
     await draw()
     expect(rows()).toEqual(['u1', 'line'])
@@ -146,30 +147,16 @@ describe('where the working line stands', () => {
     expect(rows()).toEqual(['u1', 'line', 'x1'])
     const reply = page.querySelector('[data-item="x1"]')
     await event({ item: said('x1', 'On it.') }, { item: step('t1', { state: 'running' }) })
-    expect(rows()).toEqual(['u1', 'x1', 'line', 'steps'])
+    expect(rows()).toEqual(['u1', 'line', 'x1', 'steps'])
     // The reply is the same row still: nothing of it is drawn anew.
     expect(page.querySelector('[data-item="x1"]')).toBe(reply)
-    // "Worked for" takes the line's place when the turn ends.
+    // "Worked for" takes the line's place when the turn ends, with the first words in it.
     await event({ item: said('x2', 'Fixed.') }, { item: ended() })
     await state('idle')
-    expect(rows()).toEqual(['u1', 'x1', 'work', 'x2', 'turn'])
-    expect(page.querySelector('[data-item="x1"]')).toBe(reply)
+    expect(rows()).toEqual(['u1', 'work', 'x2', 'turn'])
   })
 
-  it('says how many steps the turn has taken', async () => {
-    const steps = () => page.querySelector('.yl-now__steps')?.textContent
-    await history([asked('u0', 'Before'), step('t0'), ended('turn:t0'), asked('u1', 'Fix it')])
-    await draw()
-    expect(steps()).toBeUndefined()
-    await event({ item: step('t1', { state: 'running' }) })
-    expect(steps()).toBe('· 1 step')
-    await event({ item: said('x1', 'Now the tests.') }, { item: step('t2') })
-    // A helper's own steps are the helper's.
-    await event({ item: step('t3', { parent: 't2' }) })
-    expect(steps()).toBe('· 2 steps')
-  })
-
-  it('does not count what helpers of the turn before were allowed after its end', async () => {
+  it('is its words and one clock: how many steps were taken is not its business', async () => {
     await history([
       asked('u0', 'Start helpers'),
       said('x0', 'They are on it'),
@@ -179,9 +166,8 @@ describe('where the working line stands', () => {
       asked('u1', 'Fix it'),
     ])
     await draw()
-    expect(page.querySelector('.yl-now__steps')).toBeNull()
     await event({ item: step('t1', { state: 'running' }) })
-    expect(page.querySelector('.yl-now__steps')?.textContent).toBe('· 1 step')
+    expect(page.querySelector('.yl-now')?.textContent).not.toMatch(/step/)
     expect(rows()).toEqual(['steps', 'u1', 'line', 'steps'])
   })
 
@@ -214,7 +200,7 @@ describe('where the working line stands', () => {
     }
   })
 
-  it('folds what is older than the newest two stretches into one line that opens', async () => {
+  it('folds what is older than the newest stretch into one line that opens', async () => {
     vi.useFakeTimers()
     try {
       const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
@@ -223,37 +209,29 @@ describe('where the working line stands', () => {
           .filter((el) => !el.closest('.yl-acc:not([data-open])'))
           .map((el) => el.getAttribute('data-item'))
       const head = () => page.querySelector<HTMLElement>('.yl-work__head')
-      await history([
-        asked('u1', 'Fix it'),
-        said('x0', 'On it.'),
-        step('t1'),
-        said('x1', 'The rows.'),
-        step('t2'),
-        said('x2', 'The headers.'),
-        step('t3'),
-      ])
+      await history([asked('u1', 'Fix it'), said('x1', 'The rows.'), step('t1')])
       await draw()
       expect(head()).toBeNull()
+      await event({ item: said('x2', 'The headers.') }, { item: step('t2') })
       await event({ item: said('x3', 'The foot', true) })
       // Folds up in front of the reader: still there for a moment, then gone.
       await pass(20)
-      expect(head()?.textContent).toBe('Earlier work · 2 steps')
-      expect(inSight()).toEqual(['x0', 'x1', 'x2', 'x3'])
+      expect(head()?.textContent).toBe('Earlier · 2 steps')
+      expect(inSight()).toEqual(['x1', 'x2', 'x3'])
       await pass(500)
-      expect(inSight()).toEqual(['x0', 'x2', 'x3'])
-      expect(rows()).toEqual(['u1', 'x0', 'line', 'work', 'x2', 'steps', 'x3'])
-      expect(page.querySelector('.yl-now__steps')?.textContent).toBe('· 3 steps')
+      expect(inSight()).toEqual(['x3'])
+      expect(rows()).toEqual(['u1', 'line', 'work', 'x3'])
       await act(() => head()!.click())
-      expect(inSight()).toEqual(['x0', 'x1', 'x2', 'x3'])
+      expect(inSight()).toEqual(['x1', 'x2', 'x3'])
       await act(() => head()!.click())
       // It ends well: "Worked for" opens to all of it.
       await event({ item: said('x3', 'The footer.') }, { item: ended() })
       await state('idle')
       await pass(1000)
-      expect(rows()).toEqual(['u1', 'x0', 'work', 'x3', 'turn'])
-      expect(inSight()).toEqual(['x0', 'x3'])
+      expect(rows()).toEqual(['u1', 'work', 'x3', 'turn'])
+      expect(inSight()).toEqual(['x3'])
       await act(() => head()!.click())
-      expect(inSight()).toEqual(['x0', 'x1', 'x2', 'x3'])
+      expect(inSight()).toEqual(['x1', 'x2', 'x3'])
     } finally {
       vi.useRealTimers()
     }
@@ -264,30 +242,49 @@ describe('where the working line stands', () => {
     const before = [
       asked('u0', 'Fix it'),
       step('t0'),
-      { ...ended('turn:t0'), cut: true } as ChatItem,
+      { ...ended('turn:t0'), cut: true, ms: 440_000 } as ChatItem,
     ]
     const parts = (count: number) =>
       Array.from({ length: count }, (_, n) => [said(`w${n}`, `Part ${n}.`), step(`s${n}`)]).flat()
-    const notice = ['turn', 'line']
+    const line = () => page.querySelector('.yl-now')?.textContent
 
-    it('is under the line that says so, and the work folds from there', async () => {
-      await history([...before, went, step('s')])
+    it('is still under your message: nothing says that the turn was cut or went on', async () => {
+      await history([...before, went, step('s')], { since: Date.now() - 10_000 })
       await draw()
-      expect(rows()).toEqual([...notice, 'steps'])
+      expect(rows()).toEqual(['u0', 'line', 'steps'])
+      // One clock for all of it, without the time the app was closed.
+      expect(line()).toMatch(/7m 30s$/)
       await event(...parts(4).map((item) => ({ item })))
       await act(async () => void (await new Promise((done) => setTimeout(done, 500))))
-      expect(rows()).toEqual([...notice, 'work', 'w2', 'steps', 'w3', 'steps'])
-      expect(page.querySelector('.yl-now__steps')?.textContent).toBe('· 5 steps')
+      expect(rows()).toEqual(['u0', 'line', 'work', 'w3', 'steps'])
+      expect(page.querySelector('.yl-work__head')?.textContent).toBe('Earlier · 5 steps')
+      await event({ item: said('w', 'Done.') }, { item: { ...ended('turn:t1'), ms: 60_000 } })
+      await state('idle')
+      expect(rows()).toEqual(['u0', 'work', 'w', 'turn'])
+      expect(page.querySelector('.yl-work__head')?.textContent).toMatch(/^Worked for 8m 20s/)
+      expect(page.textContent).not.toMatch(/restarted|closed|Cut off/i)
     })
 
     it('has it folded at once in a chat that is opened, hundreds of parts long', async () => {
       await history([...before, went, ...parts(300)])
       await draw()
-      expect(rows()).toEqual([...notice, 'work', 'w298', 'steps', 'w299', 'steps'])
+      expect(rows()).toEqual(['u0', 'line', 'work', 'w299', 'steps'])
       const heads = [...page.querySelectorAll('.yl-work__head')]
-      expect(heads.at(-1)!.textContent).toBe('Earlier work · 298 steps')
+      expect(heads.at(-1)!.textContent).toBe('Earlier · 300 steps')
       // Nothing of it stands there first to fold up in front of the reader.
       expect(page.querySelector('.yl-work__stood')).toBeNull()
+    })
+
+    it('stands there before it goes on, with the time it had worked, and no card', async () => {
+      await state('idle', { goesOnSoon: true })
+      await history(before)
+      await draw()
+      expect(rows()).toEqual(['u0', 'line', 'steps'])
+      expect(line()).toBe('Going on in a moment7m 20s')
+      expect(page.textContent).not.toMatch(/closed before|Continue/)
+      // It could not go on after all: then there is the card, with Continue.
+      await state('idle')
+      expect(page.textContent).toContain('closed before this turn finished')
     })
 
     it('is over the first row where no line says why it began, and stays there', async () => {
@@ -330,10 +327,10 @@ describe('where the working line stands', () => {
     afterEach(() => void vi.useRealTimers())
 
     it('keeps every row you had, until the view is back at the end', async () => {
-      await history([asked('u1', 'Fix it'), ...stretches(0, 3)])
+      await history([asked('u1', 'Fix it'), ...stretches(0, 1)])
       await draw()
       view.reading = true
-      await event(...stretches(3, 2).map((item) => ({ item })))
+      await event(...stretches(1, 4).map((item) => ({ item })))
       await pass(2000)
       const had = ['x0', 'x1', 'x2', 'x3', 'x4']
       expect(inSight()).toEqual(had)
@@ -348,43 +345,43 @@ describe('where the working line stands', () => {
       expect(inSight()).toEqual([...had, 'x5', 'y0'])
       view.reading = false
       await pass(2000)
-      expect(inSight()).toEqual(['x0', 'x5', 'y0'])
+      expect(inSight()).toEqual(['x5', 'y0'])
     })
 
     it('leaves away what had folded by then', async () => {
       await history([asked('u1', 'Fix it'), ...stretches(0, 4)])
       await draw()
       await pass(500)
-      expect(inSight()).toEqual(['x0', 'x2', 'x3'])
+      expect(inSight()).toEqual(['x3'])
       view.reading = true
       await event(...stretches(4, 2).map((item) => ({ item })))
       await pass(2000)
-      expect(inSight()).toEqual(['x0', 'x2', 'x3', 'x4', 'x5'])
+      expect(inSight()).toEqual(['x3', 'x4', 'x5'])
       await ends('x6')
       await pass(2000)
-      expect(inSight()).toEqual(['x0', 'x2', 'x3', 'x4', 'x5', 'x6'])
+      expect(inSight()).toEqual(['x3', 'x4', 'x5', 'x6'])
       view.reading = false
       await pass(2000)
-      expect(inSight()).toEqual(['x0', 'x6'])
+      expect(inSight()).toEqual(['x6'])
     })
 
     it('keeps the earlier work you had opened', async () => {
       await history([asked('u1', 'Fix it'), ...stretches(0, 4)])
       await draw()
       await pass(500)
-      expect(heads()[0]!.textContent).toBe('Earlier work · 2 steps')
+      expect(heads()[0]!.textContent).toBe('Earlier · 3 steps')
       await act(() => heads()[0]!.click())
       const had = ['x0', 'x1', 'x2', 'x3']
       expect(inSight()).toEqual(had)
       view.reading = true
       await ends('x4')
-      expect(heads()[0]!.textContent).toBe('Worked for 5s · Read 4 files')
+      expect(heads()[0]!.textContent).toBe('Worked for 5s · 4 steps')
       expect(inSight()).toEqual([...had, 'x4'])
       await pass(2000)
       expect(inSight()).toEqual([...had, 'x4'])
       view.reading = false
       await pass(2000)
-      expect(inSight()).toEqual(['x0', 'x4'])
+      expect(inSight()).toEqual(['x4'])
     })
   })
 
@@ -423,14 +420,14 @@ describe('where the working line stands', () => {
       await history([asked('u1', 'Check it'), step('t1')], { doing: '', since: 1_000_000 })
       await draw()
       await act(async () => void vi.advanceTimersByTime(600_000))
-      expect(line()).toBe('ThinkingThinking10m 0s· 1 step')
+      expect(line()).toBe('ThinkingThinking10m 0s')
       // Nor a command that has no time limit of its own.
       await event(
         { item: step('t2', { tool: 'run', state: 'running', at: 1_000_000 }) },
         { info: { doing: 'Running npm test' } },
       )
       await act(async () => void vi.advanceTimersByTime(600_000))
-      expect(line()).toBe('Running npm test20m 0s· 2 steps')
+      expect(line()).toBe('Running npm test20m 0s')
     } finally {
       vi.useRealTimers()
     }

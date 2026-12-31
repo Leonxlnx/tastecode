@@ -234,10 +234,10 @@ export function useOpen(id: string): [boolean, (open: boolean) => void] {
 const promptFold = (item: string) => `prompt:${item}`
 export const isPromptFold = (fold: string) => fold.startsWith('prompt:')
 /** Whether a fold is one of the item's: its own, a run's that starts with it, a turn's work, a
-    long message's, all the files a turn changed, one of them. */
+    long message's, the list of the files a turn changed, all of them, one of them. */
 export const isFoldOf = (fold: string, item: string) =>
   fold === item ||
-  ['steps', 'work', 'prompt', 'files'].some((kind) => fold === `${kind}:${item}`) ||
+  ['steps', 'work', 'prompt', 'list', 'files'].some((kind) => fold === `${kind}:${item}`) ||
   fold.startsWith(`file:${item}:`)
 
 const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
@@ -441,7 +441,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   // reason that is asked about takes the lines it needs, so it is not said again below; a file is.
   const cut =
     said !== whole ||
-    (line !== undefined && whole !== '') ||
+    (line !== undefined && line.object !== whole) ||
     ((!asking || pathy) && said !== shortDetail(item.tool, full, pathy ? full : undefined))
   const showWhole = cut && (!more || !more.split('\n').includes(whole))
   // The card of a command that asks says it once, all of it, under the row: its start stood in
@@ -1873,6 +1873,9 @@ export function Turn({
   const repo = useRepo(offers ? folder : null, useCommits(offers) + (undone ? 1 : 0))
   const git = repo?.repo === true && !undone
   // A turn that changed hundreds of files doesn't push its answer and your next message away.
+  // An older one's are one line: the chat stays as short as what was said in it.
+  const listId = `list:${item.id}`
+  const [listed, setListed] = useOpen(listId)
   const allId = `files:${item.id}`
   const [allFiles, setAllFiles] = useOpen(allId)
   const first = item.files.length <= FIRST_FILES + 2 ? item.files.length : FIRST_FILES
@@ -1891,27 +1894,45 @@ export function Turn({
   }
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
+  const head = (
+    <>
+      <ChangesIcon size={14} />
+      <span className="yl-files__title">{plural(item.files.length, 'file')} changed</span>
+      <Counts file={{ added, removed }} />
+    </>
+  )
   return (
     <>
       {item.files.length > 0 && (
         <section className="yl-files" aria-label="Files changed">
           <div className="yl-files__card">
-            <div className="yl-files__head">
-              <ChangesIcon size={14} />
-              <span className="yl-files__title">{plural(item.files.length, 'file')} changed</span>
-              <Counts file={{ added, removed }} />
-            </div>
-            <LongRows count={first}>{fileRow}</LongRows>
-            {first < item.files.length && (
-              <Fold id={allId} open={allFiles}>
-                <LongRows count={item.files.length - first}>{(at) => fileRow(first + at)}</LongRows>
-              </Fold>
-            )}
-            {first < item.files.length && !allFiles && (
-              <button className="yl-more yl-hov" onClick={() => setAllFiles(true)}>
-                Show all {item.files.length} files
+            {last ? (
+              <div className="yl-files__head">{head}</div>
+            ) : (
+              <button
+                className="yl-files__head"
+                aria-expanded={listed}
+                onClick={() => setListed(!listed)}
+              >
+                {head}
+                <ChevronIcon className="yl-tl__chev" size={14} />
               </button>
             )}
+            <Fold id={listId} open={last || listed}>
+              <LongRows count={first}>{fileRow}</LongRows>
+              {first < item.files.length && (
+                <Fold id={allId} open={allFiles}>
+                  <LongRows count={item.files.length - first}>
+                    {(at) => fileRow(first + at)}
+                  </LongRows>
+                </Fold>
+              )}
+              {first < item.files.length && !allFiles && (
+                <button className="yl-more yl-hov" onClick={() => setAllFiles(true)}>
+                  Show all {item.files.length} files
+                </button>
+              )}
+            </Fold>
           </div>
           {last && (
             <div className="yl-files__tray">

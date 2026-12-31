@@ -25,7 +25,7 @@ describe("a group of steps' closed header", () => {
       detail: 'app.ts',
       file: { path: 'app.ts', added: 1, removed: 1 },
     })
-    expect(summary([write, edit, row({ tool: 'run', title: 'Run', detail: 'ls' })])).toBe(
+    expect(summary([write, edit, row({ tool: 'run', title: 'Run', detail: 'pnpm test' })])).toBe(
       'Wrote 1 file, edited 1, ran 1 command',
     )
   })
@@ -43,6 +43,32 @@ describe("a group of steps' closed header", () => {
     ).toBe('Read 1 file, edited 2')
   })
 
+  it('calls a command that only looks what it does', () => {
+    const run = (detail: string, over: Partial<Tool> = {}) =>
+      row({ tool: 'run', title: 'Run', detail, ...over })
+    // One file read in two pieces, and one the agent read with its own tool, are two files.
+    expect(
+      summary([
+        run("sed -n '1,80p' src/a.ts"),
+        run("sed -n '80,160p' src/a.ts"),
+        row({ tool: 'read', title: 'Read', detail: 'src/b.ts' }),
+        run('rg -n signIn src'),
+        run('ls src'),
+        run('pnpm test'),
+      ]),
+    ).toBe('Read 2 files, searched 1 time, listed files, ran 1 command')
+  })
+
+  it('says how many steps failed on the way, at the end', () => {
+    const run = (state: Tool['state']) =>
+      row({ tool: 'run', title: 'Run', detail: 'pnpm test', state })
+    expect(summary([run('done'), run('failed'), run('done')])).toBe('Ran 3 commands, 1 failed')
+    // A subagent's are said with the subagents.
+    expect(summary([row({ tool: 'agent', title: 'Subagent', state: 'failed' })])).toBe(
+      'Started 1 subagent (1 failed)',
+    )
+  })
+
   it('groups the thousands of a long turn', () => {
     const many = (count: number, tool: Tool['tool']) =>
       Array.from({ length: count }, (_, n) => row({ tool, title: 'Run', detail: `${n}` }))
@@ -54,7 +80,7 @@ describe("a group of steps' closed header", () => {
   it('says that you were asked, not that a tool was used', () => {
     const ask = row({ tool: 'other', title: 'Ask a question' })
     expect(summary([ask])).toBe('Asked you a question')
-    expect(summary([row({ tool: 'run', title: 'Run', detail: 'ls' }), ask, ask])).toBe(
+    expect(summary([row({ tool: 'run', title: 'Run', detail: 'pnpm test' }), ask, ask])).toBe(
       'Ran 1 command, asked you 2 questions',
     )
   })
@@ -70,7 +96,8 @@ describe("a group of steps' closed header", () => {
   })
 
   it('does not say of a step that was not allowed that it was done', () => {
-    const run = (state: Tool['state']) => row({ tool: 'run', title: 'Run', detail: 'ls', state })
+    const run = (state: Tool['state']) =>
+      row({ tool: 'run', title: 'Run', detail: 'pnpm test', state })
     expect(summary([run('done'), run('denied'), run('denied')])).toBe(
       'Ran 1 command, 2 steps not allowed',
     )
@@ -80,7 +107,7 @@ describe("a group of steps' closed header", () => {
   it('says a look at running work only of steps that are nothing else', () => {
     const look = row({ tool: 'other', name: 'wait', title: 'Wait for a running command' })
     expect(summary([look, look])).toBe('Waited for running work')
-    expect(summary([look, row({ tool: 'run', title: 'Run', detail: 'ls' }), look])).toBe(
+    expect(summary([look, row({ tool: 'run', title: 'Run', detail: 'pnpm test' }), look])).toBe(
       'Ran 1 command',
     )
     // Thoughts alone have no steps to speak of.

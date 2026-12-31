@@ -96,3 +96,28 @@
   font-size: 13px;
   line-height: 20px;
 }
+
+/* The files an older turn changed, one line until it is pressed (Turn in items.tsx). */
+button.yl-files__head {
+  width: 100%;
+  text-align: left;
+}
+
+button.yl-files__head > .yl-files__title {
+  color: var(--nd-text-2);
+  transition: color var(--dur-hover) ease;
+}
+
+button.yl-files__head:is(:hover, :focus-visible, [aria-expanded='true']) > .yl-files__title {
+  color: var(--nd-text);
+}
+
+button.yl-files__head > .yl-tl__chev {
+  margin-left: -2px;
+  opacity: 0.8;
+  rotate: -90deg;
+}
+
+button.yl-files__head[aria-expanded='true'] > .yl-tl__chev {
+  rotate: 0deg;
+}

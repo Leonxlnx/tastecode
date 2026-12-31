@@ -9,19 +9,22 @@ const read = (name: string) =>
 const css = read('chat.css')
 
 describe('the rows of a turn under way', () => {
-  it('stand on the same two columns, "Earlier work" with them', () => {
-    // Only the line of a turn that is over ("Worked for") hangs its chevron into the margin, by
-    // the whole column of the marks: its words then stand where "Stopped early" and the text do.
-    const hung = [...css.matchAll(/\n([^\n{}]+) \{\s*margin-left:\s*-24px;/g)].map(
-      (rule) => rule[1],
-    )
-    expect(hung).toEqual(['.yl-work[data-state] > .yl-work__head:not(:disabled)'])
-    const earlier = read('../chat/Earlier.tsx')
-    expect(earlier).toContain('<div className="yl-work" data-open={opened || undefined}>')
-    expect(earlier).not.toContain('data-state')
+  it('have all their words on the one edge of the column', () => {
+    const story = read('features/turn-story.css')
+    // Only the line that says what happens now has a mark, hung into the margin by all of its
+    // column: 16 px of mark and 8 px of gap.
+    const hung = [...`${css}${story}`.matchAll(/\n([^\n{}]+) \{\s*margin-left:\s*-24px;/g)]
+    expect(hung.map((rule) => rule[1])).toEqual(['.yl-thread__now > .yl-now'])
+    expect(/\n\.yl-now \{([^}]*)\}/.exec(css)?.[1]).toMatch(/gap: 8px;/)
+    expect(/\n\.yl-now__mark \{([^}]*)\}/.exec(css)?.[1]).toMatch(/width: 16px;/)
+    // What opens under a line starts under its words, and a row's own words 8 px in, which the
+    // box of the steps takes back.
+    expect(/\n\.yl-steps \{([^}]*)\}/.exec(css)?.[1]).toContain('margin: -2px -8px;')
+    for (const part of ['.yl-tl__out', '.yl-tl__full', '.yl-tl__says', '.yl-tl__thought'])
+      expect(css.split(`\n${part} {`)[1]?.split('}')[0], part).toContain('var(--yl-tl-in, 8px)')
   })
 
-  it('have what the line does now, its time and its steps on one base line', () => {
+  it('have what the line does now, and its time on one base line', () => {
     // On lines of different heights one of them stood a pixel lower.
     const line = /\n\.yl-now \{([^}]*)\}/.exec(css)?.[1] ?? ''
     const doing = /\n\.yl-now__doing \{([^}]*)\}/.exec(css)?.[1] ?? ''
