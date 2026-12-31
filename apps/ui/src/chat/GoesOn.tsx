@@ -5,7 +5,7 @@
  * one of them waits for you the card says that instead and leads there. And a card for work that was
  * lost (the app closed, the agent's process ended), with Continue, as a turn cut off has.
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ChatBackground, ChatItem, ChatSummary } from '@yolren/contracts'
 import { runningLook } from '../chats'
 import { askPanel } from '../features/links/open'
@@ -94,13 +94,26 @@ function Running({ chat, background }: { chat: ChatSummary; background: ChatBack
   const helpers = agents - workflows
   // By its name, once the window has heard it.
   const lone = agents + commands === 1 && work.length === 1 ? work[0] : undefined
-  const opens = asking === 0 && !lone && work.length > 0
   const words = asking > 0 ? asksWords(asking) : goesOnWords(background)
+  // The list you opened stays, also when only one is left of it, until you close it or nothing runs.
+  const shown = open && work.length > 0
+  const opens = asking === 0 && work.length > 0 && (!lone || open)
+  const head = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const on = useRef(false)
+  // The row the keyboard was on has ended: on to the line above, not out of the chat.
+  useEffect(() => {
+    if (on.current && !list.current?.contains(document.activeElement)) {
+      on.current = false
+      if (document.activeElement === document.body) head.current?.focus()
+    }
+  }, [work.length])
   return (
     <section className="f-goeson" aria-label="Still running">
       <button
+        ref={head}
         className="f-goeson__head"
-        aria-label={words}
+        aria-label={lone && asking === 0 ? `${workTitle(lone, chat.cwd)}, ${words}` : words}
         aria-expanded={opens ? open : undefined}
         onClick={() => (opens ? setOpen(!open) : openTasks())}
       >
@@ -138,9 +151,17 @@ function Running({ chat, background }: { chat: ChatSummary; background: ChatBack
         <Ran since={background.since} />
         <ChevronIcon size={14} className="f-goeson__chev" />
       </button>
-      <div className="yl-acc" data-open={(opens && open) || undefined} inert={!opens || !open}>
+      <div className="yl-acc" data-open={shown || undefined} inert={!shown}>
         <div className="yl-acc__inner">
-          <div className="f-goeson__list">
+          <div
+            ref={list}
+            className="f-goeson__list"
+            onFocus={() => (on.current = true)}
+            onBlur={(event) => {
+              // A row that is taken away says so too, with nothing the focus goes to.
+              if (event.relatedTarget) on.current = false
+            }}
+          >
             {work.map((one) => (
               <Row key={one.id} work={one} chat={chat} />
             ))}

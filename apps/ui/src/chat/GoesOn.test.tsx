@@ -98,8 +98,36 @@ describe('what a chat goes on with after its turn', () => {
     heard.work = [command('c1', 'pnpm dev --filter web')]
     const alone = { agents: 0, commands: 1, since, busy: true }
     render(<GoesOn chat={chat({ background: alone })} items={[]} onSay={() => {}} />)
-    const line = screen.getByRole('button', { name: '1 command running' })
+    const line = screen.getByRole('button', { name: 'Dev server, 1 command running' })
     expect(line.textContent).toContain('Dev server')
+    fireEvent.click(line)
+    expect(askPanel).toHaveBeenLastCalledWith({ tool: 'tasks' })
+  })
+
+  it('keeps the opened list as they end, and the keyboard in it', () => {
+    const [first, second] = [helper('h1', 'Read the parser'), helper('h2', 'Check the tests')]
+    const card = (agents: number) => (
+      <GoesOn
+        chat={chat({ background: { ...helpers, agents, commands: 0 } })}
+        items={[]}
+        onSay={() => {}}
+      />
+    )
+    heard.work = [first, second]
+    const { container, rerender } = render(card(2))
+    fireEvent.click(screen.getByRole('button', { name: '2 subagents working' }))
+    const row = (name: string) => screen.getByTitle(name).closest('button')!
+    row('Check the tests').focus()
+    heard.work = [first]
+    rerender(card(1))
+    const line = container.querySelector<HTMLElement>('.f-goeson__head')!
+    expect(document.activeElement).toBe(line)
+    expect(line.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelectorAll('.f-goeson__row')).toHaveLength(1)
+    expect(container.querySelector('.yl-acc')!.hasAttribute('inert')).toBe(false)
+    // Closed by you, it is one alone again: the next click leads to the panel's list.
+    fireEvent.click(line)
+    expect(askPanel).not.toHaveBeenCalled()
     fireEvent.click(line)
     expect(askPanel).toHaveBeenLastCalledWith({ tool: 'tasks' })
   })
