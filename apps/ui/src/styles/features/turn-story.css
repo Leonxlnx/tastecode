@@ -62,6 +62,11 @@
   color: var(--nd-text-2);
 }
 
+/* A step that asks is a card: under other lines it needs more air than a line does. */
+.yl-steps > :not(:first-child) .yl-tl[data-card] {
+  margin-top: 12px;
+}
+
 /* The steps of an opened stretch, a little in: what is under the line is in it. */
 .yl-acc[data-within] > .yl-acc__inner > .yl-tl {
   padding-left: 16px;
