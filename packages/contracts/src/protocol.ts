@@ -1434,6 +1434,8 @@ export const ProjectSessionSchema = z.object({
    * another turn ends. Absent from servers that predate it.
    */
   stopped: z.boolean().optional(),
+  /** It goes on by itself in a moment with what the app's closing cut off. Absent: it does not. */
+  goesOnSoon: z.boolean().optional(),
   /** Work its agent goes on with outside its turn. Absent: none. */
   background: ThreadBackgroundSchema.optional(),
   /** Background work that was lost and that its agent has not heard of. Absent: none. */
