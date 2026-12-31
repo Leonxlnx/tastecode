@@ -228,6 +228,8 @@ export const ItemSchema = z.object({
    * agent's shell, so a `cd` in it does not move that one.
    */
   background: z.boolean().optional(),
+  /** Present on `command`: what the agent runs it for, in its own few words, where it says so. */
+  purpose: z.string().optional(),
   /** Present on `file_change`. */
   path: z.string().optional(),
   linesAdded: z.number().optional(),

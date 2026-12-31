@@ -815,6 +815,8 @@ export type ChatItem =
       /** All of what the step does, when `detail` is only its start: a long command, or what
           an ask wants to be allowed. Shown inside the row, and always while it asks. */
       full?: string
+      /** What the agent said a command is for, in a few words of its own. */
+      about?: string
       state: 'running' | 'asking' | 'done' | 'failed' | 'denied'
       /** When it began, while it runs. */
       at?: number
