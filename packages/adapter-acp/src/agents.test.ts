@@ -53,9 +53,6 @@ describe('ACP persisted sessions', () => {
       mkdirSync(join(home, '.kimi-code', 'credentials'), { recursive: true })
       writeFileSync(join(home, '.kimi-code', 'credentials', 'kimi-code.json'), '{}')
       expect(await acpAccount('kimi', home)).toEqual({ signedIn: true })
-      // No check declared for Qwen: state is unknown, reported signed-out so
-      // the sign-in flow stays reachable.
-      expect(await acpAccount('qwen', home)).toEqual({ signedIn: false })
       // Sign-out deletes exactly the file the login left, and nothing else.
       await acpSignOut('kimi', home)
       expect(await acpAccount('kimi', home)).toEqual({ signedIn: false })

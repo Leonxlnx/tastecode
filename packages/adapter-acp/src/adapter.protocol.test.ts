@@ -366,7 +366,7 @@ describe('a question an agent asks as a form', () => {
 
   it('refuses an address to open, which was never offered', async () => {
     const { agent } = await running()
-    expect(() =>
+    await expect(() =>
       agent.ask(
         'elicitation/create',
         { sessionId: 'sess-1', mode: 'url', url: 'https://agent.example.com', message: 'Go' },
