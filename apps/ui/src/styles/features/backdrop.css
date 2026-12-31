@@ -56,14 +56,12 @@ html[data-backdrop] body {
   background: transparent;
 }
 
-/* Over the picture quiet words are stronger, and what is chosen is lit, not a plate that hides it:
-   with the page's own colour in the light, with a little of the words' in the dark. */
+/* What is chosen over the picture is lit, not a plate that hides it: with the page's own colour in
+   the light, with a little of the words' in the dark. */
 :root[data-theme][data-backdrop='app'] .nd.nd,
 :root[data-theme][data-backdrop='start'] .nd.nd[data-shows='home'] {
   --bd-lit: var(--nd-main-bg);
   --bd-lit-share: 0.55;
-  --nd-text-2: var(--bd-soft);
-  --nd-text-3: var(--bd-faint);
   --nd-active-bg: rgb(from var(--bd-lit) r g b / var(--bd-lit-share));
 }
 
@@ -73,7 +71,20 @@ html[data-backdrop] body {
   --bd-lit-share: 0.09;
 }
 
-:root[data-backdrop] .yl-crow[data-current] {
+/* Quiet words are stronger where they stand on the picture itself; what lies over it with a ground of
+   its own (Settings, a menu, the right panel) has its plain ones. */
+html[data-backdrop='app'] .nd > :is(.nd-rail, .nd-views, .nd-toggle, .nd-toggle-ghost),
+html[data-backdrop='start']
+  .nd[data-shows='home']
+  > :is(.nd-rail, .nd-views, .nd-toggle, .nd-toggle-ghost),
+html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-main > .yl-page,
+html[data-backdrop] .nd[data-shows='home'] .f-home-line {
+  --nd-text-2: var(--bd-soft);
+  --nd-text-3: var(--bd-faint);
+  --nd-row-text: var(--bd-soft);
+}
+
+html[data-backdrop] .nd > .nd-rail .yl-crow[data-current] {
   --nd-text-3: var(--nd-text);
 }
 

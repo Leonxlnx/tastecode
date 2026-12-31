@@ -120,17 +120,6 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
     <>
       <Heading title="Background" />
       <div className="yl-set__sheet f-ground" data-over={over || undefined}>
-        <input
-          ref={file}
-          type="file"
-          accept="image/*,.heic,.heif"
-          hidden
-          onChange={(e) => {
-            void take(e.currentTarget.files)
-            // The same file again is a choice too.
-            e.currentTarget.value = ''
-          }}
-        />
         {there ? (
           <>
             <div className="yl-set__option f-ground__picture" data-big="">
@@ -221,6 +210,17 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
             {button('Choose')}
           </SettingRow>
         )}
+        <input
+          ref={file}
+          type="file"
+          accept="image/*,.heic,.heif"
+          hidden
+          onChange={(e) => {
+            void take(e.currentTarget.files)
+            // The same file again is a choice too.
+            e.currentTarget.value = ''
+          }}
+        />
       </div>
     </>
   )
