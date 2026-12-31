@@ -45,7 +45,7 @@
   color: var(--nd-text);
   pointer-events: auto;
   user-select: none;
-  animation: f-note-in 280ms var(--yl-pop) backwards;
+  animation: f-note-comes 280ms var(--yl-pop) backwards;
   transition: opacity 120ms ease;
 }
 
@@ -56,7 +56,7 @@
 }
 
 /* While it comes up a click is still meant for what lies under it. */
-@keyframes f-note-in {
+@keyframes f-note-comes {
   from {
     opacity: 0;
     pointer-events: none;
@@ -69,10 +69,10 @@
 }
 
 .f-notes[data-low] .f-note {
-  animation-name: f-note-in-low;
+  animation-name: f-note-comes-low;
 }
 
-@keyframes f-note-in-low {
+@keyframes f-note-comes-low {
   from {
     opacity: 0;
     pointer-events: none;
