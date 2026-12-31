@@ -76,6 +76,8 @@ type Talk = {
   kind: 'live' | 'saved' | 'none'
   /** The parent chat's server id. */
   thread: string | undefined
+  /** `saved`: the agent of a workflow it is of; none: the helper's own. */
+  agent: string | undefined
   /** `live`: the helper's own chat, or that of the one below it that asks. */
   child: string | undefined
   cwd: string
@@ -171,19 +173,16 @@ export function createHelpersService(deps: {
         const source = id ? roster.source(id) : undefined
         const agent = watch.runs.get(helper.item)?.subagent
         const name = source?.name ?? agent?.agent ?? id ?? 'Unknown provider'
+        // An agent says the full id of a model it lists by a short one ("sonnet").
+        const models = (source?.models ?? []).map((m) => ({ id: m.id, name: m.displayName }))
+        const nameOf = (model: string) => sameModel(models, model)?.name ?? model
         const model =
-          (helper.model &&
-            // An agent says the full id of a model it lists by a short one ("sonnet").
-            sameModel(
-              (source?.models ?? []).map((m) => ({ id: m.id, name: m.displayName })),
-              helper.model,
-            )?.name) ||
-          helper.model ||
+          (helper.model && nameOf(helper.model)) ||
           (helper.source ? 'Provider default' : 'Model not reported')
         const account = agent && accountOf(agent, watch)
         const on = [name, model, account].filter(Boolean).join(' · ')
-        const saved =
-          !helper.source && !helper.transcript && source?.capabilities?.subagentTranscript
+        const reads = !helper.source && source?.capabilities?.subagentTranscript
+        const saved = reads && !helper.transcript && !helper.workflow
         const runs = helper.state === 'running'
         if (!runs) watch.stops.delete(helper.item)
         const stop = watch.stops.get(helper.item)
@@ -193,6 +192,18 @@ export function createHelpersService(deps: {
           ...(source ? { agent: source.id } : {}),
           on,
           ...(helper.model ? { modelName: model } : {}),
+          ...(helper.workflow?.agents
+            ? {
+                workflow: {
+                  ...helper.workflow,
+                  agents: helper.workflow.agents.map(({ transcript, ...one }) => ({
+                    ...one,
+                    ...(one.model ? { modelName: nameOf(one.model) } : {}),
+                    ...(reads && transcript ? { transcript } : {}),
+                  })),
+                },
+              }
+            : {}),
           ...(saved ? { transcript: 'saved' as const } : {}),
           ...(runs && stopOf(watch, helper) ? { stops: true as const } : {}),
           ...(stop === true ? { stopping: true as const } : stop ? { problem: stop } : {}),
@@ -451,7 +462,11 @@ export function createHelpersService(deps: {
     }
     talk.reading = true
     try {
-      const reply = await request('thread.subagentTranscript', { threadId, itemId: talk.item })
+      const reply = await request('thread.subagentTranscript', {
+        threadId,
+        itemId: talk.item,
+        ...(talk.agent === undefined ? {} : { agentId: talk.agent }),
+      })
       if (talk.closed) return
       if (reply.items.length === 0) return sendMissing(talk)
       const mirror = new ChatMirror({ cwd: talk.cwd, setup: SETUP })
@@ -484,11 +499,17 @@ export function createHelpersService(deps: {
     for (const talk of talks.values()) {
       if (talk.chat !== watch.ui || talk.kind !== 'saved' || !talk.running) continue
       const helper = watch.list.find((one) => one.item === talk.item)
-      if (!helper || helper.state === 'running') continue
+      if (!helper || isAtWork(helper, talk.agent)) continue
       talk.running = false
       void readSaved(talk)
     }
   }
+
+  /** One agent of a workflow is over before that is. */
+  const isAtWork = (helper: ChatHelper | undefined, agent: string | undefined) =>
+    helper?.state === 'running' &&
+    (agent === undefined ||
+      helper.workflow?.agents?.find((one) => one.transcript === agent)?.state === 'running')
 
   function close(as: string) {
     const talk = talks.get(as)
@@ -501,14 +522,17 @@ export function createHelpersService(deps: {
   }
 
   function open(message: Extract<HelpersClientMessage, { type: 'chat.helper' }>) {
-    const { chat, item, as } = message
+    const { chat, item, as, agent } = message
     if (!message.open) return close(as)
     const watch = watches.get(chat)
     const thread = watch?.thread ?? threadOf(chat)
     const run = watch?.runs.get(item)
     const helper = watch?.list.find((one) => one.item === item)
     const child = message.asks ? run?.subagent.askingThreadId : run?.subagent.threadId
-    const saved = !message.asks && helper?.transcript === 'saved'
+    const saved =
+      agent === undefined
+        ? !message.asks && helper?.transcript === 'saved'
+        : helper?.workflow?.agents?.some((one) => one.transcript === agent)
     const kind = child ? 'live' : saved ? 'saved' : 'none'
     const had = talks.get(as)
     // Open already, the same way: the window gets it whole again.
@@ -524,6 +548,7 @@ export function createHelpersService(deps: {
       item,
       kind,
       thread,
+      agent,
       child,
       cwd: entry && !entry.project.chat ? entry.project.path : '',
       mirror: new ChatMirror({ cwd: '', setup: SETUP }),
@@ -532,7 +557,7 @@ export function createHelpersService(deps: {
       sent: false,
       timer: undefined,
       poll: undefined,
-      running: helper?.state === 'running',
+      running: isAtWork(helper, agent),
       reading: false,
       again: false,
       closed: false,

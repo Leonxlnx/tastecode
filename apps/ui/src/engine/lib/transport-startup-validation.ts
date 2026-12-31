@@ -175,6 +175,7 @@ const isProvider = objectValidator<ProviderStatus>({
 type Project = ResultOf<'projects.list'>['projects'][number]
 const isBackground = objectValidator<ThreadBackground>({
   agents: isNonnegativeInteger,
+  workflows: optional(isNonnegativeInteger),
   commands: isNonnegativeInteger,
   since: isFiniteNumber,
   newestCommandAt: optional(isFiniteNumber),
