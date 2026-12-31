@@ -3480,6 +3480,42 @@ describe('what else the window asks', () => {
     expect(await remove('th-2')).toEqual({ ...kept, chat: 'th-2', lost: true })
   })
 
+  it('deletes one of many without its own words: the window says once what stayed, and why', async () => {
+    const { service, of, transport } = engine({
+      'thread.unsavedWork': (params: { threadId: string }) => ({
+        isolated: params.threadId === 'th-1',
+        uncommitted: params.threadId === 'th-1',
+      }),
+      'thread.delete': () => {
+        throw new Error('Not now.')
+      },
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const remove = async (chat: string, quiet?: true) => {
+      service.handle({ type: 'chat.delete', chat, ...(quiet ? { quiet } : {}) })
+      await wait()
+      return of('chat.deleted').at(-1)
+    }
+    expect(await remove('th-1', true)).toEqual({
+      type: 'chat.deleted',
+      chat: 'th-1',
+      gone: false,
+      why: expect.stringContaining('work'),
+    })
+    expect(await remove('th-2', true)).toEqual({
+      type: 'chat.deleted',
+      chat: 'th-2',
+      gone: false,
+      why: expect.stringContaining('Not now.'),
+    })
+    expect(of('engine.notice')).toEqual([])
+    // One deleted alone still says it itself.
+    await remove('th-1')
+    expect(of('engine.notice')).toHaveLength(1)
+    expect(transport).toBeTruthy()
+  })
+
   it('searches every chat, three hits a chat', async () => {
     const hit = (threadId: string, words: string) => ({
       projectPath: 'E:/work/app',
