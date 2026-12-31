@@ -60,6 +60,11 @@
   flex: 1 0 100%;
 }
 
+/* What stands beside the name stands on the line of its words. */
+.f-form__head > .f-form__title ~ :not(.yl-room, .f-form__error) {
+  margin-top: 6px;
+}
+
 .f-form .f-form__title {
   flex: 1 1 160px;
   width: auto;
