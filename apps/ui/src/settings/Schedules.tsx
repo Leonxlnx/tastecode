@@ -790,6 +790,8 @@ function ScheduleForm({
         value={prompt}
         placeholder="What should it do?"
         focus
+        // With steps after it, it is one of them.
+        small={steps.length > 0}
         onChange={setPrompt}
       />
       <FoldEach items={steps} keyOf={(step) => String(step.key)}>

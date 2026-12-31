@@ -420,9 +420,11 @@ describe('Settings › Import chats', () => {
       ],
     }
     await draw()
-    expect(el.querySelector('.yl-ip__nothing')?.textContent).toBe(
-      'Nothing to import from Grok or Cursor.',
+    // In the one line at the end, beside the button: not a line of its own over it.
+    expect(el.querySelector('.yl-ip__about')?.textContent).toMatch(
+      /\. Nothing to import from Grok or Cursor\.$/,
     )
+    expect(el.querySelector('.yl-ip__nothing')).toBeNull()
   })
 
   it('leaves out a folder or one chat', async () => {
