@@ -66,6 +66,14 @@
 
 /* ---------- Settings › Accounts ---------- */
 
+/* What the page begins with stands where every other page's first box does. The line over it that
+   comes and goes takes its gap along, so nothing jumps as it closes. */
+.f-set__body .f-accounts > .yl-sr:first-child + :is(.yl-set__sheet, .yl-set__heading),
+.f-set__body .f-accounts > .yl-sr:first-child + .yl-acc + :is(.yl-set__sheet, .yl-set__heading),
+.f-set__body .yl-set__content > .yl-sr:first-child + .yl-acc + .f-agents {
+  margin-top: 0;
+}
+
 /* The agent, over its accounts: a press opens what it is and can. */
 .f-set__body .f-accts__agent {
   min-height: 44px;
@@ -342,6 +350,10 @@
 /* ---------- Settings › Agents ---------- */
 
 /* What is new, over the list. It is as high as any row there. */
+.f-set__body .yl-acc .yl-set__sheet.f-agent-updates {
+  margin: 0 0 12px;
+}
+
 .f-set__body .f-agent-updates .yl-set__about {
   overflow: hidden;
   text-overflow: ellipsis;
