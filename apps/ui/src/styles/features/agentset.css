@@ -286,8 +286,10 @@
   flex: 1;
 }
 
-/* The menu of the agents: each one's mark and switch in the middle of its two lines. */
-.yl-dd__item--two:has(> .yl-switch) {
+/* The menu of the agents: each one's mark in the middle of its two lines, so the marks stand as far
+   apart where a row ends in its switch as where it doesn't. */
+.yl-dd__item--two:has(> .yl-switch),
+[aria-label='Add agents'] > .yl-dd__item--two {
   align-items: center;
 }
 
