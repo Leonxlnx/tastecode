@@ -145,16 +145,6 @@
   font: 400 13px / 20px var(--font-mono);
 }
 
-/* Two that belong together (an address and its port) share a line. */
-.f-form__pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 120px);
-}
-
-.f-form__pair > .f-form__line + .f-form__line {
-  border-left: 1px solid var(--f-set-seam);
-}
-
 .f-form :is(.f-form__error, .f-form__hint) {
   margin: 0;
   padding-top: 2px;
@@ -459,9 +449,5 @@
   .f-form__acts[data-note] > .f-form__note {
     flex-basis: 100%;
     margin-right: 0;
-  }
-
-  .f-form__pair {
-    grid-template-columns: minmax(0, 1fr) 88px;
   }
 }
