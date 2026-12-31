@@ -17,16 +17,20 @@ vi.mock('../host', () => ({
   request: vi.fn(),
 }))
 
-const list = (state: string, more: Partial<ChatSummary> = {}) =>
+/** The list as it is now, and the moment news waits to be true. */
+const list = (state: string, more: Partial<ChatSummary> = {}) => {
   hear({
     type: 'chat.list',
     chats: [{ id: 'a', title: 'Fix the login', unread: false, state, updated: 1, ...more }],
   } as unknown as HostMessage & { chats: ChatSummary[] })
+  vi.advanceTimersByTime(3_000)
+}
 
 const notify = vi.fn()
 
 beforeEach(() => {
   vi.resetModules()
+  vi.useFakeTimers()
   localStorage.clear()
   notify.mockClear()
   window.yolren = { notify } as unknown as NonNullable<typeof window.yolren>
@@ -36,6 +40,7 @@ beforeEach(() => {
 afterEach(() => {
   delete (window as { yolren?: unknown }).yolren
   location.hash = ''
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -49,6 +54,30 @@ describe('a chat that ends while its window is away', () => {
       body: 'Finished',
       tag: 'a',
     })
+  })
+
+  it('goes from the system again once the chat is opened, goes on or is gone', async () => {
+    const seen = vi.fn()
+    const { setCurrentChat } = await (async () => {
+      window.yolren = {
+        notify,
+        notifications: { seen, onFront: () => {}, state: async () => 'on' },
+      } as unknown as NonNullable<typeof window.yolren>
+      return import('./store')
+    })()
+    list('running')
+    list('idle')
+    expect(seen).not.toHaveBeenCalled()
+    list('running')
+    expect(seen).toHaveBeenCalledExactlyOnceWith(['a'])
+    list('idle')
+    setCurrentChat('a')
+    expect(seen).toHaveBeenCalledTimes(2)
+    setCurrentChat(null)
+    list('running')
+    list('idle')
+    hear({ type: 'chat.list', chats: [] } as unknown as HostMessage)
+    expect(seen).toHaveBeenCalledTimes(3)
   })
 
   it('says what it asks and what it answered', async () => {
@@ -106,8 +135,9 @@ describe('the sound of a notification', () => {
   const last = () => notify.mock.lastCall?.[0] as { silent?: boolean } | undefined
 
   it('is left to the system, and asked for as silent once it is switched off', async () => {
-    const store = await import('./store')
+    await import('./store')
     const { setNotifySound } = await import('../features/notify/sound')
+    const { testNotification } = await import('../features/notify/system')
     list('running')
     list('idle')
     expect(last()).not.toHaveProperty('silent')
@@ -116,19 +146,20 @@ describe('the sound of a notification', () => {
     list('idle')
     expect(last()).toMatchObject({ tag: 'a', silent: true })
     // Trying one is no different.
-    await store.testNotification()
+    await testNotification()
     expect(last()).toMatchObject({ tag: '', silent: true })
     setNotifySound(true)
-    await store.testNotification()
+    await testNotification()
     expect(last()).not.toHaveProperty('silent')
   })
 
   it('has nothing to go with while notifications are off or the window is in front', async () => {
-    const store = await import('./store')
-    store.setNotifyLevel('off')
+    await import('./store')
+    const { setNotifyLevel } = await import('../features/notify/choices')
+    setNotifyLevel('off')
     list('running')
     list('idle')
-    store.setNotifyLevel('all')
+    setNotifyLevel('all')
     vi.spyOn(document, 'hasFocus').mockReturnValue(true)
     list('running')
     list('idle')

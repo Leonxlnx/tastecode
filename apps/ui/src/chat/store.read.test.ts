@@ -70,6 +70,18 @@ describe('a chat counts as read', () => {
     expect(reads()).toEqual([{ type: 'chat.read', chat: 'b', unread: false }])
   })
 
+  it('not while Settings or the full right panel lies over it, until that goes', async () => {
+    const store = await import('./store')
+    focused = true
+    list(chat('b', false))
+    store.setCurrentChat('b')
+    store.setChatCovered(true)
+    list(chat('b', true))
+    expect(reads()).toEqual([])
+    store.setChatCovered(false)
+    expect(reads()).toEqual([{ type: 'chat.read', chat: 'b', unread: false }])
+  })
+
   it('when the list changes while the window has the focus', async () => {
     const store = await import('./store')
     focused = true

@@ -36,8 +36,8 @@ import {
   askFind,
   leaveChatsAhead,
   leaveCrashedChat,
-  onNotified,
   searchMessages,
+  setChatCovered,
   setCurrentChat,
   stopChat,
   useChats,
@@ -47,6 +47,9 @@ import { Composer } from '../Composer'
 import { host } from '../host'
 import { onMenuCommand, shownProjectChip, steppedTab } from '../desktopMenu'
 import { toggleFast } from '../features/agentset/fast'
+import { NotesInWindow } from '../features/notify/InWindow'
+import { openPlace } from '../features/notify/places'
+import { onNotified } from '../features/notify/system'
 import {
   AppearanceIcon,
   BrowserIcon,
@@ -1581,9 +1584,19 @@ export function NewDesign() {
     leaveCrashedChat(left)
     sayNotice(CHAT_LEFT_OUT)
   }, [])
+  // Behind Settings, or the right panel at full width, the chat isn't seen: what happens in it is
+  // told, and it isn't read.
+  const chatCovered = settingsOpen || (panel.open && panel.wide)
+  useEffect(() => setChatCovered(chatCovered), [chatCovered])
   const showChat = useRef<(id: string) => void>(() => {})
   useEffect(() => {
-    showChat.current = (id) => go(`chat:${id}`)
+    // A pressed note: of a chat, or of a page in Settings.
+    showChat.current = (id) => {
+      if (openPlace(id)) return
+      if (settingsOpen) closeSettings()
+      go(`chat:${id}`)
+      focusShown(shownChatBox)
+    }
   })
   useEffect(() => onNotified((id) => showChat.current(id)), [])
   // The server did, with this window up: a chat in front is left as at a start, and unmounted (its
@@ -1875,6 +1888,8 @@ export function NewDesign() {
         onMove={(id, to) => setPages((was) => moveTab(was, id, to))}
       />
       <ZoomPill />
+      {/* What happened in another chat meanwhile (features/notify). */}
+      <NotesInWindow onOpen={(id) => showChat.current(id)} />
       {/* TasteCode's: what the window can do now, in the Mac's menu bar. */}
       <MenuBar
         settingsOpen={settingsOpen}

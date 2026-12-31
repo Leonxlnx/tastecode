@@ -10,9 +10,11 @@
  */
 import { useSyncExternalStore } from 'react'
 import type { PhoneState } from '@yolren/contracts'
-import { notifyLevel, showNotification } from '../../chat/store'
 import { host } from '../../host'
 import { ago } from '../../when'
+import { notifyLevel } from '../notify/choices'
+import { placeTag } from '../notify/places'
+import { sendNote } from '../notify/tell'
 
 // Holds the window's state: a hot update would start it over empty and never ask again.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -40,7 +42,13 @@ if (host.engine) {
       const added = next.devices.find(
         (device) => !state.devices.some((old) => old.id === device.id),
       )
-      if (added && notifyLevel() !== 'off') showNotification('Phone paired', added.name, '')
+      if (added && notifyLevel() !== 'off')
+        sendNote({
+          tag: placeTag('phone'),
+          kind: 'done',
+          title: 'Phone paired',
+          body: added.name,
+        })
     }
     state = next
     for (const listener of listeners) listener()
