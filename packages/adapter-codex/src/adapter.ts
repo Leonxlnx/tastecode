@@ -6,6 +6,7 @@ import type {
   ApprovalMode,
   ApprovalRequest,
   ApprovalReview,
+  BackgroundTaskKind,
   BackgroundTaskOutcome,
   Capabilities,
   DomainEvent,
@@ -377,7 +378,7 @@ function decodeBase64(value: string): string {
   }
 }
 
-type BackgroundRow = { id: string; description: string }
+type BackgroundRow = { id: string; description: string; kind?: BackgroundTaskKind }
 type TrackedCommand = {
   threadId: string
   turnId: string
@@ -1265,7 +1266,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.on('backgroundTasksLost', listener)
   }
 
-  backgroundTasks(): ReadonlyArray<{ id: string; description: string }> {
+  backgroundTasks(): ReadonlyArray<BackgroundRow> {
     return this.#backgroundTaskRows
   }
 
@@ -3052,6 +3053,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     const tasks: BackgroundRow[] = [...this.#backgroundTerminals.values()].map((cmd) => ({
       id: cmd.itemId,
       description: commandDescription(cmd.command),
+      kind: 'command',
     }))
     const agents: BackgroundRow[] = [...this.#subagents.running()]
     const listsChanged =

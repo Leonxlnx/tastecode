@@ -104,11 +104,17 @@ export class CodexSubagents {
         case 'started': {
           const run = this.#run(threadId)
           const name = raw.agentPath ? pathName(raw.agentPath) : undefined
-          if ((name && !run.subagent.name) || (raw.model && raw.model !== run.subagent.model)) {
+          const effort = raw.reasoningEffort
+          if (
+            (name && !run.subagent.name) ||
+            (raw.model && raw.model !== run.subagent.model) ||
+            (effort && effort !== run.subagent.effort)
+          ) {
             run.subagent = {
               ...run.subagent,
               ...(name && !run.subagent.name ? { name } : {}),
               ...(raw.model ? { model: raw.model } : {}),
+              ...(effort ? { effort } : {}),
             }
             this.#onChange?.()
           }
@@ -134,6 +140,7 @@ export class CodexSubagents {
     if (spawned.size !== 1) return item
     const run = this.#run([...spawned][0]!)
     if (raw.model) run.subagent = { ...run.subagent, model: raw.model }
+    if (raw.reasoningEffort) run.subagent = { ...run.subagent, effort: raw.reasoningEffort }
     if (raw.prompt && !run.subagent.description) {
       run.subagent = { ...run.subagent, description: raw.prompt }
       this.#onChange?.()
@@ -149,9 +156,11 @@ export class CodexSubagents {
   }): void {
     const name = thread.agentNickname || thread.agentRole
     if (!name) return
+    // Codex calls an agent that was asked for no sort of its own "default": that is none.
+    const type = thread.agentRole === 'default' ? undefined : thread.agentRole || undefined
     const run = this.#run(thread.id)
-    if (run.subagent.name === name) return
-    run.subagent = { ...run.subagent, name }
+    if (run.subagent.name === name && run.subagent.type === type) return
+    run.subagent = { ...run.subagent, name, ...(type ? { type } : {}) }
     this.#onChange?.()
     this.#schedule(run)
   }
