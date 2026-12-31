@@ -14,6 +14,7 @@ vi.mock('./App', () => ({
 vi.mock('./chat/resumeWatch', () => ({ startResumes: () => {} }))
 vi.mock('./features/appctl/answer', () => ({ startAppAnswers: () => {} }))
 vi.mock('./features/themes/store', () => ({ startThemes: () => {} }))
+vi.mock('./features/backdrop/store', () => ({ startBackdrop: () => {} }))
 vi.mock('./engine/core/render', () => ({ startRenderMark: () => {} }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
