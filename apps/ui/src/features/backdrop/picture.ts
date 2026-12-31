@@ -142,13 +142,19 @@ export function measured(source: ImageBitmap | OffscreenCanvas): Tone {
   return toneOf(context.getImageData(0, 0, size.width, size.height).data, size.width)
 }
 
+function seeThrough(small: OffscreenCanvas): boolean {
+  const { data } = small.getContext('2d')!.getImageData(0, 0, small.width, small.height)
+  for (let i = 3; i < data.length; i += 4) if (data[i]! < 250) return true
+  return false
+}
+
 export interface Ready {
   /** The kept copy, and it again as the host takes it. */
   blob: Blob
   dataUrl: string
   size: Size
   tone: Tone
-  /** A placeholder of a few hundred bytes, for before the picture is there. */
+  /** A placeholder of a few hundred bytes, for before the picture is there; none under a clear one. */
   small: string
   /** A copy for the small windows of Settings. */
   preview: Blob
@@ -185,12 +191,14 @@ export async function preparePicture(file: File): Promise<Ready> {
       dataUrl = await dataUrlOf(blob)
     }
     if (dataUrl.length > BACKGROUND_PICTURE_MAX) throw new PictureError(TOO_LARGE)
+    const small = scaled(bitmap, inside(size, SMALL_EDGE))
     return {
       blob,
       dataUrl,
       size,
       tone: measured(bitmap),
-      small: await dataUrlOf(await written(scaled(bitmap, inside(size, SMALL_EDGE)), 0.6)),
+      // Under a see-through picture it would be seen for good, as a soft double.
+      small: seeThrough(small) ? '' : await dataUrlOf(await written(small, 0.6)),
       preview: await written(scaled(bitmap, inside(size, PREVIEW_EDGE)), 0.8),
       soft: Math.max(on.width / natural.width, on.height / natural.height) > 1.9,
     }
