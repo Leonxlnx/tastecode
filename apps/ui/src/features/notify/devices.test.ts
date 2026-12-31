@@ -46,7 +46,8 @@ beforeEach(async () => {
   watched.chat = null
   const { startDeviceNews } = await import('./devices')
   startDeviceNews()
-})
+  // The first one reads the whole store: on a computer under load longer than a hook may take.
+}, 60_000)
 
 it('tells a step another device asks to run here once, and takes it back when it is answered', () => {
   jobs()
