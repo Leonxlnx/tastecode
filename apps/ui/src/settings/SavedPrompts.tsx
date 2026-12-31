@@ -1,19 +1,21 @@
 /**
  * Settings › General › Saved prompts: texts of yours the chat box's `/` menu puts into the box
  * (features/prompts/prompts.ts). Built from Settings' own sheets, rows and forms, as Schedules
- * is: a row for each opens to its text, Edit and Remove; "New prompt" unfolds the form.
+ * is: a row for each opens to its text, Edit and Remove. "New prompt" and Edit put the form where
+ * the row was.
  */
 import { Fold, FoldEach } from '../Fold'
 import { Acts } from './Acts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PromptsState, SavedPrompt } from '@yolren/contracts'
 import { removePrompt, savePrompt, typedName, usePrompts } from '../features/prompts/prompts'
-import { PlusIcon, RunningIcon, SlashIcon } from '../icons'
+import { nameOf } from '../features/schedules/schedules'
+import { SlashIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
-import { Field, Heading } from '../Settings'
+import { Heading } from '../Settings'
 import { whenCut } from './cut'
 import { useEscapeCloses } from './escape'
-import { useInSight, Words } from './parts'
+import { AddRow, Form, InPlace, Text, Title } from './Form'
 import '../styles/features/prompts.css'
 
 /** As the server takes them (packages/contracts, `SavedPromptSchema`). */
@@ -32,9 +34,15 @@ export function SavedPrompts() {
     setAdding(false)
     setEditing(null)
   }, [])
+  const open = (one: SavedPrompt | null) => {
+    setRun(run + 1)
+    setEditing(one)
+    setAdding(!one)
+  }
   const formOpen = adding || editing !== null
   useEscapeCloses(formOpen, close)
   if (!prompts.known || !prompts.available) return null
+  const form = <PromptForm key={run} editing={editing} prompts={prompts} onDone={close} />
   return (
     <>
       <Heading title="Saved prompts">
@@ -46,36 +54,17 @@ export function SavedPrompts() {
             <div className="yl-set__card">
               <FoldEach items={prompts.list} keyOf={(prompt) => prompt.id}>
                 {(prompt) => (
-                  <PromptRow
-                    prompt={prompt}
-                    onEdit={() => {
-                      setRun(run + 1)
-                      setAdding(false)
-                      setEditing(prompt)
-                    }}
-                  />
+                  <InPlace form={editing?.id === prompt.id && form}>
+                    <PromptRow prompt={prompt} onEdit={() => open(prompt)} />
+                  </InPlace>
                 )}
               </FoldEach>
             </div>
           )}
         </Fold>
-        <button
-          className="yl-set__add"
-          aria-expanded={formOpen}
-          onClick={() => {
-            if (!formOpen) setRun(run + 1)
-            setEditing(null)
-            setAdding(!formOpen)
-          }}
-        >
-          <span className="yl-set__icon yl-set__plus" data-open={formOpen || undefined}>
-            <PlusIcon />
-          </span>
-          {editing ? 'Edit prompt' : 'New prompt'}
-        </button>
-        <Fold>
-          {formOpen && <PromptForm key={run} editing={editing} prompts={prompts} onDone={close} />}
-        </Fold>
+        <AddRow label="New prompt" open={adding} onOpen={() => open(null)}>
+          {form}
+        </AddRow>
         <Fold>
           {prompts.failed && !formOpen && (
             <p className="yl-set__note yl-set__note--error" role="alert">
@@ -166,47 +155,42 @@ function PromptForm({
     if (prompts.failed) setRefused(true)
     else onDone()
   }, [prompts, onDone])
-  const ok = name.trim() !== '' && text.trim() !== '' && !prompts.saving
-  const form = useRef<HTMLFormElement>(null)
-  useInSight(form)
+  // It goes by its first words until it has a name.
+  const named = name.trim() || nameOf(text).slice(0, NAME_MAX)
+  const ok = named !== '' && text.trim() !== ''
   return (
-    <form
-      ref={form}
-      className="yl-set__form"
-      aria-label={editing ? `Change ${editing.name}` : 'New prompt'}
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!ok) return
+    <Form
+      name={editing ? `Change ${editing.name}` : 'New prompt'}
+      verb={editing ? 'Save' : 'Add'}
+      ok={ok}
+      busy={prompts.saving}
+      error={refused ? prompts.failed : undefined}
+      note={named ? `Type /${typedName(named)} to use it` : undefined}
+      onSubmit={() => {
         sent.current = prompts
         savePrompt({
           ...(editing ? { id: editing.id } : {}),
-          name: name.trim().slice(0, NAME_MAX),
+          name: named.slice(0, NAME_MAX),
           text: text.trim().slice(0, TEXT_MAX),
         })
       }}
+      onCancel={onDone}
     >
-      <Field label="Name" value={name} placeholder="For example: Review" focus onChange={setName} />
-      <Words
+      <Title
+        value={name}
+        placeholder={nameOf(text) || 'Name'}
+        max={NAME_MAX}
+        focus={!editing}
+        onChange={setName}
+      />
+      <Text
         label="Prompt"
         value={text}
-        placeholder="For example: Review the changes and list what needs a fix."
+        placeholder="What to ask for, like: Review the changes and list what needs a fix."
         max={TEXT_MAX}
+        focus={editing !== null}
         onChange={setText}
       />
-      <Fold>
-        {refused && prompts.failed && (
-          <p className="yl-set__note yl-set__note--error" role="alert">
-            {prompts.failed}
-          </p>
-        )}
-      </Fold>
-      <div className="yl-set__form-row yl-set__form-row--foot">
-        <span />
-        <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ok}>
-          {prompts.saving && <RunningIcon kind="chase" />}
-          {editing ? 'Save' : 'Add'}
-        </button>
-      </div>
-    </form>
+    </Form>
   )
 }

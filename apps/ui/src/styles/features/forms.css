@@ -1,0 +1,449 @@
+/* The one form of Settings (settings/Form.tsx): a sheet to write on, with one edge that lights up while
+   the caret is in it. Nothing in it has a box of its own: what is written stands on the sheet, a fine
+   line apart where it is something else, and what is chosen stands under it as small buttons.
+   Its words start where the page's icons do, and its last button ends where the page's switches do. */
+
+.f-form {
+  --f-form-pad: var(--f-set-pad);
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--f-set-type-edge);
+  border-radius: var(--f-set-corner);
+  corner-shape: squircle;
+  background: var(--f-set-type);
+  background-clip: padding-box;
+  scroll-margin-block: 24px 84px;
+  transition: border-color 160ms ease;
+}
+
+.f-form:hover {
+  border-color: var(--f-set-type-near);
+}
+
+.f-form:focus-within {
+  border-color: var(--f-set-type-now);
+}
+
+/* In a list it stands clear of the rows beside it, as a row's light does. */
+.f-set__body .yl-room > .yl-acc__inner > .f-form {
+  margin-block: 3px;
+}
+
+/* ---------- What is written ---------- */
+
+.f-form :is(.f-form__title, .f-form__text, .f-form__input) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--nd-text);
+  text-align: left;
+  user-select: text;
+}
+
+.f-form :is(.f-form__title, .f-form__text, .f-form__input)::placeholder {
+  color: var(--nd-text-3);
+  opacity: 1;
+}
+
+.f-form__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  padding: 0 var(--f-form-pad) 0 0;
+}
+
+.f-form__head > .yl-room {
+  flex: 1 0 100%;
+}
+
+.f-form .f-form__title {
+  flex: 1 1 160px;
+  width: auto;
+  height: 40px;
+  padding: 6px 0 0 var(--f-form-pad);
+  font: 600 15px / 20px var(--font-ui);
+  letter-spacing: -0.006em;
+  text-overflow: ellipsis;
+}
+
+.f-form .f-form__title::placeholder {
+  font-weight: 500;
+}
+
+.f-form .f-form__text {
+  display: block;
+  field-sizing: content;
+  min-height: 84px;
+  max-height: min(320px, 44vh);
+  padding: 2px var(--f-form-pad) 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  resize: none;
+  font: 400 14px / 20px var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+/* Without a name over it it is what the form begins with. */
+.f-form > .f-form__text:first-child {
+  padding-top: 11px;
+}
+
+.f-form .f-form__text[data-small] {
+  min-height: 0;
+}
+
+.f-form__line {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px var(--f-form-pad) 9px;
+  border-top: 1px solid var(--f-set-seam);
+}
+
+.f-form__line:first-child {
+  border-top: 0;
+}
+
+.f-form__head + .f-form__line {
+  margin-top: 6px;
+}
+
+.f-form__label {
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  transition: color 160ms ease;
+}
+
+.f-form__line:focus-within > .f-form__label {
+  color: var(--nd-text);
+}
+
+.f-form__typed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.f-form .f-form__input {
+  flex: 1;
+  height: 24px;
+  padding: 0;
+  font: 400 14px / 20px var(--font-ui);
+}
+
+.f-form [data-mono]:not(:placeholder-shown) {
+  font: 400 13px / 20px var(--font-mono);
+}
+
+/* Two that belong together (an address and its port) share a line. */
+.f-form__pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 120px);
+}
+
+.f-form__pair > .f-form__line + .f-form__line {
+  border-left: 1px solid var(--f-set-seam);
+}
+
+.f-form :is(.f-form__error, .f-form__hint) {
+  margin: 0;
+  padding-top: 2px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.f-form .f-form__error {
+  color: var(--yl-error);
+}
+
+.f-form__head .f-form__error {
+  padding: 0 var(--f-form-pad);
+}
+
+.f-form .f-form__error[data-whole] {
+  padding: 0 var(--f-form-pad) 11px;
+  font: 400 13px / 18px var(--font-ui);
+}
+
+/* What it allows, said before it is done. */
+.f-form > .f-dev-warn {
+  padding: 2px var(--f-form-pad) 8px;
+}
+
+/* ---------- What is chosen, and the end ---------- */
+
+.f-form__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 2px var(--f-form-pad) 11px;
+}
+
+.f-form__line + .f-form__bar {
+  padding-top: 10px;
+  border-top: 1px solid var(--f-set-seam);
+}
+
+.f-form__choices {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.f-form__choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.f-form__word {
+  flex: none;
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.f-set .f-form .yl-set__btn.yl-set__pick,
+.f-form .f-form__when {
+  box-sizing: border-box;
+  flex: 0 1 auto;
+  gap: 5px;
+  min-width: 0;
+  max-width: 240px;
+  height: 28px;
+  margin: 0;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--f-set-fill);
+  color: var(--nd-text);
+  font: 500 13px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  transition: background-color 120ms ease;
+}
+
+.f-set .f-form .yl-set__btn.yl-set__pick::before {
+  content: none;
+}
+
+.f-set .f-form .yl-set__btn.yl-set__pick:is(:hover, [aria-expanded='true']):not(:disabled),
+.f-form .f-form__when:hover {
+  background: rgb(var(--yl-fg) / 10%);
+}
+
+/* Not chosen yet: nothing can be done before it is. */
+.f-set .f-form .yl-set__btn.yl-set__pick[data-missing] {
+  color: var(--nd-text-2);
+}
+
+.f-form .yl-set__pick .yl-logo {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.f-form .yl-set__pick > .f-set__chevron {
+  margin-right: -2px;
+}
+
+.f-form .f-form__when {
+  position: relative;
+  width: auto;
+  outline: none;
+  cursor: default;
+}
+
+.f-form .f-form__when::-webkit-calendar-picker-indicator {
+  display: none;
+}
+
+.f-form .f-form__when[type='date']::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: auto;
+  height: auto;
+  margin: 0;
+  opacity: 0;
+}
+
+.f-set
+  .f-form
+  :is(.yl-set__pick, .f-form__when, .f-form__add, .f-form__drop, .f-set__tab):focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.f-form__acts {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.f-form__note {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-right: 10px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* With words beside the buttons they have a line of their own under the choices. */
+.f-form__choices + .f-form__acts[data-note] {
+  flex-basis: 100%;
+}
+
+.f-set .f-form .f-form__cancel:not([data-ink]) {
+  background: none;
+  color: var(--nd-text-2);
+}
+
+.f-set .f-form .f-form__cancel:not([data-ink]):hover {
+  background: var(--f-set-fill);
+  color: var(--nd-text);
+}
+
+.f-set .f-form .yl-set__submit {
+  min-width: 60px;
+}
+
+/* What it asks or warns of, over the buttons. */
+.f-form__before {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.f-form__choices + .f-form__before + .f-form__acts {
+  flex-basis: 100%;
+}
+
+/* The days, beside each other among the choices. */
+.f-form__days {
+  display: inline-flex;
+  gap: 2px;
+}
+
+/* A switch in a form has the sheet's own two edges, and its light a little past them. */
+.f-set__body .f-form .yl-set__toggle {
+  min-height: 34px;
+  padding: 0;
+  box-shadow: none;
+
+  &::before {
+    inset: 0 -6px;
+    border-radius: var(--yl-r-control);
+  }
+}
+
+/* ---------- The steps of something that runs in several ---------- */
+
+.f-form__step {
+  position: relative;
+  padding: 0 0 8px;
+  border-top: 1px solid var(--f-set-seam);
+}
+
+.f-form__step > .f-form__text[data-small] {
+  padding: 9px 40px 6px calc(var(--f-form-pad) + 22px);
+}
+
+.f-form__number {
+  position: absolute;
+  top: 9px;
+  left: var(--f-form-pad);
+  color: var(--nd-text-3);
+  font: 500 13px / 20px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.f-form__step > .f-form__choices {
+  padding: 0 var(--f-form-pad) 2px calc(var(--f-form-pad) + 22px);
+}
+
+.f-form .f-form__drop {
+  position: absolute;
+  top: 6px;
+  right: calc(var(--f-form-pad) - 6px);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: calc(var(--yl-r-control) - 2px);
+  corner-shape: squircle;
+  color: var(--nd-text-3);
+}
+
+.f-form .f-form__drop:hover {
+  background: var(--f-set-fill);
+  color: var(--nd-text);
+}
+
+.f-form__more {
+  display: flex;
+  padding: 0 calc(var(--f-form-pad) - 6px) 8px;
+}
+
+.f-form .f-form__add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px 0 6px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 13px / 18px var(--font-ui);
+}
+
+.f-form .f-form__add > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.f-form .f-form__add:hover {
+  background: var(--f-set-fill);
+  color: var(--nd-text);
+}
+
+/* A narrow window: the choices over the buttons, and the words over both. */
+@container settings (width < 520px) {
+  .f-form__acts[data-note] {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .f-form__acts[data-note] > .f-form__note {
+    flex-basis: 100%;
+    margin-right: 0;
+  }
+
+  .f-form__pair {
+    grid-template-columns: minmax(0, 1fr) 88px;
+  }
+}

@@ -181,6 +181,7 @@ export function Pick<T extends string>({
   value,
   options,
   onChange,
+  none,
   width = 200,
   disabled = false,
 }: {
@@ -188,12 +189,15 @@ export function Pick<T extends string>({
   value: T
   options: (Choice & { id: T })[]
   onChange: (value: T) => void
+  /** What it says while nothing is chosen yet (a form waits for it then). */
+  none?: string
   width?: number
   disabled?: boolean
 }) {
   const button = useRef<HTMLButtonElement>(null)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
-  const chosen = options.find((one) => one.id === value)?.label ?? ''
+  const one = options.find((option) => option.id === value)
+  const chosen = one?.label ?? none ?? ''
   return (
     <>
       <button
@@ -204,6 +208,7 @@ export function Pick<T extends string>({
         aria-label={`${label}: ${chosen}`}
         aria-haspopup="dialog"
         aria-expanded={!!menu}
+        data-missing={!one || undefined}
         disabled={disabled}
         onClick={(event) => setMenu(menu ? null : { fromKeys: event.detail === 0 })}
       >
