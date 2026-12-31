@@ -76,7 +76,7 @@ export function SetUpButton({
         fromKeys={false}
         anchor={button}
         label={`Set up ${agent.name}`}
-        width={320}
+        width={372}
         toEnd
         choices={[
           {
