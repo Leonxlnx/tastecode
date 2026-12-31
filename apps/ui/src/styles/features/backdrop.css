@@ -56,9 +56,25 @@ html[data-backdrop] body {
   background: transparent;
 }
 
-html[data-backdrop] .nd {
+/* Over the picture quiet words are stronger, and what is chosen is lit, not a plate that hides it:
+   with the page's own colour in the light, with a little of the words' in the dark. */
+:root[data-theme][data-backdrop='app'] .nd.nd,
+:root[data-theme][data-backdrop='start'] .nd.nd[data-shows='home'] {
+  --bd-lit: var(--nd-main-bg);
+  --bd-lit-share: 0.55;
   --nd-text-2: var(--bd-soft);
   --nd-text-3: var(--bd-faint);
+  --nd-active-bg: rgb(from var(--bd-lit) r g b / var(--bd-lit-share));
+}
+
+:root[data-theme='dark'][data-backdrop='app'] .nd.nd,
+:root[data-theme='dark'][data-backdrop='start'] .nd.nd[data-shows='home'] {
+  --bd-lit: var(--nd-text);
+  --bd-lit-share: 0.09;
+}
+
+:root[data-backdrop] .yl-crow[data-current] {
+  --nd-text-3: var(--nd-text);
 }
 
 html[data-backdrop] .nd,
@@ -83,12 +99,11 @@ html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-main {
   background-color: var(--bd-chat);
 }
 
-/* The tab in front is one with the page under it: in a chat as open as that, on New chat a little
-   more solid, or nothing would tell it from the others. */
-html[data-backdrop='app'] .nd > .nd-views .yl-on,
+/* The tab in front is one with the page under it in a chat; on New chat, which is more open than the
+   tabs, it is lit as the row in the sidebar is. */
 html[data-backdrop] .nd[data-shows='home'] > .nd-views .yl-on {
-  opacity: 0.5;
-  transition: opacity 220ms ease;
+  --nd-main-bg: var(--bd-lit);
+  opacity: var(--bd-lit-share);
 }
 
 html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-views .yl-on {

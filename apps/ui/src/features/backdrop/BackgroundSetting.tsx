@@ -138,7 +138,7 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
                 <PictureRowIcon />
               </Sign>
               <span className="yl-set__words">
-                <span className="yl-set__label">Your picture</span>
+                <span className="yl-set__label">Your own picture</span>
                 <span className="yl-set__about">
                   {said ??
                     (backdrop.soft

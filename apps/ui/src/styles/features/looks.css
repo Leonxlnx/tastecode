@@ -1,5 +1,5 @@
 /* ---------- Settings › Appearance: the app in small, and light and dark to press ---------- */
-.f-looks {
+.f-scene {
   display: grid;
   grid-template-columns: minmax(0, 352fr) minmax(0, 304fr);
   gap: 16px;
@@ -11,14 +11,14 @@
 /* It stays while the page goes on under it, so a choice further down is seen in it as well. In a low
    window it would leave too little of the page. */
 @media (width >= 860px) and (height >= 620px) {
-  .f-looks {
+  .f-scene {
     position: sticky;
     z-index: 4;
     top: 0;
     background: var(--f-set-ground);
   }
 
-  .f-looks::after {
+  .f-scene::after {
     content: '';
     position: absolute;
     top: 100%;
@@ -33,12 +33,12 @@
   }
 
   /* The page's top is this one's then, and has no fade. */
-  .f-set__body:has(.f-looks) {
+  .f-set__body:has(.f-scene) {
     --f-set-over: 0px;
   }
 }
 
-.f-looks__side {
+.f-scene__side {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -46,20 +46,20 @@
   gap: 12px;
 }
 
-.f-looks__side > .f-set__choose {
+.f-scene__side > .f-set__choose {
   margin: 0 0 0 -9px;
 }
 
-.f-looks button {
+.f-scene button {
   display: block;
   text-align: left;
 }
 
-.f-looks__one {
+.f-scene__one {
   padding: 0;
 }
 
-.f-looks__pic {
+.f-scene__pic {
   position: relative;
   display: block;
   overflow: hidden;
@@ -67,7 +67,7 @@
   border-radius: 12px;
 }
 
-.f-looks__pic::after {
+.f-scene__pic::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -76,23 +76,23 @@
   pointer-events: none;
 }
 
-.f-looks__all {
+.f-scene__all {
   display: flex;
   gap: 12px;
   width: 100%;
 }
 
-.f-looks__one {
+.f-scene__one {
   position: relative;
   flex: 1;
   min-width: 0;
 }
 
-.f-looks__one > .f-looks__pic {
+.f-scene__one > .f-scene__pic {
   border-radius: 8px;
 }
 
-.f-looks__name {
+.f-scene__name {
   display: block;
   margin-top: 5px;
   color: var(--nd-text-2);
@@ -101,17 +101,17 @@
   transition: color 110ms ease;
 }
 
-.f-looks__one:is(:hover, [aria-checked='true']) > .f-looks__name {
+.f-scene__one:is(:hover, [aria-checked='true']) > .f-scene__name {
   color: var(--nd-text);
 }
 
 /* The one that is chosen has a line around it, clear of its picture. */
-.f-looks__one[aria-checked='true'] > .f-looks__pic,
-.f-looks__one:focus-visible > .f-looks__pic {
+.f-scene__one[aria-checked='true'] > .f-scene__pic,
+.f-scene__one:focus-visible > .f-scene__pic {
   overflow: visible;
 }
 
-.f-looks__one > .f-looks__pic::before {
+.f-scene__one > .f-scene__pic::before {
   content: '';
   position: absolute;
   z-index: 1;
@@ -122,26 +122,26 @@
   pointer-events: none;
 }
 
-.f-looks__one[aria-checked='true'] > .f-looks__pic::before {
+.f-scene__one[aria-checked='true'] > .f-scene__pic::before {
   opacity: 1;
 }
 
-.f-looks__one:focus-visible {
+.f-scene__one:focus-visible {
   outline: none;
 }
 
-.f-looks__one:focus-visible > .f-looks__name {
+.f-scene__one:focus-visible > .f-scene__name {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
 /* System is both: light on the left, dark on the right. */
-.f-looks__pic[data-both] > .f-mini:last-child {
+.f-scene__pic[data-both] > .f-mini:last-child {
   clip-path: inset(0 0 0 50%);
 }
 
 @container settings (width < 520px) {
-  .f-looks {
+  .f-scene {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -190,6 +190,11 @@
   background: var(--bd-ground);
 }
 
+.f-mini__window {
+  --f-ink: var(--m-text);
+  --f-sky: var(--m-faint);
+}
+
 [data-pictured] > .f-mini__window {
   --m-soft: var(--bd-soft);
   --m-faint: var(--bd-faint);
@@ -231,7 +236,10 @@
 }
 
 [data-pictured] .f-mini__row[data-on] {
-  background: color-mix(in srgb, var(--m-text) 12%, transparent);
+  background: light-dark(
+    color-mix(in srgb, var(--m-page) 55%, transparent),
+    color-mix(in srgb, var(--m-text) 9%, transparent)
+  );
 }
 
 .f-mini__page {

@@ -4,15 +4,13 @@
  * under it is seen in it; the page it shows is the one that was changed last, or the one asked for.
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { MAC, WINDOWS } from '../../system'
 import { setThemeChoice, useThemeChoice, type Look, type ThemeChoice } from '../../theme'
 import { Choose } from '../../settings/parts'
 import { useShownLook } from '../themes'
 import { Mini, ratioOf, useWindowShape, type MiniPage } from './Mini'
 
-const SYSTEM = MAC ? 'Same as your Mac' : WINDOWS ? 'Same as Windows' : 'Same as your system'
 const LOOKS: { id: ThemeChoice; label: string; about: string }[] = [
-  { id: 'system', label: 'System', about: SYSTEM },
+  { id: 'system', label: 'System', about: 'Same as your computer' },
   { id: 'light', label: 'Light', about: 'Light' },
   { id: 'dark', label: 'Dark', about: 'Dark' },
 ]
@@ -41,7 +39,7 @@ function LookPicture({ of, page }: { of: ThemeChoice; page: MiniPage }) {
   return (
     <span
       ref={box}
-      className="f-looks__pic"
+      className="f-scene__pic"
       data-both={looks.length > 1 || undefined}
       style={{ aspectRatio: 1 / ratioOf(shape) }}
     >
@@ -70,19 +68,19 @@ export function Preview({ page, onPage }: { page: MiniPage; onPage: (page: MiniP
     e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus()
   }
   return (
-    <div className="f-looks">
+    <div className="f-scene">
       <span
         ref={box}
-        className="f-looks__pic"
+        className="f-scene__pic"
         role="img"
         aria-label={page === 'home' ? 'New chat as it looks now' : 'A chat as it looks now'}
         style={{ aspectRatio: 1 / ratioOf(shape) }}
       >
         {width > 0 && <Mini look={look} page={page} width={width} />}
       </span>
-      <div className="f-looks__side">
+      <div className="f-scene__side">
         <div
-          className="f-looks__all"
+          className="f-scene__all"
           role="radiogroup"
           aria-label="Light or dark"
           onKeyDown={onKeyDown}
@@ -92,7 +90,7 @@ export function Preview({ page, onPage }: { page: MiniPage; onPage: (page: MiniP
               key={one.id}
               type="button"
               role="radio"
-              className="f-looks__one"
+              className="f-scene__one"
               aria-checked={choice === one.id}
               aria-label={one.about}
               title={one.id === 'system' ? one.about : undefined}
@@ -100,7 +98,7 @@ export function Preview({ page, onPage }: { page: MiniPage; onPage: (page: MiniP
               onClick={() => setThemeChoice(one.id)}
             >
               <LookPicture of={one.id} page={page} />
-              <span className="f-looks__name">{one.label}</span>
+              <span className="f-scene__name">{one.label}</span>
             </button>
           ))}
         </div>
