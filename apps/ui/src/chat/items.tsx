@@ -215,7 +215,7 @@ const FoldSeen = createContext(true)
 
 /** The long part of a fold that Find doesn't look through (a step's output, a file's changes,
     what the agent thought). `found`: it does, as what a failed step said is looked for. */
-function OnceOpened({ children, found = false }: { children: ReactNode; found?: boolean }) {
+function OnceOpened({ children, found }: { children: ReactNode; found?: boolean }) {
   return useContext(FoldSeen) || found ? children : null
 }
 
