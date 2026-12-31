@@ -36,6 +36,7 @@ import { PRODUCT_NAME } from '../product'
 import { Heading, PageTop, Toggle } from '../Settings'
 import { Acts } from './Acts'
 import { useEscapeCloses } from './escape'
+import { Form, InPlace, Title } from './Form'
 import { SettingRow, Sign } from './parts'
 import { HandsetIcon } from './RowIcons'
 import '../styles/features/phone.css'
@@ -307,114 +308,134 @@ function PhoneRow({
     setEditing(false)
   })
   const name = label || device.name
+  const keep = (value: string) => {
+    if (value) localStorage.setItem(storageKey, value)
+    else localStorage.removeItem(storageKey)
+    setLabel(value)
+    setEditing(false)
+  }
   return (
-    <div className="yl-set__account" data-open={open || undefined}>
-      <div className="yl-set__line">
-        <button
-          className="yl-set__row"
-          aria-expanded={open}
-          onClick={() => {
-            setOpen(!open)
-            setAsking(false)
-            setEditing(false)
-          }}
-        >
-          <span
-            className="yl-set__icon yl-set__status"
-            data-status={device.connected ? 'connected' : undefined}
+    <InPlace
+      form={
+        editing &&
+        !removing && (
+          <PhoneName
+            device={device}
+            label={label}
+            onSave={keep}
+            onCancel={() => setEditing(false)}
+          />
+        )
+      }
+    >
+      <div className="yl-set__account" data-open={open || undefined}>
+        <div className="yl-set__line">
+          <button
+            className="yl-set__row"
+            aria-expanded={open}
+            onClick={() => {
+              setOpen(!open)
+              setAsking(false)
+              setEditing(false)
+            }}
           >
-            <span className="yl-set__dot" />
-          </span>
-          <span className="yl-set__name" title={name}>
-            {name}
-          </span>
-          <span className="yl-set__state">
-            {device.connected
-              ? device.path === 'tailscale'
-                ? 'Connected · Tailscale'
-                : device.path === 'lan'
-                  ? 'Connected · Local network'
-                  : 'Connected'
-              : lastSeen(device.lastSeenAt, now)}
-          </span>
-          <ChevronIcon className="yl-dd__chevron" />
-        </button>
-      </div>
-      <div className="yl-acc" data-open={open || undefined} inert={!open}>
-        <div className="yl-acc__inner">
-          <div className="yl-set__detail">
-            <p className="yl-set__note">Paired {ago(device.pairedAt, now)}</p>
-            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
-            {editing && !removing ? (
-              <Acts at="again">
-                <form
-                  className="yl-set__ask"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    const value = String(new FormData(event.currentTarget).get('name') ?? '').trim()
-                    if (value) localStorage.setItem(storageKey, value)
-                    else localStorage.removeItem(storageKey)
-                    setLabel(value)
-                    setEditing(false)
-                  }}
-                >
-                  <input
-                    className="f-phone-name"
-                    name="name"
-                    aria-label="Phone name on this computer"
-                    maxLength={80}
-                    defaultValue={label}
-                    placeholder={device.name}
-                    ref={(input) => {
-                      if (!input || document.activeElement === input) return
-                      input.focus({ preventScroll: true })
-                      input.select()
-                    }}
-                  />
-                  <button className="yl-set__btn" type="button" onClick={() => setEditing(false)}>
+            <span
+              className="yl-set__icon yl-set__status"
+              data-status={device.connected ? 'connected' : undefined}
+            >
+              <span className="yl-set__dot" />
+            </span>
+            <span className="yl-set__name" title={name}>
+              {name}
+            </span>
+            <span className="yl-set__state">
+              {device.connected
+                ? device.path === 'tailscale'
+                  ? 'Connected · Tailscale'
+                  : device.path === 'lan'
+                    ? 'Connected · Local network'
+                    : 'Connected'
+                : lastSeen(device.lastSeenAt, now)}
+            </span>
+            <ChevronIcon className="yl-dd__chevron" />
+          </button>
+        </div>
+        <div className="yl-acc" data-open={open || undefined} inert={!open}>
+          <div className="yl-acc__inner">
+            <div className="yl-set__detail">
+              <p className="yl-set__note">Paired {ago(device.pairedAt, now)}</p>
+              <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
+              {asking || removing ? (
+                <Acts at="asks">
+                  <span className="f-phone-confirm">
+                    Remove {name}? It has to pair again to reach this computer. {device.removalNote}
+                  </span>
+                  <button
+                    className="yl-set__btn"
+                    disabled={removing}
+                    onClick={() => setAsking(false)}
+                  >
                     Cancel
                   </button>
-                  <button className="yl-set__btn" type="submit">
-                    Save
+                  <button
+                    className="yl-set__btn"
+                    data-ink=""
+                    disabled={removing}
+                    onClick={() => removePhone(device.id)}
+                  >
+                    {removing && <RunningIcon kind="chase" />}
+                    Remove
                   </button>
-                </form>
-              </Acts>
-            ) : asking || removing ? (
-              <Acts at="asks">
-                <span className="f-phone-confirm">
-                  Remove {name}? It has to pair again to reach this computer. {device.removalNote}
-                </span>
-                <button
-                  className="yl-set__btn"
-                  disabled={removing}
-                  onClick={() => setAsking(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  className="yl-set__btn"
-                  data-ink=""
-                  disabled={removing}
-                  onClick={() => removePhone(device.id)}
-                >
-                  {removing && <RunningIcon kind="chase" />}
-                  Remove
-                </button>
-              </Acts>
-            ) : (
-              <Acts at="acts">
-                <button className="yl-set__btn" onClick={() => setEditing(true)}>
-                  Rename
-                </button>
-                <button className="yl-set__btn" onClick={() => setAsking(true)}>
-                  Remove
-                </button>
-              </Acts>
-            )}
+                </Acts>
+              ) : (
+                <Acts at="acts">
+                  <button className="yl-set__btn" onClick={() => setEditing(true)}>
+                    Rename
+                  </button>
+                  <button className="yl-set__btn" onClick={() => setAsking(true)}>
+                    Remove
+                  </button>
+                </Acts>
+              )}
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </InPlace>
+  )
+}
+
+/** What a phone is called here. Without a name it goes by its own. */
+function PhoneName({
+  device,
+  label,
+  onSave,
+  onCancel,
+}: {
+  device: PhoneDevice
+  label: string
+  onSave: (label: string) => void
+  onCancel: () => void
+}) {
+  const [name, setName] = useState(label || device.name)
+  return (
+    <Form
+      name={`Rename ${label || device.name}`}
+      verb="Save"
+      ok
+      note="Only here. The phone keeps its own name."
+      onSubmit={() => onSave(name.trim() === device.name ? '' : name.trim())}
+      onCancel={onCancel}
+    >
+      <Title
+        label="Phone name on this computer"
+        value={name}
+        placeholder={device.name}
+        max={80}
+        focus
+        onChange={setName}
+      />
+    </Form>
   )
 }
 
