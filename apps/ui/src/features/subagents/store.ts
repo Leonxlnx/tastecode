@@ -68,7 +68,8 @@ export function useHelpersOf(
   chats: readonly string[],
   watch: boolean,
 ): ReadonlyMap<string, readonly ChatHelper[]> {
-  const key = chats.join('\n')
+  // The chats come newest first: one that moves up must not end and begin again to follow them all.
+  const key = chats.toSorted().join('\n')
   useEffect(() => {
     if (!key || !watch || !host.engine) return
     const ends = key
