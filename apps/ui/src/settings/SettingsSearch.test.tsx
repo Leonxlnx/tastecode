@@ -103,12 +103,12 @@ describe('Settings search index', () => {
     const where = (query: string) =>
       searchSettings(query, pages).map((hit) => `${hit.section}:${hit.label}`)
     expect(where('dark')).toContain('appearance:Theme')
-    // The switch between the two looks is a row of its own; the theme menu cannot do that.
+    // The two looks are pictures to press; the theme menu cannot do that.
     expect(where('dark mode')).toEqual(['appearance:Light or dark'])
     expect(where('high contrast')).toContain('appearance:Theme')
     expect(where('clock')).toContain('appearance:Headline')
-    // New chat has no background to set.
-    expect(where('wallpaper')).toEqual([])
+    expect(where('wallpaper')).toEqual(['appearance:Your own picture'])
+    expect(where('monospace')).toEqual(['appearance:Code font'])
     expect(where('mcp')).toContain('connections:Connections')
     expect(where('sign in')[0]).toMatch(/^(accounts:Sign in|github:GitHub)/)
     // Who is signed in is on a page of its own, whatever a person calls it.

@@ -1275,43 +1275,6 @@
   min-width: 60px;
 }
 
-/* ---------- Appearance: the page as it looks, and what changes it ---------- */
-
-/* Light, dark or as the system is: a sign each. */
-.f-set__looks {
-  display: flex;
-  flex: none;
-  gap: 2px;
-}
-
-.f-set__look {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 30px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  color: var(--nd-text-3);
-  transition:
-    background-color 110ms ease,
-    color 110ms ease;
-}
-
-.f-set__look:hover {
-  color: var(--nd-text);
-}
-
-.f-set__look[aria-checked='true'] {
-  background: rgb(var(--yl-fg) / 8%);
-  color: var(--nd-text);
-}
-
-.f-set__look:focus-visible {
-  outline: 1.5px solid var(--nd-text);
-  outline-offset: 1px;
-}
-
 /* ---------- Agents ---------- */
 
 /* An agent in the list: its logo where a setting has its icon, how it stands before the arrow. */

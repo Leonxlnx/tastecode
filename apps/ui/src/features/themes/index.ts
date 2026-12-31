@@ -32,6 +32,9 @@ export function useThemes(): {
   }
 }
 
+/** For whatever draws with `themeColours`: drawn again when a theme is chosen or its file edited. */
+export const useThemesView = useView
+
 export const useShownLook = (): Look => useSyncExternalStore(onLook, shownLook)
 
 /** The theme a look is drawn with (the look on the page, unless told which). */

@@ -461,6 +461,9 @@ function serve(port: MessagePortMain): void {
       case 'background.save':
         hostBackground().save(message.picture)
         break
+      case 'background.shown':
+        hostBackground().saveShown(message.shown)
+        break
       case 'sim.watch': {
         unwatch?.()
         unwatch = null

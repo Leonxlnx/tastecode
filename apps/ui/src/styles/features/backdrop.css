@@ -1,0 +1,160 @@
+/* ---------- The person's own picture behind the page (features/backdrop) ----------
+   One layer under everything, as large as the screen, that nothing in the window moves or sizes.
+   What the page's own colours cover of it is worked out from the picture (veil.ts) and comes as
+   `--bd-*`, one set per look. Without a picture none of this applies. */
+.yl-backdrop {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+}
+
+.yl-backdrop__picture {
+  position: absolute;
+  top: 0;
+  left: 0;
+  /* Its own layer: the page over it is drawn without it, and it without the page. */
+  will-change: transform;
+  /* Until the picture is there its own colours, and under a see-through one the page's ground. */
+  background: var(--bd-small) 0 0 / 100% 100% no-repeat var(--bd-under);
+}
+
+.yl-backdrop__img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+
+.yl-backdrop__img:not([data-first]) {
+  animation: yl-backdrop-in 260ms ease both;
+}
+
+@keyframes yl-backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.yl-backdrop__veil {
+  position: absolute;
+  inset: 0;
+  background: var(--bd-ground);
+}
+
+/* The page itself has no ground of its own then; what lies behind it before the picture is there has
+   the picture's colour from far away. */
+html[data-backdrop] {
+  background: var(--bd-flat);
+}
+
+html[data-backdrop] body {
+  background: transparent;
+}
+
+/* What is chosen over the picture is lit, not a plate that hides it: with the page's own colour in
+   the light, with a little of the words' in the dark. */
+:root[data-theme][data-backdrop='app'] .nd.nd,
+:root[data-theme][data-backdrop='start'] .nd.nd[data-shows='home'] {
+  --bd-lit: var(--nd-main-bg);
+  --bd-lit-share: 0.55;
+}
+
+/* The sidebar that is put out over the page has a ground of its own, and its plain colours. */
+:root[data-theme][data-backdrop='app'] .nd.nd:where(:not([data-peek])),
+:root[data-theme][data-backdrop='start'] .nd.nd[data-shows='home']:where(:not([data-peek])) {
+  --nd-active-bg: rgb(from var(--bd-lit) r g b / var(--bd-lit-share));
+}
+
+:root[data-theme='dark'][data-backdrop='app'] .nd.nd,
+:root[data-theme='dark'][data-backdrop='start'] .nd.nd[data-shows='home'] {
+  --bd-lit: var(--nd-text);
+  --bd-lit-share: 0.09;
+}
+
+/* In the light the breath of black under the pointer is lost on a picture: there the row is lit as
+   the chosen one is, only less. */
+html[data-theme='light'][data-backdrop='app'] .nd:not([data-peek]) > .nd-rail,
+html[data-theme='light'][data-backdrop='start'] .nd[data-shows='home']:not([data-peek]) > .nd-rail {
+  --nd-row-hover: rgb(from var(--bd-lit) r g b / 0.3);
+}
+
+/* Quiet words are stronger where they stand on the picture itself; what lies over it with a ground of
+   its own (Settings, a menu, the right panel) has its plain ones. */
+html[data-backdrop='app'] .nd > :is(.nd-rail, .nd-views, .nd-toggle, .nd-toggle-ghost),
+html[data-backdrop='start']
+  .nd[data-shows='home']
+  > :is(.nd-rail, .nd-views, .nd-toggle, .nd-toggle-ghost),
+html[data-backdrop='app'] .nd > .yl-panel .yl-ptabs,
+html[data-backdrop='start'] .nd[data-shows='home'] > .yl-panel .yl-ptabs,
+html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-main > .yl-page,
+html[data-backdrop] .nd[data-shows='home'] .f-home-line {
+  --nd-text-2: var(--bd-soft);
+  --nd-text-3: var(--bd-faint);
+  --nd-row-text: var(--bd-soft);
+}
+
+html[data-backdrop] .nd > .nd-rail .yl-crow[data-current] {
+  --nd-text-3: var(--nd-text);
+}
+
+html[data-backdrop] .nd,
+html[data-backdrop] .nd > .nd-main {
+  transition: background-color 220ms ease;
+}
+
+html[data-backdrop] .nd > .nd-rail {
+  background: none;
+}
+
+html[data-backdrop='app'] .nd,
+html[data-backdrop='start'] .nd[data-shows='home'] {
+  background-color: transparent;
+}
+
+html[data-backdrop] .nd[data-shows='home'] > .nd-main {
+  background-color: var(--bd-home);
+}
+
+html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-main {
+  background-color: var(--bd-chat);
+}
+
+/* The tab in front is one with the page under it in a chat; on New chat, which is more open than the
+   tabs, it is lit as the row in the sidebar is. */
+html[data-backdrop] .nd[data-shows='home'] > .nd-views .yl-on {
+  --nd-main-bg: var(--bd-lit);
+  opacity: var(--bd-lit-share);
+}
+
+html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-views .yl-on {
+  opacity: var(--bd-chat-share);
+}
+
+/* A plate of the page's own grey is lost on a picture of the same grey: what you wrote stands on a
+   breath of the words' colour, and the lines of a table are drawn with it. */
+html[data-backdrop='app'] .nd[data-shows='chat'] .yl-msg__bubble {
+  background: color-mix(in srgb, var(--nd-text) 9%, transparent);
+}
+
+html[data-backdrop='app'] .nd[data-shows='chat'] .yl-md :is(th, td) {
+  border-bottom-color: color-mix(in srgb, var(--nd-text) 13%, transparent);
+}
+
+/* What fades out at the top of a chat goes into the colour the picture has there from far away. */
+html[data-backdrop='app'] .nd[data-shows='chat'] :is(.yl-edge, .yl-now) {
+  --nd-main-bg: var(--bd-flat-chat);
+}
+
+/* The headline has no box: it runs out less far, and the day over the clock is all there. */
+html[data-backdrop] .nd[data-shows='home'] .f-home-line {
+  --f-face-fades: 0.42;
+}
+
+html[data-backdrop] .nd[data-shows='home'] .f-clock__day:not([data-off]) {
+  opacity: 0.9;
+}

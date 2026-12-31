@@ -197,6 +197,7 @@ describe('registerLuneriIpc', () => {
       terminalMenu: vi.fn(),
       setTheme: vi.fn(() => true),
       setGrounds: vi.fn(),
+      picture: vi.fn(async () => 'data:image/jpeg;base64,AAAA'),
     }
     registerLuneriIpc(deps)
     const sender = { id: 1 }
@@ -230,6 +231,8 @@ describe('registerLuneriIpc', () => {
   it('answers refused invokes with nothing', async () => {
     const refused = setup(false)
     expect(await refused.call(LUNERI_CHANNELS.openFolder)).toBeNull()
+    expect(await refused.call(LUNERI_CHANNELS.picture, path.resolve('a.heic'))).toBeNull()
+    expect(refused.deps.picture).not.toHaveBeenCalled()
     expect(await refused.call(LUNERI_CHANNELS.trash, path.resolve('elsewhere', 'a.txt'))).toBe(
       false,
     )
@@ -342,6 +345,7 @@ describe('registerLuneriIpc', () => {
         terminalMenu: vi.fn(),
         setTheme: vi.fn(() => true),
         setGrounds: vi.fn(),
+        picture: vi.fn(),
       })
       const callTrash = (value: string) =>
         listeners.get(LUNERI_CHANNELS.trash)!({ sender: { id: 1 }, senderFrame: {} }, value)

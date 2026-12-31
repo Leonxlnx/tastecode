@@ -58,6 +58,8 @@ export function setTint(next: Tint) {
   tell()
 }
 
+export const tintNow = () => tint
+
 export const useTint = () =>
   useSyncExternalStore(
     (listener) => {

@@ -13,6 +13,7 @@ import { App } from './App'
 import { startResumes } from './chat/resumeWatch'
 import { startRenderMark } from './engine/core/render'
 import { startAppAnswers } from './features/appctl/answer'
+import { startBackdrop } from './features/backdrop/store'
 import { startThemes } from './features/themes/store'
 import { startCloseSide } from './features/tabs/closeSide'
 import { finishDeletions } from './features/sidechat/later'
@@ -27,6 +28,8 @@ document.documentElement.dataset['platform'] = window.yolren?.platform ?? 'web'
 document.documentElement.dataset['material'] = window.yolren?.material ?? 'none'
 startTheme()
 startThemes()
+// The person's own picture behind the page, over the theme's colours.
+startBackdrop()
 // The side tabs' close buttons are on, before anything is drawn.
 startCloseSide()
 // Drawing in software (no GPU): styles that redraw large areas step aside (engine/core/render.ts).
