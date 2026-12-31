@@ -6,7 +6,8 @@
 #            which also knows the rules that turn it on by themselves: a game, a full screen, a
 #            time of day. Nothing in the registry says all of these.
 #   setting  Windows.UI.Notifications.NotificationSetting: 0 on, 1 off for this app, 2 off for
-#            every app, 3 off by a policy, 4 off by the app itself.
+#            every app, 3 off by a policy, 4 off by the app itself. Windows may say what it was
+#            until the next notification is sent, so the switches of its settings page count first.
 #   banner   0 where its notifications go to the list without showing.
 # It reads only. Nothing is compiled: the call into ntdll is put together in memory.
 param([Parameter(Mandatory = $true)][string]$AppId)
@@ -44,9 +45,17 @@ try {
 } catch {
 }
 
+$user = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
 try {
-  $kept = Get-ItemProperty -LiteralPath "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\$AppId"
+  $kept = Get-ItemProperty -LiteralPath "$user\Notifications\Settings\$AppId"
   if ($kept.PSObject.Properties['ShowBanner'] -and $kept.ShowBanner -eq 0) { $banner = 0 }
+  if ($kept.PSObject.Properties['Enabled'] -and $kept.Enabled -eq 0) { $setting = 1 }
+} catch {
+}
+
+try {
+  $all = Get-ItemProperty -LiteralPath "$user\PushNotifications"
+  if ($all.PSObject.Properties['ToastEnabled'] -and $all.ToastEnabled -eq 0) { $setting = 2 }
 } catch {
 }
 

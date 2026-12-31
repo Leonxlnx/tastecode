@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -42,6 +43,24 @@ describe('what Windows does with the notifications', () => {
       )
     },
     30_000,
+  )
+
+  // It writes to the registry, for an app nobody has: on a hosted computer only.
+  it.runIf(process.platform === 'win32' && process.env['CI'])(
+    'is off as soon as the switch on Windows’ page is, whatever Windows itself still says',
+    async () => {
+      const app = 'dev.tastecode.nobody'
+      const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\${app}`
+      const reg = (...args: string[]) => execFileSync('reg.exe', args, { windowsHide: true })
+      expect(await readWindows(SCRIPT, app)).not.toBe('app-off')
+      reg('add', key, '/v', 'Enabled', '/t', 'REG_DWORD', '/d', '0', '/f')
+      try {
+        expect(await readWindows(SCRIPT, app)).toBe('app-off')
+      } finally {
+        reg('delete', key, '/f')
+      }
+    },
+    60_000,
   )
 
   it('is asked by a script that ships with the app', () => {
