@@ -60,6 +60,8 @@ export type ThemesView = {
   there: ThemeSelection
   /** The theme each look is drawn with; the app's own when nothing else is. */
   current: Record<Look, Theme>
+  /** Its colours, worked out; nothing with the app's own. */
+  colours: Record<Look, ThemePaint['colours'] | undefined>
   /** What is wrong with it: its file's faults, and what only this window can find. */
   problems: Record<Look, readonly ThemeProblem[]>
 }
@@ -108,6 +110,7 @@ export function themesView(): ThemesView {
     selection: selectionNow(),
     there: { follow: themeChoice(), dark: thereIs('dark'), light: thereIs('light') },
     current: { dark: shown.dark ?? SYNTAX_THEME, light: shown.light ?? SYNTAX_THEME },
+    colours: { dark: themeColours('dark'), light: themeColours('light') },
     problems: { dark: problemsOf('dark'), light: problemsOf('light') },
   }
   return view

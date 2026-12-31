@@ -5,7 +5,7 @@
  * be pressed or read out, whoever shows it says what it is.
  */
 import { useSyncExternalStore, type CSSProperties } from 'react'
-import { useBackdrop, screenSize, veilTokens } from '../backdrop/store'
+import { paperOf, screenSize, useBackdrop, veilTokens } from '../backdrop/store'
 import { drawnOn, placed, stageOf, type Size } from '../backdrop/place'
 import { useTint, wornBy } from '../agentset/tint'
 import { HOURS_24, timeOf } from '../home/ClockFace'
@@ -102,8 +102,9 @@ export function Mini({ look, page, width }: { look: Look; page: MiniPage; width:
   const { backdrop } = useBackdrop()
   const read = useReadSize()
   const shape = useWindowShape()
-  // Which theme a look has, and what its file says now.
-  useThemesView()
+  // Handed on to what draws with it: a function that looked it up itself would be kept by the React
+  // compiler as it was the first time, and the window with it.
+  const theme = useThemesView().colours[look]
   const pictured = backdrop && (page === 'home' || backdrop.where === 'app') ? backdrop : undefined
   const height = WIDE * ratioOf(shape)
   return (
@@ -120,8 +121,8 @@ export function Mini({ look, page, width }: { look: Look; page: MiniPage; width:
         data-read-of={read}
         style={
           {
-            ...coloursOf(look),
-            ...(pictured ? veilTokens(look, pictured) : {}),
+            ...coloursOf(look, theme),
+            ...(pictured ? veilTokens(look, pictured, paperOf(look, theme)) : {}),
             colorScheme: look,
             width: WIDE,
             height,

@@ -173,8 +173,7 @@ const rgbOf = (colour: string): Rgb => {
   const { r, g, b } = parseColour(colour)!
   return [r * 255, g * 255, b * 255]
 }
-export function paperOf(look: Look): Paper {
-  const colours = themeColours(look)
+export function paperOf(look: Look, colours = themeColours(look)): Paper {
   if (!colours) return OWN[look]
   return {
     ground: rgbOf(colours.sidebar),
@@ -188,8 +187,11 @@ const css = ([r, g, b]: Rgb, share?: number) =>
   `rgb(${Math.round(r)} ${Math.round(g)} ${Math.round(b)}${share === undefined ? '' : ` / ${share}`})`
 
 /** One look's colours as custom properties, for the page and for a small window of Settings. */
-export function veilTokens(look: Look, of: Pick<Backdrop, 'tone' | 'dim'>): Record<string, string> {
-  const paper = paperOf(look)
+export function veilTokens(
+  look: Look,
+  of: Pick<Backdrop, 'tone' | 'dim'>,
+  paper = paperOf(look),
+): Record<string, string> {
   const veil = veilOf(look, of.tone, paper, of.dim)
   const flat = laid(paper.ground, veil.ground, of.tone.mean)
   return {

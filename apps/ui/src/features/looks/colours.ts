@@ -3,7 +3,7 @@
  * has. A theme names them; for the app's own two they stand here as the stylesheets have them.
  */
 import type { Look } from '../../theme'
-import { themeColours } from '../themes/store'
+import type { ThemesView } from '../themes/store'
 
 const OWN: Record<Look, Record<string, string>> = {
   dark: {
@@ -32,10 +32,10 @@ const OWN: Record<Look, Record<string, string>> = {
   },
 }
 
-/** As the custom properties styles/features/looks.css draws a small window with. */
-export function coloursOf(look: Look): Record<string, string> {
+/** As the custom properties styles/features/looks.css draws a small window with, for the colours of
+    the look's theme, if it has one of its own. */
+export function coloursOf(look: Look, theme: ThemesView['colours'][Look]): Record<string, string> {
   const own = OWN[look]
-  const theme = themeColours(look)
   const all: Record<string, string> = theme
     ? {
         ground: theme.sidebar,
