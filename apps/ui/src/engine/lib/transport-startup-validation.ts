@@ -202,6 +202,7 @@ const isSession = objectValidator<Project['sessions'][number]>({
   status: optional(isInboxStatus),
   unread: optional(isBoolean),
   stopped: optional(isBoolean),
+  goesOnSoon: optional(isBoolean),
   background: optional(isBackground),
   lostBackground: optional(isLostBackground),
   writingBeside: optional(arrayOf(isNonEmptyString)),

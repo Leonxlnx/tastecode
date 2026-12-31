@@ -1370,6 +1370,7 @@ export class Orchestrator {
         holds: (threadId) => this.#holdsAfterCrash(threadId),
         prepare: (threadId) => this.#loadBeforeGoingOn(threadId),
         start: (threadId) => this.#goOnByItself(threadId),
+        changed: (threadId) => this.#chatRowChanged(threadId),
         log: (line) => handlers.onLog(line),
       },
       handlers.goOnLimits,
@@ -8112,6 +8113,15 @@ export class Orchestrator {
   /** Whether the chat's last turn was cut when the app closed and none has ended since. */
   isStopped(threadId: string): boolean {
     return this.#inboxProjection(threadId)?.stopped === true
+  }
+
+  /**
+   * Whether the chat goes on by itself in a moment with what a crash or an update cut off, so
+   * that its window offers no Continue meanwhile. Asked of every row of the list: only the few
+   * that wait are looked at closely.
+   */
+  goesOnSoon(threadId: string): boolean {
+    return this.#afterCrash.waits(threadId) && this.#holdsAfterCrash(threadId) === undefined
   }
 
   #inboxProjection(threadId: string): InboxProjection | undefined {

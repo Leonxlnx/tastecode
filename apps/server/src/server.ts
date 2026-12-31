@@ -913,6 +913,7 @@ export function startServer(
     inboxStatus: (threadId, queued, unread) => orchestrator.inboxStatus(threadId, queued, unread),
     isRunningElsewhere: (threadId) => providerHistoryReady?.runningElsewhere(threadId) ?? false,
     isStopped: (threadId) => orchestrator.isStopped(threadId),
+    goesOnSoon: (threadId) => orchestrator.goesOnSoon(threadId),
     background: (threadId) => orchestrator.background(threadId),
     lostBackground: (threadId) => orchestrator.lostBackground(threadId),
     writingBeside: (threadId) => orchestrator.writingBeside(threadId),

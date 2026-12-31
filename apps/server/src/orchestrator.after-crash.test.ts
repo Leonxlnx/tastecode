@@ -217,9 +217,17 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     const yetToGo = () =>
       [cut, rests, alsoCut].map((chat) => second.orchestrator.startsByItself(chat))
     expect(yetToGo()).toEqual([true, false, true])
+    // Their rows say so, so no window asks the person to press Continue meanwhile.
+    const goesOn = () => [cut, rests, alsoCut].map((chat) => second.orchestrator.goesOnSoon(chat))
+    expect(goesOn()).toEqual([true, false, true])
+    const told = second.orchestrator.sidebarStatusRevision()
     await soon(() => expect(second.sent(alsoCut)).toHaveLength(1))
     await settled()
     expect(yetToGo()).toEqual([false, false, false])
+    expect(goesOn()).toEqual([false, false, false])
+    expect(second.orchestrator.sidebarStatusChangesSince(told)).toEqual(
+      expect.arrayContaining([cut, alsoCut]),
+    )
     expect(second.sent(cut)).toEqual([GO_ON_PROMPT])
     expect(second.sent(alsoCut)).toEqual([GO_ON_PROMPT])
     expect(second.sent(rests)).toEqual([])
@@ -301,6 +309,7 @@ describe('chats after the server ended by itself', { timeout: 30_000 }, () => {
     first.store.setSubagentsContinueAfterRestart(false)
     await first.end()
     const second = server(true)
+    expect(second.orchestrator.goesOnSoon(chat)).toBe(false)
     await settled()
     expect(second.sent(chat)).toEqual([])
     expect(second.orchestrator.isStopped(chat)).toBe(true)

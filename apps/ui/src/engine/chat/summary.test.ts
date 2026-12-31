@@ -19,6 +19,19 @@ const session = (over: Partial<ServerSession> = {}): ServerSession => ({
 })
 const more = { id: 'th-1', live: undefined, unread: false, kind: undefined, archived: false }
 
+describe('summaryOf: a chat the app’s closing cut off', () => {
+  it('says that it goes on by itself, until something is heard of it', () => {
+    const cut = session({ stopped: true, goesOnSoon: true })
+    expect(summaryOf(project, cut, more)).toMatchObject({ stopped: true, goesOnSoon: true })
+    expect(summaryOf(project, session({ stopped: true }), more)).not.toHaveProperty('goesOnSoon')
+    const lives = new Map<string, Live>()
+    const turn = { id: 't2', threadId: 'th-1', status: 'running' as const, createdAt: 5 }
+    track(lives, 'th-1', { type: 'turn.started', turn }, 5)
+    const live = lives.get('th-1')
+    expect(summaryOf(project, cut, { ...more, live })).not.toHaveProperty('goesOnSoon')
+  })
+})
+
 describe('summaryOf: the folder a chat works in', () => {
   it('names a chat’s own checkout, with its branch, beside the project folder', () => {
     const own = summaryOf(
