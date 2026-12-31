@@ -41,12 +41,12 @@ const called = (name: string) => {
 const ONE: Record<NonNullable<DroppedThing['why']>, string> = {
   file: 'is a file, not a folder.',
   missing: 'isn’t there any more.',
-  unreadable: 'couldn’t be opened. Check its drive, its network or who may read it.',
+  unreadable: 'couldn’t be opened. Check its drive, network or permissions.',
 }
 const MANY: Record<NonNullable<DroppedThing['why']>, string> = {
   file: 'are files, not folders.',
   missing: 'aren’t there any more.',
-  unreadable: 'couldn’t be opened. Check their drive, their network or who may read them.',
+  unreadable: 'couldn’t be opened. Check their drive, network or permissions.',
 }
 
 /** What is said about the things that were not opened; nothing when all of them were. */

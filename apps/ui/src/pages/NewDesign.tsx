@@ -776,8 +776,12 @@ export function NewDesign() {
   }
   const folderDrop = useFolderDrop((project, files) => {
     if (project !== undefined) {
-      closeSettings()
-      go('new-chat')
+      // At once: until New chat is drawn, the box that is up is the last page's, and the files
+      // would be put into that chat.
+      flushSync(() => {
+        closeSettings()
+        go('new-chat')
+      })
       focusBox()
     } else if (!shownChatBox(shell.current)) return false
     if (files.length) attachShown(files)

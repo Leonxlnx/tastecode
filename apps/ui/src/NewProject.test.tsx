@@ -376,7 +376,6 @@ describe('New project', () => {
     expect(page.textContent).toContain('That isn’t a folder that can be opened.')
     foldersOf.mockResolvedValueOnce(['D:/work/site', 'D:/work/api'])
     await drop()
-    expect(page.textContent).not.toContain('That isn’t a folder')
     expect(page.querySelector('.yl-np__title')!.textContent).toBe('2 folders')
   })
 

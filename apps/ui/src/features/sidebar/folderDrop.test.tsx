@@ -178,9 +178,7 @@ describe('folders dropped on the window', () => {
     ]
     await drop(at('#words'), transfer([FOLDER, FOLDER]))
     expect(opened.paths).toEqual([['E:\\site']])
-    expect(notices).toEqual([
-      '“Z:” couldn’t be opened. Check its drive, its network or who may read it.',
-    ])
+    expect(notices).toEqual(['“Z:” couldn’t be opened. Check its drive, network or permissions.'])
   })
 
   it('does not fail when the shell cannot look at them', async () => {
