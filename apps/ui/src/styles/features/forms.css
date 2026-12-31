@@ -61,7 +61,7 @@
 }
 
 /* What stands beside the name stands on the line of its words. */
-.f-form__head > .f-form__title ~ :not(.yl-room, .f-form__error) {
+.f-set .f-form .f-form__head > .f-form__title ~ :not(.yl-room, .f-form__error) {
   margin-top: 6px;
 }
 
