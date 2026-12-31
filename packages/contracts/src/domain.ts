@@ -49,6 +49,64 @@ export type AssistantPhase = z.infer<typeof AssistantPhaseSchema>
 export const SubagentStateSchema = z.enum(['running', 'completed', 'failed', 'interrupted'])
 export type SubagentState = z.infer<typeof SubagentStateSchema>
 
+/** How one agent of a workflow stands. `queued`: it waits for room, or for the ones before it. */
+export const WorkflowAgentStateSchema = z.enum([
+  'queued',
+  'running',
+  'completed',
+  'failed',
+  'interrupted',
+])
+export type WorkflowAgentState = z.infer<typeof WorkflowAgentStateSchema>
+
+/** The most agents of a workflow a snapshot names; the counts of `Workflow` go on past it. */
+export const WORKFLOW_AGENTS_MAX = 200
+/** The most of a workflow agent's task and result a snapshot carries, in characters. */
+export const WORKFLOW_AGENT_TEXT_MAX = 600
+
+/** One agent of a workflow, as far as its engine tells of it. Absent is what nobody said. */
+export const WorkflowAgentSchema = z.object({
+  /** Its identity in the workflow, stable across updates. */
+  id: z.string().min(1).max(200),
+  /** What the workflow calls it. */
+  label: z.string().min(1).max(200).optional(),
+  /** Its phase: the place in `Workflow.phases`, from 0. */
+  phase: z.number().int().nonnegative().optional(),
+  state: WorkflowAgentStateSchema,
+  /** The sort of agent it is, in its engine's words ("Explore"). */
+  type: z.string().min(1).max(200).optional(),
+  /** The model it runs on, as the provider names it. */
+  model: z.string().min(1).max(200).optional(),
+  effort: z.string().min(1).max(60).optional(),
+  startedAt: z.number().nonnegative().optional(),
+  /** How long it worked, once it is over. */
+  durationMs: z.number().nonnegative().optional(),
+  toolUses: z.number().int().nonnegative().optional(),
+  tokens: z.number().int().nonnegative().optional(),
+  /** What it does now, else the last tool it called. */
+  doing: z.string().min(1).max(300).optional(),
+  /** What it was asked, or the start of it. */
+  task: z.string().max(WORKFLOW_AGENT_TEXT_MAX).optional(),
+  /** What it found, or why it failed; or the start of that. */
+  summary: z.string().max(WORKFLOW_AGENT_TEXT_MAX).optional(),
+  /** Its saved conversation (`thread.subagentTranscript` with `agentId`). */
+  transcriptId: z.string().min(1).max(200).optional(),
+})
+export type WorkflowAgent = z.infer<typeof WorkflowAgentSchema>
+
+/** A script that starts agents of its own, in phases. */
+export const WorkflowSchema = z.object({
+  name: z.string().min(1).max(200).optional(),
+  phases: z.array(z.string().max(200)).max(60).optional(),
+  /** Its agents, in the order it named them. */
+  agents: z.array(WorkflowAgentSchema).max(WORKFLOW_AGENTS_MAX).optional(),
+  /** How many it started so far, how many of them are over, and how many of those failed. */
+  total: z.number().int().nonnegative().optional(),
+  ended: z.number().int().nonnegative().optional(),
+  failed: z.number().int().nonnegative().optional(),
+})
+export type Workflow = z.infer<typeof WorkflowSchema>
+
 /**
  * A helper agent the main agent started for part of the turn. Its own steps
  * stay out of the transcript; adapters fold them into these counters and send
@@ -59,6 +117,11 @@ export const SubagentSchema = z.object({
   id: z.string().min(1),
   /** The agent type or nickname the provider reports, such as "Explore". */
   name: z.string().min(1).optional(),
+  /**
+   * The sort of agent it was started as, in its engine's words ("Explore", "code-reviewer").
+   * `name` can be the same, or a name given to this one agent.
+   */
+  type: z.string().min(1).optional(),
   /** What the main agent asked it to do, in the main agent's words. */
   description: z.string().optional(),
   /** Can still be `running` after the spawning call completed, for a background agent. */
@@ -92,6 +155,10 @@ export const SubagentSchema = z.object({
   agent: z.string().min(1).optional(),
   /** The model it runs on, as the provider names it. */
   model: z.string().min(1).optional(),
+  /** How hard that model thinks for it, as the provider names it. */
+  effort: z.string().min(1).optional(),
+  /** It is a workflow: one row for all the agents its script starts. */
+  workflow: WorkflowSchema.optional(),
   /**
    * The provider account a TasteCode sub-agent runs as, which can differ from
    * its parent's (see `SubagentSettings.accounts`). Absent means the default
