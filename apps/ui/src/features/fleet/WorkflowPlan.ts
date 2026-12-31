@@ -40,7 +40,10 @@ export const devicesOf = (state: FleetState): Peer[] =>
 export const offersOf = (state: FleetState): Offer[] =>
   devicesOf(state).flatMap((peer) => peer.targets.map((target) => ({ peer, target })))
 
-export const offerKey = (peerId: string, targetId: string) => `${peerId}/${targetId}`
+/** One key for the two ids. Another device chooses its own, with any sign in them: the length says where
+    the first one ends. */
+export const offerKey = (peerId: string, targetId: string) =>
+  `${peerId.length}/${peerId}/${targetId}`
 
 export type Found = {
   /** `changed`: offered, but not as it was when it was chosen. `gone`: no longer offered. */

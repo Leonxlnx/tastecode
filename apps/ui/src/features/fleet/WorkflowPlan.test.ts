@@ -5,6 +5,7 @@ import {
   draftOf,
   findStep,
   groupsOf,
+  offerKey,
   offersFor,
   offersOf,
   planOf,
@@ -26,6 +27,10 @@ describe('what can be run', () => {
   it('is what the devices this one sends to offer, never a device that sends here', () => {
     expect(devicesOf(state).map((peer) => peer.name)).toEqual(['Studio'])
     expect(offersOf(state).map(({ target }) => target.name)).toEqual(['Unit tests', 'Review'])
+  })
+
+  it('has a key of its own for each, whatever signs a device puts into its names', () => {
+    expect(offerKey('a/b', 'c')).not.toBe(offerKey('a', 'b/c'))
   })
 
   it('lists the targets of the same project first', () => {
