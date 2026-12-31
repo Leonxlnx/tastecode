@@ -74,7 +74,7 @@ import {
 } from './chat-notifier.js'
 import { clipboardImage } from './clipboard-image.js'
 import { clipboardText } from './clipboard-text.js'
-import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
+import { droppedThings } from './dropped-folder-paths.js'
 import { handleAgentBrowserIpc } from './agent-browser-access.js'
 import { createBrowserPopupWindows } from './browser-popup-windows.js'
 import { createBrowserProfile } from './browser-profile.js'
@@ -1602,17 +1602,33 @@ registerLuneriIpc({
       once: (event, listener) => contents.once(event, listener),
     })
   },
-  pickFolder: async (window) => {
+  pickFolders: async (window, several) => {
     const options = {
-      title: 'Open folder',
+      title: several ? 'Open folders' : 'Open folder',
       buttonLabel: 'Open',
-      properties: ['openDirectory' as const, 'createDirectory' as const],
+      properties: [
+        'openDirectory' as const,
+        'createDirectory' as const,
+        ...(several ? ['multiSelections' as const] : []),
+      ],
     }
     const result = window
       ? await dialog.showOpenDialog(window, options)
       : await dialog.showOpenDialog(options)
-    return result.canceled ? null : (result.filePaths[0] ?? null)
+    return result.canceled ? [] : result.filePaths
   },
+  dropped: (paths) =>
+    droppedThings(paths, {
+      shortcut: (file) => {
+        if (process.platform !== 'win32' || path.extname(file).toLowerCase() !== '.lnk')
+          return undefined
+        try {
+          return shell.readShortcutLink(file).target
+        } catch {
+          return undefined
+        }
+      },
+    }),
   trash: (target) =>
     shell.trashItem(target).then(
       () => true,
@@ -2193,22 +2209,6 @@ ipcMain.handle('harness:pickFolder', async (event) => {
     title: 'Choose a project folder',
   })
   return result.canceled ? undefined : result.filePaths[0]
-})
-
-let droppedFolderPathsSchema: Promise<{ parse(value: unknown): string[] }> | undefined
-
-function parseDroppedFolderPaths(value: unknown): Promise<string[]> {
-  droppedFolderPathsSchema ??= import('zod').then(({ z }) =>
-    z.array(z.string().min(1).max(32_768)).max(MAX_DROPPED_PROJECT_PATHS),
-  )
-  return droppedFolderPathsSchema.then((schema) => schema.parse(value))
-}
-
-// The schema bounds shape, not provenance: the channel cannot tell a real OS
-// drop from a fabricated list, so it stays a bounded directory-existence oracle.
-ipcMain.handle('harness:droppedFolderPaths', async (event, value: unknown) => {
-  requireOwnRenderer(event.sender)
-  return droppedFolderPaths(await parseDroppedFolderPaths(value))
 })
 
 ipcMain.handle('harness:pickSkillFolder', async (event) => {

@@ -7,6 +7,7 @@ import type {
   IpcMainInvokeEvent,
   WebContents,
 } from 'electron'
+import { parseDroppedPaths, type DroppedThing } from './dropped-folder-paths.js'
 import { LUNERI_CHANNELS as C } from './luneri-channels.js'
 import { parseLuneriGrounds, type LuneriGrounds } from './luneri-window.js'
 
@@ -220,7 +221,10 @@ export type LuneriIpcDependencies = {
   isAllowedSender: (event: IpcMainEvent | IpcMainInvokeEvent) => boolean
   windowOf: (contents: WebContents) => BrowserWindow | null
   connectHost: (contents: WebContents) => void
-  pickFolder: (window: BrowserWindow | null) => Promise<string | null>
+  /** The system's dialog for a folder, or (`several`) for any number of them; none: cancelled. */
+  pickFolders: (window: BrowserWindow | null, several: boolean) => Promise<string[]>
+  /** What each dropped path is. */
+  dropped: (paths: string[]) => Promise<DroppedThing[]>
   trash: (path: string) => Promise<boolean>
   reveal: (path: string) => void
   protectedDirectory: string
@@ -252,7 +256,17 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
   on(C.hostConnect, (event) => deps.connectHost(event.sender))
   ipcMain.handle(C.openFolder, async (event) => {
     if (!deps.isAllowedSender(event)) return null
-    return deps.pickFolder(deps.windowOf(event.sender))
+    return (await deps.pickFolders(deps.windowOf(event.sender), false))[0] ?? null
+  })
+  ipcMain.handle(C.openFolders, async (event) => {
+    if (!deps.isAllowedSender(event)) return []
+    return deps.pickFolders(deps.windowOf(event.sender), true)
+  })
+  // The channel cannot tell a real drop from a made-up list, so it answers no more than what is
+  // a folder and what is not, for a bounded number of paths.
+  ipcMain.handle(C.dropped, async (event, value: unknown) => {
+    if (!deps.isAllowedSender(event)) return []
+    return deps.dropped(parseDroppedPaths(value))
   })
   ipcMain.handle(C.trash, async (event, value: unknown) => {
     if (!deps.isAllowedSender(event)) return false

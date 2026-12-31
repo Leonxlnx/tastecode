@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
+import type { DroppedThing } from './dropped-folder-paths.js'
 import {
   HOST_PORT_MESSAGE,
   LUNERI_CHANNELS as C,
@@ -21,6 +22,8 @@ export type LuneriBridge = {
   material: LuneriMaterial
   connect(): void
   openFolder(): Promise<string | null>
+  openFolders?(): Promise<string[]>
+  dropped?(files: File[]): Promise<DroppedThing[]>
   onFullScreen(listener: (full: boolean) => void): void
   trash(path: string): Promise<boolean>
   reveal(path: string): void
@@ -87,6 +90,18 @@ export function pressKey(chord: LuneriKeyChord, mac = process.platform === 'darw
   )
 }
 
+/** As many as main looks at (dropped-folder-paths.ts, which a preload can't load). */
+const MOST_DROPPED = 128
+
+/** The path of a file the page was handed by the system; empty for one that has none. */
+function pathOf(file: File): string {
+  try {
+    return webUtils.getPathForFile(file)
+  } catch {
+    return ''
+  }
+}
+
 export function createLuneriBridge(): LuneriBridge {
   ipcRenderer.on(C.key, (_event, chord: unknown) => {
     if (isLuneriKeyChord(chord)) pressKey(chord)
@@ -127,18 +142,21 @@ export function createLuneriBridge(): LuneriBridge {
       const folder: unknown = await ipcRenderer.invoke(C.openFolder)
       return typeof folder === 'string' ? folder : null
     },
+    openFolders: async () => {
+      const folders: unknown = await ipcRenderer.invoke(C.openFolders)
+      return Array.isArray(folders) ? folders.filter((one) => typeof one === 'string') : []
+    },
+    dropped: async (files) => {
+      const paths = Array.from(files).slice(0, MOST_DROPPED).map(pathOf)
+      const things: unknown = await ipcRenderer.invoke(C.dropped, paths)
+      return Array.isArray(things) ? (things as DroppedThing[]) : []
+    },
     onFullScreen: (listener) => {
       ipcRenderer.on(C.fullScreen, (_event, full: unknown) => listener(full === true))
     },
     trash: async (path) => (await ipcRenderer.invoke(C.trash, path)) === true,
     reveal: (path) => ipcRenderer.send(C.reveal, path),
-    pathForFile: (file) => {
-      try {
-        return webUtils.getPathForFile(file)
-      } catch {
-        return ''
-      }
-    },
+    pathForFile: pathOf,
     popOut: () => ipcRenderer.send(C.popOut),
     setPinned: (pinned) => ipcRenderer.send(C.pin, pinned === true),
     notify: (note) => ipcRenderer.send(C.notify, note),

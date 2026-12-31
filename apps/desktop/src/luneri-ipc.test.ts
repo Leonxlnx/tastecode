@@ -186,7 +186,8 @@ describe('registerLuneriIpc', () => {
       isAllowedSender: () => allowed,
       windowOf: () => null,
       connectHost: vi.fn(),
-      pickFolder: vi.fn(async () => 'C:\\picked'),
+      pickFolders: vi.fn(async () => ['C:\\picked']),
+      dropped: vi.fn(async () => []),
       trash: vi.fn(async () => true),
       reveal: vi.fn(),
       protectedDirectory: path.resolve('app-data'),
@@ -230,6 +231,10 @@ describe('registerLuneriIpc', () => {
   it('answers refused invokes with nothing', async () => {
     const refused = setup(false)
     expect(await refused.call(LUNERI_CHANNELS.openFolder)).toBeNull()
+    expect(await refused.call(LUNERI_CHANNELS.openFolders)).toEqual([])
+    expect(await refused.call(LUNERI_CHANNELS.dropped, ['C:\\x'])).toEqual([])
+    expect(refused.deps.pickFolders).not.toHaveBeenCalled()
+    expect(refused.deps.dropped).not.toHaveBeenCalled()
     expect(await refused.call(LUNERI_CHANNELS.trash, path.resolve('elsewhere', 'a.txt'))).toBe(
       false,
     )
@@ -238,6 +243,29 @@ describe('registerLuneriIpc', () => {
     refused.call(LUNERI_CHANNELS.notify, { title: 'a', body: 'b', tag: 't' })
     expect(refused.deps.reveal).not.toHaveBeenCalled()
     expect(refused.deps.notify).not.toHaveBeenCalled()
+  })
+
+  it('asks for one folder or for several with one dialog', async () => {
+    const allowed = setup(true)
+    vi.mocked(allowed.deps.pickFolders).mockResolvedValue(['C:\\a', 'C:\\b'])
+    expect(await allowed.call(LUNERI_CHANNELS.openFolder)).toBe('C:\\a')
+    expect(await allowed.call(LUNERI_CHANNELS.openFolders)).toEqual(['C:\\a', 'C:\\b'])
+    expect(vi.mocked(allowed.deps.pickFolders).mock.calls.map((call) => call[1])).toEqual([
+      false,
+      true,
+    ])
+    vi.mocked(allowed.deps.pickFolders).mockResolvedValue([])
+    expect(await allowed.call(LUNERI_CHANNELS.openFolder)).toBeNull()
+  })
+
+  it('looks at dropped paths only when they are paths, and not too many', async () => {
+    const allowed = setup(true)
+    vi.mocked(allowed.deps.dropped).mockResolvedValue([])
+    await allowed.call(LUNERI_CHANNELS.dropped, ['C:\\a', ''])
+    await allowed.call(LUNERI_CHANNELS.dropped, ['C:\\a', 3])
+    await allowed.call(LUNERI_CHANNELS.dropped, 'C:\\a')
+    await allowed.call(LUNERI_CHANNELS.dropped, Array(200).fill('C:\\a'))
+    expect(vi.mocked(allowed.deps.dropped).mock.calls).toEqual([[['C:\\a', '']], [[]], [[]], [[]]])
   })
 
   it('trashes only checked paths for an allowed sender', async () => {
@@ -331,7 +359,8 @@ describe('registerLuneriIpc', () => {
         isAllowedSender: () => true,
         windowOf: () => null,
         connectHost: vi.fn(),
-        pickFolder: vi.fn(async () => null),
+        pickFolders: vi.fn(async () => []),
+        dropped: vi.fn(async () => []),
         trash,
         reveal: vi.fn(),
         protectedDirectory: dataDir,
