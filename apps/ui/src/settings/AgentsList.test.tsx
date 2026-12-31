@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fieldIn } from './Form.test-support'
 import type { Agent, AgentChoice, AgentsSetup } from '@yolren/contracts'
 
 vi.mock('../host', () => ({
@@ -187,8 +188,7 @@ describe('Settings › Agents: what stands on the page', () => {
 
 describe('Settings › Agents: one of your own', () => {
   const type = (label: string, value: string) => {
-    const field = [...page.querySelectorAll('label')].find((one) => one.textContent === label)!
-    const input = field.querySelector('input')!
+    const input = fieldIn(page, label)
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
       input.dispatchEvent(new Event('input', { bubbles: true }))

@@ -11,7 +11,7 @@
  * `skills` service (engine/skills/service.ts), as the classic client's Settings › Skills did.
  */
 import { Fold } from '../Fold'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AgentSkill, AgentSkillsState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
 import { SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
@@ -29,8 +29,9 @@ import { host } from '../host'
 import { PRODUCT_NAME } from '../product'
 import { PlusIcon, RefreshIcon, RunningIcon, ToolIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
-import { Field, Heading, PageTop } from '../Settings'
-import { Nothing, Sign, useInSight } from './parts'
+import { Heading, PageTop } from '../Settings'
+import { AddRow, Form, Line } from './Form'
+import { Nothing, Sign } from './parts'
 import { Tip } from '../Tip'
 import { useEscapeCloses } from './escape'
 import { whenCut } from './cut'
@@ -153,8 +154,6 @@ function Install({
   const [typing, setTyping] = useState(false)
   const [folder, setFolder] = useState('')
   useEscapeCloses(typing, () => setTyping(false))
-  const box = useRef<HTMLFormElement>(null)
-  useInSight(box, typing)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const install = async (typed?: string) => {
@@ -169,64 +168,53 @@ function Install({
     setFolder('')
     onDone(`Installed ${done.name}. ${possessive(agentName)} chats in this project can use it.`)
   }
+  if (!state.picker)
+    return (
+      <AddRow
+        label="Install from a folder…"
+        open={typing}
+        onOpen={() => {
+          setError('')
+          setTyping(true)
+        }}
+      >
+        <Form
+          name="Install from a folder"
+          verb="Install"
+          ok={folder.trim() !== ''}
+          busy={busy}
+          error={error}
+          note={`Copied into this project, for ${agentName}`}
+          onSubmit={() => void install(folder.trim())}
+          onCancel={() => setTyping(false)}
+        >
+          <Line
+            label="The skill’s folder, with its SKILL.md"
+            value={folder}
+            mono
+            placeholder={MAC ? '~/skills/release-notes' : 'D:\\skills\\release-notes'}
+            focus
+            onChange={setFolder}
+          />
+        </Form>
+      </AddRow>
+    )
   return (
     <>
       <button
         className="yl-set__add"
-        aria-expanded={state.picker ? undefined : typing}
-        disabled={busy && state.picker}
+        disabled={busy}
         onClick={() => {
           setError('')
-          if (state.picker) void install()
-          else setTyping(!typing)
+          void install()
         }}
       >
-        {/* A folder, not a plus: it stays still while the form is open (only his + turns). */}
-        <span className="yl-set__icon">
-          {busy && state.picker ? <RunningIcon kind="chase" /> : <PlusIcon />}
-        </span>
-        {busy && state.picker ? 'Installing…' : 'Install from a folder…'}
+        <span className="yl-set__icon">{busy ? <RunningIcon kind="chase" /> : <PlusIcon />}</span>
+        {busy ? 'Installing…' : 'Install from a folder…'}
       </button>
-      {state.picker ? (
-        <Fold>
-          {error && <p className="yl-set__note yl-set__note--error f-mcp-tray-error">{error}</p>}
-        </Fold>
-      ) : (
-        <div className="yl-acc" data-open={typing || undefined} inert={!typing}>
-          <div className="yl-acc__inner">
-            <form
-              ref={box}
-              className="yl-set__form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                if (folder.trim()) void install(folder.trim())
-              }}
-            >
-              <Field
-                label="The skill’s folder, with its SKILL.md"
-                value={folder}
-                mono
-                placeholder={MAC ? '~/skills/release-notes' : 'D:\\skills\\release-notes'}
-                focus={typing}
-                onChange={setFolder}
-              />
-              <div className="yl-set__form-row yl-set__form-row--foot">
-                <span className="f-mcp-for">Copied into this project, for {agentName}</span>
-                <button
-                  className="yl-set__btn yl-set__submit"
-                  data-ink=""
-                  type="submit"
-                  disabled={!folder.trim() || busy}
-                >
-                  {busy && <RunningIcon kind="chase" />}
-                  Install
-                </button>
-              </div>
-              <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
-            </form>
-          </div>
-        </div>
-      )}
+      <Fold>
+        {error && <p className="yl-set__note yl-set__note--error f-mcp-tray-error">{error}</p>}
+      </Fold>
     </>
   )
 }

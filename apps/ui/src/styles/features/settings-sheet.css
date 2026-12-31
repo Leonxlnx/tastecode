@@ -206,9 +206,11 @@
   min-height: 0;
 }
 
+/* A clear gap between two pages: the light of one never touches the light of the one that is up. */
 .f-set__group {
   display: flex;
   flex-direction: column;
+  gap: 4px;
 }
 
 /* What a group is, said once and quietly, close to its pages and well clear of the ones before. */
@@ -244,7 +246,7 @@
   flex: none;
   align-items: center;
   gap: 10px;
-  height: 34px;
+  height: 32px;
   padding: 0 10px;
   color: var(--nd-text);
   font: 400 14px / 18px var(--font-ui);
@@ -294,10 +296,11 @@
 .f-set__page:focus-visible::after {
   content: '';
   position: absolute;
-  inset: 1px;
-  border-radius: 11px;
+  inset: 0;
+  border-radius: var(--yl-r-control);
   corner-shape: squircle;
   outline: 1.5px solid var(--nd-text);
+  outline-offset: -1.5px;
 }
 
 .f-set__name {
@@ -444,7 +447,7 @@
 .f-set__tabs {
   display: flex;
   flex: none;
-  gap: 2px;
+  gap: 4px;
   margin: 0 var(--f-set-edge) 14px;
   /* Their names start where the page's groups do. */
   padding-left: calc(var(--f-set-in) - 12px);
@@ -477,7 +480,7 @@
 .f-set__choose {
   display: flex;
   flex: none;
-  gap: 1px;
+  gap: 2px;
   margin-left: auto;
 }
 
@@ -725,6 +728,11 @@
   text-align: left;
 }
 
+/* What can't be done yet says why at its end, and looks it. */
+.f-set__body .yl-set__add:disabled {
+  color: var(--nd-text-3);
+}
+
 /* A setting: its icon, its name and a line under it, a seam to the one before. */
 .f-set__body [data-big] {
   min-height: 50px;
@@ -787,11 +795,6 @@
   color: var(--nd-text-3);
 }
 
-/* Over a row that adds one it starts where that row's words do. */
-.f-set__body .yl-set__sheet:has(> .yl-set__add) .yl-set__loading:not(:has(.yl-run)) {
-  padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
-}
-
 .f-set__body .yl-set__loading:has(.yl-run) {
   animation: f-set-page 160ms ease 320ms backwards;
 }
@@ -816,7 +819,6 @@
     .yl-set__toggle,
     .yl-set__add,
     .yl-set__line,
-    .yl-np__field,
     .f-set__go:not(.f-set__agents *),
     .f-set__agents > .f-set-agent
   ) {
@@ -867,7 +869,6 @@
         :hover,
         :focus-visible
       ),
-    .yl-np__field:has(> select):is(:hover, :focus-within),
     .yl-set__line:has(> button.yl-set__row):hover,
     .yl-set__line:has(> .yl-set__row:focus-visible),
     .f-set__agents > .f-set-agent:has(> .f-set__go:is(:hover, :focus-visible))
@@ -886,7 +887,6 @@
     .yl-set__add:focus-visible,
     .f-set__go:focus-visible,
     .yl-set__option:has(> .yl-set__pick:focus-visible),
-    .yl-np__field:has(> select:focus-visible),
     .yl-set__line:has(> .yl-set__row:focus-visible),
     .f-set__agents > .f-set-agent:has(> .f-set__go:focus-visible)
   )::before {
@@ -1266,294 +1266,13 @@
   white-space: nowrap;
 }
 
-/* ---------- A form, unfolded under its row ----------
-   It hangs under its row's words, and all in it has the same two edges: the boxes that words are typed
-   in, the light of what is pressed, the button at its end. Three states that never look alike: a box
-   to type in has a fine edge, the one with the caret a clear one, a row under the pointer is lit. */
-
-.f-set__body .yl-set__form {
-  gap: 0;
-  padding: 0;
-  scroll-margin-bottom: 84px;
-}
-
-.f-set__body .yl-set__form > .yl-room {
-  --yl-room-gap: 0px;
-}
-
-/* The row it hangs under names it and is not lit: a press there puts it away. */
-.f-set__body .yl-set__add[aria-expanded='true']:has(+ * .yl-set__form):not(:focus-visible) {
-  --f-set-lit: 0;
-}
-
+/* The row a guide hangs under is its name: a press there puts it away. */
 .f-set__body .yl-set__add[aria-expanded='true']:hover > .yl-set__icon {
   color: var(--nd-text);
 }
 
-.f-set__body .yl-set__form :is(.yl-np__field, .yl-set__option, .yl-set__toggle, .yl-set__add) {
-  width: calc(100% - var(--f-set-lead) - var(--f-set-pad));
-  margin-right: var(--f-set-pad);
-  margin-left: var(--f-set-lead);
-
-  &::before {
-    inset-inline: 0;
-  }
-}
-
-/* What is only said starts where the words of its rows do. */
-.f-set__body
-  .yl-set__form
-  :is(.yl-set__note, .yl-set__ask, .f-dev-line, .f-dev-cmd, .f-dev-warn, .f-dev-issue) {
-  padding-right: calc(2 * var(--f-set-pad));
-  padding-left: calc(var(--f-set-pad) + var(--f-set-lead));
-}
-
-.f-set__body .yl-np__field {
-  position: relative;
-  display: flex;
-  flex: none;
-  flex-direction: row;
-  align-items: center;
-  gap: 16px;
-  min-width: 0;
-  min-height: 34px;
-  padding: 0 var(--f-set-pad);
-  border-radius: 0;
-  background: none;
-}
-
-/* One in an open row is as wide as that row's words, less the button beside it. */
-.f-set__body .yl-set__detail .yl-np__field {
-  flex: 1;
-
-  &::before {
-    inset-inline: 0;
-  }
-}
-
-/* Words are typed into a box, their name before them in it, as in the search. */
-.f-set__body .yl-np__field:has(> :is(textarea, input:not([type='date'], [type='time']))) {
-  align-items: flex-start;
-  min-height: 40px;
-  padding-block: 3px;
-  cursor: text;
-
-  &::before {
-    inset-block: 3px;
-    box-sizing: border-box;
-    border: 1px solid var(--f-set-type-edge);
-    background: var(--f-set-type);
-    opacity: 1;
-    transition: border-color 160ms ease;
-  }
-
-  &:hover::before {
-    border-color: var(--f-set-type-near);
-  }
-
-  &:focus-within::before {
-    border-color: var(--f-set-type-now);
-  }
-
-  > .yl-np__label {
-    min-width: 72px;
-    padding-block: 8px;
-  }
-
-  > .yl-np__input {
-    height: auto;
-    padding-block: 8px;
-    text-align: left;
-  }
-}
-
-/* With room for it what is typed starts in one column, after the longest of the names. */
-@container settings (width >= 520px) {
-  .f-set__body .yl-set__form {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .f-set__body .yl-set__form > *,
-  .f-set__body .yl-set__form > .yl-set__form-row > .yl-np__field,
-  .f-set__body .yl-set__form > .yl-set__form-row > .yl-set__option {
-    grid-column: 1 / -1;
-  }
-
-  .f-set__body .yl-set__form > .yl-set__form-row:not(.yl-set__form-row--foot) {
-    display: contents;
-  }
-
-  .f-set__body
-    :is(.yl-set__form, .yl-set__form > .yl-set__form-row)
-    > .yl-np__field:has(> :is(textarea, input:not([type='date'], [type='time']))) {
-    display: grid;
-    grid-template-columns: subgrid;
-  }
-}
-
-/* A note is about the row over it: it stands close to that one, and clear of the next. */
-.f-set__body .yl-set__form :is(.yl-set__note, .f-dev-line, .f-dev-warn) {
-  padding-top: 0;
-  padding-bottom: 8px;
-  font: 400 13px / 18px var(--font-ui);
-}
-
-.f-set__body .yl-np__label {
-  flex: none;
-  color: var(--nd-text);
-  font: 400 14px / 18px var(--font-ui);
-}
-
-.f-set__body .yl-np__input {
-  flex: 1;
-  min-width: 0;
-  height: 34px;
-  color: var(--nd-text);
-  font: 400 14px / 18px var(--font-ui);
-  text-align: right;
-}
-
-.f-set__body .yl-np__input[data-mono]:not(:placeholder-shown) {
-  font: 400 13px / 18px var(--font-mono);
-}
-
-.f-set__body .yl-np__input::placeholder {
-  color: var(--nd-text-3);
-}
-
-/* One of a few, as the other choices say theirs. */
-.f-set__body select.yl-np__input {
-  flex: 1;
-  margin-right: -11px;
-  color: var(--nd-text-2);
-  font: 500 13.5px / 18px var(--font-ui);
-  text-align-last: right;
-  appearance: none;
-}
-
-.f-set__body .yl-np__field:is(:hover, :focus-within) select.yl-np__input {
-  color: var(--nd-text);
-}
-
-.f-set__body .yl-np__field > .f-set__chevron {
-  pointer-events: none;
-}
-
-/* A day and a time have a box as small as they are, at the end where the other values stand. No sign
-   beside them: a press on the day opens its own calendar. */
-.f-set__body .yl-np__input:is([type='date'], [type='time']) {
-  box-sizing: border-box;
-  flex: none;
-  width: auto;
-  height: 28px;
-  margin-left: auto;
-  padding: 0 9px;
-  border: 1px solid var(--f-set-type-edge);
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: var(--f-set-type);
-  font: 500 13.5px / 18px var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  transition: border-color 160ms ease;
-}
-
-.f-set__body .yl-np__input:is([type='date'], [type='time']):hover {
-  border-color: var(--f-set-type-near);
-}
-
-.f-set__body .yl-np__input:is([type='date'], [type='time']):focus {
-  border-color: var(--f-set-type-now);
-}
-
-.f-set__body .yl-np__input[type='time']::-webkit-calendar-picker-indicator {
-  display: none;
-}
-
-.f-set__body .yl-np__input[type='date']::-webkit-calendar-picker-indicator {
-  position: absolute;
-  inset: 0;
-  width: auto;
-  height: auto;
-  margin: 0;
-  opacity: 0;
-}
-
-/* Words that run on make their box longer. */
-.f-set__body .yl-np__field > textarea.yl-np__input {
-  box-sizing: border-box;
-  min-height: 34px;
-  max-height: 200px;
-  field-sizing: content;
-}
-
-/* Several of them beside each other were hard to read: one under the other. */
-.f-set__body .yl-set__form-row {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-}
-
-.f-set__body .yl-set__form-row > .yl-set__btn {
-  align-self: flex-start;
-  margin-left: calc(var(--f-set-pad) + var(--f-set-lead));
-}
-
-.f-set__body .yl-set__form-row--foot {
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-  min-height: 38px;
-  padding: 5px var(--f-set-pad) 5px calc(var(--f-set-pad) + var(--f-set-lead));
-}
-
-/* What unfolds under a row has that room before and after it already. */
-.f-set__body .yl-set__detail .yl-set__form-row--foot {
-  padding-inline: 0;
-}
-
-.f-set__body .yl-set__form-row--foot > .yl-set__btn {
-  align-self: center;
-  margin-left: 0;
-}
-
-.f-set__body .yl-set__form .yl-set__form-row--foot > :first-child:not(.yl-set__btn),
-.f-set__body .yl-set__form-row--foot > :first-child:not(.yl-set__btn) {
-  flex: 1;
-  min-width: 0;
-  padding-block: 0;
-  padding-left: 0;
-  font: 400 12px / 16px var(--font-ui);
-}
-
 .f-set .yl-set__submit {
   min-width: 60px;
-}
-
-/* A step of something that runs in several, set off from what is before it by a line of its own; one
-   that runs together with the step before it has none. */
-.f-set__step {
-  margin-top: 8px;
-  padding-top: 4px;
-  border-top: 1px solid var(--f-set-seam);
-}
-
-.f-set__step[data-joined] {
-  margin-top: 0;
-  border-top-color: transparent;
-}
-
-.f-set__body .f-set__step-head > .yl-set__label {
-  color: var(--nd-text-2);
-  font: 500 12px / 16px var(--font-ui);
-}
-
-.f-set__body .f-set__step-head > .yl-set__btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
 }
 
 /* ---------- Appearance: the page as it looks, and what changes it ---------- */

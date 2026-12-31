@@ -1,12 +1,10 @@
 /** The builder: a name, the project whose files are sent, the steps, and whether it also runs
     by itself every day. Saving pins each target at the version shown here. */
 import type { FleetState, FleetWorkflow } from '@harness/contracts'
-import { useRef, useState } from 'react'
-import { RunningIcon } from '../../icons'
-import { Fold } from '../../Fold'
-import { Field, Toggle } from '../../Settings'
-import { SelectField } from '../../settings/DevicesParts'
-import { useInSight } from '../../settings/parts'
+import { useState } from 'react'
+import { folderName } from '../../places'
+import { Choice, Form, Title, When } from '../../settings/Form'
+import { Pick } from '../../settings/parts'
 import { projectOf, useWorkspace } from '../../workspace'
 import { fleetAction } from './store'
 import {
@@ -54,7 +52,7 @@ export function WorkflowForm({
     steps.length === 0
       ? 'A workflow needs a step.'
       : (problemOf(state, plan.steps) ?? (timeOk ? null : 'Write the time as 09:00.'))
-  const ok = plan.name !== '' && projectPath !== '' && problem === null && !busy
+  const ok = plan.name !== '' && projectPath !== '' && problem === null
 
   const save = async () => {
     setBusy(true)
@@ -73,70 +71,75 @@ export function WorkflowForm({
     }
   }
 
-  const form = useRef<HTMLFormElement>(null)
-  useInSight(form)
+  const listed = state.projects.some((one) => one.path === projectPath)
   return (
-    <form
-      ref={form}
-      className="yl-set__form"
-      aria-label={editing ? `Change ${editing.name}` : 'New workflow'}
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (ok) void save()
-      }}
-    >
-      <Field
-        label="Name"
-        value={name}
-        placeholder="Before a pull request"
-        focus
-        onChange={(next) => setName(next.slice(0, NAME_LENGTH))}
-      />
-      <SelectField label="Project" value={projectPath} onChange={setProjectPath}>
-        {projectPath === '' && <option value="">Open a project first</option>}
-        {projectPath !== '' && !state.projects.some((one) => one.path === projectPath) && (
-          <option value={projectPath}>{projectPath} (removed)</option>
-        )}
-        {state.projects.map((one) => (
-          <option key={one.path} value={one.path}>
-            {one.name}
-          </option>
-        ))}
-      </SelectField>
-      <WorkflowSteps state={state} steps={steps} onChange={setSteps} />
-      <p className="yl-set__note">
-        Every step gets the same copy of the project. An agent also gets what the steps before it
-        found.
-      </p>
-      <Toggle label="Run every day" on={daily} onChange={setDaily} />
-      <Fold>
-        {daily && (
+    <Form
+      name={editing ? `Change ${editing.name}` : 'New workflow'}
+      verb={editing ? 'Save' : 'Add'}
+      ok={ok}
+      busy={busy}
+      error={failed ?? undefined}
+      note={problem ?? 'Every step starts from the same state of the project.'}
+      choices={
+        <>
+          <Pick
+            label="Starts"
+            value={daily ? 'daily' : 'asked'}
+            options={[
+              { id: 'asked', label: 'When I run it' },
+              { id: 'daily', label: 'Every day' },
+            ]}
+            onChange={(how) => setDaily(how === 'daily')}
+          />
+          {daily && (
+            <Choice word="at">
+              <When label="Time" type="time" value={time} onChange={setTime} />
+            </Choice>
+          )}
+          <Choice word="in">
+            <Pick
+              label="Project"
+              value={projectPath}
+              none="Open a project first"
+              disabled={state.projects.length === 0}
+              options={[
+                ...(projectPath !== '' && !listed
+                  ? [{ id: projectPath, label: `${folderName(projectPath)} (removed)` }]
+                  : []),
+                ...state.projects.map((one) => ({ id: one.path, label: one.name })),
+              ]}
+              onChange={setProjectPath}
+            />
+          </Choice>
+        </>
+      }
+      before={
+        (daily || editing?.webhook) && (
           <>
-            <Field label="Time" type="time" value={time} placeholder="09:00" onChange={setTime} />
-            <p className="yl-set__note">
-              This computer’s time, while the app is running. It runs on the last commit, and only
-              when the project has no uncommitted edits.
-            </p>
+            {daily && (
+              <p className="f-form__hint">
+                This computer’s time, while the app is running. It runs on the last commit, and only
+                when the project has no uncommitted edits.
+              </p>
+            )}
+            {editing?.webhook && (
+              <p className="f-form__hint">Saving changes will turn off this workflow’s webhook.</p>
+            )}
           </>
-        )}
-      </Fold>
-      {editing?.webhook && (
-        <p className="yl-set__note">Saving changes will turn off this workflow’s webhook.</p>
-      )}
-      <Fold>
-        {failed && (
-          <p className="yl-set__note yl-set__note--error" role="alert">
-            {failed}
-          </p>
-        )}
-      </Fold>
-      <div className="yl-set__form-row yl-set__form-row--foot">
-        <span className="yl-set__about">{problem}</span>
-        <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ok}>
-          {busy && <RunningIcon kind="chase" />}
-          {editing ? 'Save' : 'Add'}
-        </button>
-      </div>
-    </form>
+        )
+      }
+      onSubmit={() => void save()}
+      onCancel={onDone}
+    >
+      <Title
+        value={name}
+        placeholder="Name, like Before a pull request"
+        max={NAME_LENGTH}
+        need
+        focus={!editing}
+        onChange={setName}
+      />
+      <WorkflowSteps state={state} steps={steps} onChange={setSteps} />
+    </Form>
   )
 }

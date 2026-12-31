@@ -1,6 +1,6 @@
 /* ---------- Setting the agents up (settings/AddAgents.tsx, InstallCard.tsx, AgentGroups.tsx,
    Models.tsx, ApiConnection.tsx; Welcome.tsx) ----------
-   Built from Settings' own parts (.yl-set__*, .yl-switch, .yl-acc, .yl-np__field); what's here
+   Built from Settings' own parts (.yl-set__*, .yl-switch, .yl-acc, .f-form); what's here
    is only what those don't have. Tokens and raw values are his (DESIGN-LANGUAGE.md 1.2-1.6). */
 
 /* A heading's second tool sits with the first at the end (the heading spreads its children). */
@@ -274,17 +274,6 @@
 }
 
 /* ---------- API connections and found accounts (settings/ApiConnection.tsx, AgentGroups.tsx) */
-
-/* A connection's new key: the field, Save at its end. */
-.f-agentset-key {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.f-agentset-key > .yl-np__field {
-  flex: 1;
-}
 
 /* The menu of the agents: each one's mark and switch in the middle of its two lines. */
 .yl-dd__item--two:has(> .yl-switch) {

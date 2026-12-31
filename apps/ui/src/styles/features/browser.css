@@ -178,14 +178,14 @@
 .f-browser-devices {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   padding: 0 8px 16px;
 }
 
 .f-browser-devices__rows {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .f-browser-device__row {

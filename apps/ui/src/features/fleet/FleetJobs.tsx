@@ -11,7 +11,6 @@
  * The rows are the chat's steps (`.yl-tl`, chat.css) and nothing is read from here: the store
  * keeps the list current. Everything another device sends is drawn as text.
  */
-import { devicesOf } from './WorkflowPlan'
 import { threadOfChat } from './WorkflowThread'
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { FleetAction, FleetAnswer, FleetJob, FleetState } from '@harness/contracts'
@@ -791,10 +790,9 @@ const FIRST_RUNS = 10
 function AllRuns({ state }: { state: FleetState }) {
   const [all, setAll] = useState(false)
   const runs = runsOf(state.jobs)
-  // It is the last line of Workflows, which is not there without a device to send work to
-  // (FleetWorkflows.tsx).
+  // Without a workflow the row that adds one already says that there is none.
   if (runs.length === 0)
-    return devicesOf(state).length > 0 || state.workflows.length > 0 ? (
+    return state.workflows.length > 0 ? (
       <p className="f-fleet__quiet">Nothing has run yet.</p>
     ) : null
   return (

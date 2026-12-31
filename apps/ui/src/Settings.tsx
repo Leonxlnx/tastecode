@@ -46,7 +46,6 @@ import {
 } from './settings/RowIcons'
 import { settingsProjectOf, useWorkspace } from './workspace'
 import { CloseIcon } from './pages/NavIcons'
-import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Devices } from './settings/Devices'
 import { GitHub } from './settings/GitHub'
@@ -616,49 +615,6 @@ function AgentPage({
 // ApiConnection.tsx, pr/Review.tsx) still use this and `Segments` of his earlier helpers.
 export { Segments } from './Segments'
 export { Heading, PageTop } from './settings/parts'
-
-/** A form's field: its label over it, on the soft grey. */
-export function Field({
-  label,
-  value,
-  placeholder,
-  onChange,
-  mono,
-  focus,
-  type,
-}: {
-  label: string
-  value: string
-  placeholder: string
-  onChange: (value: string) => void
-  mono?: boolean
-  focus?: boolean
-  /** What the browser helps with: `date` and `time` bring their own way to pick one. */
-  type?: 'text' | 'date' | 'time'
-}) {
-  const input = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (!focus) return
-    const timer = setTimeout(() => input.current?.focus({ preventScroll: true }), 60)
-    return () => clearTimeout(timer)
-  }, [focus])
-  return (
-    <label className="yl-np__field">
-      <span className="yl-np__label">{label}</span>
-      <input
-        ref={input}
-        className="yl-np__input"
-        type={type ?? 'text'}
-        data-mono={mono || undefined}
-        value={value}
-        placeholder={placeholder}
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </label>
-  )
-}
 
 function useFolder() {
   const workspace = useWorkspace()

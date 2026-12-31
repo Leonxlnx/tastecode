@@ -1046,10 +1046,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-room-gap: 10px;
 }
 
-.yl-set__form > .yl-room {
-  --yl-room-gap: 6px;
-}
-
 /* In a room its lower margin has no heading's to fall together with. */
 .yl-room > .yl-acc__inner > .yl-set__hint--after {
   margin-bottom: 0;
@@ -1529,8 +1525,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   position: relative;
 }
 
+/* No edge of its own: the light of the row under the pointer is as large as the card of the chosen one. */
 .nd .nd-nav__item {
   z-index: 1;
+  border-width: 0;
+  padding: 0 15px 0 10px;
 }
 
 :root .nd .nd-nav .nd-nav__item {
@@ -8121,26 +8120,6 @@ button.yl-usage__use {
   font-variant-numeric: tabular-nums;
 }
 
-.yl-set__form {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 2px 8px 10px;
-}
-
-.yl-set__form .yl-np__field {
-  background: var(--yl-paper);
-  box-shadow:
-    inset 0 0 0 1px transparent,
-    0 0 0 0.5px rgb(var(--yl-fg) / 6%);
-}
-
-.yl-set__form .yl-np__field:focus-within {
-  box-shadow:
-    inset 0 0 0 1px var(--yl-chat-edge),
-    0 0 0 0.5px rgb(var(--yl-fg) / 6%);
-}
-
 /* A longer text makes its field longer, up to a dozen lines: no grip to pull at. */
 textarea.yl-np__input {
   min-height: 3lh;
@@ -8164,25 +8143,6 @@ textarea.yl-np__input {
 
 .yl-np__input[data-mono] {
   font: 400 12.5px / 18px var(--font-mono, ui-monospace, monospace);
-}
-
-.yl-set__form-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.yl-set__form-row > .yl-np__field {
-  flex: 1;
-}
-
-.yl-set__form-row--foot {
-  justify-content: space-between;
-  margin-top: 2px;
-}
-
-.yl-set__form .yl-seg {
-  background: rgb(var(--yl-fg) / 5%);
 }
 
 .yl-seg--small .yl-seg__tab {

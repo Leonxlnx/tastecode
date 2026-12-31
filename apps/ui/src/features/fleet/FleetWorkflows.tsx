@@ -9,11 +9,12 @@ import type { FleetState, FleetWorkflow } from '@harness/contracts'
 import { useCallback, useState } from 'react'
 import { copyText } from '../../clipboard'
 import { Fold, FoldEach } from '../../Fold'
-import { PlusIcon, RunningIcon } from '../../icons'
+import { RunningIcon } from '../../icons'
 import { ChevronIcon } from '../../pages/NavIcons'
 import { Heading } from '../../Settings'
 import { Acts } from '../../settings/Acts'
 import { useEscapeCloses } from '../../settings/escape'
+import { AddRow, InPlace } from '../../settings/Form'
 import '../../styles/features/fleet-workflows.css'
 import { fleetAction, useFleet } from './store'
 import { WorkflowForm } from './WorkflowForm'
@@ -43,49 +44,42 @@ function Workflows({ state }: { state: FleetState }) {
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           <Fold>
-            {state.workflows.length === 0 && (
+            {state.workflows.length === 0 && none && (
               <p className="yl-set__loading">
-                {none
-                  ? 'Your devices offer nothing to run yet. Share a check or an agent on one of them.'
-                  : 'No workflow yet.'}
+                Your devices offer nothing to run yet. Share a check or an agent on one of them.
               </p>
             )}
           </Fold>
           <FoldEach items={state.workflows} keyOf={(workflow) => workflow.id}>
             {(workflow) => (
-              <WorkflowRow
-                state={state}
-                workflow={workflow}
-                onEdit={() => {
-                  setForm(workflow)
-                }}
-              />
+              <InPlace
+                form={
+                  form !== null &&
+                  form !== 'new' &&
+                  form.id === workflow.id && (
+                    <WorkflowForm
+                      key={workflow.id}
+                      state={state}
+                      editing={form}
+                      onDone={closeForm}
+                    />
+                  )
+                }
+              >
+                <WorkflowRow state={state} workflow={workflow} onEdit={() => setForm(workflow)} />
+              </InPlace>
             )}
           </FoldEach>
         </div>
-        <button
-          className="yl-set__add"
-          aria-expanded={open}
-          disabled={none && !open}
-          onClick={() => {
-            setForm(open ? null : 'new')
-          }}
+        <AddRow
+          label="New workflow"
+          end={state.workflows.length === 0 && !none && 'None yet'}
+          open={form === 'new'}
+          disabled={none}
+          onOpen={() => setForm('new')}
         >
-          <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
-            <PlusIcon />
-          </span>
-          New workflow
-        </button>
-        <Fold>
-          {open && (
-            <WorkflowForm
-              key={form === 'new' ? 'new' : form.id}
-              state={state}
-              editing={form === 'new' ? null : form}
-              onDone={closeForm}
-            />
-          )}
-        </Fold>
+          <WorkflowForm key="new" state={state} editing={null} onDone={closeForm} />
+        </AddRow>
       </div>
     </>
   )
@@ -240,7 +234,7 @@ function WorkflowRow({
                   <input
                     readOnly
                     aria-label="Private webhook address"
-                    className="yl-np__input"
+                    className="f-flow-address"
                     value={url}
                     onFocus={(event) => event.target.select()}
                   />

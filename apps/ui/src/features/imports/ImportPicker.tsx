@@ -506,6 +506,10 @@ export function ImportPicker({
   const busy = phase === 'running' || phase === 'done'
   const workspaceJob = (busy || others) && (whole || job?.workspace === 't3-code')
   const shownLines = busy && kept ? kept : lines
+  const nowhere =
+    empty.length > 0 && shownLines.length > 0 && !busy
+      ? `Nothing to import from ${eitherOf(empty.map((source) => source.name))}.`
+      : ''
 
   // The engine reports every 120 ms; the card moves at a calm pace instead (at most one step
   // every 600 ms), and lands at once when the import ends.
@@ -838,11 +842,7 @@ export function ImportPicker({
       )}
 
       <Room>
-        {empty.length > 0 && shownLines.length > 0 && !busy && (
-          <p className="yl-ip__nothing">
-            Nothing to import from {eitherOf(empty.map((source) => source.name))}.
-          </p>
-        )}
+        {nowhere && !(about && !onActions) && <p className="yl-ip__nothing">{nowhere}</p>}
       </Room>
       {/* While it looks again with nothing listed yet, the last failure is not the news. */}
       <Fold>
@@ -873,7 +873,11 @@ export function ImportPicker({
       <Room>
         {!onActions && (shownLines.length > 0 || finished || workspaceJob) && (
           <div className="yl-ip__foot">
-            {about && <span className="yl-ip__about">{about}</span>}
+            {about && (
+              <span className="yl-ip__about">
+                {about} {nowhere}
+              </span>
+            )}
             {phase === 'running' ? (
               <button className="yl-set__btn" onClick={stopImport}>
                 Stop

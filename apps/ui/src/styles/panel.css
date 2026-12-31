@@ -1555,12 +1555,19 @@
   padding-left: calc(10px + var(--depth, 0) * 14px);
 }
 
+/* The light of a row ends short of the next one's: two of them beside each other stay two. */
+.yl-tree__row,
+.yl-hist {
+  border-block: 1px solid transparent;
+  background-clip: padding-box;
+}
+
 .yl-tree__row[data-ignored] {
   color: var(--nd-text-3);
 }
 
 .yl-tree__row[data-current] {
-  background: var(--yl-menu-hover);
+  background-color: var(--yl-menu-hover);
 }
 
 .yl-tree__row .nd-icon {
@@ -2355,7 +2362,7 @@
 }
 
 .yl-hist[data-current] {
-  background: var(--yl-soft);
+  background-color: var(--yl-soft);
 }
 
 .yl-hist,
@@ -3870,7 +3877,7 @@
 }
 
 .yl-tree__row[data-selected]:not([data-current]):not(:hover) {
-  background: rgb(var(--yl-fg) / 2.5%);
+  background-color: rgb(var(--yl-fg) / 2.5%);
 }
 
 .yl-tree__row:focus-visible {
@@ -4046,7 +4053,7 @@
 }
 
 .yl-tree__dir[data-drop] > .yl-tree__row {
-  background: transparent;
+  background-color: transparent;
 }
 
 .yl-files__notice {

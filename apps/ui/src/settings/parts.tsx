@@ -181,6 +181,7 @@ export function Pick<T extends string>({
   value,
   options,
   onChange,
+  none,
   width = 200,
   disabled = false,
 }: {
@@ -188,12 +189,15 @@ export function Pick<T extends string>({
   value: T
   options: (Choice & { id: T })[]
   onChange: (value: T) => void
+  /** What it says while nothing is chosen yet (a form waits for it then). */
+  none?: string
   width?: number
   disabled?: boolean
 }) {
   const button = useRef<HTMLButtonElement>(null)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
-  const chosen = options.find((one) => one.id === value)?.label ?? ''
+  const one = options.find((option) => option.id === value)
+  const chosen = one?.label ?? none ?? ''
   return (
     <>
       <button
@@ -204,6 +208,7 @@ export function Pick<T extends string>({
         aria-label={`${label}: ${chosen}`}
         aria-haspopup="dialog"
         aria-expanded={!!menu}
+        data-missing={!one || undefined}
         disabled={disabled}
         onClick={(event) => setMenu(menu ? null : { fromKeys: event.detail === 0 })}
       >
@@ -286,46 +291,4 @@ export function useInSight(form: RefObject<HTMLElement | null>, open = true) {
     )
     return () => clearTimeout(timer)
   }, [form, open])
-}
-
-/** Words that run on (a prompt), in a form: a field like the others, longer with every line. */
-export function Words({
-  label,
-  name = label,
-  value,
-  placeholder,
-  max,
-  focus,
-  onChange,
-}: {
-  label: string
-  /** What it is called for screen readers, where its label alone doesn't say it. */
-  name?: string
-  value: string
-  placeholder: string
-  max?: number
-  focus?: boolean
-  onChange: (value: string) => void
-}) {
-  const field = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => {
-    if (!focus) return
-    const timer = setTimeout(() => field.current?.focus({ preventScroll: true }), 60)
-    return () => clearTimeout(timer)
-  }, [])
-  return (
-    <label className="yl-np__field">
-      <span className="yl-np__label">{label}</span>
-      <textarea
-        ref={field}
-        className="yl-np__input"
-        aria-label={name}
-        rows={1}
-        maxLength={max}
-        value={value}
-        placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </label>
-  )
 }

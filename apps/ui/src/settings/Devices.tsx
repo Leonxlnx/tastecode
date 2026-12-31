@@ -18,7 +18,7 @@
  *
  * Workflows and runs follow (features/fleet). The server keeps all of it (features/fleet/store).
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FleetShare, FleetState } from '@harness/contracts'
 import { useNow } from '../agents'
 import { copyText } from '../clipboard'
@@ -31,7 +31,7 @@ import { host } from '../host'
 import { CopyIcon, PlusIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { PRODUCT_NAME } from '../product'
-import { Field, Heading, PageTop } from '../Settings'
+import { Heading, PageTop } from '../Settings'
 import { Tip } from '../Tip'
 import { Acts } from './Acts'
 import { whenCut } from './cut'
@@ -42,15 +42,15 @@ import {
   LOCAL,
   platformName,
   reachedAt,
-  SelectField,
   useFleetDo,
   type FleetPeer,
 } from './DevicesParts'
 import { Shares } from './DevicesShare'
 import { useEscapeCloses } from './escape'
+import { AddRow, Choice, Form, Line } from './Form'
 import { HeadlessHost } from './HeadlessHost'
 import { HeadlessSetup } from './HeadlessSetup'
-import { useInSight } from './parts'
+import { Pick } from './parts'
 import '../styles/features/device-settings.css'
 
 const DEFAULT_PORT = 4319
@@ -140,14 +140,11 @@ export function Devices() {
           </p>
           <div className="yl-set__sheet f-dev-tray">
             <div className="yl-set__card">
-              <Fold>
-                {outgoing.length === 0 && <p className="yl-set__loading">No device yet.</p>}
-              </Fold>
               <FoldEach items={outgoing} keyOf={(peer) => peer.id}>
                 {(peer) => <PeerRow peer={peer} />}
               </FoldEach>
             </div>
-            <LinkForm />
+            <LinkForm none={outgoing.length === 0} />
             <HeadlessSetup />
           </div>
           {outgoing.map(
@@ -245,61 +242,62 @@ function HostForm({ fleet }: { fleet: FleetState }) {
   useEscapeCloses(open, () => setOpen(false))
   return (
     <>
-      <button className="yl-set__add" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
-          <PlusIcon />
-        </span>
-        Host on this device
-      </button>
-      <Fold>{open && <HostFields fleet={fleet} />}</Fold>
+      <AddRow label="Host on this device" open={open} onOpen={() => setOpen(true)}>
+        <HostFields fleet={fleet} onDone={() => setOpen(false)} />
+      </AddRow>
     </>
   )
 }
 
-function HostFields({ fleet }: { fleet: FleetState }) {
+function HostFields({ fleet, onDone }: { fleet: FleetState; onDone: () => void }) {
   const { busy, error, run } = useFleetDo()
   const [picked, setPicked] = useState(fleet.address)
   const [port, setPort] = useState(String(fleet.port || DEFAULT_PORT))
-  const form = useRef<HTMLFormElement>(null)
-  useInSight(form)
   const address = fleet.addresses.includes(picked) ? picked : (fleet.addresses[0] ?? '')
   const number = /^\d{1,5}$/.test(port.trim()) ? Number(port) : 0
-  const ok = address !== '' && number >= 1 && number <= 65535 && busy === null
+  const ok = address !== '' && number >= 1 && number <= 65535
   return (
-    <form
-      ref={form}
-      className="yl-set__form"
-      aria-label="Host on this device"
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (ok) run({ op: 'listen', address, port: number })
-      }}
+    <Form
+      name="Host on this device"
+      verb="Start hosting"
+      ok={ok}
+      busy={busy !== null}
+      error={error}
+      note={
+        <>
+          {loopback(address) ? localHint : 'Only devices you invite can connect to this address.'}{' '}
+          {AWAKE}
+        </>
+      }
+      choices={
+        <Choice word="On">
+          <Pick
+            label="Address"
+            value={address}
+            none="No network found"
+            disabled={fleet.addresses.length === 0}
+            width={260}
+            options={fleet.addresses.map((one) => ({
+              id: one,
+              label: one,
+              ...(loopback(one) ? { note: 'This computer only' } : {}),
+            }))}
+            onChange={setPicked}
+          />
+        </Choice>
+      }
+      onSubmit={() => run({ op: 'listen', address, port: number })}
+      onCancel={onDone}
     >
-      <div className="yl-set__form-row f-dev-fields">
-        <SelectField label="Address" value={address} onChange={setPicked}>
-          {fleet.addresses.length === 0 && <option value="">No network found</option>}
-          {fleet.addresses.map((one) => (
-            <option key={one} value={one}>
-              {one}
-              {loopback(one) ? ' · This computer only' : ''}
-            </option>
-          ))}
-        </SelectField>
-        <Field label="Port" value={port} placeholder={`${DEFAULT_PORT}`} onChange={setPort} />
-      </div>
-      <p className="yl-set__about f-dev-line">
-        {loopback(address) ? localHint : 'Only devices you invite can connect to this address.'}{' '}
-        {AWAKE}
-      </p>
-      <Issue text={error} />
-      <div className="yl-set__form-row yl-set__form-row--foot">
-        <span />
-        <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ok}>
-          {busy && <RunningIcon kind="chase" />}
-          Start hosting
-        </button>
-      </div>
-    </form>
+      <Line
+        label="Port"
+        value={port}
+        placeholder={`${DEFAULT_PORT}`}
+        focus
+        error={port.trim() !== '' && number === 0 && 'A port is a number up to 65535.'}
+        onChange={setPort}
+      />
+    </Form>
   )
 }
 
@@ -556,20 +554,19 @@ function PeerRow({
   )
 }
 
-function LinkForm() {
+function LinkForm({ none }: { none: boolean }) {
   const [open, setOpen] = useState(false)
   const close = () => setOpen(false)
   useEscapeCloses(open, close)
   return (
-    <>
-      <button className="yl-set__add" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
-          <PlusIcon />
-        </span>
-        Link to a device
-      </button>
-      <Fold>{open && <LinkFields onDone={close} />}</Fold>
-    </>
+    <AddRow
+      label="Link to a device"
+      end={none && 'None yet'}
+      open={open}
+      onOpen={() => setOpen(true)}
+    >
+      <LinkFields onDone={close} />
+    </AddRow>
   )
 }
 
@@ -578,19 +575,18 @@ function LinkForm() {
 function LinkFields({ onDone }: { onDone: () => void }) {
   const { busy, error, run } = useFleetDo()
   const [code, setCode] = useState('')
-  const form = useRef<HTMLFormElement>(null)
-  useInSight(form)
   return (
-    <form
-      ref={form}
-      className="yl-set__form"
-      aria-label="Link to a device"
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (code.trim() && !busy) run({ op: 'pair', code: code.trim() }, onDone)
-      }}
+    <Form
+      name="Link to a device"
+      verb="Link"
+      ok={code.trim() !== ''}
+      busy={busy !== null}
+      error={error}
+      note="This doesn’t let the other device run anything here."
+      onSubmit={() => run({ op: 'pair', code: code.trim() }, onDone)}
+      onCancel={onDone}
     >
-      <Field
+      <Line
         label="Code from the other device"
         value={code}
         placeholder="Paste it here"
@@ -598,21 +594,6 @@ function LinkFields({ onDone }: { onDone: () => void }) {
         focus
         onChange={setCode}
       />
-      <Issue text={error} />
-      <div className="yl-set__form-row yl-set__form-row--foot">
-        <span className="yl-set__about f-dev-line">
-          This doesn’t let the other device run anything here.
-        </span>
-        <button
-          className="yl-set__btn yl-set__submit"
-          data-ink=""
-          type="submit"
-          disabled={!code.trim() || busy !== null}
-        >
-          {busy && <RunningIcon kind="chase" />}
-          Link
-        </button>
-      </div>
-    </form>
+    </Form>
   )
 }

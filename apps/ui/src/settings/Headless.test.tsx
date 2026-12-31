@@ -3,6 +3,7 @@ import type { FleetAction, FleetAnswer, FleetState } from '@harness/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chosenIn, fieldIn, pickIn, takeIn, typeInto } from './Form.test-support'
 
 const fake = vi.hoisted(() => ({
   fleet: null as unknown,
@@ -108,31 +109,11 @@ const button = (label: string, within: Element = el) => {
 const press = (label: string, within?: Element) =>
   act(async () => button(label, within ?? el).click())
 const row = (id: string) => el.querySelector<HTMLElement>(`[data-target="${id}"]`)!
-const field = <T extends HTMLElement = HTMLInputElement>(label: string) => {
-  const found = [...el.querySelectorAll('label')].find((one) =>
-    one.querySelector('.yl-np__label')?.textContent?.startsWith(label),
-  )
-  const input = found?.querySelector<T>('input, textarea, select')
-  if (!input) throw new Error(`No field "${label}"`)
-  return input
-}
-const type = (label: string, value: string) =>
-  act(async () => {
-    const input = field(label)
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value)
-    input.dispatchEvent(
-      new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }),
-    )
-  })
-/** Opens the row that says which kind it is, and picks the other. */
-const choose = async (kind: string) => {
-  await act(async () => el.querySelector<HTMLElement>('form [aria-label^="Kind: "]')!.click())
-  await act(async () =>
-    [...el.querySelectorAll<HTMLElement>('[role="option"]')]
-      .find((one) => one.textContent === kind)!
-      .click(),
-  )
-}
+const field = (label: string) => fieldIn(el, label)
+const type = (label: string, value: string) => typeInto(field(label), value)
+const pick = (label: string, option: string) => pickIn(el, label, option)
+const chosen = (label: string) => chosenIn(el, label)
+const choose = (kind: string) => takeIn(el, kind)
 const submitOf = (form: string) =>
   el.querySelector<HTMLButtonElement>(`form[aria-label="${form}"] [type="submit"]`)!
 const ADD = 'Add a check or an agent on Build box'
@@ -202,25 +183,22 @@ describe('Settings › Devices: a computer controlled from here', () => {
     expect(el.querySelectorAll('.f-dev-target')).toHaveLength(1)
   })
 
-  it('sets up a check from a program and its arguments', async () => {
+  it('sets up a check from its command, and hands it on in words', async () => {
     await draw(fleet([worker()]))
-    expect(host().textContent).toContain('Nothing to run there yet.')
+    expect(button('New check or agent').textContent).toContain('Nothing yet')
     await press('New check or agent')
-    expect(field('Project on Build box').value).toBe('p1')
+    expect(chosen('Project on Build box')).toBe('site')
     expect(host().querySelector('form')?.textContent).toContain('as the user who started it there')
     await type('Name', ' Unit tests ')
     expect(submitOf(ADD).disabled).toBe(true)
-    await type('Program', 'pnpm')
-    await type('Arguments', 'test\n--filter\na b; rm -rf\n')
-    for (const minutes of ['0', '181', '1.5', '']) {
-      await type('Time limit', minutes)
-      expect(submitOf(ADD).disabled, minutes).toBe(true)
-    }
-    await type('Time limit', '15')
+    await type('Command', 'pnpm test --filter "a b; rm -rf')
+    expect(submitOf(ADD).disabled, 'a quote is open').toBe(true)
+    await type('Command', 'pnpm test --filter "a b; rm -rf"')
+    await pick('Time limit', '15 min')
     fake.refuse = 'The computer refused it.'
     await act(async () => submitOf(ADD).click())
     expect(host().querySelector('[role="alert"]')?.textContent).toBe('The computer refused it.')
-    expect(field('Program').value).toBe('pnpm')
+    expect(field('Command').value).toContain('pnpm')
     fake.refuse = ''
     fake.sent = []
     await act(async () => submitOf(ADD).click())
@@ -243,14 +221,14 @@ describe('Settings › Devices: a computer controlled from here', () => {
     await press('New check or agent')
     await choose('Agent')
     await type('Name', 'Review')
-    expect(field('Agent').value).toBe('')
+    expect(chosen('Agent')).toBe('Choose an agent')
     expect(submitOf(ADD).disabled).toBe(true)
-    await type('Agent', 'claude-code')
+    await pick('Agent', 'Claude Code')
     await act(async () => submitOf(ADD).click())
     await press('New check or agent')
     await choose('Agent')
     await type('Name', 'Review')
-    await type('Agent', 'codex')
+    await pick('Agent', 'Codex')
     await type('Model ID', ' gpt-5.5 ')
     await act(async () => submitOf(ADD).click())
     expect(fake.sent).toMatchObject([
@@ -268,13 +246,13 @@ describe('Settings › Devices: a computer controlled from here', () => {
     const having = (projects: typeof two) => fleet([worker({ host: { projects, providers: [] } })])
     await draw(having(two))
     await press('New check or agent')
-    expect(field('Project on Build box').value).toBe('')
-    await type('Project on Build box', 'p2')
+    expect(chosen('Project on Build box')).toBe('Choose a project')
+    await pick('Project on Build box', 'api')
     await type('Name', 'Tests')
-    await type('Program', 'pnpm')
+    await type('Command', 'pnpm')
     expect(submitOf(ADD).disabled).toBe(false)
     await draw(having([two[0]!]))
-    expect(field('Project on Build box').value).toBe('')
+    expect(chosen('Project on Build box')).toBe('Choose a project')
     expect(submitOf(ADD).disabled).toBe(true)
     await choose('Agent')
     expect(host().textContent).toContain('Install an agent on Build box')
@@ -366,11 +344,11 @@ describe('Settings › Devices: a computer controlled from here', () => {
     await draw(fleet([worker()]))
     await press('New check or agent')
     await type('Name', 'Tests')
-    await type('Program', 'pnpm')
+    await type('Command', 'pnpm')
     await draw(fleet([worker({ online: false })]))
-    expect(field('Program').value).toBe('pnpm')
+    expect(field('Command').value).toBe('pnpm')
     expect(submitOf(ADD).disabled).toBe(true)
-    await press('New check or agent')
+    await press('Cancel')
     await folded()
     expect(submitOf(ADD)).toBeNull()
   })

@@ -11,28 +11,24 @@ import { addOwnAgent, dropOwnAgent } from '../features/agentset/store'
 import { Fold } from '../Fold'
 import { RunningIcon } from '../icons'
 import { ProviderLogo } from '../ProviderLogo'
-import { Field } from '../Settings'
 import { Acts } from './Acts'
 import { useEscapeCloses } from './escape'
-import { Heading, SettingRow, useInSight } from './parts'
+import { Form, Line, Title } from './Form'
+import { Heading, SettingRow } from './parts'
 
 export function OwnAgentForm({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('')
   const [command, setCommand] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const form = useRef<HTMLFormElement>(null)
   /** Ends the wait for an agent that may take minutes to answer, or never does. */
   const waiting = useRef<AbortController>(null)
-  useInSight(form)
   const leave = () => {
     waiting.current?.abort()
     onClose()
   }
   useEscapeCloses(true, leave)
-  const ready = name.trim() !== '' && command.trim() !== '' && !busy
   const add = async () => {
-    if (!ready) return
     setBusy(true)
     setError('')
     const { signal } = (waiting.current = new AbortController())
@@ -46,55 +42,34 @@ export function OwnAgentForm({ onClose }: { onClose: () => void }) {
     <>
       <Heading title="Your own agent" />
       <div className="yl-set__sheet">
-        <form
-          ref={form}
-          className="yl-set__form"
-          aria-label="Your own agent"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void add()
-          }}
-        >
-          <div className="yl-set__form-row">
-            <Field label="Name" value={name} placeholder="My agent" focus onChange={setName} />
-            <Field
-              label="Command"
-              value={command}
-              mono
-              placeholder="my-agent --acp"
-              onChange={(next) => {
-                setCommand(next)
-                setError('')
-              }}
-            />
-          </div>
-          <div className="yl-set__form-row yl-set__form-row--foot">
-            <span className="yl-set__about" role="status">
+        <Form
+          name="Your own agent"
+          verb="Add"
+          ok={name.trim() !== '' && command.trim() !== ''}
+          busy={busy}
+          error={error}
+          note={
+            <span role="status">
               {busy
                 ? 'Starting it to see if it answers'
                 : 'Any agent that speaks the Agent Client Protocol'}
             </span>
-            <button type="button" className="yl-set__btn" onClick={leave}>
-              Cancel
-            </button>
-            <button
-              className="yl-set__btn yl-set__submit"
-              data-ink=""
-              type="submit"
-              disabled={!ready}
-            >
-              {busy && <RunningIcon kind="chase" />}
-              Add
-            </button>
-          </div>
-          <Fold>
-            {error && (
-              <p className="yl-set__note yl-set__note--error" role="alert">
-                {error}
-              </p>
-            )}
-          </Fold>
-        </form>
+          }
+          onSubmit={() => void add()}
+          onCancel={leave}
+        >
+          <Title value={name} placeholder="Name, like My agent" need focus onChange={setName} />
+          <Line
+            label="Command"
+            value={command}
+            mono
+            placeholder="my-agent --acp"
+            onChange={(next) => {
+              setCommand(next)
+              setError('')
+            }}
+          />
+        </Form>
       </div>
     </>
   )

@@ -5,8 +5,9 @@
  */
 import type { FleetState } from '@harness/contracts'
 import { PlusIcon, TrashIcon } from '../../icons'
-import { Toggle } from '../../Settings'
-import { SelectField } from '../../settings/DevicesParts'
+import { Text } from '../../settings/Form'
+import { Pick } from '../../settings/parts'
+import { Tip } from '../../Tip'
 import {
   devicesOf,
   draftOf,
@@ -46,20 +47,20 @@ export function WorkflowSteps({
         />
       ))}
       {steps.length < MOST_STEPS && (
-        <button
-          type="button"
-          className="yl-set__add"
-          disabled={offers.length === 0}
-          onClick={() => {
-            const offer = offers[0]
-            if (offer) onChange([...steps, draftOf(offer, nextKey(steps))])
-          }}
-        >
-          <span className="yl-set__icon">
+        <div className="f-form__more">
+          <button
+            type="button"
+            className="f-form__add"
+            disabled={offers.length === 0}
+            onClick={() => {
+              const offer = offers[0]
+              if (offer) onChange([...steps, draftOf(offer, nextKey(steps))])
+            }}
+          >
             <PlusIcon />
-          </span>
-          New step
-        </button>
+            Add a step
+          </button>
+        </div>
       )}
     </>
   )
@@ -84,64 +85,82 @@ function StepFields({
   const { state: found, peer, target } = findStep(state, step)
   const value = offerKey(step.peerId, step.targetId)
   return (
-    <div
-      className="f-set__step"
-      role="group"
-      aria-label={`Step ${number}`}
-      data-joined={step.parallel || undefined}
-    >
-      {!alone && (
-        <div className="yl-set__option f-set__step-head">
-          <span className="yl-set__label">Step {number}</span>
-          <button
-            type="button"
-            className="yl-set__btn"
-            aria-label={`Remove step ${number}`}
-            onClick={onRemove}
-          >
-            <TrashIcon size={14} />
-            Remove
-          </button>
-        </div>
-      )}
-      <SelectField
-        label="Runs"
-        value={value}
-        onChange={(key) => {
-          const next = offersOf(state).find(
-            (offer) => offerKey(offer.peer.id, offer.target.id) === key,
-          )
-          if (next)
-            onChange({
-              peerId: next.peer.id,
-              targetId: next.target.id,
-              version: next.target.version,
-            })
-        }}
-      >
-        {/* Without its own row the list would show another target than the one saved. */}
-        {!target && (
-          <option value={value}>
-            {found === 'offline' ? `On ${peer!.name}, offline` : 'No longer offered'}
-          </option>
+    <div className="f-form__step" role="group" aria-label={`Step ${number}`}>
+      <span className="f-form__number" aria-hidden>
+        {number}
+      </span>
+      <div className="f-form__choices">
+        <Pick
+          label="Runs"
+          value={value}
+          width={300}
+          options={[
+            // Without its own row the list would show another target than the one saved.
+            ...(target
+              ? []
+              : [
+                  {
+                    id: value,
+                    label: found === 'offline' ? `On ${peer!.name}, offline` : 'No longer offered',
+                  },
+                ]),
+            ...devicesOf(state).flatMap((device) =>
+              device.targets.map((one) => ({
+                id: offerKey(device.id, one.id),
+                label: one.name,
+                detail: `${one.project}, on ${device.name}${device.online ? '' : ' (offline)'}`,
+              })),
+            ),
+          ]}
+          onChange={(key) => {
+            const next = offersOf(state).find(
+              (offer) => offerKey(offer.peer.id, offer.target.id) === key,
+            )
+            if (next)
+              onChange({
+                peerId: next.peer.id,
+                targetId: next.target.id,
+                version: next.target.version,
+              })
+          }}
+        />
+        {number > 1 && (
+          <Pick
+            label="When"
+            value={step.parallel ? 'with' : 'after'}
+            width={240}
+            options={[
+              { id: 'after', label: `After step ${number - 1}` },
+              { id: 'with', label: `Together with step ${number - 1}` },
+            ]}
+            onChange={(when) => onChange({ parallel: when === 'with' })}
+          />
         )}
-        {devicesOf(state)
-          .filter((device) => device.targets.length > 0)
-          .map((device) => (
-            <optgroup
-              key={device.id}
-              label={device.online ? device.name : `${device.name} (offline)`}
-            >
-              {device.targets.map((one) => (
-                <option key={one.id} value={offerKey(device.id, one.id)}>
-                  {one.name} · {one.project}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-      </SelectField>
+        {!step.parallel && (
+          <Pick
+            label="Before it"
+            value={step.ask ? 'ask' : 'go'}
+            options={[
+              { id: 'go', label: 'Goes on by itself' },
+              { id: 'ask', label: 'Asks me first' },
+            ]}
+            onChange={(how) => onChange({ ask: how === 'ask' })}
+          />
+        )}
+      </div>
+      {!alone && (
+        <button
+          type="button"
+          className="f-form__drop"
+          aria-label={`Remove step ${number}`}
+          onClick={onRemove}
+        >
+          <TrashIcon size={14} />
+          <Tip label="Remove" end />
+        </button>
+      )}
       {target && peer && (
-        <p className="yl-set__note f-flow-detail">
+        <p className="f-form__hint">
           {[
             `On ${peer.name}`,
             target.detail,
@@ -167,27 +186,18 @@ function StepFields({
         </div>
       )}
       {(target?.kind === 'agent' || (!target && step.prompt !== '')) && (
-        <label className="yl-np__field">
-          <span className="yl-np__label">Prompt</span>
-          <textarea
-            className="yl-np__input"
-            rows={2}
-            maxLength={PROMPT_LENGTH}
-            value={step.prompt}
-            placeholder="Review these changes and list what needs a fix."
-            onChange={(e) => onChange({ prompt: e.target.value })}
-          />
-        </label>
-      )}
-      {number > 1 && (
-        <Toggle
-          label={`Run at the same time as step ${number - 1}`}
-          on={step.parallel}
-          onChange={(parallel) => onChange({ parallel })}
+        <Text
+          label={`Prompt of step ${number}`}
+          small
+          max={PROMPT_LENGTH}
+          value={step.prompt}
+          placeholder={
+            number > 1 && !step.parallel
+              ? 'What should it do? It also gets what the steps before it found.'
+              : 'What should it do? For example: Review these changes and list what needs a fix.'
+          }
+          onChange={(prompt) => onChange({ prompt })}
         />
-      )}
-      {!step.parallel && (
-        <Toggle label="Ask me first" on={step.ask} onChange={(ask) => onChange({ ask })} />
       )}
     </div>
   )

@@ -11,12 +11,13 @@ import { useRef, useState } from 'react'
 import type { FleetHost, FleetState, FleetTarget } from '@harness/contracts'
 import { PROMPT_LENGTH } from '../features/fleet/WorkflowPlan'
 import { Fold, FoldEach } from '../Fold'
-import { AgentsIcon, PlusIcon, RunningIcon, TaskDoneIcon } from '../icons'
+import { AgentsIcon, RunningIcon, TaskDoneIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Heading } from '../Settings'
 import { Acts } from './Acts'
 import { Issue, KIND_NAME, useFleetDo, type FleetPeer } from './DevicesParts'
 import { useEscapeCloses } from './escape'
+import { AddRow, Form, Text } from './Form'
 import { HeadlessForm } from './HeadlessForm'
 
 /** After the row has opened: until then nothing in it takes the focus. */
@@ -71,9 +72,6 @@ export function HeadlessHost({
         data-headless={peer.id}
       >
         <div className="yl-set__card">
-          <Fold>
-            {targets.length === 0 && <p className="yl-set__loading">Nothing to run there yet.</p>}
-          </Fold>
           <FoldEach items={targets} keyOf={(target) => target.id}>
             {(target) => (
               <HeadlessRow
@@ -88,19 +86,15 @@ export function HeadlessHost({
             )}
           </FoldEach>
         </div>
-        <button
-          className="yl-set__add"
-          aria-expanded={open}
-          disabled={why !== '' && !open}
-          onClick={() => setOpen(!open)}
+        <AddRow
+          label="New check or agent"
+          end={why || (targets.length === 0 && 'Nothing yet')}
+          open={open}
+          disabled={why !== ''}
+          onOpen={() => setOpen(true)}
         >
-          <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
-            <PlusIcon />
-          </span>
-          New check or agent
-          {why && <span className="yl-set__end">{why}</span>}
-        </button>
-        <Fold>{open && <HeadlessForm peer={peer} host={host} onDone={close} />}</Fold>
+          <HeadlessForm peer={peer} host={host} onDone={close} />
+        </AddRow>
       </div>
     </>
   )
@@ -192,39 +186,26 @@ function HeadlessRow({
               Runs {target.detail || 'it'} in {target.project}, up to {target.minutes} min a run.
             </p>
             {agent && (
-              <form
-                className="f-dev-task"
-                aria-label={`Run ${name}`}
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  if (task && !off) start()
-                }}
+              <Form
+                name={`Run ${name}`}
+                verb="Start"
+                ok={task !== '' && !off}
+                busy={busy === 'startHost'}
+                sight={false}
+                onSubmit={start}
               >
-                <label className="yl-np__field">
-                  <span className="yl-np__label">Task</span>
-                  <textarea
-                    ref={promptBox}
-                    className="yl-np__input"
-                    rows={3}
-                    maxLength={PROMPT_LENGTH}
-                    value={prompt}
-                    placeholder="For example: Fix the failing tests and say what was wrong."
-                    onChange={(e) => {
-                      setPrompt(e.target.value)
-                      setStarted(false)
-                    }}
-                  />
-                </label>
-                <button
-                  className="yl-set__btn yl-set__submit"
-                  data-ink=""
-                  type="submit"
-                  disabled={!task || off}
-                >
-                  {busy === 'startHost' && <RunningIcon kind="chase" />}
-                  Start
-                </button>
-              </form>
+                <Text
+                  label="Task"
+                  field={promptBox}
+                  max={PROMPT_LENGTH}
+                  value={prompt}
+                  placeholder="What should it do? For example: Fix the failing tests and say what was wrong."
+                  onChange={(value) => {
+                    setPrompt(value)
+                    setStarted(false)
+                  }}
+                />
+              </Form>
             )}
             <Fold>
               {started && (

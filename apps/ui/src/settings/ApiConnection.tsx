@@ -6,16 +6,17 @@
  * TasteCode knows) and the key. The key goes to the server once and is never shown again; a
  * connection only says whether one is saved. Shown only where the server keeps connections.
  */
-import { Fold, FoldEach } from '../Fold'
+import { FoldEach } from '../Fold'
 import { Acts } from './Acts'
-import { useRef, useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import type { ApiConnection as Connection, ApiProtocol, ApiService } from '@yolren/contracts'
 import { logoFor } from '../agents'
-import { PlusIcon, RunningIcon } from '../icons'
+import { RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { ProviderLogo } from '../ProviderLogo'
-import { Field, Heading } from '../Settings'
-import { Pick, SettingRow, useInSight } from './parts'
+import { Heading } from '../Settings'
+import { AddRow, Form, Line, Title } from './Form'
+import { Pick } from './parts'
 import { validUrl } from '../engine/agents/connections'
 import { dropConnection, saveConnection } from '../features/agentset/store'
 import { useEscapeCloses } from './escape'
@@ -46,31 +47,27 @@ const SERVICES: { id: ApiService; label: string; url: string; protocol: ApiProto
 const serviceOf = (id: ApiService) => SERVICES.find((one) => one.id === id) ?? SERVICES.at(-1)!
 
 /** A key's field: like the form's others, its letters hidden. */
-function KeyField({
-  value,
-  onChange,
+const KeyField = ({
   label = 'Key',
+  value,
+  focus,
+  onChange,
 }: {
-  value: string
-  onChange: (value: string) => void
   label?: string
-}) {
-  return (
-    <label className="yl-np__field">
-      <span className="yl-np__label">{label}</span>
-      <input
-        className="yl-np__input"
-        data-mono=""
-        type="password"
-        value={value}
-        placeholder="sk-…"
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </label>
-  )
-}
+  value: string
+  focus?: boolean
+  onChange: (value: string) => void
+}) => (
+  <Line
+    label={label}
+    type="password"
+    value={value}
+    placeholder="sk-…"
+    mono
+    focus={focus}
+    onChange={onChange}
+  />
+)
 
 function ConnectionRow({ connection }: { connection: Connection }) {
   const [open, setOpen] = useState(false)
@@ -85,9 +82,7 @@ function ConnectionRow({ connection }: { connection: Connection }) {
       ? { text: 'Key saved' }
       : { text: 'No key yet', high: true }
 
-  const saveKey = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!key.trim() || busy) return
+  const saveKey = async () => {
     setBusy('key')
     setError('')
     const { id, name, service, protocol, url, model, on } = connection
@@ -133,23 +128,21 @@ function ConnectionRow({ connection }: { connection: Connection }) {
             <p className="yl-set__note">
               <code className="yl-set__path">{connection.url}</code>
             </p>
-            <form className="f-agentset-key" onSubmit={(e) => void saveKey(e)}>
+            <Form
+              name={`Key of ${connection.name}`}
+              verb="Save"
+              ok={key.trim() !== ''}
+              busy={busy === 'key'}
+              error={error}
+              sight={false}
+              onSubmit={() => void saveKey()}
+            >
               <KeyField
                 label={connection.keySaved ? 'New key' : 'Key'}
                 value={key}
                 onChange={setKey}
               />
-              <button
-                className="yl-set__btn"
-                data-ink=""
-                type="submit"
-                disabled={!key.trim() || busy !== null}
-              >
-                {busy === 'key' && <RunningIcon kind="chase" />}
-                Save
-              </button>
-            </form>
-            <Fold>{error && <p className="yl-set__note yl-set__note--error">{error}</p>}</Fold>
+            </Form>
             {asking ? (
               <Acts at="asks">
                 <span>Remove {connection.name}? Chats on it can’t go on.</span>
@@ -208,16 +201,14 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
             {(connection) => <ConnectionRow connection={connection} />}
           </FoldEach>
         </div>
-        <button className="yl-set__add" aria-expanded={adding} onClick={() => setAdding(!adding)}>
-          <span className="yl-set__icon yl-set__plus" data-open={adding || undefined}>
-            <PlusIcon />
-          </span>
-          Add an API connection
-          {connections.length === 0 && !adding && (
-            <span className="yl-set__end">Your own key, kept on this computer</span>
-          )}
-        </button>
-        <Fold>{adding && <ConnectionForm onDone={close} />}</Fold>
+        <AddRow
+          label="Add an API connection"
+          end={connections.length === 0 && 'Your own key, kept on this computer'}
+          open={adding}
+          onOpen={() => setAdding(true)}
+        >
+          <ConnectionForm onDone={close} />
+        </AddRow>
       </div>
     </>
   )
@@ -228,19 +219,19 @@ function ConnectionForm({ onDone }: { onDone: () => void }) {
   const [form, setForm] = useState(BLANK)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const box = useRef<HTMLFormElement>(null)
-  useInSight(box)
   const service = serviceOf(form.service)
-  const ready = form.name.trim() !== '' && validUrl(form.url) && form.key.trim() !== '' && !busy
+  const known = service.id !== 'custom'
+  // One of a service we know goes by that service until it is given a name.
+  const name = form.name.trim() || (known ? service.label : '')
+  const ready = name !== '' && validUrl(form.url) && form.key.trim() !== ''
 
   const add = async () => {
-    if (!ready) return
     setBusy(true)
     setError('')
     const failed = await saveConnection(
       {
-        id: idOf(form.name),
-        name: form.name.trim(),
+        id: idOf(name),
+        name,
         service: form.service,
         protocol: service.protocol,
         url: form.url.trim(),
@@ -254,66 +245,48 @@ function ConnectionForm({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <form
-      ref={box}
-      className="yl-set__form"
-      aria-label="Add an API connection"
-      onSubmit={(e) => {
-        e.preventDefault()
-        void add()
-      }}
+    <Form
+      name="Add an API connection"
+      verb="Add"
+      ok={ready}
+      busy={busy}
+      error={error}
+      note="Your own key, kept on this computer"
+      onSubmit={() => void add()}
+      onCancel={onDone}
     >
-      <SettingRow label="Service">
-        <Pick
-          label="Service"
-          value={form.service}
-          options={SERVICES.map((one) => ({ id: one.id, label: one.label }))}
-          onChange={(id) => {
-            const next = serviceOf(id)
-            // The address follows the service, unless you typed your own.
-            const typed = !SERVICES.some((one) => one.url === form.url)
-            setForm({ ...form, service: id, url: typed ? form.url : next.url })
-          }}
-        />
-      </SettingRow>
-      <div className="yl-set__form-row">
-        <Field
-          label="Name"
-          value={form.name}
-          placeholder={`For example: ${service.id === 'custom' ? 'My models' : service.label}`}
-          focus
-          onChange={(name) => setForm({ ...form, name })}
-        />
-        <Field
-          label="Address"
-          value={form.url}
-          mono
-          placeholder="https://api.example.com/v1"
-          onChange={(url) => setForm({ ...form, url })}
-        />
-        <KeyField value={form.key} onChange={(key) => setForm({ ...form, key })} />
-      </div>
-      <div className="yl-set__form-row yl-set__form-row--foot">
-        <span className="yl-set__about">Your own key, kept on this computer</span>
-        <button className="yl-set__btn yl-set__submit" data-ink="" type="submit" disabled={!ready}>
-          {busy && <RunningIcon kind="chase" />}
-          Add
-        </button>
-      </div>
-      <Fold>
-        {form.url.trim() !== '' && !validUrl(form.url) && (
-          <p className="yl-set__note yl-set__note--error">
-            The address needs https, or http on 127.0.0.1.
-          </p>
-        )}
-      </Fold>
-      <Fold>
-        {error && (
-          <p className="yl-set__note yl-set__note--error" role="alert">
-            {error}
-          </p>
-        )}
-      </Fold>
-    </form>
+      <Title
+        value={form.name}
+        placeholder={known ? 'Name (optional)' : 'Name, like My models'}
+        need={!known}
+        end={
+          <Pick
+            label="Service"
+            value={form.service}
+            options={SERVICES.map((one) => ({ id: one.id, label: one.label }))}
+            onChange={(id) => {
+              const next = serviceOf(id)
+              // The address follows the service, unless you typed your own.
+              const typed = !SERVICES.some((one) => one.url === form.url)
+              setForm({ ...form, service: id, url: typed ? form.url : next.url })
+            }}
+          />
+        }
+        onChange={(value) => setForm({ ...form, name: value })}
+      />
+      <KeyField value={form.key} focus onChange={(key) => setForm({ ...form, key })} />
+      <Line
+        label="Address"
+        value={form.url}
+        mono
+        placeholder="https://api.example.com/v1"
+        error={
+          form.url.trim() !== '' &&
+          !validUrl(form.url) &&
+          'The address needs https, or http on 127.0.0.1.'
+        }
+        onChange={(url) => setForm({ ...form, url })}
+      />
+    </Form>
   )
 }
