@@ -116,7 +116,7 @@ it('reads as your message, one line for the work and the answer, however its tur
   // It has no last words: the last ones it wrote stand there as the answer.
   expect(under()).toBe('Rename itStopped early after 1m 0s · 3,000 stepsOn it.')
   await history([asked, ...edits(3), said('Half.'), saved('failed', { error: 'No more credit.' })])
-  expect(column().querySelector('.yl-work')!.textContent).toBe('Failed after 1m 0s · 3 steps')
+  expect(column().querySelector('.yl-work')!.textContent).toBe('Worked for 1m 0s · 3 steps')
   // Why it failed keeps its own row.
   const failed = column().querySelector<HTMLElement>('.yl-turn')!
   expect(failed.textContent).toContain('No more credit.')

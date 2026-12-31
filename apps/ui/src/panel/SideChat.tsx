@@ -30,7 +30,7 @@ import {
 } from 'react'
 import type { ChatSetup, ChatSummary } from '@yolren/contracts'
 import { Markdown } from '../chat/Markdown'
-import { Notice, Question, Steps } from '../chat/items'
+import { Notice, Question, StepMarks, Steps } from '../chat/items'
 import { Compacting } from '../chat/Compacting'
 import { AGENTS_LOADING } from '../chat/composerNote'
 import { Nothing } from '../chat/Nothing'
@@ -548,11 +548,13 @@ export function SideChatPane({
                   if (row.kind === 'steps')
                     return (
                       <div key={row.id} className="yl-side__steps" style={style}>
-                        <Steps
-                          chat={chat.id}
-                          items={row.items}
-                          live={working && i === rows.length - 1}
-                        />
+                        <StepMarks.Provider value={true}>
+                          <Steps
+                            chat={chat.id}
+                            items={row.items}
+                            live={working && i === rows.length - 1}
+                          />
+                        </StepMarks.Provider>
                       </div>
                     )
                   const item = row.item

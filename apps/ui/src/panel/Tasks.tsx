@@ -12,14 +12,12 @@
  */
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ChatHelper } from '@yolren/contracts'
-import { scriptOf, shownCommand } from '../chat/command-words'
+import { scriptOf } from '../chat/command-words'
 import { askJump } from '../chat/navigator'
-import { shortPaths } from '../chat/step-text'
 import { useChatInfo, useCurrentChat, useSummary } from '../chat/store'
 import { useAsks } from '../features/subagents/asked'
 import { Clock } from '../features/subagents/parts'
 import { stopHelpers } from '../features/subagents/store'
-import { commandName, withoutPrinting } from '../features/work/commands'
 import {
   endedByDay,
   runningByChat,
@@ -28,7 +26,6 @@ import {
   type ScheduledRun,
   type Work,
 } from '../features/work/list'
-import { toolName } from '../features/work/names'
 import {
   HelperMark,
   Progress,
@@ -38,6 +35,7 @@ import {
   useModelName,
 } from '../features/work/parts'
 import { clearHelpers, useWork } from '../features/work/store'
+import { taskTitle } from '../features/work/title'
 import { useWayBack } from '../features/work/wayBack'
 import {
   doingOf,
@@ -64,7 +62,6 @@ import {
   clearFinished,
   isStep,
   oneLine,
-  shownLine,
   stopTask,
   useTasksHeard,
   wantOutput,
@@ -79,26 +76,6 @@ import '../styles/features/tasks.css'
 const NONE: ReadonlySet<string> = new Set()
 /** How long after the rows moved a press may still be meant for what stood there before. */
 const SETTLED_MS = 800
-/** A line longer than this has its paths by their ends: a command as a row's name, and under one. */
-const LONG_NAME = 40
-const LONG_LINE = 64
-
-const shorter = (line: string, most: number) =>
-  shownLine(line.length > most ? shortPaths(line) : line)
-
-/** What a task is called, and its command where that says more: its agent's own words, else what
-    its command does, else the command itself. */
-function namesOf(task: Task, cwd: string): { title: string; command?: string } {
-  // In one bounded line, without where its output goes: the hint and the opened row have all of it.
-  const all = oneLine(shownCommand(task.runs ?? task.command, cwd, true))
-  const line = withoutPrinting(all) || all
-  const command = shorter(line, LONG_LINE)
-  if (task.runs) return { title: shownLine(oneLine(task.command)), command }
-  const tool = toolName(line)
-  if (tool) return { title: tool }
-  const name = commandName(all)
-  return name ? { title: name, command } : { title: shorter(line, LONG_NAME) }
-}
 
 const openChat = (chat: string) => askTab({ page: `chat:${chat}` })
 /** Also the chat it stands beside: in a small window the panel lies over that. */
@@ -357,28 +334,12 @@ function ChatHead({ of, here }: { of: ChatWork; here: string | null }) {
 
 /** What is known of a row, after what kind of thing it is. `chat`: whose it is, where nothing over
     it says so. */
-function Facts({
-  kind,
-  facts,
-  command,
-  chat,
-}: {
-  kind: string
-  facts?: readonly string[]
-  command?: string | undefined
-  chat?: string
-}) {
+function Facts({ kind, facts, chat }: { kind: string; facts?: readonly string[]; chat?: string }) {
   return (
     <span className="f-work__facts">
       <span>
         <span className="f-work__kind">{kind}</span>
         {facts?.map((fact) => ` · ${fact}`)}
-        {command && (
-          <>
-            {' · '}
-            <code>{command}</code>
-          </>
-        )}
       </span>
       {chat && (
         <span className="f-work__of">
@@ -617,12 +578,10 @@ const TaskRow = memo(function TaskRow({
   onToggle: (task: Task) => void
 }) {
   const live = task.status === 'running'
-  const { title, command } = namesOf(task, useSummary(task.chat ?? null)?.cwd ?? '')
+  const title = taskTitle(task, useSummary(task.chat ?? null)?.cwd ?? '')
   const doing = live && !task.stopping ? doingNow(task.output) : ''
   const line = task.problem ? (
     <Line words={task.problem} bad alert />
-  ) : task.unseen ? (
-    <Line words="Ended while the app was closed" />
   ) : !live && task.why ? (
     <Line words={task.why} />
   ) : (
@@ -663,7 +622,11 @@ const TaskRow = memo(function TaskRow({
             end={task.status}
             line={line}
           >
-            <Facts kind={taskKind(task)} command={command} chat={from} />
+            <Facts
+              kind={taskKind(task)}
+              facts={task.unseen ? ['Ended while the app was closed'] : []}
+              chat={from}
+            />
           </Words>
         </button>
         {live && !task.stopping && (task.live || task.chat === undefined) && (
@@ -681,7 +644,7 @@ const TaskRow = memo(function TaskRow({
       </div>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
-          {made && <Detail task={task} here={here} line={command ?? title} />}
+          {made && <Detail task={task} here={here} line={title} />}
         </div>
       </div>
     </div>

@@ -19,9 +19,10 @@ import {
   type Ref,
 } from 'react'
 import type { ChatHelper, ChatItem, ChatWorkflowAgent } from '@yolren/contracts'
+import { useAgents } from '../agents'
 import { Compacting } from '../chat/Compacting'
 import { followEnd, type Follower } from '../chat/follow'
-import { Notice, Question, Steps } from '../chat/items'
+import { Notice, Question, StepMarks, Steps } from '../chat/items'
 import { Markdown } from '../chat/Markdown'
 import { askJump } from '../chat/navigator'
 import { rowsOf } from '../chat/rows'
@@ -44,6 +45,7 @@ import {
   isWorkflow,
   modelOf,
   NEEDS_YOU,
+  nowOf,
   QUEUED,
   STOPPING,
   tokensOf,
@@ -75,12 +77,14 @@ function Status({ helper, from }: { helper: ChatHelper; from?: string | undefine
   const facts = [helperKind(helper), ...helperFacts(helper, account), tokensOf(helper)].filter(
     Boolean,
   )
-  // Its model stands among the facts already.
+  // Its model stands among the facts already, and its agent is the logo before its name.
+  const { agents } = useAgents()
+  const maker = agents.find((one) => one.id === (helper.agent ?? helper.source))?.name
   const where =
     !isWorkflow(helper) &&
     helper.on
       ?.split(' · ')
-      .filter((part) => part !== modelOf(helper) && part !== 'Model not reported')
+      .filter((part) => ![modelOf(helper), maker, 'Model not reported'].includes(part))
       .join(' · ')
   const places = [
     helper.branch && `On branch ${helper.branch}`,
@@ -151,7 +155,7 @@ function Page({
       </PaneHead>
       <div className="yl-pane__body" ref={body}>
         <div className="f-subagents-talk" ref={inner}>
-          {children}
+          <StepMarks.Provider value={true}>{children}</StepMarks.Provider>
         </div>
       </div>
     </>
@@ -500,8 +504,11 @@ function Talk({
       {running && !writing && (
         <div className="yl-msg yl-msg--agent" data-thinking>
           {helper.needs ? <WaitingIcon /> : <RunningIcon kind="chase" />}
-          <span className="yl-msg__thinking" key={helper.needs ? 'waiting' : helper.now || word}>
-            {helper.needs ? 'Waiting for you' : helper.now || word}
+          <span
+            className="yl-msg__thinking"
+            key={helper.needs ? 'waiting' : nowOf(helper.now ?? '') || word}
+          >
+            {helper.needs ? 'Waiting for you' : nowOf(helper.now ?? '') || word}
           </span>
         </div>
       )}

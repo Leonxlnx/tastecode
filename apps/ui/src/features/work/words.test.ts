@@ -67,6 +67,11 @@ describe('a subagent', () => {
       'Reading rows.ts',
     )
     expect(doingOf(helper({ now: 'Searching' }))).toBe('Searching')
+    // A command by what it does, not as it is written.
+    expect(doingOf(helper({ now: 'Running pnpm test menus' }))).toBe('Running tests')
+    expect(doingOf(helper({ now: 'Running node scripts/shoot.mjs --all' }))).toBe(
+      'Running shoot.mjs',
+    )
     expect(doingOf(helper())).toBe('')
   })
 

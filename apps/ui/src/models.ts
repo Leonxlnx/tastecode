@@ -258,6 +258,15 @@ export function startModel({ agents, known, complete } = agentsNow()): string {
   return last
 }
 
+/** The model an agent goes on with when the agent itself is picked, not one of its models: the one
+    you used there last, else its own default. */
+export function startsOn(provider: Provider): Model | undefined {
+  const used = loadRecent()
+    .map((id) => provider.models.find((model) => model.id === id))
+    .find(Boolean)
+  return used ?? provider.models.find((model) => model.default) ?? provider.models[0]
+}
+
 /** A model's version, for the effort's tab: "Opus 5.5" gives "5.5"; none without one. */
 export function versionOf(name: string) {
   return name.match(/\d+(?:\.\d+)?/)?.[0] ?? ''

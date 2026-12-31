@@ -2014,6 +2014,145 @@ describe('chat.send', () => {
     expect(JSON.stringify(said)).not.toContain('Pick the other one again')
   })
 
+  it('moves to the account of another agent that was picked, with the next message', async () => {
+    const { service, asked, of } = engine({
+      'thread.changeProvider': () => ({}),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't2' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const claude = { agent: 'claude-code', model: '', effort: '', mode: 'ask' as const }
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { ...claude, account: 'work' } })
+    // Another of its accounts, picked before anything was sent.
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'team' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([])
+    const told = () =>
+      of('chat.events')
+        .flatMap((one) => one.events)
+        .flatMap((one) => ('info' in one && one.info ? [one.info] : []))
+    expect(JSON.stringify(told().at(-1))).toContain('"nextAccount":"team"')
+    // The box sends the account the chat is on, which is none of that agent's.
+    const setup = { ...claude, account: 'default' }
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'Go on' }], setup })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ provider: 'claude-code', accountId: 'team' }),
+    ])
+  })
+
+  // The box goes on showing the account that was picked there, so the next message goes to it.
+  it('keeps the account picked for another agent over a refused move', async () => {
+    let refuses = true
+    const { service, asked } = engine({
+      'thread.changeProvider': () => {
+        if (refuses) throw new Error('The agent is busy.')
+        return {}
+      },
+      'thread.sendTurn': () => ({ queued: false, turnId: 't2' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const claude = { agent: 'claude-code', model: '', effort: '', mode: 'ask' as const }
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { ...claude, account: 'work' } })
+    const send = async (text: string) => {
+      const setup = { ...claude, account: 'default' }
+      service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text }], setup })
+      await wait(FLUSH_MS)
+    }
+    await send('Go on')
+    expect(asked('thread.sendTurn')).toEqual([])
+    await send('Again')
+    // Another of that agent's accounts, picked while the chat is on its own agent still.
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'team' } })
+    await wait()
+    expect(asked('thread.setSettings')).toEqual([])
+    refuses = false
+    await send('Now')
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ provider: 'claude-code', accountId: 'work' }),
+      expect.objectContaining({ provider: 'claude-code', accountId: 'work' }),
+      expect.objectContaining({ provider: 'claude-code', accountId: 'team' }),
+    ])
+    expect(asked('thread.sendTurn')).toHaveLength(1)
+  })
+
+  it('goes back to the model of its own agent when one of that one’s accounts is picked', async () => {
+    const { service, asked, of } = engine({ 'thread.changeProvider': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait(FLUSH_MS)
+    const shown = () =>
+      [...of('chat.history'), ...of('chat.events').flatMap((one) => one.events)]
+        .flatMap((one) => ('info' in one && one.info?.setup ? [one.info.setup] : []))
+        .at(-1)
+    const own = shown()
+    const there = { agent: 'claude-code', model: 'opus', effort: 'high', account: 'work' }
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: there })
+    await wait(FLUSH_MS)
+    expect(shown()).toMatchObject({ agent: 'claude-code', model: 'opus' })
+    service.handle({
+      type: 'chat.setup',
+      chat: 'th-1',
+      setup: { agent: 'codex', account: 'spare' },
+    })
+    await wait(FLUSH_MS)
+    expect(shown()).toMatchObject({ agent: 'codex', model: own!.model, effort: own!.effort })
+    // It stays with its agent, on that account.
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ provider: 'codex', accountId: 'spare' }),
+    ])
+  })
+
+  it('takes a second message to the same picked account, and forgets it for a third agent', async () => {
+    const { service, asked, transport } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+      'thread.changeProvider': () => {
+        throw new Error('The agent is busy.')
+      },
+      'thread.sendTurn': () => ({ queued: false, turnId: 't2' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const to = (agent: string) => ({ agent, model: '', effort: '', mode: 'ask' as const })
+    const send = (text: string, agent: string) => {
+      const setup = { ...to(agent), account: 'default' }
+      service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text }], setup })
+    }
+    service.handle({
+      type: 'chat.setup',
+      chat: 'th-1',
+      setup: { ...to('claude-code'), account: 'work' },
+    })
+    send('First', 'claude-code')
+    await wait()
+    send('Second', 'claude-code')
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait(FLUSH_MS)
+    const moves = asked('thread.changeProvider')
+    expect(moves).toHaveLength(2)
+    for (const one of moves) expect(one).toMatchObject({ accountId: 'work' })
+    // A model of another agent, with no account named: that one's own.
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: to('grok') })
+    send('Third', 'grok')
+    await wait(FLUSH_MS)
+    const last = asked('thread.changeProvider').at(-1)
+    expect(last).toMatchObject({ provider: 'grok' })
+    expect(last).not.toHaveProperty('accountId')
+  })
+
   it('says a move at once above its message, until the server’s own line takes its place', async () => {
     let moved: (() => void) | undefined
     const { service, of, transport } = engine({
@@ -2231,6 +2370,49 @@ describe('a chat being started', () => {
     ).toMatchObject({ state: 'failed', title: 'go' })
     // The folder made for it holds no chat: it goes, no empty project is left.
     expect(asked('projects.remove')).toEqual([{ path: 'E:/data/chats/new' }])
+  })
+
+  it('starts one that failed as the account picked since, never as one of another agent', async () => {
+    const { service, out, asked } = engine({
+      'projects.createChatFolder': folder,
+      'projects.remove': () => ({}),
+      'thread.start': () => {
+        throw new Error('The agent is not installed.')
+      },
+    })
+    await wait()
+    const send = async (as: typeof setup, account?: string) => {
+      const named = account ? { account } : {}
+      service.handle({
+        type: 'chat.send',
+        chat: 'ui-1',
+        parts: [{ text: 'go' }],
+        setup: as,
+        cwd: '',
+        ...named,
+      })
+      await wait(FLUSH_MS)
+    }
+    await send(setup, 'work')
+    service.handle({ type: 'chat.open', chat: 'ui-1' })
+    // Another account of its agent: the box says so before it starts.
+    service.handle({ type: 'chat.setup', chat: 'ui-1', setup: { account: 'team' } })
+    await wait(FLUSH_MS)
+    expect(infoOf(out, 'ui-1').nextAccount).toBe('team')
+    await send(setup)
+    // Another agent, with no account named.
+    const claude = { ...setup, agent: 'claude-code' }
+    service.handle({ type: 'chat.setup', chat: 'ui-1', setup: claude })
+    await wait(FLUSH_MS)
+    expect(infoOf(out, 'ui-1').nextAccount ?? null).toBeNull()
+    await send(claude)
+    const starts = asked('thread.start')
+    expect(starts).toEqual([
+      expect.objectContaining({ provider: 'codex', accountId: 'work' }),
+      expect.objectContaining({ provider: 'codex', accountId: 'team' }),
+      expect.objectContaining({ provider: 'claude-code' }),
+    ])
+    expect(starts[2]).not.toHaveProperty('accountId')
   })
 
   it('keeps a chat whose start failed past a restart, and starts it when it is sent again', async () => {
@@ -3442,6 +3624,22 @@ describe('what else the window asks', () => {
     await wait()
     expect(asked('thread.changeProvider')).toEqual([
       expect.objectContaining({ threadId: 'th-1', provider: 'codex', accountId: 'work' }),
+    ])
+  })
+
+  it('keeps a chat with its agent, also one the list of agents does not have', async () => {
+    const gone = [{ ...PROJECTS[0]!, sessions: [session({ id: 'th-9', provider: 'opencode' })] }]
+    const { service, asked } = engine({
+      'projects.list': () => ({ projects: gone }),
+      'thread.changeProvider': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-9' })
+    await wait()
+    service.handle({ type: 'chat.setup', chat: 'th-9', setup: { account: 'work' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ threadId: 'th-9', provider: 'opencode', accountId: 'work' }),
     ])
   })
 

@@ -78,11 +78,7 @@
   color: var(--nd-text-2);
 }
 
-.f-work__facts code {
-  font: 400 11.5px / 15px var(--font-mono);
-}
-
-/* A long command leaves room for the chat it runs for. */
+/* What is known of it leaves room for the chat it runs for. */
 .f-work__facts:has(> .f-work__of) {
   display: flex;
 }

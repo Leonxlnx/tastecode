@@ -16,6 +16,7 @@ import {
   HELPER_ENDS,
   lasted,
   modelOf,
+  nowOf,
   phaseNow,
   plural,
   QUEUED,
@@ -179,7 +180,7 @@ function AgentRow({
     stepsOf(agent),
     tokensOf(agent),
   ].filter(Boolean)
-  const line = state === 'running' ? agent.now : failureOf(agent)?.line
+  const line = state === 'running' ? nowOf(agent.now ?? '') : failureOf(agent)?.line
   const title = agent.label ?? (agent.type ? sortName(agent.type) : 'Agent')
   return (
     <div className="f-flow__agent" role="listitem" data-state={state}>

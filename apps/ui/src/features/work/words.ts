@@ -8,6 +8,7 @@ import { count, took } from '../../chat/store'
 import { effortName } from '../../models'
 import type { Task } from '../../tasks'
 import { whyFailed } from '../../chat/whyFailed'
+import { commandDoing } from './commands'
 import { plainName, sortName } from './names'
 
 export const plural = (n: number, one: string) => `${count(n)} ${one}${n === 1 ? '' : 's'}`
@@ -105,7 +106,13 @@ export function doingOf(helper: ChatHelper): string {
     const name = phase === undefined ? undefined : phases[phase]
     if (name) return phases.length > 1 ? `Phase ${phase! + 1} of ${phases.length} · ${name}` : name
   }
-  return firstLine(helper.report) ?? helper.now ?? ''
+  return firstLine(helper.report) ?? nowOf(helper.now ?? '')
+}
+
+/** What it is on, with a command by what it does ("Running tests"), never as it is written. */
+export function nowOf(now: string): string {
+  const command = /^Running (.+)$/s.exec(now)?.[1]
+  return command ? commandDoing(command) : now
 }
 
 /** An error as a service sent it: `API Error: 529 {"type":"error","error":{…}}`. */

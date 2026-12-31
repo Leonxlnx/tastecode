@@ -1218,6 +1218,59 @@ describe('the account of an open chat', () => {
   })
 })
 
+describe('the accounts of the other agents', () => {
+  const other = {
+    ...agent,
+    id: 'codex',
+    name: 'Codex',
+    accounts: [
+      { ...agent.accounts[0]!, email: 'me@example.com' },
+      { ...agent.accounts[0]!, id: 'work', builtIn: false, label: 'Work' },
+      { ...agent.accounts[0]!, id: 'out', builtIn: false, label: 'Out', signedIn: false },
+    ],
+    models: [{ id: 'gpt', name: 'GPT', default: true, efforts: ['low', 'high'] }],
+  } as Agent
+  const chip = () => document.querySelector<HTMLButtonElement>('.yl-chat__chip--account')!
+  const rows = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+  const press = async (on: HTMLElement) => {
+    await act(async () => on.click())
+    await wait()
+  }
+
+  it('stand under those of the chat’s own, and picking one moves the chat there', async () => {
+    await draw({ state: 'idle' }, { info: { ...info, account: 'default' } })
+    await tell({ type: 'agents.state', complete: true, agents: [agent, other] })
+    await wait()
+    await press(chip())
+    expect(document.body.textContent).toContain('Codex')
+    // One that is signed out can't be picked, so it isn't there.
+    expect(rows()).toHaveLength(3)
+    await press(rows()[2]!)
+    expect(sent.filter((one) => one.type === 'chat.setup')).toEqual([
+      {
+        type: 'chat.setup',
+        chat: expect.any(String),
+        setup: expect.objectContaining({ agent: 'codex', model: 'gpt', account: 'work' }),
+      },
+    ])
+  })
+
+  it('stand in a new chat’s menu too, which begins there then', async () => {
+    await act(async () => root.render(<Composer />))
+    await tell({ type: 'agents.state', complete: true, agents: [agent, other] })
+    await wait()
+    await press(chip())
+    await press(rows()[2]!)
+    expect(chip().title).toBe('Work')
+    await press(chip())
+    expect(rows().map((row) => row.getAttribute('aria-selected'))).toEqual([
+      'false',
+      'true',
+      'false',
+    ])
+  })
+})
+
 describe('the account of a new chat', () => {
   const two = {
     ...agent,

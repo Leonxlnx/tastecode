@@ -172,7 +172,7 @@ describe('subagents in the list of what works beside the chats', () => {
     expect(part(row('Review all'), '.f-work__line')).toBe('Phase 2 of 2 · Look')
   })
 
-  it('names a command by what it does, or by itself in short, and has all of it in the hint', () => {
+  it('names a command by what it does, or runs, and has all of it in the hint', () => {
     state.chats = [chat('x')]
     const run = (id: string, command: string, more: Partial<Task> = {}): Task => ({
       id,
@@ -191,16 +191,8 @@ describe('subagents in the list of what works beside the chats', () => {
       run('c', 'mcp__github__list_issues', { kind: 'tool' }),
     ]
     const { all, texts } = pane()
-    expect(texts('.yl-task__command').sort()).toEqual([
-      'List issues',
-      'Tests',
-      'node C:/work/…/full.mjs one/two',
-    ])
-    expect(texts('.f-work__facts').sort()).toEqual([
-      'Command',
-      'Command · npx vitest run src/a.test.ts',
-      'Tool',
-    ])
+    expect(texts('.yl-task__command').sort()).toEqual(['List issues', 'Tests', 'full.mjs'])
+    expect(texts('.f-work__facts').sort()).toEqual(['Command', 'Command', 'Tool'])
     expect(all('.yl-task__command').map((one) => one.title)).toContain(long)
   })
 

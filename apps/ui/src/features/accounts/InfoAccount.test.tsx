@@ -64,7 +64,12 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
 })
-const show = (accounts: AgentAccount[], info: Partial<ChatInfo> = {}, working = false) =>
+const show = (
+  accounts: AgentAccount[],
+  info: Partial<ChatInfo> = {},
+  working = false,
+  on?: string,
+) =>
   act(() =>
     root.render(
       <InfoAccount
@@ -72,6 +77,7 @@ const show = (accounts: AgentAccount[], info: Partial<ChatInfo> = {}, working = 
         agent={agent(accounts)}
         info={{ account: 'default', ...info } as ChatInfo}
         working={working}
+        on={on}
       />,
     ),
   )
@@ -113,4 +119,11 @@ it('says that a picked one takes over after the turn, and offers it now', () => 
   )
   act(() => now!.click())
   expect(calls).toEqual([['setup', 'chat-1', { account: 'work', accountWhen: 'now' }]])
+})
+
+it('names the account of the agent the chat goes to next, not the one it is on', () => {
+  show(both, { account: 'work' }, true, 'codex')
+  expect(host.querySelector('button')?.textContent).toBe('me')
+  show(both, { account: 'default', nextAccount: 'work' }, true, 'codex')
+  expect(host.querySelector('button')?.textContent).toBe('Work')
 })

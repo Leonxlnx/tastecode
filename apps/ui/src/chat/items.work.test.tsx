@@ -58,18 +58,35 @@ describe("a finished turn's work", () => {
     expect(head().querySelector('[title]')!.getAttribute('title')).toBe('4.3k tokens')
   })
 
-  it.each([
-    ['stopped', 'Stopped early after 44s'],
-    ['failed', 'Failed after 44s'],
-  ] as const)('says how a turn that did not finish ended: %s', (state, words) => {
+  it('says that a turn was stopped early', () => {
     act(() =>
       root.render(
-        <Work id={`work:${state}`} end={{ ...end, state }} gather={false}>
+        <Work id="work:stopped" end={{ ...end, state: 'stopped' }} gather={false}>
           {null}
         </Work>,
       ),
     )
-    expect(head().textContent).toBe(words)
+    expect(head().textContent).toBe('Stopped early after 44s')
+  })
+
+  it('leaves it to its end to say that a turn failed, and has no line for one that did nothing', () => {
+    const failed = { ...end, state: 'failed' as const }
+    act(() =>
+      root.render(
+        <Work id="work:failed" end={failed} gather={false}>
+          <p>Let me look</p>
+        </Work>,
+      ),
+    )
+    expect(head().textContent).toBe('Worked for 44s')
+    act(() =>
+      root.render(
+        <Work id="work:failed" end={failed} gather={false}>
+          {[]}
+        </Work>,
+      ),
+    )
+    expect(host.textContent).toBe('')
   })
 
   it('reads as one folded line that opens to its steps and texts', () => {

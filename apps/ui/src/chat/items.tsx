@@ -33,6 +33,7 @@ import {
   SearchIcon,
   SideChatIcon,
   TerminalIcon,
+  ThoughtIcon,
   ToolIcon,
   WarningIcon,
 } from '../icons'
@@ -70,7 +71,7 @@ import '../styles/features/turn-story.css'
 import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
 import { HelperMeta, HelperRowMark } from '../features/work/parts'
 import { undoAppSetting } from '../features/appctl/answer'
-import { CutCard, LimitCard } from './Cards'
+import { CutCard, LimitCard, type Say } from './Cards'
 import { Compacting } from './Compacting'
 import { compactionOf } from './compaction'
 import { directionOf } from './direction'
@@ -264,6 +265,23 @@ const ICONS: Record<ChatToolKind, ComponentType<{ size?: number }>> = {
   other: ToolIcon,
 }
 
+/** Where the steps stand in the panel, beside the chat, each line has the sign of what it did, and its
+    words a column of their own: with the texts in one narrow column, nothing else tells them apart. */
+export const StepMarks = createContext(false)
+
+/** What a step did, by its sign: a command that only reads or searches has that one's. */
+const iconOf = (tool: Tool) => {
+  const does = tool.tool === 'run' && tool.detail ? gistOf(tool.detail).does : undefined
+  return ICONS[does === 'read' || does === 'search' ? does : tool.tool]
+}
+
+/** The sign of a stretch of steps: what most of them did, the first of those that are as many. */
+function iconOfAll(tools: readonly Tool[]) {
+  const counts = new Map<(typeof ICONS)[ChatToolKind], number>()
+  for (const tool of tools) counts.set(iconOf(tool), (counts.get(iconOf(tool)) ?? 0) + 1)
+  return [...counts].reduce((most, one) => (one[1] > most[1] ? one : most))[0]
+}
+
 const ASKS: Record<ChatToolKind, string> = {
   read: 'Allow it to read this?',
   edit: 'Allow this change?',
@@ -390,7 +408,14 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   }, [card])
   // One column of words: a step has no sign of its own. A subagent keeps its mark, and a step that
   // asks for a yes is a card, with the sign of what it wants.
-  const Icon = card || item.helper || item.tool === 'agent' ? ICONS[item.tool] : undefined
+  // In the panel each has the sign of what it did (StepMarks).
+  const marked = useContext(StepMarks)
+  const Icon =
+    card || item.helper || item.tool === 'agent'
+      ? ICONS[item.tool]
+      : marked
+        ? iconOf(item)
+        : undefined
   // A step waiting for your answer is not done: its row says so, its counts wait for the answer.
   const note = asking
     ? 'Needs you'
@@ -617,10 +642,20 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
     still thinks; it never opens by itself. */
 function ThoughtRow({ item }: { item: Of<'thinking'> }) {
   const [opened, setOpened] = useOpen(item.id)
+  const marked = useContext(StepMarks)
   return (
-    <div className="yl-tl" data-state={item.live ? 'running' : 'done'}>
+    <div
+      className="yl-tl"
+      data-state={item.live ? 'running' : 'done'}
+      data-mark={marked ? '' : undefined}
+    >
       <div className="yl-tl__paper">
         <button className="yl-tl__row" aria-expanded={opened} onClick={() => setOpened(!opened)}>
+          {marked && (
+            <span className="yl-tl__icon">
+              <ThoughtIcon size={14} />
+            </span>
+          )}
           <span className="yl-tl__words">
             <span className="yl-tl__title">
               {item.live ? 'Thinking' : item.ms ? `Thought for ${took(item.ms)}` : 'Thought'}
@@ -760,6 +795,7 @@ export function Steps({
   const fold = `steps:${items[0]?.id ?? ''}`
   const [opened, setOpened] = useOpen(fold)
   const column = useContext(Folds)
+  const marked = useContext(StepMarks)
   const searching = column?.searching
   const [tidied, setTidied] = useState(false)
   const keeps = (item: { id: string }) =>
@@ -778,6 +814,7 @@ export function Steps({
   // ones at work, and a question of one of them is not pushed away by rows that come back.
   const past = tops.filter(isOver)
   const folds = past.length >= TOGETHER
+  const Sign = marked && past.length > 0 ? iconOfAll(past) : undefined
   const last = tops.findLastIndex(isOver)
   const unfinished = tops.findIndex((tool) => !isOver(tool))
   // Its steps in order, and what it thought between them where that can be read. A thought folds
@@ -800,7 +837,7 @@ export function Steps({
   const from = folds && !opened && !searching && rows.length > FEW ? Math.max(0, newest) : 0
   const drawn = from > 0 ? rows.filter(({ item }, nth) => nth >= from || keeps(item)) : rows
   return (
-    <div className="yl-steps" data-run={items[0]!.id}>
+    <div className="yl-steps" data-run={items[0]!.id} data-marks={marked || undefined}>
       <StepFold open={folds}>
         <button
           className="yl-tl__row yl-steps__sum"
@@ -811,6 +848,11 @@ export function Steps({
             setOpened(!opened)
           }}
         >
+          {Sign && (
+            <span className="yl-tl__icon">
+              <Sign size={14} />
+            </span>
+          )}
           <span className="yl-tl__detail">
             {summary(
               folds ? past : tops,
@@ -908,8 +950,8 @@ export const GATHER_WAIT_MS = 400
 /** While you read in it (scrolled up from the end), how often it looks whether you still do. */
 export const READING_MS = 250
 
-/** How a turn's line begins, by how it ended. */
-const ENDED = { done: 'Worked for', stopped: 'Stopped early after', failed: 'Failed after' }
+/** How a turn's line begins, by how it ended. One that failed says so under its work, with why. */
+const ENDED = { done: 'Worked for', stopped: 'Stopped early after', failed: 'Worked for' }
 
 /** What an ended turn's line says: how long it worked, and the most useful things about that
     (`did`). Its tokens are in the panel's Info and under the pointer. One that was cut off as the
@@ -990,7 +1032,8 @@ export function Work({
   const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
   const open = has && (opened || gathering)
   const head = headOf(end, did)
-  if (!head) return null
+  // One that failed before it did anything (a limit, a sign-in) has only that to say: its end does.
+  if (!head || (end.state === 'failed' && !has)) return null
   return (
     <div className="yl-work" ref={root} data-open={open || undefined} data-state={end.state}>
       <button
@@ -1845,7 +1888,7 @@ export function Turn({
   said: string
   onFork: (() => void) | null
   onChanges: () => void
-  onSay: (text: string) => void
+  onSay: Say
   /** Try again, under a turn that failed (again.ts). */
   onAgain?: () => void
   /** More controls after Fork (TasteCode's: chat/Restore.tsx), given whether hints show. */

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { ChatSetup } from '@yolren/contracts'
+import type { Agent, ChatSetup } from '@yolren/contracts'
 import {
   accountOf,
   limitName,
@@ -13,6 +13,7 @@ import {
   when,
 } from '../agents'
 import { AccountMenu } from '../features/accounts/AccountMenu'
+import { roomThere, setupThere, useElsewhere } from '../features/accounts/elsewhere'
 import { LimitIcon } from '../icons'
 import { ResetButton } from '../ResetButton'
 import { ResetInAgent } from '../ResetInAgent'
@@ -23,6 +24,9 @@ import { otherAccounts } from './accountRoom'
 import { setChatSetup, took } from './store'
 
 export { CONTINUE }
+
+/** Sends to the chat the card stands in. `setup`: what the chat has just been changed to. */
+export type Say = (text: string, how?: { passedOn?: true; setup?: ChatSetup }) => void
 
 export function CutCard({
   ms,
@@ -58,7 +62,9 @@ export function CutCard({
  *
  * - "Continue in <account>": this chat, now, on another signed-in account of the same agent that
  *   has room by the readings (accountRoom.ts), the first in line there; with several, "Accounts" is
- *   the menu of them. The chat moves there, says so and carries on.
+ *   the menu of them. The chat moves there, says so and carries on. The accounts of the other
+ *   agents stand in that menu too, and the first of those with room is offered by its agent's name
+ *   where no account of this one has any.
  * - "Use a reset": one of the account's resets, after a confirmation (ResetButton.tsx).
  * - "Continue at <reset time>": arms the turn to go out by itself once THIS account's window
  *   has reset, on this account and no other (resume.ts). Not offered in a side chat's window.
@@ -78,9 +84,10 @@ export function LimitCard({
   account: string | undefined
   setup: ChatSetup | undefined
   busy: boolean
-  onSay: (text: string) => void
+  onSay: Say
 }) {
   const { agents } = useAgents()
+  const elsewhere = useElsewhere(setup && agentId, true)
   const armedFor = useArmed(chat)
   const armed = armedFor?.turn === turn ? armedFor : undefined
   const now = useNow(armed ? 5_000 : 30_000)
@@ -95,7 +102,8 @@ export function LimitCard({
   const others = agent && account ? otherAccounts(agent, account.id, now) : []
   // The one with room whose turn it is (accountRoom.ts): offered by name, never taken by itself.
   const next = others[0]
-  const nextFull = next && tightest(next, now)
+  const there = next ? undefined : roomThere(elsewhere)
+  const nextFull = next ? tightest(next, now) : there && tightest(there.account, now)
   const switcher = useRef<HTMLButtonElement>(null)
   const [choosing, setChoosing] = useState<{ fromKeys: boolean } | null>(null)
   const goOnAs = (id: string) => {
@@ -103,8 +111,18 @@ export function LimitCard({
     setChatSetup(chat, { account: id })
     onSay(CONTINUE)
   }
+  const goOnThere = (other: Agent, id: string) => {
+    const moved = setup && setupThere(chat, setup, other, id)
+    if (!moved) return
+    disarmResume(chat)
+    setChatSetup(chat, moved)
+    onSay(CONTINUE, { setup: { ...setup, ...moved } })
+  }
+  /** The name of who goes on: an account of this agent, else the other agent. */
+  const nextName = agent && next ? shortNameOf(agent, next) : there?.agent.name
+  const menu = others.length > 1 || elsewhere.length > 0
   const who = agent && account ? nameOf(agent, account) : (agent?.name ?? 'The agent')
-  const spared = !!next || (out && !!account?.resets)
+  const spared = !!nextName || (out && !!account?.resets)
   // Arming lives in the main window, which sends it (chat/resumeWatch.ts).
   const canArm =
     !!chat && !location.hash.startsWith('#side-chat') && !!agent && !!account && !!setup
@@ -127,8 +145,8 @@ export function LimitCard({
                 ? 'Its limit hasn’t reset yet.'
                 : 'It’s back now, so the turn can carry on.'}
             {out && account?.resets ? ` ${resetsLeft(account.resets)} left on this account.` : ''}
-            {agent && next && nextFull
-              ? ` ${shortNameOf(agent, next)} has ${100 - Math.min(100, Math.round(nextFull.percent))}% left.`
+            {nextName && nextFull
+              ? ` ${nextName} has ${100 - Math.min(100, Math.round(nextFull.percent))}% left.`
               : ''}
           </p>
         </div>
@@ -137,10 +155,10 @@ export function LimitCard({
         <button
           ref={switcher}
           className="yl-set__btn"
-          aria-haspopup={others.length > 1 ? 'dialog' : undefined}
-          aria-expanded={others.length > 1 ? choosing !== null : undefined}
+          aria-haspopup={menu ? 'dialog' : undefined}
+          aria-expanded={menu ? choosing !== null : undefined}
           onClick={(e) => {
-            if (others.length < 2) return askSettings('accounts')
+            if (!menu) return askSettings('accounts')
             const fromKeys = e.detail === 0
             setChoosing((open) => (open ? null : { fromKeys }))
           }}
@@ -149,7 +167,7 @@ export function LimitCard({
         </button>
         {agent && (
           <AccountMenu
-            open={choosing !== null && others.length > 1}
+            open={choosing !== null && menu}
             fromKeys={choosing?.fromKeys ?? false}
             anchor={switcher}
             label="Continue in another account"
@@ -159,6 +177,10 @@ export function LimitCard({
             onPick={(id) => {
               if (!busy) goOnAs(id)
             }}
+            others={elsewhere}
+            onElsewhere={(other, id) => {
+              if (!busy) goOnThere(other, id)
+            }}
             onClose={(returnFocus) => {
               setChoosing(null)
               if (returnFocus) switcher.current?.focus()
@@ -167,12 +189,7 @@ export function LimitCard({
         )}
         <span className="yl-files__gap" />
         {agent && account && (
-          <ResetButton
-            agent={agent}
-            account={account}
-            className="yl-set__btn"
-            ink={others.length === 0}
-          />
+          <ResetButton agent={agent} account={account} className="yl-set__btn" ink={!nextName} />
         )}
         {agent && account && <ResetInAgent agent={agent} account={account} />}
         {waiting && back && armed ? (
@@ -206,15 +223,17 @@ export function LimitCard({
             {waiting ? 'Waiting for the reset' : out ? 'Try again' : 'Continue'}
           </button>
         )}
-        {agent && next && (
+        {agent && nextName && (
           <button
             className="yl-set__btn yl-limitc__next"
             data-ink=""
             disabled={busy}
-            title={nameOf(agent, next)}
-            onClick={() => goOnAs(next.id)}
+            title={next ? nameOf(agent, next) : there && nameOf(there.agent, there.account)}
+            onClick={() =>
+              next ? goOnAs(next.id) : there && goOnThere(there.agent, there.account.id)
+            }
           >
-            Continue in {shortNameOf(agent, next)}
+            Continue in {nextName}
           </button>
         )}
       </div>
