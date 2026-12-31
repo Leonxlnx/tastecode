@@ -37,6 +37,15 @@ const AGENT_STATES: Record<Told['state'], ChatWorkflowAgent['state']> = {
   queued: 'queued',
 }
 
+/** What an agent of a workflow is at, in the words a step of the chat has. It is told as the tool's
+    name and what that was called with ("Read · src/rows.ts"), or in words already. */
+function nowOf(doing: string): string {
+  const [, tool, on] = /^([a-z][\w:-]*)(?: · (.+))?$/i.exec(doing) ?? []
+  if (!tool) return doing
+  const step = describe(tool, undefined, '')
+  return doingOf(on ? { ...step, detail: on } : step)
+}
+
 /** One agent of a workflow. What nobody said stays absent. */
 const agentOf = ({ startedAt, durationMs, doing, ...agent }: Told): ChatWorkflowAgent => ({
   id: agent.id,
@@ -50,7 +59,7 @@ const agentOf = ({ startedAt, durationMs, doing, ...agent }: Told): ChatWorkflow
   ...(durationMs === undefined ? {} : { ms: durationMs }),
   ...(agent.toolUses ? { tools: agent.toolUses } : {}),
   ...(agent.tokens ? { tokens: agent.tokens } : {}),
-  ...(doing ? { now: doing } : {}),
+  ...(doing ? { now: nowOf(doing) } : {}),
   ...(agent.task ? { task: agent.task } : {}),
   ...(agent.summary ? { report: agent.summary } : {}),
   ...(agent.transcriptId ? { transcript: agent.transcriptId } : {}),

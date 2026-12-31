@@ -59,10 +59,13 @@ describe('a workflow of Claude Code', () => {
       state: 'running',
       model: 'claude-opus-5-6',
       toolUses: 4,
-      doing: 'Settings.tsx',
+      doing: 'Read · Settings.tsx',
       task: 'List every page.',
       transcriptId: 'a1b2',
     })
+    // Words of its own stand for themselves.
+    run.progress([agent(1, { lastToolName: 'Read', lastToolSummary: 'Reading a.ts' })])
+    expect(run.snapshot().agents?.[0]?.doing).toBe('Reading a.ts')
     run.progress([
       agent(1, { state: 'done', durationMs: 61_000, resultPreview: '12 pages' }),
       agent(2, { state: 'error', error: 'No answer' }),

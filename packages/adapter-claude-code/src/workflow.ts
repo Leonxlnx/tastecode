@@ -165,7 +165,7 @@ export class WorkflowRun {
     const { doing: _doing, summary, durationMs, ...kept } = was ?? { id: String(entry.index) }
     const said = entry.error ?? entry.resultPreview ?? (over ? summary : undefined)
     const ms = entry.durationMs ?? durationMs
-    const doing = over ? undefined : (entry.lastToolSummary ?? entry.lastToolName)
+    const doing = over ? undefined : doingOf(entry)
     const phase = this.#phase(entry.phaseTitle) ?? entry.phaseIndex
     this.#agents.set(entry.index, {
       ...kept,
@@ -185,6 +185,13 @@ export class WorkflowRun {
       ...(entry.agentId ? { transcriptId: cut(entry.agentId, 200) } : {}),
     })
   }
+}
+
+/** What it does, by its last tool: that tool's name stands before what it was called with, unless
+    those are words of their own ("Reading rows.ts"). */
+function doingOf({ lastToolName: tool, lastToolSummary: on }: Entry): string | undefined {
+  if (!tool || !on) return on ?? tool
+  return /^\p{Lu}\p{Ll}+ing\b/u.test(on) || on.startsWith(tool) ? on : `${tool} · ${on}`
 }
 
 /** One that is neither over nor said to wait: it works, unless all that is known is that it waits. */

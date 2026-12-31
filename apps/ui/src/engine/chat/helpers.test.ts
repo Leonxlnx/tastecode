@@ -125,6 +125,15 @@ describe('helperOf', () => {
         failed: 1,
       },
     })
+    const now = (doing: string) =>
+      helperOf(at, agent({ workflow: { agents: [{ id: '1', state: 'running', doing }] } }))
+        .workflow!.agents![0]!.now
+    expect([
+      now('Read · src/a.ts'),
+      now('Bash · pnpm test'),
+      now('mcp__github__list_issues'),
+    ]).toEqual(['Reading a.ts', 'Running pnpm test', 'List issues · github'])
+    expect(now('Settings.tsx')).toBe('Settings.tsx')
     // Told of more than are listed: what was told counts.
     const told = { agents: agents.slice(0, 1), total: 22, ended: 7, failed: 0 }
     expect(helperOf(at, agent({ workflow: told })).workflow).toMatchObject({ total: 22, ended: 7 })
