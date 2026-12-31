@@ -139,6 +139,13 @@ export const QueuedTurnSchema = z.object({
 export type QueuedTurn = z.infer<typeof QueuedTurnSchema>
 
 /**
+ * What a background task is: a shell command, a watch that wakes the agent, a workflow (a script
+ * that starts agents), an agent of its own, or a tool call that went to the background.
+ */
+export const BackgroundTaskKindSchema = z.enum(['command', 'monitor', 'workflow', 'agent', 'tool'])
+export type BackgroundTaskKind = z.infer<typeof BackgroundTaskKindSchema>
+
+/**
  * Work a chat's agent started in the background that still runs after its turn: a shell
  * command such as a local server, a monitor. A background helper (sub-agent) is not one: it
  * shows as the helper of its call. `id` is the agent's own id for the task.
@@ -149,6 +156,12 @@ export const BackgroundTaskSchema = z.object({
   description: z.string().max(2000),
   /** When the server first heard of it. */
   startedAt: z.number(),
+  /** What it is, where its agent said. Absent: nobody did, and a client says no more than that. */
+  kind: BackgroundTaskKindSchema.optional(),
+  /** The command line it runs, where `description` is the agent's own words for it. */
+  command: z.string().min(1).max(2000).optional(),
+  /** The chat's item that started it; for a workflow, the one that carries its snapshot. */
+  itemId: z.string().min(1).max(300).optional(),
 })
 export type BackgroundTask = z.infer<typeof BackgroundTaskSchema>
 
@@ -1339,7 +1352,10 @@ export const ThreadUntilSchema = z.object({
 })
 export type ThreadUntil = z.infer<typeof ThreadUntilSchema>
 
-/** A sub-agent TasteCode started, and the parent's transcript row that shows it. */
+/**
+ * A sub-agent of a chat, and the parent's transcript row that shows it: one TasteCode started,
+ * or one the chat's engine runs itself, that one only while it works.
+ */
 export const ThreadSubagentSchema = z.object({
   /** The parent's `tool_call` item carrying the snapshot. */
   itemId: z.string().min(1),
@@ -1376,6 +1392,8 @@ export type ComposerDefaults = z.infer<typeof ComposerDefaultsSchema>
  */
 export const ThreadBackgroundSchema = z.object({
   agents: z.number().int().nonnegative(),
+  /** How many of `agents` are workflows. Absent: none, or an older server that does not say. */
+  workflows: z.number().int().nonnegative().optional(),
   commands: z.number().int().nonnegative(),
   /** When the oldest of them started, as far as the server heard. */
   since: z.number(),
@@ -1434,6 +1452,8 @@ export const ProjectSessionSchema = z.object({
    * another turn ends. Absent from servers that predate it.
    */
   stopped: z.boolean().optional(),
+  /** It goes on by itself in a moment with what the app's closing cut off. Absent: it does not. */
+  goesOnSoon: z.boolean().optional(),
   /** Work its agent goes on with outside its turn. Absent: none. */
   background: ThreadBackgroundSchema.optional(),
   /** Background work that was lost and that its agent has not heard of. Absent: none. */
@@ -2836,9 +2856,14 @@ export const methods = {
   /**
    * A native sub-agent's read-only saved conversation; empty when unavailable. A long
    * one is cut to its newest items, and `omitted` counts the older ones left out.
+   * `agentId`: that of one agent of the workflow the row shows (`WorkflowAgent.transcriptId`).
    */
   'thread.subagentTranscript': {
-    params: z.object({ threadId: z.string().min(1), itemId: z.string().min(1) }),
+    params: z.object({
+      threadId: z.string().min(1),
+      itemId: z.string().min(1),
+      agentId: z.string().min(1).max(200).optional(),
+    }),
     result: z.object({
       items: z.array(ItemSchema),
       omitted: z.number().int().positive().optional(),

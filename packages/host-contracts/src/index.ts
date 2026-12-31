@@ -233,7 +233,9 @@ export type ClientMessage =
   | { type: 'chat.dismiss'; chat: string; item: string }
   | { type: 'chat.rename'; chat: string; title: string }
   | { type: 'chat.read'; chat: string; unread: boolean }
-  | { type: 'chat.delete'; chat: string }
+  /** `quiet`: one of several deleted together. Turned down, `chat.deleted` says why (`why`) and no
+      `engine.notice` does: the window says it once for all of them. */
+  | { type: 'chat.delete'; chat: string; quiet?: true }
   | { type: 'chat.commands'; cwd: string; agent?: string; account?: string; chat?: string }
   | { type: 'chat.search'; id: string; query: string }
   /** Opens a page (https only) in your browser: a link in a chat. */
@@ -401,8 +403,9 @@ export type HostMessage =
   | ChatDraftSentMessage
   /** What came of a `chat.delete`: the chat is gone for good, or it was kept and is in the list
       again (`engine.notice` says why). `lost`: nobody refused, the server's answer didn't come,
-      so the chat may be gone all the same. */
-  | { type: 'chat.deleted'; chat: string; gone: boolean; lost?: true }
+      so the chat may be gone all the same. `why`: the reason it was kept, for one asked with
+      `quiet`. */
+  | { type: 'chat.deleted'; chat: string; gone: boolean; lost?: true; why?: string }
   | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }
   | { type: 'mcp.done'; id: string; ok: boolean; error?: string }
   | { type: 'skills.list'; cwd: string; skills: Skill[] }
@@ -606,6 +609,8 @@ export type ChatSummary = {
   unread: boolean
   /** At rest after its last turn was cut when the app closed: it reads as stopped. */
   stopped?: boolean
+  /** It goes on by itself in a moment with what that cut off: nobody has to press Continue. */
+  goesOnSoon?: boolean
   /** What its agent goes on with outside its turn. Absent when nothing does, and from a host
       that doesn't say. */
   background?: ChatBackground
@@ -642,6 +647,8 @@ export type ChatSummary = {
  */
 export type ChatBackground = {
   agents: number
+  /** How many of `agents` are workflows. */
+  workflows?: number
   commands: number
   /** When the oldest of it started. */
   since: number
@@ -815,6 +822,8 @@ export type ChatItem =
       /** All of what the step does, when `detail` is only its start: a long command, or what
           an ask wants to be allowed. Shown inside the row, and always while it asks. */
       full?: string
+      /** What the agent said a command is for, in a few words of its own. */
+      about?: string
       state: 'running' | 'asking' | 'done' | 'failed' | 'denied'
       /** When it began, while it runs. */
       at?: number
@@ -967,15 +976,44 @@ export type SimDevice = { udid: string; name: string; runtime: string; state: st
 
 export type WindowMaterial = 'glass' | 'vibrancy' | 'acrylic' | 'none'
 
+/**
+ * What the system does with this app's notifications now: it shows them (`on`), or why not.
+ * `quiet`: Do not disturb is on, they go to its list without a word. `list-only`: they always go
+ * there, showing them is off for this app. `app-off`, `all-off`: switched off for this app, or for
+ * every app. `unasked`: the person has not answered yet whether it may (macOS). `unknown`: the
+ * system doesn't say.
+ */
+export type NotificationState =
+  'on' | 'quiet' | 'list-only' | 'app-off' | 'all-off' | 'unasked' | 'unknown'
+
+export type SystemNote = { title: string; body: string; tag: string; silent?: boolean }
+
+/** What something dropped on the window is. `folder`: its whole path (what a shortcut or a link
+    leads to counts as dropped itself). Else why there is none: it is a file, it isn't there (any
+    more), or it can't be read. */
+export type DroppedThing = {
+  name: string
+  folder?: string
+  why?: 'file' | 'missing' | 'unreadable'
+}
+
 export type DesktopBridge = {
   platform: string
   material: WindowMaterial
   connect(): void
   openFolder(): Promise<string | null>
+  /** The same dialog with several folders to choose in one go; none: it was cancelled. Missing in
+      a desktop app from before it. */
+  openFolders?(): Promise<string[]>
+  /** What the dropped things are, in the order they came. Missing in a desktop app from before it. */
+  dropped?(files: File[]): Promise<DroppedThing[]>
   onFullScreen(listener: (full: boolean) => void): void
   trash(path: string): Promise<boolean>
   reveal(path: string): void
   pathForFile(file: File): string
+  /** A picture the page cannot open by itself (an iPhone's HEIC), as the system reads it: a data
+      URL of a JPEG, at most a large screen's size. Null where the system cannot read it either. */
+  pictureOf?(file: File): Promise<string | null>
   popOut(): void
   setPinned(pinned: boolean): void
   /** `silent`: without the sound the system plays with a notification. */
@@ -984,6 +1022,21 @@ export type DesktopBridge = {
   /** A notification that isn't silent came up on a desktop that plays no sound of its own with
       one (Linux): the page plays it. */
   onNotificationSound?(listener: () => void): void
+  /** What the system does with the notifications, and which of them are done with. Missing in a
+      desktop app from before it. */
+  notifications?: {
+    /** The chats of these tags were seen: their notifications go, from the system's list too. */
+    seen(tags: string[]): void
+    /** `fresh`: asked anew, not what was heard a moment ago. */
+    state(fresh?: boolean): Promise<NotificationState>
+    /** Shows one and says what came of it. */
+    test(note: SystemNote): Promise<{ sent: boolean; state: NotificationState }>
+    /** Opens the system's own page about them. */
+    openSettings(): void
+    /** Whether the window is in front of you: it has the focus (a web page inside it, too) and the
+        screen is not locked. Called with what holds now, then with each change. */
+    onFront(listener: (front: boolean) => void): void
+  }
   /** Shows the menu of a right click in a terminal: Copy (of what is selected) and Paste. */
   terminalMenu(selected: boolean): void
   theme(source: 'system' | 'light' | 'dark'): Promise<boolean>
