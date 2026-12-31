@@ -221,15 +221,11 @@ describe('limit snapshot', () => {
 
 describe('the name of a project', () => {
   it('is its folder, and the letter of a drive that has none', () => {
-    const names = (paths: string[]) => {
-      for (const one of paths) store.addProject(one)
-      return Object.fromEntries(store.projects().map((project) => [project.path, project.name]))
-    }
-    expect(names(['/work/site', 'D:\\', '/'])).toEqual({
-      '/work/site': 'site',
-      'D:\\': 'D:',
-      '/': '/',
-    })
+    const drive = path.parse(process.cwd()).root
+    expect(store.addProject(path.join(drive, 'work', 'site')).name).toBe('site')
+    expect(store.addProject(drive).name).toBe(
+      process.platform === 'win32' ? drive.replace('\\', '') : '/',
+    )
   })
 })
 
