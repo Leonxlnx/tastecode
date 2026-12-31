@@ -85,7 +85,7 @@ let root: Root
 const column = () => host.querySelector<HTMLElement>('.yl-thread__col')!
 /** The fixed header holds the title separately from the transcript. */
 const under = () => {
-  expect(host.querySelector('.yl-thread__head .yl-thread__title')?.textContent).toBe('A chat')
+  expect(host.querySelector('.yl-thread__head .yl-thread__words')?.textContent).toBe('A chat')
   return column().textContent!
 }
 beforeEach(async () => {

@@ -457,3 +457,33 @@ describe('deleting several chats', () => {
     expect(document.activeElement).toBe(main('c2'))
   })
 })
+
+describe('renaming a project', () => {
+  const project = () => host.querySelector<HTMLElement>('.yl-chats__group--project .yl-cproj')!
+  const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Project name"]')
+
+  it('is a double click or F2 away, and stands as it stood', async () => {
+    list([chat('c1'), chat('c2')])
+    await show()
+    const open = project().getAttribute('aria-expanded')
+    for (const detail of [1, 2]) await click(project(), { detail })
+    await act(async () => {
+      project().dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
+    expect(project().getAttribute('aria-expanded')).toBe(open)
+    field()!.value = '  Meine  Seite 🎉 '
+    await key(field()!, 'Enter')
+    expect(sent('places.rename')).toEqual([
+      { type: 'places.rename', path: 'E:/web', name: 'Meine Seite 🎉' },
+    ])
+    expect(document.activeElement).toBe(project())
+
+    await key(project(), 'F2')
+    field()!.value = ' '
+    await key(field()!, 'Enter')
+    await key(project(), 'F2')
+    field()!.value = 'Other'
+    await key(field()!, 'Escape')
+    expect(sent('places.rename')).toHaveLength(1)
+  })
+})

@@ -504,6 +504,36 @@
   visibility: hidden;
 }
 
+/* The chat's name being changed on its tab: where the name stood, letter over letter. */
+.yl-ptab__field {
+  position: absolute;
+  z-index: 3;
+  top: 3px;
+  right: 5px;
+  left: 28px;
+  box-sizing: border-box;
+  height: 22px;
+  margin: 0;
+  padding: 0 5px;
+  border: 0;
+  border-radius: calc(5px * var(--th-round, 1));
+  corner-shape: squircle;
+  outline: none;
+  background: var(--nd-main-bg);
+  box-shadow: 0 0 0 1px var(--yl-edge);
+  color: var(--nd-text);
+  font: 500 13px / 18px var(--font-ui);
+}
+
+/* Wide enough to write in, also with a short name. */
+.yl-ptab[data-naming] {
+  min-width: 176px;
+}
+
+.yl-ptab[data-naming] :is(.yl-ptab__label, .yl-ptab__close) {
+  visibility: hidden;
+}
+
 .yl-ptab[data-leaving] {
   pointer-events: none;
 }

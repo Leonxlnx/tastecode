@@ -75,6 +75,7 @@ import {
   UnreadIcon,
   WaitingIcon,
 } from './icons'
+import { NameField } from './NameField'
 import { bezier, reducedMotion, tween } from './pages/motion'
 import { isCut, whenCut } from './settings/cut'
 import { allProjects, placeName, setProjectLook, useWorkspace } from './workspace'
@@ -1199,16 +1200,16 @@ export function ChatList({
     setLookFor(projectMenuOf.path)
   }
 
-  const endProjectRename = (path: string, value: string | null) => {
-    // Once: the field going (Enter, Escape) takes its focus with it too.
+  const endProjectRename = (path: string, name: string | null, keys: boolean) => {
     if (projectEditing.current !== path) return
     projectEditing.current = null
     setRenamingProject(null)
-    const name = value?.trim()
-    if (name && name !== placeOf(path)?.name) renamePlace(path, name)
-    list.current
-      ?.querySelector<HTMLElement>(`[data-flip="project:${CSS.escape(path)}"] .yl-cproj`)
-      ?.focus({ preventScroll: true })
+    if (name) renamePlace(path, name)
+    // Not after a press elsewhere: that has the focus now.
+    if (keys)
+      list.current
+        ?.querySelector<HTMLElement>(`[data-flip="project:${CSS.escape(path)}"] .yl-cproj`)
+        ?.focus({ preventScroll: true })
   }
 
   /* ---------- Renaming ---------- */
@@ -1269,12 +1270,11 @@ export function ChatList({
     startRename(chat.id)
   }
 
-  const endRename = (value: string | null, scrolled = 0) => {
+  const endRename = (title: string | null, { keys = false, scrolled = 0 } = {}) => {
     const id = editing.current
     if (!id) return
     editing.current = null
     slideBack.current = scrolled > 0.5 ? { id, by: scrolled } : null
-    const title = value?.trim()
     if (title && real.some((chat) => chat.id === id)) renameChat(id, title)
     else if (title) {
       setChats(({ chats, pinned }) => ({
@@ -1283,7 +1283,8 @@ export function ChatList({
       }))
     }
     setRenaming(null)
-    refocus.current = id
+    // Not after a press elsewhere: that has the focus now.
+    if (keys) refocus.current = id
   }
 
   const landing = (x: number, y: number, from: number | null): number | null => {
@@ -1973,26 +1974,11 @@ export function ChatList({
           </span>
         </button>
         {isRenaming && (
-          <input
+          <NameField
             className="yl-crow__input"
-            aria-label="Chat name"
-            defaultValue={chat.title}
-            spellCheck={false}
-            autoComplete="off"
-            ref={(input) => {
-              if (input && document.activeElement !== input) {
-                input.focus({ preventScroll: true })
-                input.select()
-              }
-            }}
-            onKeyDown={(e) => {
-              e.stopPropagation()
-              if (e.nativeEvent.isComposing) return
-              const field = e.currentTarget
-              if (e.key === 'Enter') endRename(field.value, field.scrollLeft)
-              else if (e.key === 'Escape') endRename(null, field.scrollLeft)
-            }}
-            onBlur={(e) => endRename(e.currentTarget.value, e.currentTarget.scrollLeft)}
+            label="Chat name"
+            name={chat.title}
+            onEnd={endRename}
           />
         )}
         <span className="yl-crow__actions" hidden={choosing}>
@@ -2258,27 +2244,12 @@ export function ChatList({
                         <span className="yl-cproj__room" aria-hidden />
                       </button>
                       {renamingProject === section.project.id && (
-                        <input
+                        <NameField
                           className="f-sidebar-rename"
-                          aria-label="Project name"
-                          defaultValue={section.project.name}
-                          spellCheck={false}
-                          autoComplete="off"
-                          ref={(input) => {
-                            if (input && document.activeElement !== input) {
-                              input.focus({ preventScroll: true })
-                              input.select()
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            e.stopPropagation()
-                            if (e.nativeEvent.isComposing) return
-                            if (e.key === 'Enter')
-                              endProjectRename(section.project.id, e.currentTarget.value)
-                            else if (e.key === 'Escape') endProjectRename(section.project.id, null)
-                          }}
-                          onBlur={(e) =>
-                            endProjectRename(section.project.id, e.currentTarget.value)
+                          label="Project name"
+                          name={section.project.name}
+                          onEnd={(name, { keys }) =>
+                            endProjectRename(section.project.id, name, keys)
                           }
                         />
                       )}

@@ -86,7 +86,7 @@ it('hands all the chats over at once to be deleted, and starts choosing among th
 
   fireEvent.click(screen.getByText('Delete chats'))
   expect(props.onDelete).not.toHaveBeenCalled()
-  const prompt = screen.getByRole('dialog', { name: /Delete/ })
+  const prompt = screen.getByRole('group', { name: 'Delete chats' })
   fireEvent.click(within(prompt).getByRole('button', { name: 'Delete' }))
   expect(props.onDelete).toHaveBeenCalledExactlyOnceWith(['one', 'two'])
 

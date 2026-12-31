@@ -41,13 +41,69 @@
 }
 
 .yl-thread__title {
+  position: relative;
   min-width: 0;
   margin: 0;
-  overflow: hidden;
   color: var(--nd-text);
   font: 600 14px / 20px var(--font-ui);
   white-space: nowrap;
+}
+
+.yl-thread__named {
+  position: relative;
+  display: block;
+  max-width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+.yl-thread__named::before {
+  content: '';
+  position: absolute;
+  inset: -3px -8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 5%);
+  opacity: 0;
+  transition: opacity var(--dur-hover) ease;
+}
+
+.yl-thread__named:hover::before {
+  opacity: 1;
+}
+
+.yl-thread__words {
+  position: relative;
+  display: block;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The field lies where the name stands, so no letter moves as it opens; a short name's is wide
+   enough to write in, over the chips beside it. */
+.yl-thread__field {
+  position: absolute;
+  z-index: 3;
+  top: -3px;
+  left: -8px;
+  box-sizing: border-box;
+  width: max(100% + 16px, 280px);
+  height: 26px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  outline: none;
+  background: var(--nd-main-bg);
+  box-shadow: 0 0 0 1px var(--yl-edge);
+  color: var(--nd-text);
+  font: 600 14px / 20px var(--font-ui);
+}
+
+.yl-thread__title[data-naming] > .yl-thread__named {
+  visibility: hidden;
 }
 
 .yl-thread__where {

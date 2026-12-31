@@ -18,6 +18,7 @@ const { CHAT_ORDER_KEY, CLASSIC_CHAT_ORDER_KEY } = await import('./features/side
 const ROW = 30
 const proto = HTMLElement.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
+proto['showPopover'] ??= () => {}
 proto['animate'] ??= () => ({
   finished: Promise.resolve(),
   cancel: () => {},
@@ -265,7 +266,7 @@ describe('ordering a project’s chats', () => {
     const top = centerOf(FIRST_FOUR[1]!)
     await drag(FIRST_FOUR[3]!, [
       { x: 100, y: top.y + 10 },
-      { x: 100, y: top.y - 4 },
+      { x: 100, y: top.y - 2 },
     ])
     expect(titlesIn('yolren')).toEqual([FIRST_FOUR[3], FIRST_FOUR[1], FIRST_FOUR[0], FIRST_FOUR[2]])
   })

@@ -43,6 +43,7 @@ const ROW = 30
 const VIEW = 600
 const proto = HTMLElement.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
+proto['showPopover'] ??= () => {}
 proto['animate'] ??= () => ({
   finished: Promise.resolve(),
   cancel: () => {},
@@ -222,9 +223,14 @@ describe('All chats with 2,000 chats', () => {
     expect(document.activeElement?.classList.contains('yl-crow__main')).toBe(true)
     await press('Home')
     expect(focused()).toBe('Chat 0')
-    // Not with a modifier: Alt+Arrow moves a pinned chat, Shift extends nothing here.
-    await press('ArrowDown', { shiftKey: true })
+    // Not with Alt, which moves a pinned chat. Shift takes the rows it passes along.
+    await press('ArrowDown', { altKey: true })
     expect(focused()).toBe('Chat 0')
+    await press('ArrowDown', { shiftKey: true })
+    expect(focused()).toBe('Chat 1')
+    expect(host.querySelectorAll('.yl-crow[data-chosen]')).toHaveLength(2)
+    await press('Escape')
+    expect(host.querySelectorAll('.yl-crow[data-chosen]')).toHaveLength(0)
     expect(height()).toBe(MANY * ROW)
   })
 })

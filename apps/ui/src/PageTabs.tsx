@@ -1,5 +1,5 @@
-import { useEffect, type KeyboardEvent, type RefObject } from 'react'
-import { useChats } from './chat/store'
+import { useEffect, useState, type KeyboardEvent, type RefObject } from 'react'
+import { renameChat, useChats } from './chat/store'
 import { holdsDraft } from './features/drafts/kept'
 import { useKeys } from './features/shortcuts/keys'
 import { PlusIcon } from './icons'
@@ -7,6 +7,7 @@ import { chatOf, kindOf, shownOf, type TabState } from './pageKinds'
 import { CloseIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { MoreTabs } from './MoreTabs'
+import { NameField } from './NameField'
 import { isTab, type PanelState } from './RightPanel'
 import { shellBridge } from './shell'
 import { LABEL_MAX, moved, useTabDrag, useTabStrip } from './tabs'
@@ -343,6 +344,18 @@ export function PageTabs({
     }
   })
 
+  /** The tab whose chat is being renamed on it. */
+  const [naming, setNaming] = useState<string | null>(null)
+  const chatOn = (id: string) => {
+    const chat = chatOf(pageOf(id) ?? '')
+    return chat ? chats.find((one) => one.id === chat) : undefined
+  }
+  // The chat went, or the tab turned to another page.
+  if (naming && !chatOn(naming)) setNaming(null)
+  const rename = (id: string) => {
+    if (chatOn(id)) setNaming(id)
+  }
+
   /** The last tab stays: its close button goes, and no key or click closes it. */
   const only = ids.length === 1
   const close = (id: string) => {
@@ -369,6 +382,10 @@ export function PageTabs({
       onMove(id, to)
       requestAnimationFrame(() => document.getElementById(`yl-mtab-${id}`)?.focus())
       return
+    }
+    if (e.key === 'F2') {
+      e.preventDefault()
+      return rename(pages.on)
     }
     let next: string | undefined
     if (e.key === 'ArrowRight') next = ids[(at + 1) % ids.length]
@@ -403,6 +420,7 @@ export function PageTabs({
         {drawn.map(({ id, gone, place }) => {
           const { label, icon, look } = shownOf(pageOf(id) ?? 'new-chat', stateOf(id), chats)
           const on = id === pages.on
+          const named = naming === id ? chatOn(id) : undefined
           if (gone)
             return (
               <div
@@ -426,6 +444,7 @@ export function PageTabs({
               data-tab={id}
               data-on={on || undefined}
               data-only={only || undefined}
+              data-naming={named ? '' : undefined}
               style={{ order: place }}
               onPointerDown={(e) => drag.onPointerDown(e, id)}
               onMouseDown={(e) => {
@@ -440,9 +459,10 @@ export function PageTabs({
                 className="yl-ptab__main"
                 role="tab"
                 aria-selected={on}
-                aria-keyshortcuts="Control+Shift+PageUp Control+Shift+PageDown"
+                aria-keyshortcuts={`Control+Shift+PageUp Control+Shift+PageDown${chatOn(id) ? ' F2' : ''}`}
                 tabIndex={on ? 0 : -1}
                 onClick={() => onPick(id)}
+                onDoubleClick={() => rename(id)}
               >
                 <span key={look} className="yl-ptab__icon" data-fresh="">
                   {icon}
@@ -452,6 +472,18 @@ export function PageTabs({
                 </span>
                 <Tip label={label} keys={keysFor(ids.indexOf(id))} />
               </button>
+              {named && (
+                <NameField
+                  className="yl-ptab__field"
+                  label="Chat name"
+                  name={named.title}
+                  onEnd={(name, { keys }) => {
+                    setNaming(null)
+                    if (name) renameChat(named.id, name)
+                    if (keys) document.getElementById(`yl-mtab-${id}`)?.focus()
+                  }}
+                />
+              )}
               {!only && (
                 <button
                   className="yl-ptab__close"
