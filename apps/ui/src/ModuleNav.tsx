@@ -14,6 +14,7 @@ import { useChats } from './chat/store'
 import { WaitingIcon } from './icons'
 import { usePullRequestNeeds } from './features/commit/needs'
 import { useFleet } from './features/fleet/store'
+import { ROW_STEP as SLOT } from './features/sidebar/layout'
 import { WAITING_WORDS, waitingCount } from './features/waiting/items'
 
 type Module = { id: string; label: string; Icon: ComponentType<{ size?: number }> }
@@ -38,7 +39,6 @@ const MODULES: Module[] = [
 ]
 
 const ORDER_KEY = 'yolren.modules.order'
-const SLOT = 30
 const DRAG_FROM = 4
 const SETTLE_MS = 180
 /** --dur-page-out. */
@@ -122,10 +122,9 @@ export function ModuleNav({
     placedRows.current = rows.join()
     if (jump) el.style.transition = first ? 'none' : 'opacity 160ms ease'
     else if (along) el.style.transition = `translate ${ROW_GONE_MS}ms var(--nd-glide)`
-    // By its place in the list: a row above it may still be opening.
+    // Use the final slot and the shared CSS height. Waiting can still be opening at 2 px.
     const top = el.parentElement?.querySelector<HTMLElement>('.nd-nav__item')?.offsetTop ?? 0
     el.style.translate = `0 ${top + rows.indexOf(active) * SLOT}px`
-    el.style.height = `${row.offsetHeight}px`
     if (jump || along) {
       void el.offsetHeight
       window.setTimeout(() => (el.style.transition = ''), ROW_GONE_MS)

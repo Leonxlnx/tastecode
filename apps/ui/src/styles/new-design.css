@@ -1,5 +1,4 @@
 .nd {
-  --nd-rail-w: 240px;
   --nd-head-h: 48px;
 
   --nd-main-bg: #ffffff;
@@ -95,7 +94,7 @@
 .nd-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--yl-row-gap);
   padding: 12px 8px 12px;
 }
 
@@ -289,7 +288,7 @@
 .nd-nav__item {
   display: flex;
   align-items: center;
-  height: 28px;
+  height: var(--yl-row-h);
   padding: 0 14px 0 9px;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -591,8 +590,7 @@
   background: var(--nd-rail-bg);
   box-shadow:
     0 0 0 1px rgb(0 0 0 / calc(var(--nd-peek-k, 1) * 8%)),
-    0 2px 6px rgb(0 0 0 / calc(var(--nd-peek-k, 1) * 5%)),
-    0 18px 48px -12px rgb(0 0 0 / calc(var(--nd-peek-k, 1) * 26%));
+    0 6px 18px -4px rgb(0 0 0 / calc(var(--nd-peek-k, 1) * 8%));
   translate: var(--nd-peek-x, 0px) 0;
 }
 

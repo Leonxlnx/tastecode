@@ -15,6 +15,7 @@ import { AgentsCard } from '../AgentsCard'
 import { NewLook } from '../features/upgrade/NewLook'
 import { ImportOffer } from '../features/imports/ImportOffer'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
+import { RAIL_WIDTH, sidebarSizes } from '../features/sidebar/layout'
 import { CHAT_LEFT_OUT } from '../features/sidebar/server-start'
 import { sayNotice } from '../features/sidebar/store'
 import { useFolderDrop } from '../features/sidebar/folderDrop'
@@ -180,8 +181,6 @@ const DRAWER: Pace = { ms: DRAWER_MS, ease: easeDrawer }
 const WITH_PANEL_IN: Pace = { ms: PANEL_IN_MS, ease: easePanelIn }
 const WITH_PANEL_OUT: Pace = { ms: PANEL_OUT_MS, ease: easePanelOut }
 const WITH_PANEL_WIDE: Pace = { ms: WIDE_MS, ease: easePanelIn }
-/** The sidebar's width, until the page says it (--nd-rail-w). */
-const RAIL_WIDTH = 240
 const PEEK_INSET = 8
 const PEEK_HIDE = PEEK_INSET + 32
 const PEEK_IN_MS = 300
@@ -310,6 +309,7 @@ export function NewDesign() {
       .find((id) => id !== null) ?? null
   const [profileOpen, setProfileOpen] = useState(false)
   const me = useMe()
+  const profileName = shownName(me)
   const switcher = useRef<HTMLButtonElement>(null)
   const sliding = useRef<(() => void) | null>(null)
   const peekAt = useRef(0)
@@ -1573,7 +1573,7 @@ export function NewDesign() {
       data-wide={wideShown || undefined}
       data-cramped={cramped || undefined}
       data-chat={panel.open && panel.wide ? 'hidden' : undefined}
-      style={{ '--yl-panel-w': `${panel.width}px` } as CSSProperties}
+      style={{ ...sidebarSizes, '--yl-panel-w': `${panel.width}px` } as CSSProperties}
     >
       <aside
         className="nd-rail"
@@ -1597,7 +1597,7 @@ export function NewDesign() {
             <button
               ref={switcher}
               className="nd-workspace"
-              aria-label="Profile"
+              aria-label={`${profileName} profile`}
               aria-haspopup="menu"
               aria-expanded={profileOpen}
               onClick={() => setProfileOpen((open) => !open)}
@@ -1607,7 +1607,7 @@ export function NewDesign() {
                 style={{ backgroundImage: `url(${faceOf(me)})` }}
                 aria-hidden
               />
-              <span className="nd-workspace__name">{shownName(me)}</span>
+              <span className="nd-workspace__name">{profileName}</span>
               <svg
                 className="nd-workspace__chevron"
                 width="10"

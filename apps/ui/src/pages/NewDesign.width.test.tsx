@@ -35,6 +35,7 @@ vi.mock('../Tip', () => ({ Tip: nothing }))
 
 const { NewDesign } = await import('./NewDesign')
 const { PANEL_WIDTH } = await import('../RightPanel')
+const { RAIL_WIDTH } = await import('../features/sidebar/layout')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -251,7 +252,7 @@ describe('a window with no room for a chat beside the panel', () => {
     await slid()
     clearInterval(read)
     // Neither the first width's end, nor the second's with the sidebar still counted as folded.
-    expect(Math.abs(last - (1400 - 240 - PANEL_WIDTH.start - 8))).toBeLessThan(3)
+    expect(Math.abs(last - (1400 - RAIL_WIDTH - PANEL_WIDTH.start - 8))).toBeLessThan(3)
   })
 
   it('puts the panel away when the chat is asked for', async () => {

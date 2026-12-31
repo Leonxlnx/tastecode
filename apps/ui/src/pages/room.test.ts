@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest'
+import { RAIL_WIDTH } from '../features/sidebar/layout'
 import { panelFits, railFits, roomIn } from './room'
 
-const at = (room: number) => ({ room, rail: 240 })
+const at = (room: number) => ({ room, rail: RAIL_WIDTH })
 /** The right panel at its narrowest. */
 const PANEL = 320
 
 describe('what a window has room for', () => {
-  it('has the sidebar beside a page from 720 px, and beside a page and the panel from 980', () => {
-    expect([719, 720].map((room) => railFits(at(room), 0))).toEqual([false, true])
-    expect([979, 980].map((room) => railFits(at(room), PANEL))).toEqual([false, true])
+  it('has the sidebar beside a page from 768 px, and beside a page and the panel from 1024', () => {
+    expect([767, 768].map((room) => railFits(at(room), 0))).toEqual([false, true])
+    expect([1023, 1024].map((room) => railFits(at(room), PANEL))).toEqual([false, true])
   })
 
   it('has the panel beside a chat from 700 px, the sidebar folded for it', () => {

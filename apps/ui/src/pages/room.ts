@@ -14,7 +14,8 @@ export type Room = {
 
 /** The least a page is used at beside the sidebar; with the panel open too, what is left of it. */
 const PAGE_BESIDE_RAIL = 480
-const PAGE_BETWEEN = 420
+// The 288 px sidebar and 320 px panel can both stay open in a 1024 px window.
+const PAGE_BETWEEN = 416
 /** The least a chat is used at beside the right panel at its narrowest. */
 const CHAT_BESIDE_PANEL = 380
 

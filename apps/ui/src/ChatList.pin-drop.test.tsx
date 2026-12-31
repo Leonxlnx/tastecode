@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PIN_STEP, RAIL_WIDTH, ROW_STEP } from './features/sidebar/layout'
 
 // The designer's demo chats (a plain browser, no host): example projects to order.
 vi.mock('./host', async (original) => {
@@ -14,7 +15,6 @@ const { ChatList } = await import('./ChatList')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const ROW = 30
 const proto = HTMLElement.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
 proto['animate'] ??= () => ({
@@ -25,8 +25,8 @@ proto['animate'] ??= () => ({
   onfinish: null,
 })
 
-// happy-dom lays nothing out: every shown row is 30 px tall, one under the other, in a
-// 240 px wide list; rows folded away (Show more) take no room.
+// happy-dom lays nothing out. Pins have a project line, and folded rows take no room.
+const step = (row: HTMLElement) => (row.hasAttribute('data-pin') ? PIN_STEP : ROW_STEP)
 const realRect = HTMLElement.prototype.getBoundingClientRect
 const realRects = HTMLElement.prototype.getClientRects
 function folded(el: Element) {
@@ -37,16 +37,16 @@ function shownRows() {
 }
 beforeEach(() => {
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
-    if (this.classList.contains('yl-chats')) return new DOMRect(0, 0, 240, 4000)
+    if (this.classList.contains('yl-chats')) return new DOMRect(0, 0, RAIL_WIDTH, 4000)
     if (this.classList.contains('yl-chats__pins')) {
-      const rows = [...this.querySelectorAll<HTMLElement>('.yl-crow')]
-      const tops = rows.map((one) => one.getBoundingClientRect().top)
-      return new DOMRect(0, Math.min(...tops), 240, rows.length * ROW)
+      return new DOMRect(0, 0, RAIL_WIDTH, this.children.length * PIN_STEP)
     }
     const row = this.classList.contains('yl-crow') ? this : null
     if (row) {
-      const at = shownRows().indexOf(row)
-      return new DOMRect(0, at * ROW, 240, at < 0 ? 0 : ROW)
+      const rows = shownRows()
+      const at = rows.indexOf(row)
+      const top = rows.slice(0, at).reduce((sum, one) => sum + step(one), 0)
+      return new DOMRect(0, top, RAIL_WIDTH, at < 0 ? 0 : step(row))
     }
     return realRect.call(this)
   }
@@ -120,6 +120,15 @@ async function drag(title: string, path: { x: number; y: number }[], end: 'up' |
 describe('Pinned', () => {
   const pinnedTitles = () =>
     [...host.querySelectorAll('.yl-chats__pins .yl-crow__text')].map((one) => one.textContent)
+
+  it('inserts a chat between two taller pins near the new right edge', async () => {
+    await show()
+    const [first, second] = pinnedTitles()
+    const title = 'Offline transcript cache'
+    await drag(title, [{ x: RAIL_WIDTH - 5, y: PIN_STEP + 10 }])
+    expect(pinnedTitles()).toEqual([first, title, second])
+    expect(onSelect).not.toHaveBeenCalled()
+  })
 
   it('keeps a pinned chat pinned when it is let go outside the list', async () => {
     await show()

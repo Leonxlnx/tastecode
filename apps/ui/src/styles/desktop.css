@@ -1488,7 +1488,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   top: 0;
   right: 8px;
   left: 8px;
-  height: 28px;
+  height: var(--yl-row-h);
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   background: var(--nd-active-bg);
@@ -1709,7 +1709,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
    toggle continues their row: its panel is as tall as they are and starts 9px after the last
    one, which is 7px into its 28px button. */
 [data-platform='darwin'] .nd {
-  --nd-rail-w: 264px;
   --nd-toggle-park: 78px;
 }
 
@@ -1726,7 +1725,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 [data-platform='darwin'][data-fullscreen] .nd {
-  --nd-rail-w: 240px;
   --nd-toggle-park: 16px;
 }
 
@@ -3645,7 +3643,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-chats__section + .yl-chats__section {
-  margin-top: 10px;
+  margin-top: 12px;
+}
+
+.yl-chats .yl-chats__head,
+.yl-chats .yl-cgroup {
+  height: var(--yl-row-h);
+  font-size: 13px;
 }
 
 .yl-chats__head {
@@ -3684,6 +3688,15 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text-2);
 }
 
+.yl-chats .yl-chats__organize:is(:hover, [aria-expanded='true']) {
+  color: var(--nd-text);
+}
+
+.yl-chats__head[data-flip='head:pinned'] .yl-chats__organize {
+  margin: 0 -5px 0 auto;
+  padding: 0 5px;
+}
+
 .yl-chats__chevron {
   transition: rotate 200ms var(--nd-glide);
 }
@@ -3698,7 +3711,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-chats__group--project + .yl-chats__group--project {
-  margin-top: 2px;
+  margin-top: 8px;
 }
 
 .yl-chats__group--label + .yl-chats__group--label {
@@ -3768,11 +3781,66 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-crow {
   position: relative;
   flex: none;
-  height: 28px;
-  margin-top: 2px;
+  height: var(--yl-row-h);
+  margin-top: var(--yl-row-gap);
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   transition: background-color var(--dur-hover) ease;
+}
+
+.yl-chats__group--project .yl-crow,
+.yl-chats__group--project .yl-chats__more {
+  margin-left: 12px;
+}
+
+.yl-crow[data-pin] {
+  height: var(--yl-pin-h);
+}
+
+.yl-crow[data-pin] .yl-crow__main,
+.yl-chats__ghost[data-pin] {
+  padding-bottom: 18px;
+  color: var(--nd-text);
+  font-weight: 500;
+}
+
+.yl-crow__mark > .yl-pin {
+  color: var(--nd-text-3);
+}
+
+.yl-crow__project {
+  position: absolute;
+  left: 31px;
+  bottom: 1px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: calc(100% - 92px);
+  height: 24px;
+  padding: 0 4px;
+  border-radius: calc(var(--yl-r-control) - 4px);
+  outline-offset: -1px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  white-space: nowrap;
+}
+
+.yl-crow__project > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yl-crow__project .nd-chevron {
+  flex: none;
+}
+
+button.yl-crow__project:is(:hover, :focus-visible, [aria-expanded='true']) {
+  color: var(--nd-text);
+  background: var(--nd-row-hover);
+}
+
+.yl-crow[data-pin] :is(.yl-crow__input, .yl-crow__field) {
+  bottom: 20px;
 }
 
 .yl-crow[data-current]::before {
@@ -3798,7 +3866,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-radius: inherit;
   corner-shape: inherit;
   color: var(--nd-row-text);
-  font: 400 14px / 16px var(--font-ui);
+  font: 400 15px / 20px var(--font-ui);
   text-align: left;
   transition: color var(--dur-hover) ease;
 }
@@ -3901,11 +3969,13 @@ html[data-away] .yl-working {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  mask-image: linear-gradient(to left, transparent, #000 18px);
+  text-overflow: ellipsis;
 }
 
 .yl-crow__text {
-  display: inline-block;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .yl-crow__end {
@@ -3935,15 +4005,15 @@ html[data-away] .yl-working {
 
 .yl-crow__actions {
   position: absolute;
-  top: 3px;
-  right: 3px;
+  top: calc(50% - 12px);
+  right: 4px;
   display: flex;
   opacity: 0;
   pointer-events: none;
 }
 
 .yl-crow:is(:hover, [data-menu], :has(:focus-visible)) .yl-crow__room {
-  width: 36px;
+  width: 42px;
 }
 
 .yl-crow:is(:hover, [data-menu], :has(:focus-visible)) .yl-crow__meta {
@@ -3960,8 +4030,8 @@ html[data-away] .yl-working {
 .yl-crow__act {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: calc(var(--yl-r-control) - 3px);
   corner-shape: squircle;
   color: var(--nd-text-3);
@@ -3989,7 +4059,7 @@ html[data-away] .yl-working {
   opacity: 0;
   pointer-events: none;
   transform-origin: calc(100% * 30 / 38) 50%;
-  scale: 1.19 1.27;
+  scale: 1.15 1.23;
   transition:
     scale 280ms var(--nd-glide),
     opacity 180ms ease;
@@ -4035,7 +4105,7 @@ html[data-away] .yl-working {
   outline: none;
   background: transparent;
   color: var(--nd-text);
-  font: 400 14px / 16px var(--font-ui);
+  font: 400 15px / 20px var(--font-ui);
 }
 
 .yl-cproj {
@@ -4043,59 +4113,37 @@ html[data-away] .yl-working {
   display: flex;
   align-items: center;
   gap: 9px;
-  height: 28px;
+  height: var(--yl-row-h);
   padding: 0 10px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  color: var(--nd-text-2);
-  font: 500 14px / 16px var(--font-ui);
-  text-align: left;
-  transition:
-    background-color var(--dur-hover) ease,
-    color var(--dur-hover) ease;
-}
-
-.yl-cproj__row:hover > .yl-cproj {
   color: var(--nd-text);
+  font: 500 15px / 20px var(--font-ui);
+  text-align: left;
+  transition: background-color var(--dur-hover) ease;
 }
 
 .yl-cproj__icon {
   display: grid;
+  flex: none;
   place-items: center;
   width: 16px;
   height: 16px;
   color: var(--nd-text-3);
 }
 
-.yl-cproj__icon > * {
-  grid-area: 1 / 1;
-  transition:
-    opacity 140ms ease,
-    scale 200ms var(--nd-glide),
-    rotate 200ms var(--nd-glide);
-}
-
 .yl-cproj__chevron {
-  opacity: 0;
-  scale: 0.6;
+  flex: none;
+  margin: 0 auto 0 -5px;
+  color: var(--nd-text-3);
+  transition: rotate 200ms var(--nd-glide);
 }
 
 .yl-cproj[aria-expanded='false'] .yl-cproj__chevron {
   rotate: -90deg;
 }
 
-.yl-cproj__row:hover > .yl-cproj .yl-cproj__icon .nd-icon {
-  opacity: 0;
-  scale: 0.6;
-}
-
-.yl-cproj__row:hover > .yl-cproj .yl-cproj__chevron {
-  opacity: 1;
-  scale: 1;
-}
-
 .yl-cproj__name {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4104,6 +4152,7 @@ html[data-away] .yl-working {
 
 .yl-cproj__mark {
   display: grid;
+  flex: none;
   place-items: center;
   width: 16px;
   margin-right: -3px;
@@ -4132,15 +4181,15 @@ html[data-away] .yl-working {
 
 .yl-cproj__new {
   position: absolute;
-  top: 3px;
-  right: 3px;
+  top: calc(50% - 12px);
+  right: 4px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease;
 }
 
 .yl-cproj__row:is(:hover, :has(:focus-visible)) .yl-cproj__room {
-  width: 18px;
+  width: 20px;
 }
 
 .yl-cproj__row:is(:hover, :has(:focus-visible)) .yl-cproj__mark {
@@ -4156,7 +4205,7 @@ html[data-away] .yl-working {
   display: flex;
   flex: none;
   align-items: center;
-  height: 24px;
+  height: 28px;
   margin-top: 2px;
   padding: 0 10px 0 35px;
   border-radius: var(--yl-r-control);
@@ -4187,7 +4236,7 @@ html[data-away] .yl-working {
 .yl-chats__empty {
   display: flex;
   align-items: center;
-  height: 28px;
+  height: var(--yl-row-h);
   margin-top: 2px;
   padding-left: 35px;
   color: var(--nd-text-3);
@@ -4270,13 +4319,13 @@ html[data-away] .yl-working {
   column-gap: 9px;
   align-items: center;
   box-sizing: border-box;
-  height: 28px;
+  height: var(--yl-row-h);
   padding: 0 10px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   background: var(--nd-main-bg);
   color: var(--nd-text);
-  font: 400 14px / 16px var(--font-ui);
+  font: 400 15px / 20px var(--font-ui);
   white-space: nowrap;
   border: 0.5px solid var(--yl-menu-edge);
   background-clip: padding-box;
@@ -4304,7 +4353,7 @@ html[data-away] .yl-working {
   .yl-pin__head,
   .yl-pin__needle,
   .yl-pin__body,
-  .yl-cproj__icon > *,
+  .yl-cproj__chevron,
   .yl-cgroup__chevron,
   .yl-chats__pins,
   .yl-chats__list[data-dragging] .yl-chats__pins > .yl-crow,

@@ -110,6 +110,28 @@ async function drag(name: string, to: { x: number; y: number }, end: 'up' | 'esc
 }
 
 describe('ordering projects', () => {
+  it('keeps a folded project’s place while all of its chats are pinned', async () => {
+    const pinned = ['push-done', 'qr-pairing', 'offline-cache']
+    localStorage.setItem('yolren.chats', JSON.stringify({ pinned }))
+    await show()
+    expect(shown()).toEqual(['yolren', 'tastecode', 'infra'])
+    expect([...host.querySelectorAll('.yl-crow__project')].map((one) => one.textContent)).toEqual([
+      'mobile',
+      'mobile',
+      'mobile',
+    ])
+    await act(async () => {
+      head('tastecode').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }),
+      )
+    })
+    expect(shown()).toEqual(['yolren', 'infra', 'tastecode'])
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Unpin"]')!.click())
+    expect(shown()).toEqual(['yolren', 'infra', 'mobile', 'tastecode'])
+    expect(head('mobile').getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(head('mobile'))
+  })
+
   it('moves a project with Alt+Down and Alt+Up, and keeps the order on restart', async () => {
     await show()
     expect(shown()).toEqual(NAMES)

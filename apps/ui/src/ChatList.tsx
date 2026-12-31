@@ -91,6 +91,7 @@ import { CarryMenu } from './features/carry/CarryMenu'
 import { carryOn } from './features/carry/carry'
 import { isMuted, setMuted, useMuted } from './features/sidebar/muted'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
+import { PIN_HEIGHT, PIN_STEP, ROW_GAP, ROW_HEIGHT, ROW_STEP } from './features/sidebar/layout'
 import {
   loadChatOrder,
   loadProjectOrder,
@@ -140,7 +141,6 @@ const SAID: Record<ChatStatus, string> = {
     never next to real ones. */
 const EXAMPLES = host.demo
 
-const STEP = 30
 const DRAG_FROM = 4
 const SLACK = 12
 const EDGE = 28
@@ -167,17 +167,30 @@ type Drag = {
 /** A project held to be put somewhere else: its header's box and how far it has moved. */
 type Lifted = { id: string; box: DOMRect; dx: number; dy: number }
 
+/** A folder's own header, or its name below one particular pinned chat. */
+type ProjectTarget = { path: string; pin: string | null }
+
 const shownRow = (row: HTMLElement) =>
   row.getClientRects().length > 0 && !row.closest('.yl-acc:not([data-open])')
 
-function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; agent?: string }) {
+function Mark({
+  status,
+  id,
+  agent,
+  pinned,
+}: {
+  status: ChatStatus | null
+  id: string
+  agent?: string
+  pinned?: boolean
+}) {
   // Which agent works on it: its own mark, one calm sign (WorkingMark.tsx).
   if (status === 'running')
     return agent ? <WorkingMark agent={agent} /> : <RunningIcon {...runningLook(id)} />
   if (status === 'failed') return <FailedIcon />
   if (status === 'waiting') return <WaitingIcon />
   if (status === 'ready') return <span className="yl-dot" />
-  return null
+  return pinned ? <PinIcon size={15} pinned /> : null
 }
 
 function loudest(chats: Chat[]): ChatStatus | null {
@@ -243,8 +256,8 @@ export function ChatList({
   // The projects its chat can be carried on in, as they were when that was asked for.
   const [carryPlaces, setCarryPlaces] = useState<Project[]>([])
   // A project's menu (right-click on its row), and a project being renamed.
-  const [menuProject, setMenuProject] = useState<string | null>(null)
-  const [renamingProject, setRenamingProject] = useState<string | null>(null)
+  const [menuProject, setMenuProject] = useState<ProjectTarget | null>(null)
+  const [renamingProject, setRenamingProject] = useState<ProjectTarget | null>(null)
   // Archived opens on demand, as the classic client's did.
   const [archivedOpen, setArchivedOpen] = useState(false)
   const [snoozedOpen, setSnoozedOpen] = useState(false)
@@ -267,8 +280,8 @@ export function ChatList({
   const menuReturn = useRef<HTMLElement | null>(null)
   const flipFrom = useRef<Snapshot | null>(null)
   const windowPlaces = useRef<(() => Snapshot) | null>(null)
-  // All chats: the row the arrow keys last went to (kept made while not in view); `n` counts
-  // the moves, so going back to the same row moves the focus again.
+  // The last row reached by keyboard (kept made while outside the scroll window).
+  // Count the moves so going back to the same chat after pinning moves the focus again.
   const [aim, setAim] = useState<{ id: string; n: number } | null>(null)
   const suppressClick = useRef(false)
   const keepFocus = useRef(false)
@@ -278,20 +291,14 @@ export function ChatList({
   const refocus = useRef<string | null>(null)
   const refocusProject = useRef<string | null>(null)
 
+  const projects = projectsOf(chats, EXAMPLES, places, projectOrder, view.sort)
   const {
     pinned: pins,
     sections,
     snoozed,
     archived,
-  } = organize(
-    chats,
-    pinned,
-    view,
-    now,
-    hold,
-    projectsOf(chats, EXAMPLES, places, projectOrder, view.sort),
-    order,
-  )
+  } = organize(chats, pinned, view, now, hold, projects, order)
+  const pinProjects = pins.length ? new Map(projects.map((one) => [one.id, one])) : null
   const label = ORGANIZE.find((one) => one.id === view.organize)!.label
   const dragged = drag ? chats.find((chat) => chat.id === drag.id) : undefined
 
@@ -368,6 +375,13 @@ export function ChatList({
     moving(place)
     if (keptThere(id)) pinChat(id, false)
     setChats(({ chats, pinned }) => ({ chats, pinned: pinned.filter((one) => one !== id) }))
+  }
+
+  const togglePin = (chat: Chat, fromKeys: boolean) => {
+    // The row moves to a new section. Keep keyboard focus on it, or its folded folder.
+    if (fromKeys) setAim((was) => ({ id: chat.id, n: (was?.n ?? 0) + 1 }))
+    if (pinned.includes(chat.id)) unpin(chat.id)
+    else pin(chat.id)
   }
 
   /** The chats of a chat's project as the Projects view lists them (none in other views). */
@@ -602,16 +616,15 @@ export function ChatList({
   const pickForChat = (choice: string) => {
     if (!menuOf) return
     if (choice === 'rename') keepFocus.current = true
-    doForChat(choice, menuOf)
+    doForChat(choice, menuOf, menuKeys)
   }
 
   /** What a chat's menu does, for its row's and the Mac's menu bar (features/menubar). */
-  const doForChat = (choice: string, one: Chat) => {
+  const doForChat = (choice: string, one: Chat, fromKeys = false) => {
     if (choice === 'tab') {
       open(one, true)
     } else if (choice === 'pin') {
-      if (pinned.includes(one.id)) unpin(one.id)
-      else pin(one.id)
+      togglePin(one, fromKeys)
     } else if (choice === 'rename') {
       startRename(one.id)
     } else if (choice === 'read') {
@@ -667,20 +680,20 @@ export function ChatList({
   const placeOf = (id: string) => places?.find((one) => one.path === id)
 
   const openProjectMenu = (
-    id: string,
+    target: ProjectTarget,
     anchor: HTMLElement,
-    back: HTMLElement,
     point: { x: number; y: number } | null,
+    fromKeys = point === null,
   ) => {
     menuAnchor.current = anchor
-    menuReturn.current = back
+    menuReturn.current = anchor
     setMenuPoint(point)
-    setMenuProject(id)
-    setMenuKeys(point === null)
+    setMenuProject(target)
+    setMenuKeys(fromKeys)
     setMenu('project')
   }
 
-  const projectMenuOf = menuProject ? placeOf(menuProject) : undefined
+  const projectMenuOf = menuProject ? placeOf(menuProject.path) : undefined
   /** The real chats in the project the menu is for, the archived ones too. */
   const projectChats = projectMenuOf
     ? chats.filter((chat) => chat.real && chat.project === projectMenuOf.path)
@@ -690,16 +703,14 @@ export function ChatList({
     if (!projectMenuOf) return
     keepFocus.current = true
     projectEditing.current = projectMenuOf.path
-    setRenamingProject(projectMenuOf.path)
+    setRenamingProject(menuProject)
   }
 
   const lookProject = () => {
     if (!projectMenuOf) return
     keepFocus.current = true
     lookAnchor.current =
-      list.current?.querySelector<HTMLElement>(
-        `[data-flip="project:${CSS.escape(projectMenuOf.path)}"] .yl-cproj__icon`,
-      ) ?? null
+      menuAnchor.current?.querySelector<HTMLElement>('.yl-cproj__icon') ?? menuAnchor.current
     setLookFor(projectMenuOf.path)
   }
 
@@ -710,9 +721,70 @@ export function ChatList({
     setRenamingProject(null)
     const name = value?.trim()
     if (name && name !== placeOf(path)?.name) renamePlace(path, name)
-    list.current
-      ?.querySelector<HTMLElement>(`[data-flip="project:${CSS.escape(path)}"] .yl-cproj`)
-      ?.focus({ preventScroll: true })
+    menuReturn.current?.focus({ preventScroll: true })
+  }
+
+  const projectField = (project: Project) => (
+    <input
+      className="f-sidebar-rename"
+      aria-label="Project name"
+      defaultValue={project.name}
+      spellCheck={false}
+      autoComplete="off"
+      ref={(input) => {
+        if (input && document.activeElement !== input) {
+          input.focus({ preventScroll: true })
+          input.select()
+        }
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (e.nativeEvent.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return
+        // Enter must not also click the project button when it gets focus back.
+        e.preventDefault()
+        endProjectRename(project.id, e.key === 'Enter' ? e.currentTarget.value : null)
+      }}
+      onBlur={(e) => endProjectRename(project.id, e.currentTarget.value)}
+    />
+  )
+
+  const pinSource = (chat: Chat, interactive = true) => {
+    const project = pinProjects?.get(chat.project)
+    if (!project) return null
+    if (!interactive || !project.id || !placeOf(project.id))
+      return (
+        <span className="yl-crow__project">
+          <span>{project.name}</span>
+        </span>
+      )
+    const target = { path: project.id, pin: chat.id }
+    const menuOpen = menu === 'project' && menuProject?.pin === chat.id
+    const renamingSource = renamingProject?.pin === chat.id
+    return (
+      <>
+        <button
+          className="yl-crow__project"
+          aria-label={`Project options for ${project.name}`}
+          aria-haspopup="dialog"
+          aria-expanded={menuOpen}
+          title={`${project.name}\n${project.path}`}
+          tabIndex={renamingSource ? -1 : undefined}
+          onClick={(e) => {
+            if (menuOpen) return closeMenu(false)
+            openProjectMenu(target, e.currentTarget, null, e.detail === 0)
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            const at = e.button === 2 ? { x: e.clientX, y: e.clientY } : null
+            openProjectMenu(target, e.currentTarget, at)
+          }}
+        >
+          <span>{project.name}</span>
+          <ChevronIcon size={12} />
+        </button>
+        {renamingSource && projectField(project)}
+      </>
+    )
   }
 
   /* ---------- Renaming ---------- */
@@ -760,20 +832,21 @@ export function ChatList({
         : null
     }
     const rect = box.getBoundingClientRect()
-    if (y < rect.top - 28 - SLACK || y > rect.bottom + SLACK) return null
+    if (y < rect.top - ROW_HEIGHT - SLACK || y > rect.bottom + SLACK) return null
     const others = pinned.length - (from === null ? 0 : 1)
     let at = 0
-    for (let slot = 0; slot < others; slot++) if (y > rect.top + slot * STEP + 2 + 14) at++
+    for (let slot = 0; slot < others; slot++)
+      if (y > rect.top + slot * PIN_STEP + ROW_GAP + PIN_HEIGHT / 2) at++
     return at
   }
 
   const shiftOf = (index: number) => {
     if (!drag || drag.over === null) return 0
     const { from, over } = drag
-    if (from === null) return index >= over ? STEP : 0
+    if (from === null) return index >= over ? PIN_STEP : 0
     if (index === from) return 0
     const without = index < from ? index : index - 1
-    return ((without < over ? without : without + 1) - index) * STEP
+    return ((without < over ? without : without + 1) - index) * PIN_STEP
   }
 
   const press = (e: ReactPointerEvent<HTMLButtonElement>, chat: Chat) => {
@@ -1028,10 +1101,9 @@ export function ChatList({
     if (next.every((id, index) => id === ids[index])) return false
     const group = new Set(ids)
     let at = 0
-    const all = sections.flatMap((one) =>
-      one.kind !== 'project' || one.project === NO_FOLDER
-        ? []
-        : [group.has(one.project.id) ? next[at++]! : one.project.id],
+    // Reorder the visible slots without losing the places of folders now in Pinned.
+    const all = projects.flatMap((one) =>
+      one === NO_FOLDER ? [] : [group.has(one.id) ? next[at++]! : one.id],
     )
     if (taken) flipFrom.current = taken
     else moving()
@@ -1206,7 +1278,7 @@ export function ChatList({
     const at = from ? chats.findIndex((chat) => `chat:${chat.id}` === from) : -1
     if (at < 0) return
     const view = scroller.current?.getBoundingClientRect().height ?? 0
-    const page = Math.max(1, Math.floor(view / STEP) - 1)
+    const page = Math.max(1, Math.floor(view / ROW_STEP) - 1)
     const to =
       e.key === 'ArrowUp'
         ? at - 1
@@ -1251,9 +1323,17 @@ export function ChatList({
   // into view.
   useLayoutEffect(() => {
     if (!aim) return
-    const main = scroller.current?.querySelector<HTMLElement>(
+    let main = scroller.current?.querySelector<HTMLElement>(
       `[data-flip="chat:${CSS.escape(aim.id)}"] .yl-crow__main`,
     )
+    if (!main || main.closest('[inert]')) {
+      const section = sections.find((one) => one.chats.some((chat) => chat.id === aim.id))
+      if (!section) return
+      const header = scroller.current?.querySelector<HTMLElement>(
+        `[data-flip="${CSS.escape(section.key)}"]`,
+      )
+      main = header?.matches('button') ? header : header?.querySelector('.yl-cproj')
+    }
     if (!main) return
     main.focus({ preventScroll: true })
     main.scrollIntoView({ block: 'nearest' })
@@ -1271,6 +1351,7 @@ export function ChatList({
         className="yl-crow"
         data-flip={`chat:${chat.id}`}
         data-status={chat.status}
+        data-pin={isPinned || undefined}
         data-current={current || undefined}
         data-menu={menuOpen || undefined}
         data-renaming={isRenaming || undefined}
@@ -1282,6 +1363,7 @@ export function ChatList({
         <span className="yl-crow__field" aria-hidden />
         <button
           className="yl-crow__main"
+          aria-description={isPinned ? pinProjects?.get(chat.project)?.name : undefined}
           aria-current={current ? 'page' : undefined}
           tabIndex={isRenaming ? -1 : undefined}
           aria-keyshortcuts={
@@ -1305,7 +1387,7 @@ export function ChatList({
           onKeyDown={(e) => onRowKey(e, chat, pinAt)}
         >
           <span className="yl-crow__mark" key={chat.status}>
-            <Mark status={chat.status} id={chat.id} agent={chat.agent} />
+            <Mark status={chat.status} id={chat.id} agent={chat.agent} pinned={isPinned} />
             {SAID[chat.status] && <span className="yl-sr">{SAID[chat.status]}: </span>}
           </span>
           <span className="yl-crow__title" title={chat.title}>
@@ -1325,6 +1407,7 @@ export function ChatList({
             </span>
           </span>
         </button>
+        {isPinned && pinSource(chat)}
         {isRenaming && (
           <input
             className="yl-crow__input"
@@ -1340,10 +1423,10 @@ export function ChatList({
             }}
             onKeyDown={(e) => {
               e.stopPropagation()
-              if (e.nativeEvent.isComposing) return
+              if (e.nativeEvent.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return
+              e.preventDefault()
               const field = e.currentTarget
-              if (e.key === 'Enter') endRename(field.value, field.scrollLeft)
-              else if (e.key === 'Escape') endRename(null, field.scrollLeft)
+              endRename(e.key === 'Enter' ? field.value : null, field.scrollLeft)
             }}
             onBlur={(e) => endRename(e.currentTarget.value, e.currentTarget.scrollLeft)}
           />
@@ -1353,7 +1436,7 @@ export function ChatList({
             className="yl-crow__act"
             aria-label={isPinned ? 'Unpin' : 'Pin'}
             aria-pressed={isPinned}
-            onClick={() => (isPinned ? unpin(chat.id) : pin(chat.id))}
+            onClick={(e) => togglePin(chat, e.detail === 0)}
           >
             <PinIcon pinned={isPinned} />
           </button>
@@ -1402,7 +1485,7 @@ export function ChatList({
                     <WindowedRows
                       items={entry}
                       flipOf={(chat) => `chat:${chat.id}`}
-                      step={STEP}
+                      step={ROW_STEP}
                       scroller={scroller}
                       keep={madeAlways}
                     >
@@ -1431,9 +1514,30 @@ export function ChatList({
     )
   }
 
-  const pinsRoom = drag && drag.from === null && drag.over !== null ? STEP : 0
+  const pinsRoom = drag && drag.from === null && drag.over !== null ? PIN_STEP : 0
   const archivedShown = archivedOpen || archived.some((chat) => chat.id === selected)
   const snoozedShown = snoozedOpen || snoozed.some((chat) => chat.id === selected)
+  const onlyPins = pins.length > 0 && sections.length === 0
+  const organizeControl = (
+    <button
+      ref={organizeButton}
+      className="yl-chats__organize"
+      aria-label={`Organize chats: ${label}`}
+      aria-haspopup="dialog"
+      aria-expanded={menu === 'organize'}
+      title={onlyPins ? 'Organize chats' : undefined}
+      onClick={(e) => openOrganize(e.detail === 0)}
+    >
+      {onlyPins ? (
+        <SortIcon />
+      ) : (
+        <>
+          <SwapText text={label} />
+          <ChevronIcon size={12} className="yl-chats__chevron" />
+        </>
+      )}
+    </button>
+  )
 
   return (
     <nav ref={scroller} className="yl-chats" aria-label="Chats">
@@ -1476,6 +1580,7 @@ export function ChatList({
               data-over={drag?.over != null || undefined}
             >
               Pinned
+              {onlyPins && organizeControl}
             </h2>
             <div ref={pinsBox} className="yl-chats__pins" style={{ paddingBottom: pinsRoom }}>
               {pins.map((chat, index) => row(chat, index))}
@@ -1483,27 +1588,21 @@ export function ChatList({
           </section>
         )}
 
-        <section className="yl-chats__section">
-          <h2 className="yl-chats__head" data-flip="head:chats">
-            <button
-              ref={organizeButton}
-              className="yl-chats__organize"
-              aria-label={`Organize chats: ${label}`}
-              aria-haspopup="dialog"
-              aria-expanded={menu === 'organize'}
-              onClick={(e) => openOrganize(e.detail === 0)}
-            >
-              <SwapText text={label} />
-              <ChevronIcon size={12} className="yl-chats__chevron" />
-            </button>
-          </h2>
-          {chats.length === 0 && known && (
+        <section className="yl-chats__section" hidden={onlyPins}>
+          {!onlyPins && (
+            <h2 className="yl-chats__head" data-flip="head:chats">
+              {organizeControl}
+            </h2>
+          )}
+          {chats.length === 0 && sections.length === 0 && known && (
             <div className="yl-chats__empty yl-chats__empty--none">No chats yet</div>
           )}
           {sections.map((section) => {
             if (section.kind === 'project') {
               const unfolded = !view.collapsed.includes(section.key)
               const quiet = unfolded ? null : loudest(section.chats)
+              const renamingHeader =
+                renamingProject?.path === section.project.id && !renamingProject.pin
               return (
                 <div
                   key={section.key}
@@ -1532,7 +1631,11 @@ export function ChatList({
                         if (placeOf(section.project.id)) {
                           e.preventDefault()
                           const at = e.button === 2 ? { x: e.clientX, y: e.clientY } : null
-                          openProjectMenu(section.project.id, e.currentTarget, e.currentTarget, at)
+                          openProjectMenu(
+                            { path: section.project.id, pin: null },
+                            e.currentTarget,
+                            at,
+                          )
                           return
                         }
                         // A folder's icon and colour (the user's ask); not No folder's, nor
@@ -1552,7 +1655,6 @@ export function ChatList({
                             className={colorClass(hueOf(section.project.id))}
                           />
                         )}
-                        <ChevronIcon className="yl-cproj__chevron" />
                       </span>
                       <span
                         className="yl-cproj__name"
@@ -1564,6 +1666,7 @@ export function ChatList({
                       >
                         {section.project.name}
                       </span>
+                      <ChevronIcon size={12} className="yl-cproj__chevron" />
                       {quiet && (
                         <span className="yl-cproj__mark" key={quiet}>
                           <Mark
@@ -1575,31 +1678,9 @@ export function ChatList({
                       )}
                       <span className="yl-cproj__room" aria-hidden />
                     </button>
-                    {renamingProject === section.project.id && (
-                      <input
-                        className="f-sidebar-rename"
-                        aria-label="Project name"
-                        defaultValue={section.project.name}
-                        spellCheck={false}
-                        autoComplete="off"
-                        ref={(input) => {
-                          if (input && document.activeElement !== input) {
-                            input.focus({ preventScroll: true })
-                            input.select()
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          e.stopPropagation()
-                          if (e.nativeEvent.isComposing) return
-                          if (e.key === 'Enter')
-                            endProjectRename(section.project.id, e.currentTarget.value)
-                          else if (e.key === 'Escape') endProjectRename(section.project.id, null)
-                        }}
-                        onBlur={(e) => endProjectRename(section.project.id, e.currentTarget.value)}
-                      />
-                    )}
+                    {renamingHeader && projectField(section.project)}
                     <button
-                      className={`yl-crow__act yl-cproj__new${renamingProject === section.project.id ? ' f-sidebar-away' : ''}`}
+                      className={`yl-crow__act yl-cproj__new${renamingHeader ? ' f-sidebar-away' : ''}`}
                       aria-label={`New chat in ${section.project.name}`}
                       onClick={(e) => onNewChat(section.project.id, e.metaKey || e.ctrlKey)}
                       onMouseDown={(e) => {
@@ -1664,7 +1745,7 @@ export function ChatList({
                 <WindowedRows
                   items={section.chats}
                   flipOf={(chat) => `chat:${chat.id}`}
-                  step={STEP}
+                  step={ROW_STEP}
                   scroller={scroller}
                   keep={madeAlways}
                   places={windowPlaces}
@@ -1871,6 +1952,7 @@ export function ChatList({
         anchor={menuAnchor}
         point={menuPoint}
         fromKeys={menuKeys}
+        onNewChat={menuProject?.pin ? onNewChat : undefined}
         onRename={renameProject}
         onLook={lookProject}
         onMove={() => moving()}
@@ -1921,17 +2003,25 @@ export function ChatList({
           <div
             ref={ghost}
             className="yl-chats__ghost"
+            data-pin={drag.from !== null || undefined}
             aria-hidden
             style={{
               left: drag.box.left + drag.dx,
               top: drag.box.top + drag.dy,
               width: drag.box.width,
+              height: drag.box.height,
             }}
           >
             <span className="yl-crow__mark">
-              <Mark status={dragged.status} id={dragged.id} agent={dragged.agent} />
+              <Mark
+                status={dragged.status}
+                id={dragged.id}
+                agent={dragged.agent}
+                pinned={drag.from !== null}
+              />
             </span>
             <span className="yl-crow__title">{dragged.title}</span>
+            {drag.from !== null && pinSource(dragged, false)}
           </div>,
           host,
         )}

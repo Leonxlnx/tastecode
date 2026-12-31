@@ -79,6 +79,17 @@ describe('the sidebar rows', () => {
     expect(page.querySelector('[aria-current="page"]')?.textContent).toContain('New chat')
   })
 
+  it('lets the highlight use the full row height while Waiting opens', () => {
+    chats = []
+    act(() => root.render(<ModuleNav active="new-chat" onSelect={() => {}} />))
+    chats = waits
+    act(() => root.render(<ModuleNav active="waiting" onSelect={() => {}} />))
+    const mark = page.querySelector<HTMLElement>('.yl-nav__card')!
+    // The opening row starts at zero. Its first measurement must not override the CSS height.
+    expect(mark.style.height).toBe('')
+    expect(mark.hasAttribute('data-away')).toBe(false)
+  })
+
   it('let the mark of the page that is up fade when another kind of page comes up', () => {
     act(() => root.render(<ModuleNav active="new-chat" onSelect={() => {}} />))
     const mark = page.querySelector<HTMLElement>('.yl-nav__card')!

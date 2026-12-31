@@ -3,6 +3,7 @@ import type { ChatSummary } from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { RAIL_WIDTH, ROW_STEP as ROW } from './features/sidebar/layout'
 
 // All chats with 2,000 chats made every row (2,001 rows, about 2 s to appear, a 7.9 s freeze
 // on the way back to Projects). Only the rows near the visible part are made now.
@@ -39,8 +40,7 @@ const { REST_MS } = await import('./features/sidebar/rest')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const ROW = 30
-const VIEW = 600
+const VIEW = 20 * ROW
 const proto = HTMLElement.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
 proto['animate'] ??= () => ({
@@ -51,7 +51,7 @@ proto['animate'] ??= () => ({
   onfinish: null,
 })
 
-// happy-dom lays nothing out: the list scrolls by `scrolled` px under a 600 px high sidebar;
+// happy-dom lays nothing out: the list scrolls by `scrolled` px under a 20-row sidebar;
 // the flat list starts at its top.
 let scrolled = 0
 const realRect = HTMLElement.prototype.getBoundingClientRect
@@ -60,11 +60,11 @@ let host: HTMLElement
 beforeEach(() => {
   scrolled = 0
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
-    if (this.classList.contains('yl-chats')) return new DOMRect(0, 0, 240, VIEW)
+    if (this.classList.contains('yl-chats')) return new DOMRect(0, 0, RAIL_WIDTH, VIEW)
     // Drop to pin, open at the list's top while a chat is held.
-    if (this.classList.contains('yl-chats__dropwrap')) return new DOMRect(0, 0, 240, ROW)
+    if (this.classList.contains('yl-chats__dropwrap')) return new DOMRect(0, 0, RAIL_WIDTH, ROW)
     if (this.parentElement?.classList.contains('yl-chats__group') && !this.dataset['flip'])
-      return new DOMRect(0, -scrolled, 240, 0)
+      return new DOMRect(0, -scrolled, RAIL_WIDTH, 0)
     return realRect.call(this)
   }
   localStorage.clear()

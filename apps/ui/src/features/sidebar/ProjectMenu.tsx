@@ -13,7 +13,7 @@ import { deleteChat } from '../../chat/store'
 import type { Chat } from '../../chats'
 import { ChoiceMenu, type Action, type Choice } from '../../ChoiceMenu'
 import { host, revealEntry } from '../../host'
-import { HistoryIcon, PencilIcon, PinIcon, TrashIcon } from '../../icons'
+import { HistoryIcon, PencilIcon, PinIcon, PlusIcon, TrashIcon } from '../../icons'
 import { FolderOpenIcon, ProjectIcon } from '../../pages/NavIcons'
 import { colorClass } from '../../projectLook'
 import { REVEAL } from '../../system'
@@ -35,6 +35,7 @@ export function ProjectMenu({
   anchor,
   point,
   fromKeys,
+  onNewChat,
   onRename,
   onLook,
   onMove,
@@ -51,6 +52,8 @@ export function ProjectMenu({
   anchor: RefObject<HTMLElement | null>
   point: { x: number; y: number } | null
   fromKeys: boolean
+  /** From a pin, the project may have no separate row with its own + button. */
+  onNewChat?: ((project: string) => void) | undefined
   onRename: () => void
   onLook: () => void
   /** The list is about to change: its rows glide to where they go. */
@@ -62,9 +65,10 @@ export function ProjectMenu({
   const [editor] = useEditors(open)
   const choices: Choice[] = place
     ? [
+        ...(onNewChat ? [{ id: 'new', label: 'New chat in project', icon: <PlusIcon /> }] : []),
         {
           id: 'pin',
-          label: place.pinned ? 'Unpin' : 'Pin',
+          label: (place.pinned ? 'Unpin' : 'Pin') + (onNewChat ? ' project' : ''),
           icon: <PinIcon pinned={place.pinned} />,
         },
         { id: 'rename', label: 'Rename', icon: <PencilIcon /> },
@@ -123,7 +127,8 @@ export function ProjectMenu({
 
   const pick = (id: string) => {
     if (!place) return
-    if (id === 'pin') {
+    if (id === 'new') onNewChat?.(place.path)
+    else if (id === 'pin') {
       onMove()
       pinPlace(place.path, !place.pinned)
     } else if (id === 'rename') onRename()
