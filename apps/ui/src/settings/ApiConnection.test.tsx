@@ -25,6 +25,11 @@ const { closeInnermost } = await import('./escape')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+HTMLElement.prototype.showPopover ??= () => {}
+HTMLElement.prototype.hidePopover ??= () => {}
+// The menus glide their highlight, which the test page can't.
+Element.prototype.animate ??= (() => ({ cancel: () => {}, finished: Promise.resolve() })) as never
+
 let root: Root
 let page: HTMLElement
 beforeEach(() => {

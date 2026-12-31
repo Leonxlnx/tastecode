@@ -66,6 +66,11 @@ const saved: FleetWorkflow = {
   ],
 }
 
+HTMLElement.prototype.showPopover ??= () => {}
+HTMLElement.prototype.hidePopover ??= () => {}
+// The menus glide their highlight, which the test page can't.
+Element.prototype.animate ??= (() => ({ cancel: () => {}, finished: Promise.resolve() })) as never
+
 let root: Root
 let el: HTMLElement
 const draw = (state: FleetState | null) => {
@@ -114,6 +119,8 @@ beforeEach(() => {
   fake.asked = []
   fake.answer = (action) => ((action as FleetAction).op === 'scan' ? { scan } : {})
   el = document.createElement('div')
+  // The menus open inside the app's root.
+  el.className = 'nd'
   document.body.append(el)
   root = createRoot(el)
 })

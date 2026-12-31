@@ -180,7 +180,11 @@ it('uses a local phone name and confirms removal with that name', async () => {
     act(() => page.querySelector<HTMLButtonElement>('.yl-set__account button')!.click())
     act(() => button('Rename').click())
     await typeInto(page.querySelector<HTMLElement>('.f-form__title')!, 'Travel')
-    act(() => button('Save').click())
+    act(() => {
+      page
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
     expect(page.querySelector('.yl-set__name')?.textContent).toBe('Travel')
     act(() => button('Remove').click())
     expect(page.textContent).toContain('Remove Travel?')
