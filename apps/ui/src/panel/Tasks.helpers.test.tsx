@@ -156,6 +156,29 @@ describe('subagents in the list of what works beside the chats', () => {
     expect(went).toEqual(['chat:y', ['y', 'd'], 'chat:y'])
   })
 
+  it('comes back from a page to where it stood, with the keyboard on that row', () => {
+    state.chats = [chat('x')]
+    const agents = [{ id: 'a1', label: 'Map it', state: 'done' as const, transcript: 't' }]
+    const workflow = { name: 'look-at-all', total: 1, ended: 1, failed: 0, agents }
+    state.helpers.set('x', [helper('a'), helper('w', { workflow })])
+    const { box, row, all } = pane()
+    const here = () => document.activeElement!.textContent
+    const button = (label: string) => box.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+    const list = box.querySelector('.yl-pane__body')!
+    list.scrollTop = 40
+    row('Look at all').querySelector<HTMLElement>('.yl-task__main')!.focus()
+    press(document.activeElement)
+    expect(document.activeElement).toBe(button('All tasks'))
+    // An agent that was opened still is after its conversation was read.
+    press(all('.f-flow__row')[0])
+    press(all('.f-flow__talk')[0])
+    press(button('Look at all'))
+    expect(here()).toBe('Open conversation')
+    press(button('All tasks'))
+    expect(here()).toContain('Look at all')
+    expect(box.querySelector('.yl-pane__body')!.scrollTop).toBe(40)
+  })
+
   it('has the run of a schedule that goes on under its own line, which opens its chat', () => {
     state.chats = [chat('x', { state: 'idle' }), chat('s')]
     const last = { outcome: 'started' as const, due: 1, at: Date.now() - 5_000, chat: 's' }

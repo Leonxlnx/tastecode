@@ -30,6 +30,7 @@ import {
 } from '../features/work/list'
 import { HelperMark, Progress, RunMark, TaskMark, useModelName } from '../features/work/parts'
 import { clearHelpers, useWork } from '../features/work/store'
+import { useWayBack } from '../features/work/wayBack'
 import {
   doingOf,
   failureOf,
@@ -123,6 +124,7 @@ export function TasksPane({ active, chat }: PaneProps) {
   }, [active])
 
   const shown = page?.beside === here ? work.find((one) => one.id === page.id) : undefined
+  const leaveFor = useWayBack(body, shown !== undefined)
   if (shown?.helper && shown.chat)
     return (
       <HelperView
@@ -147,7 +149,10 @@ export function TasksPane({ active, chat }: PaneProps) {
     if (!openIds.has(task.id) && task.status !== 'running') wantOutput(task.id)
     flip(task.id)
   }
-  const open = (id: string) => setPage({ beside: here, id })
+  const open = (id: string) => {
+    leaveFor(id)
+    setPage({ beside: here, id })
+  }
   /** `own`: its chat stands over it, or is the open one. */
   const row = (one: Work, own: boolean) =>
     one.task ? (
@@ -461,7 +466,7 @@ const HelperRow = memo(function HelperRow({
       data-past={live ? undefined : ''}
     >
       <div className="yl-task__row">
-        <button className="yl-task__main" onClick={() => onOpen(id)}>
+        <button className="yl-task__main" data-row={id} onClick={() => onOpen(id)}>
           <HelperMark helper={helper} agent={agent} />
           <Words
             title={title}

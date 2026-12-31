@@ -4,7 +4,7 @@
  * asked, what it does now and its result, and leads to its conversation where that can be read.
  * The phase at work stands open, and one something failed in; the others are a line each.
  */
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { ChatHelper, ChatWorkflow, ChatWorkflowAgent } from '@yolren/contracts'
 import { Markdown } from '../chat/Markdown'
 import { Clock } from '../features/subagents/parts'
@@ -55,18 +55,23 @@ function doneWords(agents: readonly ChatWorkflowAgent[], running: boolean): stri
     .join(' · ')
 }
 
+/** What of it was opened or closed by hand; the rest goes by what happens in it. */
+export type ByHand = ReadonlyMap<string, boolean>
+
 export function WorkflowAgents({
   helper,
   workflow,
+  hand,
+  onHand,
   onTalk,
 }: {
   helper: ChatHelper
   workflow: ChatWorkflow
+  hand: ByHand
+  onHand: (hand: ByHand) => void
   onTalk: (agent: string) => void
 }) {
-  // What was opened or closed by hand; the rest goes by what happens in it.
-  const [hand, setHand] = useState<ReadonlyMap<string, boolean>>(new Map())
-  const flip = (key: string, on: boolean) => setHand(new Map(hand).set(key, on))
+  const flip = (key: string, on: boolean) => onHand(new Map(hand).set(key, on))
   const running = helper.state === 'running'
   const phases = phasesOf(workflow)
   const now = running ? phaseNow(workflow) : undefined
@@ -196,7 +201,11 @@ function AgentRow({
             <p className="f-subagents-note">Its agent told no more of it.</p>
           )}
           {agent.transcript && (
-            <button className="yl-textbtn f-flow__talk" onClick={() => onTalk(agent.id)}>
+            <button
+              className="yl-textbtn f-flow__talk"
+              data-row={agent.id}
+              onClick={() => onTalk(agent.id)}
+            >
               Open conversation
             </button>
           )}

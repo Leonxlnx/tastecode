@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ChatHelper, ChatWorkflow, ChatWorkflowAgent } from '@yolren/contracts'
@@ -21,6 +21,12 @@ const AGENTS = [
 const FLOW: ChatWorkflow = { total: 22, ended: 7, failed: 1, phases: PHASES, agents: AGENTS }
 
 const talks: string[] = []
+function Opened(of: { helper: ChatHelper; workflow: ChatWorkflow }) {
+  const [hand, setHand] = useState<ReadonlyMap<string, boolean>>(new Map())
+  return (
+    <WorkflowAgents {...of} hand={hand} onHand={setHand} onTalk={(id) => void talks.push(id)} />
+  )
+}
 let root: ReturnType<typeof createRoot> | undefined
 afterEach(() => {
   act(() => root?.unmount())
@@ -33,11 +39,7 @@ function page(workflow: ChatWorkflow, state: ChatHelper['state'] = 'running') {
   document.body.append(box)
   root = createRoot(box)
   const helper: ChatHelper = { item: 'w', at: 0, state, workflow }
-  act(() =>
-    root!.render(
-      <WorkflowAgents helper={helper} workflow={workflow} onTalk={(id) => void talks.push(id)} />,
-    ),
-  )
+  act(() => root!.render(<Opened helper={helper} workflow={workflow} />))
   const all = (what: string) => [...box.querySelectorAll<HTMLElement>(what)]
   const texts = (what: string) => all(what).map((one) => one.textContent)
   const press = (what: string, words: string) =>

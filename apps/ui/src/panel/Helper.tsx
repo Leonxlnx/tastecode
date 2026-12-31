@@ -33,6 +33,7 @@ import { Clock } from '../features/subagents/parts'
 import { stopHelpers, useHelperTalk } from '../features/subagents/store'
 import { askedIn } from '../features/waiting/items'
 import { HelperMark } from '../features/work/parts'
+import { useWayBack } from '../features/work/wayBack'
 import {
   doingOf,
   HELPER_ENDS,
@@ -50,7 +51,7 @@ import { ArrowIcon, ChatIcon, RunningIcon, StopIcon, WaitingIcon } from '../icon
 import { askTab } from '../tabAsk'
 import { clockWords } from '../when'
 import { PaneHead, Tool } from './parts'
-import { Report, Said, WorkflowAgents } from './Workflow'
+import { Report, Said, WorkflowAgents, type ByHand } from './Workflow'
 
 /** Its state and its time, then what it is and its work; one that ended says when it began and
     ended. */
@@ -120,12 +121,18 @@ function Page({
   inner?: Ref<HTMLDivElement>
   children: ReactNode
 }) {
+  const crumb = useRef<HTMLSpanElement>(null)
+  // The row that led here is gone, and the keyboard's place with it: that is the way back now.
+  useEffect(() => {
+    if (document.activeElement === document.body)
+      crumb.current?.querySelector('button')?.focus({ preventScroll: true })
+  }, [])
   return (
     <>
       <PaneHead
         title={title}
         detail={
-          <span className="yl-side__crumb">
+          <span className="yl-side__crumb" ref={crumb}>
             <Tool label={back} onClick={onBack}>
               <ArrowIcon />
             </Tool>
@@ -163,8 +170,12 @@ export function HelperView({
 }) {
   /** The agent of a workflow whose conversation is read. */
   const [opened, setOpened] = useState<string | null>(null)
+  // Kept while that is read, as is where the page stood.
+  const [hand, setHand] = useState<ByHand>(new Map())
   const maker = useSummary(chat)?.agent
   const agent = helper.workflow?.agents?.find((one) => one.id === opened)
+  const body = useRef<HTMLDivElement>(null)
+  const leaveFor = useWayBack(body, agent !== undefined)
   if (agent?.transcript)
     return (
       <AgentView
@@ -216,9 +227,18 @@ export function HelperView({
   )
   if (helper.workflow)
     return (
-      <Page {...page}>
+      <Page {...page} body={body}>
         {status}
-        <WorkflowAgents helper={helper} workflow={helper.workflow} onTalk={setOpened} />
+        <WorkflowAgents
+          helper={helper}
+          workflow={helper.workflow}
+          hand={hand}
+          onHand={setHand}
+          onTalk={(id) => {
+            leaveFor(id)
+            setOpened(id)
+          }}
+        />
       </Page>
     )
   return (
