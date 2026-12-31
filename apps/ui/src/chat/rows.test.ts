@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem } from '@yolren/contracts'
 import {
+  chatRowsKeeper,
   chatRowsOf,
   foldEarlier,
   lineAfter,
@@ -767,5 +768,40 @@ describe('the earlier work of a turn that goes on', () => {
       expect(later.rows.map(name)).toEqual([...folded, 'u2', 'x4'])
       expect(later.starts).toEqual([0, 4])
     }
+  })
+})
+
+describe('chatRowsKeeper', () => {
+  const before = [user('u1'), tool('t1'), text('x1', 'All done.'), turn('turn1'), user('u2')]
+  const step = tool('t2')
+
+  it('changes only the row whose words arrive', () => {
+    const now = chatRowsKeeper()
+    const first = now([...before, step, text('x2', 'It')], true)
+    const items = [...before, step, text('x2', 'It works')]
+    const second = now(items, true)
+    expect(second.rows).toEqual(chatRowsOf(items, true).rows)
+    expect(second.rows.slice(0, -1).every((row, at) => row === first.rows[at])).toBe(true)
+    expect(second.rows.at(-1)).toMatchObject({ item: { text: 'It works' } })
+    // Handed back, not worked out again.
+    expect(second.starts).toBe(first.starts)
+  })
+
+  it('works them out again for anything else', () => {
+    const now = chatRowsKeeper()
+    const same = (items: ChatItem[], working = true) =>
+      expect(now(items, working)).toEqual(chatRowsOf(items, working))
+    // The first words, a step that changed before them, another step, the end, no longer at work.
+    same([...before, step, text('x2', '')])
+    same([...before, step, text('x2', 'It')])
+    same([...before, tool('t2', { state: 'failed' }), text('x2', 'It works')])
+    same([...before, step, text('x2', 'It works'), tool('t3')])
+    same([...before, step, text('x2', 'It works'), turn('turn2')])
+    same([...before, step, text('x2', 'It works'), turn('turn2')], false)
+    // Another answer in its place, and one that says that the chat was compacted.
+    same([...before, step, text('x3', 'It works')])
+    const asked = { id: 'c', kind: 'user', at: 1, parts: [{ text: '/compact' }] } as ChatItem
+    same([...before, asked, text('x4', 'Comp')])
+    same([...before, asked, text('x4', 'Compacted')])
   })
 })

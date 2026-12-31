@@ -116,7 +116,7 @@ import { ComputerRow } from '../features/computer/ComputerRow'
 import { ChatFleetJobs } from '../features/fleet/FleetJobs'
 import { Earlier, useSight } from './Earlier'
 import {
-  chatRowsOf,
+  chatRowsKeeper,
   foldEarlier,
   lineAfter,
   lineOver,
@@ -792,12 +792,13 @@ export function ChatView({
   // What the agent thought leaves the rows with its setting: a turn that only thought has
   // nothing to open then.
   const thoughts = useThoughtsShown()
+  const [rowsNow] = useState(chatRowsKeeper)
   const {
     rows: every,
     patches,
     said,
     starts,
-  } = chatRowsOf(
+  } = rowsNow(
     items.filter((item) =>
       item.kind === 'user' ? !item.queued : thoughts || item.kind !== 'thinking',
     ),

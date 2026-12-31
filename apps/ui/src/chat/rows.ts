@@ -1,6 +1,6 @@
 import type { ChatHunk, ChatItem } from '@yolren/contracts'
 import { joinedWaits } from '../engine/core/dev'
-import { withCompactions, type Compaction } from './compaction'
+import { saysCompacted, withCompactions, type Compaction } from './compaction'
 import { asOneTurn } from './one-turn'
 import type { Tool } from './items'
 
@@ -410,6 +410,43 @@ const hasCard = (end: TurnEnd) => Boolean(end.cut || end.limit) && end.elsewhere
     work, for a compaction under way (compaction.ts). */
 export function chatRowsOf(list: readonly ChatItem[], working = false) {
   return rowsWith(list, true, working)
+}
+
+type ChatRows = ReturnType<typeof rowsWith>
+
+/** Whether `now` is `was` with more words in its last item, and nothing else: every other item is
+    the same object. */
+function onlyMoreWords(was: readonly ChatItem[], now: readonly ChatItem[]) {
+  const at = now.length - 1
+  const from = was[at]
+  const to = now[at]
+  if (was.length !== now.length || from?.kind !== 'text' || to?.kind !== 'text') return false
+  if (from.id !== to.id || from.plan || to.plan || !from.text.trim() || !to.text.trim())
+    return false
+  for (let i = 0; i < at; i++) if (was[i] !== now[i]) return false
+  return !saysCompacted(to)
+}
+
+/** `chatRowsOf` for a column drawn again and again: the piece of an answer that arrives changes
+    its own row and no other, so the rest is handed back as it was. After thousands of steps,
+    working all of it out anew was most of what a streamed word cost. */
+export function chatRowsKeeper() {
+  let was: { list: readonly ChatItem[]; working: boolean; made: ChatRows } | undefined
+  return (list: readonly ChatItem[], working = false): ChatRows => {
+    let made: ChatRows | undefined
+    if (was && was.working === working && onlyMoreWords(was.list, list)) {
+      const rows = was.made.rows.slice()
+      const last = rows.at(-1)
+      const item = list.at(-1) as Other
+      if (last?.kind === 'item' && last.item.id === item.id) {
+        rows[rows.length - 1] = keptItem(item, last.turn)
+        made = { ...was.made, rows }
+      }
+    }
+    made ??= chatRowsOf(list, working)
+    was = { list, working, made }
+    return made
+  }
 }
 
 function rowsWith(list: readonly ChatItem[], fold: boolean, working: boolean) {

@@ -76,6 +76,10 @@ function outcomeOf(item: ChatItem): Outcome | undefined {
   return undefined
 }
 
+/** Whether an item's words can be how a compaction went: only then do more of them change which
+    row they stand in. */
+export const saysCompacted = (item: ChatItem) => outcomeOf(item) !== undefined
+
 /** The row made last for an item, handed back while it says the same: a row that didn't change
     is not drawn again with each piece of an answer. */
 const made = new WeakMap<ChatItem, Compaction>()
