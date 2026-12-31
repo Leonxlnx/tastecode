@@ -2969,6 +2969,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin: 0 -4px;
   padding: 0 0 0 4px;
   overflow-y: auto;
+  /* A row the keys come to stops clear of the soft ends below, not half under them. */
+  scroll-padding-block: 16px;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
