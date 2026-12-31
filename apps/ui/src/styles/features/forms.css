@@ -85,7 +85,7 @@
   display: block;
   field-sizing: content;
   min-height: 74px;
-  max-height: min(320px, 44vh);
+  max-height: min(320px, 36vh);
   padding: 2px var(--f-form-pad) var(--f-form-end);
   /* More than it shows goes on under the choices, and does not end at them as if that were all. The
      last line itself stays clear of it. */
