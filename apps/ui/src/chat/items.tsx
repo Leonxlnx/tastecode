@@ -33,7 +33,6 @@ import {
   SearchIcon,
   SideChatIcon,
   TerminalIcon,
-  ThoughtIcon,
   ToolIcon,
   WaitingIcon,
   WarningIcon,
@@ -42,7 +41,6 @@ import { CheckIcon, ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reachable, shownChatBox } from '../pages/focusReturn'
 import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
-import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
 import { scriptOf } from './command-words'
 import { CommandText } from './CommandText'
@@ -52,11 +50,14 @@ import { PictureChip } from './Lightbox'
 import { FEW, LongRows } from './LongRows'
 import { Markdown } from './Markdown'
 import { useThoughtsShown } from './thoughts'
+import { partsBefore } from './one-turn'
 import { refill } from './refill'
 import { isUntimed } from './rows'
 import { RunOut } from './RunOut'
 import { ServedPage } from './ServedPage'
-import { StepSays, StepTime } from './StepSays'
+import { StepSays, StepTime, useRunsLong } from './StepSays'
+import { gistOf } from './step-gist'
+import { commandLine } from './step-words'
 import { Counts } from './Counts'
 import {
   isCheck,
@@ -66,6 +67,7 @@ import {
   verbAndObject,
   type ReadLine,
 } from './step-text'
+import '../styles/features/turn-story.css'
 import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
@@ -212,9 +214,9 @@ export { Folds }
 const FoldSeen = createContext(true)
 
 /** The long part of a fold that Find doesn't look through (a step's output, a file's changes,
-    what the agent thought). */
-function OnceOpened({ children }: { children: ReactNode }) {
-  return useContext(FoldSeen) ? children : null
+    what the agent thought). `found`: it does, as what a failed step said is looked for. */
+function OnceOpened({ children, found }: { children: ReactNode; found?: boolean }) {
+  return useContext(FoldSeen) || found ? children : null
 }
 
 /** A closed fold has a command only for Find: how its lines end matters once it is seen. */
@@ -232,10 +234,10 @@ export function useOpen(id: string): [boolean, (open: boolean) => void] {
 const promptFold = (item: string) => `prompt:${item}`
 export const isPromptFold = (fold: string) => fold.startsWith('prompt:')
 /** Whether a fold is one of the item's: its own, a run's that starts with it, a turn's work, a
-    long message's, all the files a turn changed, one of them. */
+    long message's, the list of the files a turn changed, all of them, one of them. */
 export const isFoldOf = (fold: string, item: string) =>
   fold === item ||
-  ['steps', 'work', 'prompt', 'files'].some((kind) => fold === `${kind}:${item}`) ||
+  ['steps', 'work', 'prompt', 'list', 'files'].some((kind) => fold === `${kind}:${item}`) ||
   fold.startsWith(`file:${item}:`)
 
 const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
@@ -387,7 +389,9 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
     morphs.current.forEach((animation) => animation.cancel())
     morphs.current = []
   }, [card])
-  const Icon = ICONS[item.tool]
+  // One column of words: a step has no sign of its own. A subagent keeps its mark, and a step that
+  // asks for a yes is a card, with the sign of what it wants.
+  const Icon = card || item.tool === 'agent' ? ICONS[item.tool] : undefined
   // A step waiting for your answer is not done: its row says so, its counts wait for the answer.
   const note = asking
     ? 'Needs you'
@@ -413,6 +417,8 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   // A title that carries its object ("Web search: tide tables") is split; one with nothing after its
   // colon reads as the bare verb.
   const { verb, object } = verbAndObject(rowTitle(item), item.detail)
+  // A command by what it is for, or by what it does (step-words.ts); while it asks, as it is.
+  const line = card ? undefined : commandLine(item)
   const outsideEdit =
     item.tool === 'edit' && Boolean(item.file?.path) && !named && OUTSIDE_PATH.test(item.file!.path)
   const full = !object
@@ -435,11 +441,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   // reason that is asked about takes the lines it needs, so it is not said again below; a file is.
   const cut =
     said !== whole ||
+    (line !== undefined && line.object !== whole) ||
     ((!asking || pathy) && said !== shortDetail(item.tool, full, pathy ? full : undefined))
   const showWhole = cut && (!more || !more.split('\n').includes(whole))
   // The card of a command that asks says it once, all of it, under the row: its start stood in
   // the row as well, three lines of the same.
-  const short = asking && showWhole && item.tool === 'run' ? undefined : said
+  const short = line ? line.object : asking && showWhole && item.tool === 'run' ? undefined : said
+  const code = line ? line.code : item.tool === 'run'
   // What an ask's own row (engine/chat/mirror.ts) says beside it is why the agent wants it. A step
   // that asks later on may have printed something by then.
   const why = asking && item.id.startsWith('ask:') ? item.output : undefined
@@ -460,10 +468,11 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
       data-step={item.id}
       data-state={item.state}
       data-card={card || undefined}
+      data-mark={Icon ? '' : undefined}
     >
       <div className="yl-tl__paper">
         <button
-          className="yl-tl__row yl-hov"
+          className="yl-tl__row"
           aria-expanded={body ? Boolean(open) : undefined}
           disabled={asking || (!body && !named)}
           onClick={(e) => {
@@ -474,21 +483,28 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           }}
           {...(named ? menuOn(named) : {})}
         >
-          <span className="yl-tl__icon">
-            {item.state !== 'running' ? (
-              <Icon size={14} />
-            ) : item.helper?.needs || item.helper?.queued ? (
-              <WaitingIcon />
-            ) : (
-              <RunningIcon />
-            )}
-          </span>
+          {Icon && (
+            <span className="yl-tl__icon">
+              {item.state !== 'running' ? (
+                <Icon size={14} />
+              ) : item.helper?.needs || item.helper?.queued ? (
+                <WaitingIcon />
+              ) : (
+                <RunningIcon />
+              )}
+            </span>
+          )}
           <span className="yl-tl__words">
-            <span className="yl-tl__title">{verb}</span>
+            <span
+              className="yl-tl__title"
+              {...(line && !short && whole !== verb ? { title: hintOf(whole) } : {})}
+            >
+              {line?.verb ?? verb}
+            </span>
             {short && (
               <span
                 className="yl-tl__detail"
-                data-mono={item.tool === 'run' || undefined}
+                data-mono={code || undefined}
                 {...(short !== whole ? { title: hintOf(whole) } : {})}
               >
                 {card && short && item.tool === 'run' ? <CommandText text={short} /> : short}
@@ -522,7 +538,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
               {more}
             </p>
           )}
-          <OnceOpened>
+          <OnceOpened found={item.state === 'failed'}>
             {asking && item.hunks && item.hunks.length > 0 && (
               <p className="yl-tl__will">Will be written once you allow it</p>
             )}
@@ -599,14 +615,7 @@ function ThoughtRow({ item }: { item: Of<'thinking'> }) {
   return (
     <div className="yl-tl" data-state={item.live ? 'running' : 'done'}>
       <div className="yl-tl__paper">
-        <button
-          className="yl-tl__row yl-hov"
-          aria-expanded={opened}
-          onClick={() => setOpened(!opened)}
-        >
-          <span className="yl-tl__icon">
-            {item.live ? <RunningIcon /> : <ThoughtIcon size={14} />}
-          </span>
+        <button className="yl-tl__row" aria-expanded={opened} onClick={() => setOpened(!opened)}>
           <span className="yl-tl__words">
             <span className="yl-tl__title">
               {item.live ? 'Thinking' : item.ms ? `Thought for ${took(item.ms)}` : 'Thought'}
@@ -629,21 +638,40 @@ function ThoughtRow({ item }: { item: Of<'thinking'> }) {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${grouped(n)} ${n === 1 ? one : many}`
 
+const times = (n: number) => (n === 1 ? 'once' : `${grouped(n)} times`)
+
 /** A command's hint: a script as long as a file would cover the window. */
 const HINT_MOST = 1200
 const hintOf = (whole: string) =>
   whole.length > HINT_MOST ? `${whole.slice(0, HINT_MOST).trimEnd()}…` : whole
 
-/** `among`: others of the same run are still at work, so these are said as those that ended. */
+/** What a stretch of steps did, in one line: "Read 3 files, ran 5 commands, 1 failed". A command that
+    only reads, searches or lists files counts as that: it is what the person would call it. What
+    failed on the way is said and no more; what ended the turn has a line of its own.
+    `among`: others of the same run are still at work, so these are said as those that ended. */
 export function summary(all: Tool[], among = false) {
   // One that was not allowed did nothing: it is no command that ran and no file that was edited.
   const tools = all.filter((tool) => tool.state !== 'denied')
   const refused = all.length - tools.length
+  const looks = new Map(
+    tools.flatMap((tool) =>
+      tool.tool === 'run' && tool.detail ? [[tool, gistOf(tool.detail)] as const] : [],
+    ),
+  )
+  const kindOf = (tool: Tool) => looks.get(tool)?.does ?? tool.tool
+  // A file read in five pieces is one file.
+  const read = new Set(
+    tools.flatMap((tool) =>
+      kindOf(tool) === 'read'
+        ? (looks.get(tool)?.files ?? [tool.file?.path ?? tool.detail ?? tool.id])
+        : [],
+    ),
+  ).size
   // A new file is written, not edited; the agent's own plan file is its plan, not a tool.
   const made = (tool: Tool) => tool.file?.created === true
   const plan = (tool: Tool) => tool.name === 'plan_file'
-  const n = (kind: ChatToolKind) =>
-    tools.filter((tool) => tool.tool === kind && !made(tool) && !plan(tool)).length
+  const n = (kind: ChatToolKind | 'list') =>
+    tools.filter((tool) => kindOf(tool) === kind && !made(tool) && !plan(tool)).length
   const wrote = tools.filter((tool) => tool.tool === 'edit' && made(tool)).length
   const others = tools.filter(
     (tool) => tool.tool === 'other' && !plan(tool) && !isPoll(tool) && tool.title !== TOOL.question,
@@ -674,13 +702,16 @@ export function summary(all: Tool[], among = false) {
     named = true
     return words
   }
+  // A subagent that failed is said with the subagents.
+  const failed = tools.filter((tool) => tool.state === 'failed' && tool.tool !== 'agent').length
   const parts = [
-    n('read') && `read ${files(n('read'))}`,
+    read && `read ${files(read)}`,
     wrote && `wrote ${files(wrote)}`,
     edited && `edited ${files(edited)}`,
-    n('search') && `searched ${plural(n('search'), 'time')}`,
+    n('search') && `searched ${times(n('search'))}`,
+    n('list') && `listed files${n('list') > 1 ? ` ${times(n('list'))}` : ''}`,
     n('run') && `ran ${plural(n('run'), 'command')}`,
-    n('web') && `went online ${plural(n('web'), 'time')}`,
+    n('web') && `went online ${times(n('web'))}`,
     began(lone, 'subagent'),
     began(flows, 'workflow'),
     tools.some(plan) && 'wrote the plan',
@@ -690,28 +721,32 @@ export function summary(all: Tool[], among = false) {
     refused && `${plural(refused, 'step')} not allowed`,
   ].filter(Boolean) as string[]
   if (parts.length === 0 && tools.length > 0) parts.push('waited for running work')
+  if (failed) parts.push(`${grouped(failed)} failed`)
   const words = parts.join(', ')
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 const isOver = (tool: Tool) => tool.state !== 'running' && tool.state !== 'asking'
-const LOOSE = 3
+/** As many steps that have ended are one line. */
+const TOGETHER = 2
 /** Of a long run that is folded, the newest steps under its line are there (one may still be on
     its way in); the others are made when it is opened. */
 const FOLDING = 8
 
+/**
+ * A stretch of the agent's steps: what it did between two of its texts. Those that have ended are
+ * one line that says what they were and opens to them, one short line each; a step alone is its own
+ * line. What still runs, or asks for a yes, stands under it.
+ */
 export function Steps({
   chat,
   items,
   live,
-  flat,
 }: {
   chat: string
   items: (Tool | Of<'thinking'>)[]
+  /** It is the stretch the agent is in now. */
   live: boolean
-  /** Every step a row of its own, no summary over them (inside a finished turn's work, which
-      is the summary already). */
-  flat?: boolean
 }) {
   const fold = `steps:${items[0]?.id ?? ''}`
   const [opened, setOpened] = useOpen(fold)
@@ -726,30 +761,14 @@ export function Steps({
     else if (kids.has(tool.parent)) kids.get(tool.parent)!.push(tool)
     else kids.set(tool.parent, [tool])
   }
-  const asking = tools.some((tool) => tool.state === 'asking')
-  const unfinished = tops.findIndex((tool) => tool.state === 'running' || tool.state === 'asking')
-  // The header counts what has ended: a step still running stays a row of its own, also once
-  // the agent wrote on past the group while it runs (a helper, a server it started).
-  const count = live
-    ? Math.min(unfinished < 0 ? tops.length : unfinished, tops.length - 1)
-    : asking
-      ? 0
-      : unfinished < 0
-        ? tops.length
-        : unfinished
-  // Of many subagents at work at once, those that have ended fold away too, wherever they stand
-  // among the others: the rows left are the ones still at work. One alone stays, since a line
-  // over it says less than its own row. While the agent is at work they stay folded when a step
-  // asks: the question must not be pushed away by rows that come back.
-  const ended = (tool: Tool, at: number) =>
-    at < count || (tool.tool === 'agent' && unfinished >= 0 && (live || !asking) && isOver(tool))
-  const past = tops.filter(ended)
-  const alone = past.length === 1 && past[0]!.tool === 'agent'
-  const folds = !flat && tops.length > LOOSE && past.length > 0 && !alone
-  const behind = folds ? past : []
-  const hidden = new Set(behind)
+  // Those that have ended fold away wherever they stand among the others: the rows left are the
+  // ones at work, and a question of one of them is not pushed away by rows that come back.
+  const past = tops.filter(isOver)
+  const folds = past.length >= TOGETHER
+  const last = tops.findLastIndex(isOver)
+  const unfinished = tops.findIndex((tool) => !isOver(tool))
   // Its steps in order, and what it thought between them where that can be read. A thought folds
-  // away with the step after it.
+  // away with the steps; the one it has now does not.
   const thoughts = useThoughtsShown()
   const top = new Set(tops)
   let before = 0
@@ -763,43 +782,50 @@ export function Steps({
     }
   }
   if (rows.length === 0) return null
-  const newest = rows.findIndex(({ at }) => at >= count - FOLDING)
+  const inSight = Math.min(last + 1 - FOLDING, unfinished < 0 ? last : unfinished)
+  const newest = rows.findIndex(({ at }) => at >= inSight)
   const from = folds && !opened && !searching && rows.length > FEW ? Math.max(0, newest) : 0
   return (
     <div className="yl-steps" data-run={items[0]!.id}>
       <StepFold open={folds}>
         <button
-          className="yl-tl__row yl-hov yl-steps__sum"
+          className="yl-tl__row yl-steps__sum"
           aria-expanded={opened}
           tabIndex={folds ? undefined : -1}
           onClick={() => setOpened(!opened)}
         >
-          <span className="yl-tl__icon">
-            <ChevronIcon className="yl-tl__chev" size={14} />
-          </span>
           <span className="yl-tl__detail">
             {summary(
-              behind.length ? behind : tops,
+              folds ? past : tops,
               tops.some((tool) => tool.tool === 'agent' && !isOver(tool)),
             )}
           </span>
+          <ChevronIcon className="yl-tl__chev" size={14} />
         </button>
       </StepFold>
       <LongRows count={rows.length - from} within="yl-steps">
         {(nth) => {
           const { item, at } = rows[from + nth]!
-          return (
+          return item.kind === 'thinking' ? (
             <StepFold
               key={item.id}
               id={fold}
-              open={!folds || opened || (item.kind === 'tool' ? !hidden.has(item) : at >= count)}
+              within={folds && !(live && at > last)}
+              open={!folds || opened || (live && at > last)}
             >
-              {item.kind === 'thinking' ? (
-                <ThoughtRow item={item} />
-              ) : (
-                <ToolRow chat={chat} item={item} kids={kids.get(item.id) ?? NO_TOOLS} />
-              )}
+              <ThoughtRow item={item} />
             </StepFold>
+          ) : (
+            <StepPlace
+              key={item.id}
+              id={fold}
+              item={item}
+              within={folds && isOver(item)}
+              open={!folds || opened || !isOver(item)}
+              quick={!opened && !searching}
+            >
+              <ToolRow chat={chat} item={item} kids={kids.get(item.id) ?? NO_TOOLS} />
+            </StepPlace>
           )
         }}
       </LongRows>
@@ -807,17 +833,53 @@ export function Steps({
   )
 }
 
+/** The place of a step's row in its run. A step that runs has none for its first moment (`quick`):
+    the line over the turn says what is done now, and the many that take no time at all would only
+    flicker here. One that takes longer has its row, with its time and what it prints. */
+function StepPlace({
+  id,
+  item,
+  within,
+  open,
+  quick,
+  children,
+}: {
+  id: string
+  item: Tool
+  within: boolean
+  open: boolean
+  quick: boolean
+  children: ReactNode
+}) {
+  const waits = quick && item.state === 'running' && item.tool !== 'agent'
+  const long = useRunsLong(waits ? item.at : undefined)
+  return (
+    <StepFold id={id} within={within} open={open && (!waits || long || item.at === undefined)}>
+      {children}
+    </StepFold>
+  )
+}
+
 export function StepFold({
   id,
   open,
+  within,
   children,
 }: {
   id?: string
   open: boolean
+  /** It is one of the steps under a stretch's line. */
+  within?: boolean
   children: ReactNode
 }) {
   return (
-    <div className="yl-acc" data-fold={id} data-open={open || undefined} inert={!open}>
+    <div
+      className="yl-acc"
+      data-fold={id}
+      data-open={open || undefined}
+      data-within={within || undefined}
+      inert={!open}
+    >
       <div className="yl-acc__inner">{children}</div>
     </div>
   )
@@ -832,12 +894,19 @@ export const READING_MS = 250
 /** How a turn's line begins, by how it ended. */
 const ENDED = { done: 'Worked for', stopped: 'Stopped early after', failed: 'Failed after' }
 
-/** What an ended turn's line says: how long it worked and what it did (`did`). Its tokens are in the
-    panel's Info and under the pointer; the files it changed have their own card under the answer. */
+/** What an ended turn's line says: how long it worked, and the most useful things about that
+    (`did`). Its tokens are in the panel's Info and under the pointer. One that was cut off as the
+    app closed simply stopped early: why is nothing you can use once you have gone on. */
 export const workedFor = (
-  turn: Pick<Of<'turn'>, 'ms'> & { state?: Of<'turn'>['state'] },
+  turn: Pick<Of<'turn'>, 'ms'> & { state?: Of<'turn'>['state']; limit?: unknown },
   did = '',
-) => [`${ENDED[turn.state ?? 'done']} ${took(turn.ms)}`, did].filter(Boolean).join(' · ')
+) =>
+  [
+    `${turn.limit ? 'Stopped at the limit after' : ENDED[turn.state ?? 'done']} ${took(turn.ms)}`,
+    did,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
 /** What the line over a turn's answer says: how it ended and after how long, and what it did; that
     alone where the app it ran in saved no times. */
@@ -847,9 +916,9 @@ function headOf(end: Of<'turn'>, did = '') {
 }
 
 /**
- * An ended turn's work, folded into one line over its answer ("Worked for 44s · Read 3 files,
- * edited 2"; a turn that ended early says so): opened,
- * the short texts the agent wrote on the way and its steps, in order, each step opening again.
+ * An ended turn's work, folded into one line over its answer ("Worked for 6m 3s · 4 files
+ * changed"; a turn that ended early says so). Opened, it is the story of the turn: the short texts
+ * the agent wrote on the way, and between them its steps, a line for each stretch, that open again.
  * `gather`: the turn has just ended in front of the reader, so its work is shown open for a
  * moment and folds up, instead of vanishing from under the answer at once. Scrolled up into it
  * (or past it), you read on: it folds once the view is back at the end.
@@ -908,22 +977,18 @@ export function Work({
   return (
     <div className="yl-work" ref={root} data-open={open || undefined} data-state={end.state}>
       <button
-        className="yl-tl__row yl-hov yl-steps__sum yl-work__head"
+        className="yl-tl__row yl-steps__sum yl-work__head"
         aria-expanded={has ? opened : undefined}
         disabled={!has}
         onClick={() => (gathering ? setGathering(false) : setOpened(!opened))}
       >
-        {has && (
-          <span className="yl-tl__icon">
-            <ChevronIcon className="yl-tl__chev" size={14} />
-          </span>
-        )}
         <span
           className="yl-tl__detail"
           title={end.tokens ? `${count(end.tokens)} tokens` : undefined}
         >
           {head}
         </span>
+        {has && <ChevronIcon className="yl-tl__chev" size={14} />}
       </button>
       {has && (
         <Fold id={id} open={open}>
@@ -1679,6 +1744,7 @@ function FileRow({
 }: {
   id: string
   chat?: string | undefined
+  /** The ends of its turn's parts, one after the other: one, for nearly every turn. */
   turn: string
   file: ChatFile
   hunks: ChatHunk[]
@@ -1688,7 +1754,7 @@ function FileRow({
   const shown = open && has
   // Long changes come as their first and last part: the rest is read once it's looked at.
   useEffect(() => {
-    if (shown && chat) wholeStep(chat, turn, file.path)
+    if (shown && chat) for (const part of turn.split('\n')) wholeStep(chat, part, file.path)
   }, [shown, chat, turn, file.path])
   // The file in the chat's folder: Ctrl, Shift and the right button open it (features/links).
   const named = inFolder(useContext(FilesRoot), file.path)
@@ -1735,6 +1801,7 @@ export function Turn({
   item,
   patches,
   last,
+  past,
   busy,
   pr,
   said,
@@ -1752,7 +1819,10 @@ export function Turn({
   /** Its work is folded over its answer, whose line already says how long it worked. */
   folded?: boolean
   patches: Map<string, ChatHunk[]>
+  /** The chat's newest that has ended. */
   last: boolean
+  /** Another has begun since. */
+  past?: boolean
   busy: boolean
   pr: { url: string; number: number } | undefined
   said: string
@@ -1795,6 +1865,8 @@ export function Turn({
   )
   // A turn armed to carry on at the reset keeps its card, also before the limits are read again.
   const armedHere = useArmedTurn(chat, item.id)
+  // Whether its files are listed, with what can be done with them.
+  const listing = last && !past
   const limit = !!item.limit || atLimit || armedHere
   // A cut turn and one stopped at a limit get a card that says it all (and has Continue): the
   // line under it would say the same again, and only holds Copy and Fork there.
@@ -1805,10 +1877,13 @@ export function Turn({
   // in it is uncommitted: read again after a commit in Changes, and once the turn's changes are
   // undone or put back.
   const folder = useContext(ChatFolder)
-  const offers = last && item.files.length > 0
+  const offers = listing && item.files.length > 0
   const repo = useRepo(offers ? folder : null, useCommits(offers) + (undone ? 1 : 0))
   const git = repo?.repo === true && !undone
   // A turn that changed hundreds of files doesn't push its answer and your next message away.
+  // An older one's are one line: the chat stays as short as what was said in it.
+  const listId = `list:${item.id}`
+  const [listed, setListed] = useOpen(listId)
   const allId = `files:${item.id}`
   const [allFiles, setAllFiles] = useOpen(allId)
   const first = item.files.length <= FIRST_FILES + 2 ? item.files.length : FIRST_FILES
@@ -1819,7 +1894,7 @@ export function Turn({
         key={file.path}
         id={`file:${item.id}:${file.path}`}
         chat={chat}
-        turn={item.id}
+        turn={[...partsBefore(item), item.id].join('\n')}
         file={file}
         hunks={patches.get(file.path) ?? []}
       />
@@ -1827,29 +1902,47 @@ export function Turn({
   }
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
+  const head = (
+    <>
+      <ChangesIcon size={14} />
+      <span className="yl-files__title">{plural(item.files.length, 'file')} changed</span>
+      <Counts file={{ added, removed }} />
+    </>
+  )
   return (
     <>
       {item.files.length > 0 && (
         <section className="yl-files" aria-label="Files changed">
           <div className="yl-files__card">
-            <div className="yl-files__head">
-              <ChangesIcon size={14} />
-              <span className="yl-files__title">{plural(item.files.length, 'file')} changed</span>
-              <Counts file={{ added, removed }} />
-            </div>
-            <LongRows count={first}>{fileRow}</LongRows>
-            {first < item.files.length && (
-              <Fold id={allId} open={allFiles}>
-                <LongRows count={item.files.length - first}>{(at) => fileRow(first + at)}</LongRows>
-              </Fold>
-            )}
-            {first < item.files.length && !allFiles && (
-              <button className="yl-more yl-hov" onClick={() => setAllFiles(true)}>
-                Show all {item.files.length} files
+            {listing ? (
+              <div className="yl-files__head">{head}</div>
+            ) : (
+              <button
+                className="yl-files__head"
+                aria-expanded={listed}
+                onClick={() => setListed(!listed)}
+              >
+                {head}
+                <ChevronIcon className="yl-tl__chev" size={14} />
               </button>
             )}
+            <Fold id={listId} open={listing || listed}>
+              <LongRows count={first}>{fileRow}</LongRows>
+              {first < item.files.length && (
+                <Fold id={allId} open={allFiles}>
+                  <LongRows count={item.files.length - first}>
+                    {(at) => fileRow(first + at)}
+                  </LongRows>
+                </Fold>
+              )}
+              {first < item.files.length && !allFiles && (
+                <button className="yl-more yl-hov" onClick={() => setAllFiles(true)}>
+                  Show all {item.files.length} files
+                </button>
+              )}
+            </Fold>
           </div>
-          {last && (
+          {listing && (
             <div className="yl-files__tray">
               <button className="yl-set__btn" onClick={onChanges}>
                 Review changes
@@ -1907,14 +2000,10 @@ export function Turn({
           data-folded={folded || card || undefined}
           {...on}
         >
-          {card ? null : item.cut ? (
-            item.ms >= 1000 ? (
-              `Cut off after ${took(item.ms)} when ${PRODUCT_NAME} closed`
-            ) : (
-              `Cut off when ${PRODUCT_NAME} closed`
-            )
+          {card || (folded && (item.cut || item.limit)) ? null : item.cut ? (
+            workedFor(item)
           ) : limit ? (
-            `Stopped at the limit after ${took(item.ms)}`
+            workedFor({ ...item, limit: true })
           ) : item.state === 'failed' ? (
             <>
               <FailedIcon />

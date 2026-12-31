@@ -3344,24 +3344,25 @@ export class Store {
       'INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES (?, ?, ?)',
     )
     const samePayload = this.#db.prepare('SELECT 1 FROM events WHERE seq = ? AND payload = ?')
-    const sameButLimit = this.#db.prepare(
+    const sameCommand = this.#db.prepare(
       `SELECT 1 FROM events WHERE seq = ? AND json_valid(payload)
-         AND json_remove(payload, '$.item.timeoutMs') = json_remove(?, '$.item.timeoutMs')`,
+         AND json_remove(payload, '$.item.timeoutMs', '$.item.purpose')
+           = json_remove(?, '$.item.timeoutMs', '$.item.purpose')`,
     )
     const sameButWording = this.#db.prepare(
       `SELECT 1 FROM events WHERE seq = ? AND json_valid(payload)
          AND json_extract(payload, '$.item.text') = '${SUBAGENTS_FINISHED_LINE_ONCE}'
          AND json_remove(payload, '$.item.text') = json_remove(?, '$.item.text')`,
     )
-    /** The time limit of a command that ended says nothing any more: a reader that came to know
-        another one does not write every command of every chat anew. Nor does a line of our own
-        that is worded anew: with nothing new after it, the end of the last imported turn would
-        follow the chat's own turns. */
+    /** The time limit of a command that ended says nothing any more, and what one was for is no
+        news either: a reader that came to know them does not write every command of every chat
+        anew. Nor does a line of our own that is worded anew: with nothing new after it, the end
+        of the last imported turn would follow the chat's own turns. */
     const unchanged = (seq: number, event: DomainEvent, payload: string) =>
       samePayload.get(seq, payload) !== undefined ||
       (event.type === 'item.completed' &&
         event.item.type === 'command' &&
-        sameButLimit.get(seq, payload) !== undefined) ||
+        sameCommand.get(seq, payload) !== undefined) ||
       (event.type === 'item.completed' &&
         event.item.type === 'notice' &&
         event.item.text === SUBAGENTS_FINISHED_LINE &&

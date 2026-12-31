@@ -44,6 +44,13 @@ const drawn = (chats: Chat[], as: View, ...rest: [held?: ReturnType<typeof place
   organize(chats, [], as, NOW, null, projectsOf(chats, false, null, [], as.sort), {}, ...rest)
 const ids = (chats: readonly { id: string }[]) => chats.map((one) => one.id)
 
+describe('a chat the app’s closing cut off', () => {
+  it('reads as stopped, but as at work where it goes on by itself in a moment', () => {
+    expect(chat('cut', M, { stopped: true }).status).toBe('stopped')
+    expect(chat('cut', M, { stopped: true, goesOnSoon: true }).status).toBe('running')
+  })
+})
+
 describe('what goes on now', () => {
   const long = chat('long', 10 * H, { state: 'running' })
   const asks = chat('asks', 95 * M, {

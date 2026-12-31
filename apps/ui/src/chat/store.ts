@@ -845,7 +845,7 @@ export function wordsOf(item: Said) {
     .join('')
 }
 
-export function rewindable(items: ChatItem[], at: number) {
+export function rewindable(items: readonly ChatItem[], at: number) {
   for (let i = at - 1; i >= 0; i--) {
     const item = items[i]!
     if (item.kind === 'notice' || item.kind === 'wrap') continue

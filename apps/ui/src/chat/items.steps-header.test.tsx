@@ -82,7 +82,7 @@ describe("a group of steps' header counts only steps that have ended", () => {
   it('never counts a command that still waits for approval (E5)', () => {
     const asking = row({ tool: 'run', title: 'Run', detail: 'npm test', state: 'asking' })
     expect(header([read('a'), read('b'), read('c'), asking], true)).toBe('Read 3 files')
-    expect(header([read('a'), read('b'), read('c'), asking], false)).toBeUndefined()
+    expect(header([read('a'), read('b'), read('c'), asking], false)).toBe('Read 3 files')
     expect(header([asking], true)).toBeUndefined()
   })
 

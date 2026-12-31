@@ -13,6 +13,7 @@ import { fileMark } from '../engine/chat/voice-messages'
 import { letGoWords } from '../features/questions/wait'
 import { scriptOf } from './command-words'
 import { compactionOf, compactionWords, withCompactions } from './compaction'
+import { asOneTurn } from './one-turn'
 import { visualsAsMarkdown } from './visualSpec'
 
 export type MarkdownChat = {
@@ -171,7 +172,7 @@ export function chatMarkdown(chat: MarkdownChat, items: readonly ChatItem[]): st
       out.push(`*The turn failed${turn.error ? `: ${turn.error.trim()}` : '.'}*`)
     else if (turn?.state === 'stopped') out.push('*Stopped.*')
   }
-  for (const item of withCompactions(items)) {
+  for (const item of withCompactions(asOneTurn(items).items)) {
     switch (item.kind) {
       case 'user': {
         // A message still waiting for the turn under way comes after it.

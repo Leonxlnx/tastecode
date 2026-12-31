@@ -1,6 +1,7 @@
 import type { ChatHunk, ChatItem } from '@yolren/contracts'
 import { joinedWaits } from '../engine/core/dev'
-import { withCompactions, type Compaction } from './compaction'
+import { saysCompacted, withCompactions, type Compaction } from './compaction'
+import { asOneTurn } from './one-turn'
 import type { Tool } from './items'
 
 type Step = Tool | Extract<ChatItem, { kind: 'thinking' }>
@@ -13,8 +14,8 @@ export type Row =
 type TurnEnd = Extract<ChatItem, { kind: 'turn' }>
 type NoticeItem = Extract<ChatItem, { kind: 'notice' }>
 
-/** An ended turn's work, folded into one row over its answer: the steps and the short
-    texts the agent wrote on the way, in order (`rows`), under one "Worked for" line. */
+/** An ended turn's work, folded into one row over its answer: everything the agent said and did
+    on the way, in order (`rows`), under one "Worked for" line. */
 export type WorkRow = {
   kind: 'work'
   id: string
@@ -24,22 +25,17 @@ export type WorkRow = {
   end: TurnEnd
   /** How many steps it took. */
   steps: number
-  /** Its steps stand under its line instead: a turn that ended early, with no last words, leaves
-      off where you can see it. */
-  open?: true
   /** The rows it replaces. */
   from: Row[]
-  /** Of `from`, what the agent said to your message before it set to work: in sight over the
-      line, under the message. */
-  reply: Row[]
   /** What of `from` stays in sight under its line, in order (a plan, a notice, a question
-      still open, a message sent meanwhile and what was said to it): drawn as before, between
-      the work and the answer. */
+      still open, a message sent meanwhile and what was said to it, a picture the answer has not
+      got, the last words of a turn that ended without any): drawn as before, between the work
+      and the answer. */
   kept: Row[]
 }
 
-/** What a turn under way (or one that was cut off) did before its newest stretches, folded into
-    one row over them: a turn of twenty minutes stays as short as one that has just begun. */
+/** What a turn under way (or one that was cut off) did before its newest stretch, folded into
+    one row over it: a turn of twenty minutes stays as short as one that has just begun. */
 export type EarlierRow = {
   kind: 'earlier'
   id: string
@@ -93,6 +89,9 @@ const isPlan = (row: Row) =>
   row.kind === 'item' && row.item.kind === 'text' && Boolean(row.item.plan)
 const hasWords = (row: Row) =>
   row.kind === 'item' && row.item.kind === 'text' && row.item.text.trim() !== ''
+/** Words with a picture or a visual in them: something to look at, that no summary replaces. */
+const isShowing = (row: Row) =>
+  row.kind === 'item' && row.item.kind === 'text' && /```visual|!\[[^\]]*\]\(/.test(row.item.text)
 const isAsking = (row: Row) =>
   row.kind === 'steps' && row.items.some((step) => step.kind === 'tool' && step.state === 'asking')
 /** What folds into a finished turn's work: its steps (except any still asking for an answer),
@@ -122,8 +121,6 @@ const isHelpersAsk = (row: Row) =>
   row.kind === 'steps' && row.items.every((step) => step.id.startsWith('ask:'))
 const isAside = (row: Row) =>
   row.kind === 'item' && (row.item.kind === 'notice' || row.item.kind === 'wrap')
-const onlyThought = (row: Row) =>
-  row.kind === 'steps' && row.items.every((step) => step.kind === 'thinking')
 /** A run of nothing but thinking without words: Steps draws no row for it. */
 const drawsNothing = (row: Row) =>
   row.kind === 'steps' && row.items.every((step) => step.kind === 'thinking' && !step.text)
@@ -171,7 +168,7 @@ function stays(rows: Row[]) {
 
 /** Where a turn's own rows begin (`from`): after the message it answers (all of them, if more were
     sent before it began), which a notice may stand over, and what the helpers of the turn before
-    asked for once that had ended; or after the compaction it goes on from (`asked`: it has either).
+    asked for once that had ended; or after the compaction it goes on from.
     A turn the agent began by itself has neither: after the lines that say so, or at `start`. */
 function opening(rows: ChatRowOf[], start: number) {
   let from = start
@@ -188,18 +185,7 @@ function opening(rows: ChatRowOf[], start: number) {
     !oneOfMany(rows[from] as Row)
   )
     from++
-  return { from, asked }
-}
-
-/** The agent's first words to your message, said before it set to work (it may have thought
-    first): their place among the rows, or -1. */
-function replyAt(rows: ChatRowOf[], from: number, to = rows.length) {
-  for (let at = from; at < to; at++) {
-    const row = rows[at] as Row
-    if (isAnswer(row)) return at
-    if (!onlyThought(row) && !isAside(row)) return -1
-  }
-  return -1
+  return from
 }
 
 /** The line's place in a turn that has no row to stand under: over all of it. */
@@ -207,17 +193,13 @@ export const TURN_TOP = 'top'
 
 /**
  * The row the line of the turn under way stands under, `start` being the turn's first: your
- * message, and from the moment more than words follows the agent's reply to it, that reply (the
- * same place the turn's "Worked for" line takes when it ends). A turn the agent began by itself:
- * the line that says so, or `TURN_TOP`. Looks at the turn's first rows only.
+ * message, the same place the turn's "Worked for" line takes when it ends. A turn the agent began
+ * by itself: the line that says so, or `TURN_TOP`. Looks at the turn's first rows only.
  */
 export function lineAfter(rows: ChatRowOf[], start: number) {
-  const { from, asked } = opening(rows, start)
+  const from = opening(rows, start)
   if (from === start) return start < rows.length ? TURN_TOP : undefined
-  const reply = asked ? replyAt(rows, from) : -1
-  let next = reply + 1
-  while (reply >= 0 && next < rows.length && isAnswer(rows[next] as Row)) next++
-  const row = rows[reply >= 0 && next < rows.length ? reply : from - 1] as Row
+  const row = rows[from - 1] as Row
   return row.kind === 'item' ? row.item.id : undefined
 }
 
@@ -233,35 +215,17 @@ export function stepsIn(rows: ChatRowOf[], start = 0) {
   return steps
 }
 
-/** How many steps the turn that begins at the row `start` took: those after its message. */
-export const stepsOfTurn = (rows: ChatRowOf[], start: number) =>
-  stepsIn(rows, opening(rows, start).from)
-
-/** How many of a turn's newest stretches stay in sight while it goes on. */
-const IN_SIGHT = 2
-
-/** Where the part of a turn begins that may fold while it goes on: after your message and the
-    agent's reply to it, or after the line that says why it began by itself. */
-function earlierFrom(rows: ChatRowOf[], start: number) {
-  const { from, asked } = opening(rows, start)
-  const at = asked ? Math.max(from, replyAt(rows, from) + 1) : from
-  // Under the line of a turn that ended early.
-  const line = rows[at]
-  return line?.kind === 'work' && line.open ? at + 1 : at
-}
-
 /**
- * Where the newest stretches of a turn begin (`start`: its first row), as the item there; none:
- * all of it is new. A stretch is what the agent says and the steps it takes after that. Looks at
- * the turn's newest rows only.
+ * Where the newest stretch of a turn begins (`start`: its first row), as the item there; none: all
+ * of it is new. A stretch is what the agent says and the steps it takes after that: while it goes
+ * on, that one is in sight, and what came before is one line over it. Looks at the turn's newest
+ * rows only.
  */
 export function sightOf(rows: ChatRowOf[], start: number) {
-  const first = earlierFrom(rows, start)
-  let stretches = 0
-  for (let at = rows.length - 1; at > first; at--) {
+  const from = opening(rows, start)
+  for (let at = rows.length - 1; at > from; at--) {
     const row = rows[at] as Row
-    if (row.kind !== 'item' || !isAnswer(row) || isAnswer(rows[at - 1] as Row)) continue
-    if (++stretches === IN_SIGHT) return row.item.id
+    if (row.kind === 'item' && isAnswer(row) && !isAnswer(rows[at - 1] as Row)) return row.item.id
   }
   return undefined
 }
@@ -277,7 +241,7 @@ const lineNames = new WeakMap<Step | Other, string>()
     the rows that were here first, or the reader's open line would shut with each page. */
 function lineName(rows: ChatRowOf[], start: number, at: number, from: Row[]): string {
   const under = from.flatMap<Step | Other>((row) => (row.kind === 'steps' ? row.items : [row.item]))
-  const above = opening(rows, start).from - 1
+  const above = opening(rows, start) - 1
   const had = under.find((item) => lineNames.has(item))
   if (!had && above >= start) return `work:${turnKey(rows, above)}`
   const name = had ? lineNames.get(had)! : `work:${turnKey(rows, at)}`
@@ -295,13 +259,13 @@ const underWay = (row: Row) =>
 
 /**
  * What of a turn folds while it goes on: its rows before the item `sight`, which is where its
- * newest stretches begin, and where among the rows they start. The same row as last time when
+ * newest stretch begins, and where among the rows they start. The same row as last time when
  * they are the same objects, as for a finished turn (foldWork). None when there is nothing but
  * steps: a run of those has its own line already.
  */
 function earlierOf(rows: ChatRowOf[], start: number, sight = sightOf(rows, start)) {
   if (sight === undefined) return undefined
-  const at = earlierFrom(rows, start)
+  const at = opening(rows, start)
   // A turn that has only its message yet has no row there (`sight` is then the last turn's).
   if (at >= rows.length || rows[at]!.kind === 'work') return undefined
   const begins = (row: ChatRowOf) => row.kind === 'item' && row.item.id === sight
@@ -369,22 +333,22 @@ export function turnKey(rows: ChatRowOf[], start: number): string {
 export const isUntimed = (end: TurnEnd) => end.elsewhere === true && end.ms <= 0
 
 /**
- * A turn that ended with words, from `start` (its first row) to the rows' end: what came between
- * your message and the agent's last words becomes one work row (with nothing between, an
- * empty one: its line still stands over the answer). What must stay in sight (a plan, a
- * notice, a question still open) is not folded: it follows the work's line, in its order,
- * over the answer. So are the agent's words to you: its reply to your message stays right
- * under it, over the line, and its reply to one sent meanwhile right under that one. A turn
- * whose last words had more steps after them (it was cut off, or it tidied up last) keeps those
- * words in sight the same way: they are all the answer there is. Where the line would have
- * nothing to say (no times and no steps), all it wrote and thought stays in sight, in its
- * order: no reply is lifted over a thought that came before it. Only the turn's tail moves
- * (its answer), and a turn already folded is handed back as the same row when its rows are the
- * same objects (items are never changed in place): a settled turn costs a comparison per row
- * while an answer streams under it, no new arrays.
+ * An ended turn, from `start` (its first row) to the rows' end: what came between your message and
+ * the agent's last words becomes one work row (with nothing between, an empty one: its line still
+ * stands over the answer). All that was said on the way is in it, the first words to your message
+ * too: the line and the answer are what is left. What must stay in sight (a plan, a notice, a
+ * question still open) is not folded: it follows the work's line, in its order, over the answer. So
+ * does the agent's reply to a message sent meanwhile, right under that one, and the last picture it
+ * showed, where the answer shows none. A turn whose last words had more steps after them (it was
+ * stopped, it failed, or it tidied up last) keeps those words in sight the same way: they are all
+ * the answer there is. Where the line would have nothing to say (no times and no steps), all it
+ * wrote and thought stays in sight, in its order. Only the turn's tail moves (its answer), and a
+ * turn already folded is handed back as the same row when its rows are the same objects (items are
+ * never changed in place): a settled turn costs a comparison per row while an answer streams under
+ * it, no new arrays.
  */
 function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) {
-  const { from, asked } = opening(rows, start)
+  const from = opening(rows, start)
   let to = rows.length
   while (to > from && isAnswer(rows[to - 1] as Row)) to--
   const was = works.get(end)
@@ -394,21 +358,22 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
     was.from.length === to - from &&
     was.from.every((row, i) => row === rows[from + i])
   ) {
-    rows.splice(from, to - from, ...was.reply, was, ...was.kept)
+    rows.splice(from, to - from, was, ...was.kept)
     return
   }
   const inner = rows.slice(from, to) as Row[]
+  const answer = rows.slice(to) as Row[]
   // Its line is then not drawn (headOf in items.tsx), so nothing folded could be opened.
   const wordless = isUntimed(end) && end.state !== 'stopped' && !inner.some(hasTool)
-  const first = !wordless && asked ? replyAt(rows, from, to) : -1
-  const reply = first < 0 ? [] : [rows[first] as Row]
-  const rest = inner.filter((one) => !reply.includes(one))
-  const answered = (rows.slice(to) as Row[]).some(hasWords) || inner.some(isPlan)
-  const words = answered ? undefined : rest.findLast(hasWords)
-  const staying = stays(rest)
+  const answered = answer.some(hasWords) || inner.some(isPlan)
+  const words = answered ? undefined : inner.findLast(hasWords)
+  const shows = answer.some(isShowing) ? undefined : inner.findLast(isShowing)
+  const staying = stays(inner)
   // A turn that only thought, and didn't say what, has nothing to open.
-  const drawn = rest.filter((one) => !drawsNothing(one))
-  const kept = drawn.filter((one) => wordless || one === words || staying.includes(one))
+  const drawn = inner.filter((one) => !drawsNothing(one))
+  const kept = drawn.filter(
+    (one) => wordless || one === words || one === shows || staying.includes(one),
+  )
   const shown = drawn.filter((one) => !kept.includes(one))
   const row: WorkRow = {
     kind: 'work',
@@ -418,76 +383,92 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
     end,
     steps: stepsIn(inner),
     from: inner,
-    reply,
     kept,
   }
   works.set(end, row)
-  rows.splice(from, to - from, ...reply, row, ...kept)
-}
-
-/** The line of a turn that ended early (stopped, or on an error) and left no last words: over what it
-    did, in the place a finished turn's line has, and says how it ended. */
-function lineEarly(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) {
-  const { from, asked } = opening(rows, start)
-  const at = Math.max(from, (asked ? replyAt(rows, from) : -1) + 1)
-  const was = works.get(end)
-  const row: WorkRow =
-    was?.turn === turn && was.open
-      ? was
-      : {
-          kind: 'work',
-          id: `work:${end.id}`,
-          rows: [],
-          turn,
-          end,
-          steps: stepsIn(rows, from),
-          open: true,
-          from: [],
-          reply: [],
-          kept: [],
-        }
-  works.set(end, row)
-  rows.splice(at, 0, row)
+  rows.splice(from, to - from, row, ...kept)
 }
 
 /** The items as rows, with each finished turn's changes by file (for its files card) and
     what the agent wrote in it (for its Copy), and where each turn's rows start (`starts`,
     the index of its first row: the column draws a long chat by turns, window.ts). */
-export function rowsOf(list: ChatItem[], working = false) {
+export function rowsOf(list: readonly ChatItem[], working = false) {
   return rowsWith(list, false, working) as Omit<ReturnType<typeof rowsWith>, 'rows'> & {
     rows: Row[]
   }
 }
 
-/** A turn whose work is folded: one that ended well, and one read from another app's saved chat
-    however it ended (nobody here watched it, and it can be thousands of steps). */
-const foldsWork = (end: TurnEnd) => end.state === 'done' || end.elsewhere === true
+/** Whether the turn's end has a card of its own while nothing came after it: the app closed, or an
+    account's limit was reached. It says all of it, so no line stands over such a turn yet, and
+    what it did last stays in sight over the card. One read from another app's saved chat has none:
+    nobody here watched it, and it can be thousands of steps. */
+const hasCard = (end: TurnEnd) => Boolean(end.cut || end.limit) && end.elsewhere !== true
 
-/** rowsOf for a chat's own column: each turn that ended with an answer has its work folded into one
-    row over that, each earlier one that was cut off all but its newest stretches (the
-    chat's newest turn: `foldEarlier`). A side chat and a helper's panel keep every row.
-    `working`: the agent is at work, for a compaction under way (compaction.ts). */
-export function chatRowsOf(list: ChatItem[], working = false) {
+/** rowsOf for a chat's own column: each ended turn is one line for its work and its last words. The
+    chat's newest turn, while it goes on or has its card, is folded up to its newest stretch
+    (`foldEarlier`). A side chat and a helper's panel keep every row. `working`: the agent is at
+    work, for a compaction under way (compaction.ts). */
+export function chatRowsOf(list: readonly ChatItem[], working = false) {
   return rowsWith(list, true, working)
 }
 
-function rowsWith(list: ChatItem[], fold: boolean, working: boolean) {
+type ChatRows = ReturnType<typeof rowsWith>
+
+/** Whether `now` is `was` with more words in its last item, and nothing else: every other item is
+    the same object. */
+function onlyMoreWords(was: readonly ChatItem[], now: readonly ChatItem[]) {
+  const at = now.length - 1
+  const from = was[at]
+  const to = now[at]
+  if (was.length !== now.length || from?.kind !== 'text' || to?.kind !== 'text') return false
+  if (from.id !== to.id || from.plan || to.plan || !from.text.trim() || !to.text.trim())
+    return false
+  for (let i = 0; i < at; i++) if (was[i] !== now[i]) return false
+  return !saysCompacted(to)
+}
+
+/** `chatRowsOf` for a column drawn again and again: the piece of an answer that arrives changes
+    its own row and no other, so the rest is handed back as it was. After thousands of steps,
+    working all of it out anew was most of what a streamed word cost. */
+export function chatRowsKeeper() {
+  let was: { list: readonly ChatItem[]; working: boolean; made: ChatRows } | undefined
+  return (list: readonly ChatItem[], working = false): ChatRows => {
+    let made: ChatRows | undefined
+    if (was && was.working === working && onlyMoreWords(was.list, list)) {
+      const rows = was.made.rows.slice()
+      const last = rows.at(-1)
+      const item = list.at(-1) as Other
+      if (last?.kind === 'item' && last.item.id === item.id) {
+        rows[rows.length - 1] = keptItem(item, last.turn)
+        made = { ...was.made, rows }
+      }
+    }
+    made ??= chatRowsOf(list, working)
+    was = { list, working, made }
+    return made
+  }
+}
+
+function rowsWith(list: readonly ChatItem[], fold: boolean, working: boolean) {
   const rows: ChatRowOf[] = []
   const patches = new Map<string, Map<string, ChatHunk[]>>()
   const said = new Map<string, string>()
   const starts: number[] = []
   let started = -1
-  // The first row of a turn that was cut off, until the next one begins.
-  let cutOff = -1
+  // The newest turn, which ended with a card: its work folds once the next one begins.
+  let carded: { start: number; end: TurnEnd; turn: number } | undefined
   let run: Extract<Row, { kind: 'steps' }> | null = null
   let turn = 0
   let changed: Tool[] = []
   let words: string[] = []
   const begin = () => {
     if (turn === started) return
-    const found = cutOff < 0 ? undefined : earlierOf(rows, cutOff)
-    if (found) rows.splice(found.at, found.row.from.length, found.row, ...found.row.kept)
-    cutOff = -1
+    if (carded) {
+      const end = rows.pop()!
+      foldWork(rows, carded.start, carded.end, carded.turn)
+      rows.push(end)
+      carded = undefined
+    }
     starts.push(rows.length)
     started = turn
   }
@@ -495,7 +476,7 @@ function rowsWith(list: ChatItem[], fold: boolean, working: boolean) {
     if (run) rows[rows.length - 1] = keptRun(run)
     run = null
   }
-  for (const item of withCompactions(list, working)) {
+  for (const item of withCompactions(asOneTurn(list, working).items, working)) {
     if (item.kind === 'tool' || item.kind === 'thinking') {
       if (item.kind === 'tool' && item.file && item.hunks?.length && item.state === 'done')
         changed.push(item)
@@ -522,15 +503,9 @@ function rowsWith(list: ChatItem[], fold: boolean, working: boolean) {
       continue
     }
     if (fold && item.kind === 'turn' && !onlyCompacted(rows, starts[turn]!)) {
-      const last = rows.at(-1)
-      const cut = item.cut || item.limit
-      const answered = item.state === 'stopped' && !cut && last?.kind === 'item' && isAnswer(last)
-      if (foldsWork(item) || answered) foldWork(rows, starts[turn]!, item, turn)
-      else {
-        // The app closing and an account's limit have cards of their own, which say all of it.
-        if (!cut) lineEarly(rows, starts[turn]!, item, turn)
-        cutOff = starts[turn]!
-      }
+      const start = starts[turn]!
+      if (hasCard(item)) carded = { start, end: item, turn }
+      else foldWork(rows, start, item, turn)
     }
     rows.push(keptItem(item, turn))
     if (item.kind === 'text' && item.text.trim()) words.push(item.text.trim())

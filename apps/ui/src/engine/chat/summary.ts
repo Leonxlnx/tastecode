@@ -243,6 +243,7 @@ export function summaryOf(
     unread: more.unread || session.unread === true || (!more.live && session.status === 'ready'),
     // What has happened since the list was read comes first, as for the state.
     ...(session.stopped === true && !more.live ? { stopped: true } : {}),
+    ...(session.goesOnSoon === true && !more.live ? { goesOnSoon: true } : {}),
     ...backgroundField(session.background, more.now ?? Date.now()),
     ...(session.lostBackground ? { lost: session.lostBackground } : {}),
     ...(more.beside?.length ? { beside: more.beside } : {}),

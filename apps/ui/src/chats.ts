@@ -54,6 +54,8 @@ function statusOf(chat: ChatSummary): ChatStatus {
   if (helpersAsking(chat) > 0) return 'waiting'
   if (chat.state !== 'idle') return chat.state
   if (chat.background?.agents || (chat.background?.busy && !chat.unread)) return 'running'
+  // Cut off with the app, it is at work again in a moment: it never stopped for the person.
+  if (chat.goesOnSoon) return 'running'
   if (chat.stopped) return 'stopped'
   if (chat.unread) return 'ready'
   return chat.lost ? 'stopped' : 'idle'

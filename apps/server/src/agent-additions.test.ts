@@ -15,7 +15,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /** Characters, today's sizes. */
 const BUDGET = {
-  replyStyle: 904,
+  /** Grew on purpose (31 Dec): the last message has to stand alone, for the rest of a finished
+      turn is folded away. */
+  replyStyle: 1_167,
   replyFirst: 230,
   aboutApp: 933,
   /** Grew on purpose (19 Dec): what makes a good visual, a "better" per stat, a unit per delta, the form kind and mermaid for diagrams. */

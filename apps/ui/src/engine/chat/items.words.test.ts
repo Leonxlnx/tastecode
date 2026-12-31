@@ -34,6 +34,19 @@ describe("a command's row", () => {
     expect(step({ type: 'command', command: 'npm test' }).full).toBeUndefined()
   })
 
+  it('has what the agent said the command is for', () => {
+    const command = 'pnpm vitest run src/login.test.ts --reporter=dot'
+    const row = step({ type: 'command', command, purpose: 'Run the login tests.\nTwice.' })
+    expect(row).toMatchObject({ detail: command })
+    expect(row.about).toMatch(/^Run the login tests/)
+    expect(step(call('Bash', { command, description: 'Run the login tests' })).about).toBe(
+      'Run the login tests',
+    )
+    // Only a command's: another tool's row says what it is on already.
+    expect(step(call('Read', { file_path: 'a.ts', description: 'x' })).about).toBeUndefined()
+    expect(step({ type: 'command', command }).about).toBeUndefined()
+  })
+
   it('never shows the name of a tool as a command', () => {
     expect(says({ type: 'command', command: 'command' })).toBe('Run a command')
     expect(says({ type: 'command', command: 'run_terminal_command' })).toBe('Run a command')

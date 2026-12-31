@@ -201,7 +201,13 @@ export function toolUseItemFields(
   name: string,
   input: ToolInput,
 ):
-  | { type: 'command'; command: string; timeoutMs?: number; background?: boolean }
+  | {
+      type: 'command'
+      command: string
+      purpose?: string
+      timeoutMs?: number
+      background?: boolean
+    }
   | { type: 'file_change'; path: string; text?: string; linesAdded?: number; linesRemoved?: number }
   | { type: 'plan'; text: string }
   | { type: 'tool_call'; text: string } {
@@ -215,9 +221,13 @@ export function toolUseItemFields(
     // tool's own name in its place (a row read "Run Bash" until the command came).
     const command = input['command']
     if (typeof command !== 'string') return { type: 'command', command: '' }
+    // Claude says with each command what it is for ("Run the tests of the task list").
+    const about = input['description']
+    const purpose = typeof about === 'string' ? about.trim() : ''
+    const ran = { type: 'command' as const, command, ...(purpose ? { purpose } : {}) }
     // One sent to the background answers at once and has no limit.
-    if (input['run_in_background'] === true) return { type: 'command', command, background: true }
-    return { type: 'command', command, ...shellTimeout(input['timeout']) }
+    if (input['run_in_background'] === true) return { ...ran, background: true }
+    return { ...ran, ...shellTimeout(input['timeout']) }
   }
   if (EDIT_TOOLS.has(name)) {
     const path = String(input['file_path'] ?? input['notebook_path'] ?? '')

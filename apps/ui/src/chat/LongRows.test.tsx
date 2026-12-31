@@ -263,7 +263,7 @@ describe('a turn with thousands of steps', () => {
     act(() =>
       root.render(
         <Column>
-          <Steps chat="c" items={steps(2)} live={false} flat />
+          <Steps chat="c" items={steps(2)} live={false} />
         </Column>,
       ),
     )
@@ -294,14 +294,15 @@ describe('a turn with thousands of steps', () => {
           removed: 0,
         })),
       }) as Extract<ChatItem, { kind: 'turn' }>
-    const show = (count: number) =>
+    const show = (count: number, last = true, past = false) =>
       act(() =>
         root.render(
-          <Column key={count}>
+          <Column key={`${count}${last}${past}`}>
             <Turn
               item={turn(count)}
               patches={new Map()}
-              last={false}
+              last={last}
+              past={past}
               busy={false}
               pr={undefined}
               said=""
@@ -324,6 +325,18 @@ describe('a turn with thousands of steps', () => {
     act(() => more.click())
     expect(host.querySelector('.yl-files .yl-more')).toBeNull()
     expect(host.querySelectorAll('.yl-files [data-chunk]')).toHaveLength(7)
+    // Those of the newest one, too, once another turn has begun.
+    show(12, true, true)
+    expect(rows()).toBe(0)
+    // An older turn's are one line that opens to them.
+    show(12, false)
+    expect(rows()).toBe(0)
+    const head = host.querySelector<HTMLElement>('.yl-files__head')!
+    expect(head.textContent).toContain('12 files changed')
+    expect(head.getAttribute('aria-expanded')).toBe('false')
+    act(() => head.click())
+    expect(head.getAttribute('aria-expanded')).toBe('true')
+    expect(rows()).toBe(12)
   })
 })
 

@@ -23,6 +23,7 @@ const project = {
       status: 'ready',
       unread: false,
       stopped: true,
+      goesOnSoon: true,
       background: { agents: 1, commands: 2, since: 3, newestCommandAt: 4 },
       lostBackground: { count: 6, names: ['pnpm test'] },
       writingBeside: ['other-thread'],

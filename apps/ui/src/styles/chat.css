@@ -378,17 +378,7 @@ html[data-render='soft'] .yl-thread__scroll {
   font-variant-numeric: tabular-nums;
 }
 
-/* The gap before it as wide as the space after its dot. */
-.yl-now__steps {
-  flex: none;
-  margin-left: -4px;
-  color: var(--nd-text-3);
-  font-variant-numeric: tabular-nums;
-}
-
-/* In a narrow chat (a side panel open) the line keeps what is happening whole ("Waiting for you"
-   was cut to "Wai…"): how many steps were taken goes first. The chat box has the Stop button, and
-   Escape stops as well.
+/* The chat box has the Stop button, and Escape stops as well.
    Scrolled past, it stays at the top of the column over the work under it: a long turn says what
    it does wherever you read in it. Over the column's fade (.yl-edge), inside its height, so a
    message gone to by key or by the rail still lands under both. */
@@ -397,8 +387,8 @@ html[data-render='soft'] .yl-thread__scroll {
   z-index: 6;
   top: 10px;
   flex: none;
-  /* In the column under the message being answered: its mark on the steps' icon line, as high
-     as the turn's own line that takes its place when the turn ends. */
+  /* In the column under the message being answered, as high as the turn's own line that takes its
+     place when the turn ends. */
   margin: -2px 0;
   animation: yl-step-in 220ms ease-out backwards;
   container: yl-now / inline-size scroll-state;
@@ -431,12 +421,6 @@ html[data-render='soft'] .yl-thread__scroll {
       color-mix(in srgb, var(--nd-main-bg) 0%, transparent),
       var(--nd-main-bg) 18px
     );
-  }
-}
-
-@container yl-now (width < 420px) {
-  .yl-now__steps {
-    display: none;
   }
 }
 
@@ -1531,7 +1515,7 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* Under a closed step, on its words' line: why it failed, or the newest line a command printed. */
 .yl-tl__says {
-  margin: -2px 8px 4px 32px;
+  margin: -2px 8px 4px var(--yl-tl-in, 8px);
   overflow: hidden;
   color: var(--nd-text-3);
   font: 400 12px / 18px var(--font-ui);
@@ -1592,8 +1576,7 @@ html[data-render='soft'] .yl-thread__scroll {
   opacity: 1;
 }
 
-[aria-expanded='true'] > .yl-tl__chev,
-[aria-expanded='true'] > .yl-tl__icon > .yl-tl__chev {
+[aria-expanded='true'] > .yl-tl__chev {
   rotate: 180deg;
 }
 
@@ -1601,37 +1584,13 @@ html[data-render='soft'] .yl-thread__scroll {
   opacity: 1;
 }
 
-/* A row that does not open ends where the words of the others do. Not found by :has(.yl-tl__chev):
-   each step that comes in with one had the browser work out the styles of the whole page again. */
-.yl-steps > .yl-acc .yl-tl__row:is(.yl-steps__sum, :not([aria-expanded])) {
-  padding-right: 30px;
-}
-
-.yl-steps__sum > .yl-tl__words {
-  flex: 0 1 auto;
-}
-
-.yl-steps__sum .yl-tl__chev {
-  margin: 0;
-  opacity: 1;
-  rotate: -90deg;
-}
-
-.yl-steps__sum[aria-expanded='true'] .yl-tl__chev {
-  rotate: 0deg;
-}
-
-.yl-steps__sum .yl-tl__detail {
-  color: var(--nd-text-2);
-}
-
 .yl-thread .yl-th__diff {
-  margin: 2px 8px 8px 32px;
+  margin: 2px 8px 8px var(--yl-tl-in, 8px);
 }
 
 .yl-tl__out {
   max-height: 300px;
-  margin: 2px 8px 8px 32px;
+  margin: 2px 8px 8px var(--yl-tl-in, 8px);
   padding: 7px 11px;
   overflow: auto;
   border: 1px solid var(--yl-menu-line);
@@ -1651,7 +1610,7 @@ html[data-render='soft'] .yl-thread__scroll {
 /* What the agent thought, opened: quieter than its answer, on the row's words' edge. */
 .yl-tl__thought {
   max-height: 300px;
-  margin: 2px 8px 8px 32px;
+  margin: 2px 8px 8px var(--yl-tl-in, 8px);
   overflow: auto;
   scrollbar-width: thin;
 }
@@ -1665,7 +1624,7 @@ html[data-render='soft'] .yl-thread__scroll {
 /* An opened step's whole command, path or query (its row shows the first words). */
 .yl-tl__full {
   max-height: 300px;
-  margin: 2px 8px 6px 32px;
+  margin: 2px 8px 6px var(--yl-tl-in, 8px);
   overflow: auto;
   color: var(--nd-text-2);
   font: 400 12.5px / 18px var(--font-ui);
@@ -1676,7 +1635,7 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* A change waiting for your answer: what it will write, said once over its patch. */
 .yl-tl__will {
-  margin: 2px 8px 4px 32px;
+  margin: 2px 8px 4px var(--yl-tl-in, 8px);
   color: var(--nd-text-3);
   font: 400 12px / 18px var(--font-ui);
 }
@@ -1719,7 +1678,7 @@ html[data-render='soft'] .yl-thread__scroll {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  margin: 0 0 4px 24px;
+  margin: 0 0 4px calc(var(--yl-tl-in, 8px) - 8px);
 }
 
 .yl-tl[data-card],
@@ -1914,7 +1873,7 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-tl__why {
   max-height: 300px;
-  margin: 2px 8px 8px 32px;
+  margin: 2px 8px 8px var(--yl-tl-in, 8px);
   overflow: auto;
   font: 400 13px / 19px var(--font-ui);
   white-space: pre-wrap;
@@ -2270,44 +2229,12 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--yl-warn);
 }
 
-/* A finished turn's work, one line over its answer (Work in items.tsx): the steps summary's own
-   row, quieter at rest (it reads as the old "Worked for" line) and as the row on hover. */
+/* A finished turn's work, one line over its answer (Work in items.tsx). How it and the stretches
+   of steps in it look: features/turn-story.css. */
 .yl-work {
   display: flex;
   flex-direction: column;
   margin: -2px -8px;
-}
-
-.yl-work__head .yl-tl__detail {
-  color: var(--nd-text-3);
-  font-size: 12.5px;
-  transition: color var(--dur-hover) ease;
-}
-
-.yl-work__head:is(:hover, :focus-visible, [aria-expanded='true']) .yl-tl__detail {
-  color: var(--nd-text-2);
-}
-
-/* The work of a turn that was stopped has the sign and the ink of its ending (`.yl-turn`). */
-.yl-work[data-state='stopped'] > .yl-work__head,
-.yl-work[data-state='stopped'] > .yl-work__head .yl-tl__detail {
-  color: var(--nd-text-2);
-}
-
-.yl-work__head .yl-tl__chev {
-  color: var(--nd-text-3);
-}
-
-/* Opened: the texts and the steps one step in, under the line's words; the texts small. */
-.yl-work__body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 4px 0 6px 24px;
-}
-
-.yl-work__body .yl-steps {
-  margin: 0;
 }
 
 /* What folds up in front of the reader keeps the look and the gaps it had in the column. */
@@ -2316,16 +2243,6 @@ html[data-render='soft'] .yl-thread__scroll {
   flex-direction: column;
   gap: 14px;
   padding: 12px 8px 2px;
-}
-
-.yl-work__said {
-  padding: 0 8px;
-}
-
-.yl-work__said .yl-md {
-  color: var(--nd-text-2);
-  font-size: 13px;
-  line-height: 20px;
 }
 
 /* Already there when the work folds, or back in a long list: no step comes in again. */
@@ -5794,31 +5711,4 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-msg__bubble .yl-msg__chip {
   margin: 0 4px 0 -3px;
-}
-
-/* A turn's "Worked for" line starts on the column's edge in both its forms: where it can open,
-   its chevron hangs into the margin (as a list marker does) instead of pushing the words in.
-   "Earlier work" stands among the rows of a turn under way, on their two columns: only the
-   line of a turn that is over has a state.
-   Not found by :has(.yl-tl__chev): each step that came in with one then had the browser work
-   out the styles of the whole page again. */
-.yl-work[data-state] > .yl-work__head:not(:disabled) {
-  margin-left: -24px;
-}
-
-/* TasteCode's: a step reads as the quiet working part of a turn (after Sable): its name in the
-   second text colour, lit only while it runs or under the pointer; a step that failed carries
-   its colour on its mark. */
-.yl-tl__row .yl-tl__title {
-  color: var(--nd-text-2);
-  transition: color var(--dur-hover) ease;
-}
-
-.yl-tl[data-state='running'] .yl-tl__title,
-.yl-tl__row:is(:hover, :focus-visible) .yl-tl__title {
-  color: var(--nd-text);
-}
-
-.yl-tl[data-state='failed'] .yl-tl__icon {
-  color: var(--yl-del);
 }

@@ -3038,7 +3038,10 @@ describe('reply style', () => {
       expect(startedOptions[0]?.instructions).toContain('clear, capable teammate')
       expect(startedOptions[0]?.instructions).toContain('Do not use em dashes')
       expect(startedOptions[0]?.instructions).toContain(
-        'When a task is done, end the turn with a short wrap-up',
+        'End every turn with a short summary that is understood without anything above it.',
+      )
+      expect(startedOptions[0]?.instructions).toContain(
+        'Say what was done, what is left or did not work, and what the person has to do, if anything.',
       )
       expect(startedOptions[0]?.instructions).toContain('Skip file-by-file inventories')
     },
@@ -5641,7 +5644,7 @@ describe('persisted threads', () => {
     expect(resumedOptions[0]?.instructions).toContain('clear, capable teammate')
     expect(resumedOptions[0]?.instructions).toContain('Do not use em dashes')
     expect(resumedOptions[0]?.instructions).toContain(
-      'When a task is done, end the turn with a short wrap-up',
+      'End every turn with a short summary that is understood without anything above it.',
     )
   })
 

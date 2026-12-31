@@ -50,6 +50,8 @@ type GoOnDeps = {
   prepare: (threadId: string) => Promise<void>
   /** Starts the chat's turn; settles once it runs, and rejects when it does not. */
   start: (threadId: string) => Promise<void>
+  /** The chat no longer waits to go on: it does, or it stays as it is. */
+  changed?: (threadId: string) => void
   log: (line: string) => void
   now?: () => number
 }
@@ -120,14 +122,18 @@ export class GoOnAfterCrash {
 
   /** The person sent something to the chat, stopped it or put it away: it is not touched any more. */
   overtaken(threadId: string): void {
-    if (this.#waiting.delete(threadId)) this.#save()
+    if (!this.#waiting.delete(threadId)) return
+    this.#save()
+    this.#deps.changed?.(threadId)
   }
 
   /** The person stopped everything. */
   forget(): void {
     if (!this.#waiting.size) return
+    const waiting = [...this.#waiting]
     this.#waiting.clear()
     this.#save()
+    for (const threadId of waiting) this.#deps.changed?.(threadId)
   }
 
   /** The server ends. What still waits stays saved: only the next start knows how this one ended. */
