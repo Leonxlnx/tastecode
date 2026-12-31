@@ -5,7 +5,7 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { Fold } from '../../Fold'
 import { PinIcon, RunningIcon, TrashIcon, UnreadIcon } from '../../icons'
-import { CloseIcon, DotsIcon } from '../../pages/NavIcons'
+import { DotsIcon } from '../../pages/NavIcons'
 import { Tip } from '../../Tip'
 import { countWords, type ManyActs } from './choose'
 import { ArchiveIcon, UnarchiveIcon } from './icons'
@@ -60,7 +60,7 @@ export function SelectBar({
       type="button"
       className="yl-crow__act yl-tipped f-choose__act"
       aria-label={label}
-      disabled={!can || !!asking}
+      disabled={!count || !can || !!asking}
       onClick={() => onAct(id)}
     >
       {asking?.looking && id === 'remove' ? <RunningIcon kind="chase" /> : icon}
@@ -99,57 +99,51 @@ export function SelectBar({
                 </div>
               )}
             </Fold>
-            <div className="f-choose__row">
+            <div className="f-choose__head">
               <span className="f-choose__count" aria-hidden>
                 {countWords(count)}
               </span>
-              {count === 0 ? (
-                <button type="button" className="f-choose__all" onClick={onAll}>
+              {count === 0 && (
+                <button type="button" className="f-choose__word" onClick={onAll}>
                   All
                 </button>
-              ) : (
-                <>
-                  {act(
-                    'pin',
-                    acts.pin.on ? 'Pin' : 'Unpin',
-                    <PinIcon pinned={!acts.pin.on} />,
-                    true,
-                  )}
-                  {act(
-                    'read',
-                    acts.read?.mark === 'unread' ? 'Mark as unread' : 'Mark as read',
-                    <UnreadIcon />,
-                    !!acts.read,
-                  )}
-                  {act(
-                    'archive',
-                    acts.archive?.on === false ? 'Unarchive' : 'Archive',
-                    acts.archive?.on === false ? <UnarchiveIcon /> : <ArchiveIcon />,
-                    !!acts.archive,
-                  )}
-                  {act('remove', 'Delete', <TrashIcon />, acts.remove.length > 0)}
-                  <button
-                    type="button"
-                    className="yl-crow__act f-choose__act"
-                    aria-label="More"
-                    aria-haspopup="dialog"
-                    aria-expanded={menuOpen}
-                    disabled={!!asking}
-                    onClick={(e) => onMenu(e.currentTarget, e.detail === 0)}
-                  >
-                    <DotsIcon />
-                  </button>
-                </>
               )}
               <button
                 type="button"
-                className="yl-crow__act yl-tipped f-choose__act f-choose__end"
-                aria-label="Done"
+                className="f-choose__word yl-tipped"
                 aria-keyshortcuts="Escape"
                 onClick={onEnd}
               >
-                <CloseIcon />
-                <Tip label="Done" keys="Esc" above />
+                Done
+                <Tip label="End selecting" keys="Esc" above />
+              </button>
+            </div>
+            <div className="f-choose__row">
+              {act('pin', acts.pin.on ? 'Pin' : 'Unpin', <PinIcon pinned={!acts.pin.on} />, true)}
+              {act(
+                'archive',
+                acts.archive?.on === false ? 'Unarchive' : 'Archive',
+                acts.archive?.on === false ? <UnarchiveIcon /> : <ArchiveIcon />,
+                !!acts.archive,
+              )}
+              {act(
+                'read',
+                acts.read?.mark === 'unread' ? 'Mark as unread' : 'Mark as read',
+                <UnreadIcon />,
+                !!acts.read,
+              )}
+              {act('remove', 'Delete', <TrashIcon />, acts.remove.length > 0)}
+              <button
+                type="button"
+                className="yl-crow__act yl-tipped f-choose__act f-choose__more"
+                aria-label="More"
+                aria-haspopup="dialog"
+                aria-expanded={menuOpen}
+                disabled={!count || !!asking}
+                onClick={(e) => onMenu(e.currentTarget, e.detail === 0)}
+              >
+                <DotsIcon />
+                <Tip label="More" above />
               </button>
             </div>
           </div>

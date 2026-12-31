@@ -144,6 +144,7 @@ import {
   type Mark,
 } from './navigator'
 import { ChatRail } from './ChatRail'
+import { ChatTitle } from './ChatTitle'
 import { SayRow } from './smooth'
 import { useThoughtsShown } from './thoughts'
 import { VisualAnswer, type VisualReply } from './visualKit'

@@ -1366,6 +1366,7 @@ describe('chat.send', () => {
     })
     await wait()
     service.handle({ type: 'chat.rename', chat: 'ui-1', title: ' My  own name ' })
+    await wait()
     expect(of('chat.list').at(-1)?.chats[0]).toMatchObject({ title: 'My own name' })
     started({ threadId: 'th-new' })
     await wait()

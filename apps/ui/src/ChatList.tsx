@@ -1958,7 +1958,12 @@ export function ChatList({
           </span>
           <span className="yl-crow__end">
             <span className="yl-crow__room" aria-hidden />
-            <span className="yl-crow__meta">
+            <span
+              className="yl-crow__meta"
+              data-mark={
+                (choosing && !!SAID[chat.status] && chat.status !== 'stopped') || undefined
+              }
+            >
               {choosing && SAID[chat.status] && chat.status !== 'stopped' ? (
                 // Its mark's place is the tick's now, and what it says counts for what is done.
                 <Mark status={chat.status} id={chat.id} agent={chat.agent} />

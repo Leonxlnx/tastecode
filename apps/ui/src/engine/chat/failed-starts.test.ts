@@ -74,6 +74,8 @@ describe('failed-starts persistence (S034)', () => {
         where: { isolate: true, base: 'main' },
         from: 'th-0',
         account: 'team',
+        // The name it was given, which no first words take the place of when it is sent again.
+        named: true,
       },
     ])
   })

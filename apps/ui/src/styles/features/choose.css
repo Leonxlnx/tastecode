@@ -51,7 +51,7 @@
   display: none;
 }
 
-.yl-chats[data-choosing] .yl-crow__meta:has(> :not(.yl-sr, span[aria-hidden])) {
+.yl-chats[data-choosing] .yl-crow__meta[data-mark] {
   display: grid;
   place-items: center;
   min-width: 16px;
@@ -81,7 +81,7 @@
 
 .f-choose {
   margin: 4px 0 6px;
-  padding: 3px;
+  padding: 4px;
   border: 0.5px solid var(--yl-card-line);
   border-radius: calc(var(--yl-r-control) + 3px);
   corner-shape: squircle;
@@ -90,17 +90,29 @@
   box-shadow: var(--yl-card-float);
 }
 
-.f-choose__row {
+.f-choose__head {
   display: flex;
   align-items: center;
+  height: 24px;
+}
+
+.f-choose__row {
+  display: flex;
+  gap: 2px;
+  align-items: center;
   height: 26px;
+  margin-top: 2px;
+}
+
+.f-choose__more {
+  margin-left: auto;
 }
 
 .f-choose__count {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  padding: 0 4px 0 7px;
+  padding: 0 4px 0 6px;
   color: var(--nd-text);
   font: 500 13px / 16px var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -125,7 +137,8 @@
   display: none;
 }
 
-.f-choose__all {
+.f-choose__word {
+  flex: none;
   height: 24px;
   padding: 0 8px;
   border-radius: var(--yl-r-control);
@@ -135,7 +148,7 @@
   transition: background-color var(--dur-hover) ease;
 }
 
-.f-choose__all:is(:hover, :focus-visible) {
+.f-choose__word:is(:hover, :focus-visible) {
   background: var(--nd-row-hover);
   color: var(--nd-text);
 }
