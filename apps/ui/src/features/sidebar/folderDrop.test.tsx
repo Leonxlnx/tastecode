@@ -14,7 +14,7 @@ vi.mock('../../workspace', () => ({
 const notices = vi.hoisted(() => [] as string[])
 vi.mock('./store', () => ({ sayNotice: (words: string) => notices.push(words) }))
 
-const { foldersIn, foldersOf, giveFiles, notOpenedWords, openWords, takesFiles, useFolderDrop } =
+const { foldersIn, foldersOf, giveFiles, notOpenedWords, dropWords, takesFiles, useFolderDrop } =
   await import('./folderDrop')
 const { FolderDropArea } = await import('./FolderDropArea')
 
@@ -79,8 +79,8 @@ describe('folders dropped on the window', () => {
         </aside>
         <main className="yl-page" data-on="">
           <p id="words" />
-          <form className="yl-chat__field" onDrop={(e) => e.preventDefault()}>
-            <textarea onDragOver={(e) => e.preventDefault()} />
+          <form className="yl-chat" onDrop={(e) => e.preventDefault()}>
+            <textarea className="yl-chat__field" onDragOver={(e) => e.preventDefault()} />
           </form>
         </main>
         <FolderDropArea over={drop.over} />
@@ -142,11 +142,16 @@ describe('folders dropped on the window', () => {
     expect(area()).toBeNull()
   })
 
-  it('leaves the chat box its drops: neither shown nor opened there', async () => {
+  it('leaves the chat box its drops, and says that it attaches them', async () => {
     fire('dragover', at('#words'), transfer([FOLDER]))
-    fire('dragover', at('textarea'), transfer([FOLDER]))
-    expect(area()).toBeNull()
+    // Before the box has said that it takes them (it does so as they move over it).
+    fire('dragenter', at('textarea'), transfer([FOLDER]))
+    expect(area()!.textContent).toBe('Attach folder')
+    fire('dragover', at('textarea'), transfer([FOLDER, FOLDER]))
+    expect(area()!.textContent).toBe('Attach 2 folders')
+    expect(area()!.hasAttribute('data-attach')).toBe(true)
     await drop(at('textarea'), transfer([FOLDER]))
+    expect(area()).toBeNull()
     expect(opened.paths).toEqual([])
     expect(onDropped).not.toHaveBeenCalled()
   })
@@ -174,7 +179,7 @@ describe('folders dropped on the window', () => {
     await drop(at('#words'), transfer([FOLDER, FOLDER]))
     expect(opened.paths).toEqual([['E:\\site']])
     expect(notices).toEqual([
-      '“Z:” couldn’t be opened. Check that its drive or network is connected and that you may read it.',
+      '“Z:” couldn’t be opened. Check its drive, its network or who may read it.',
     ])
   })
 
@@ -230,7 +235,12 @@ it('gives files to the chat box a drop beside it belongs to, for as long as it t
 })
 
 it('has plain words for every count and reason', () => {
-  expect([openWords(1), openWords(3)]).toEqual(['Open folder', 'Open 3 folders'])
+  expect(
+    [1, 3].flatMap((folders) => [
+      dropWords({ folders, attach: false }),
+      dropWords({ folders, attach: true }),
+    ]),
+  ).toEqual(['Open folder', 'Attach folder', 'Open 3 folders', 'Attach 3 folders'])
   expect(notOpenedWords([{ name: 'a', folder: '/a' }])).toBe('')
   expect(notOpenedWords([{ name: 'a', why: 'missing' }])).toBe('“a” isn’t there any more.')
   expect(notOpenedWords([{ name: 'x'.repeat(60), why: 'file' }])).toBe(

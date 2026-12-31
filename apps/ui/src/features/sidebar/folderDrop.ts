@@ -27,8 +27,11 @@ export function foldersIn(transfer: DataTransfer | null): number {
 
 const shell = () => (typeof window === 'undefined' ? undefined : window.yolren)
 
-export const openWords = (folders: number) =>
-  folders === 1 ? 'Open folder' : `Open ${folders} folders`
+/** What a drop here does, the chat box's own included. */
+export function dropWords({ folders, attach }: Pick<FolderDrag, 'folders' | 'attach'>): string {
+  const does = attach ? 'Attach' : 'Open'
+  return folders === 1 ? `${does} folder` : `${does} ${folders} folders`
+}
 
 const called = (name: string) => {
   const letters = [...name]
@@ -38,14 +41,12 @@ const called = (name: string) => {
 const ONE: Record<NonNullable<DroppedThing['why']>, string> = {
   file: 'is a file, not a folder.',
   missing: 'isn’t there any more.',
-  unreadable:
-    'couldn’t be opened. Check that its drive or network is connected and that you may read it.',
+  unreadable: 'couldn’t be opened. Check its drive, its network or who may read it.',
 }
 const MANY: Record<NonNullable<DroppedThing['why']>, string> = {
   file: 'are files, not folders.',
   missing: 'aren’t there any more.',
-  unreadable:
-    'couldn’t be opened. Check that their drive or network is connected and that you may read them.',
+  unreadable: 'couldn’t be opened. Check their drive, their network or who may read them.',
 }
 
 /** What is said about the things that were not opened; nothing when all of them were. */
@@ -65,6 +66,8 @@ export type FolderDrag = {
   side: boolean
   /** There is a chat box on the page, which would attach them. */
   box: boolean
+  /** Over that chat box: it takes them, and only the words are said here. */
+  attach: boolean
 }
 
 /** What has the whole window for as long as it is up, with no place behind it to drop on. */
@@ -80,25 +83,32 @@ export function useFolderDrop(onDropped: (project: string | undefined, files: Fi
   const dropped = useRef(onDropped)
   dropped.current = onDropped
 
-  const on = (e: DragEvent) => {
-    const folders = e.defaultPrevented ? 0 : foldersIn(e.dataTransfer)
-    if (!folders || document.querySelector(COVERED)) return null
+  const on = (e: DragEvent): FolderDrag | null => {
     const target = e.target instanceof Element ? e.target : null
+    const attach = !!target?.closest('form.yl-chat')
+    const folders = e.defaultPrevented && !attach ? 0 : foldersIn(e.dataTransfer)
+    if (!folders || document.querySelector(COVERED)) return null
     return {
       folders,
       side: !!target?.closest('.nd-rail'),
-      box: !!document.querySelector('.yl-page[data-on] .yl-chat__field'),
+      box: attach || !!document.querySelector('.yl-page[data-on] .yl-chat__field'),
+      attach,
     }
   }
   const show = (e: DragEvent) => {
     const now = on(e)
-    if (now) {
+    if (now && !now.attach) {
       e.preventDefault()
       e.dataTransfer.dropEffect = 'copy'
     }
     // Many times a second while the pointer moves: the same thing said again draws nothing.
     setOver((was) =>
-      was && now && was.folders === now.folders && was.side === now.side && was.box === now.box
+      was &&
+      now &&
+      was.folders === now.folders &&
+      was.side === now.side &&
+      was.box === now.box &&
+      was.attach === now.attach
         ? was
         : now,
     )
@@ -117,7 +127,7 @@ export function useFolderDrop(onDropped: (project: string | undefined, files: Fi
       onDrop: (e: DragEvent) => {
         const now = on(e)
         setOver(null)
-        if (!now) return
+        if (!now || now.attach) return
         e.preventDefault()
         // Read in the drop event itself: the files go with it.
         void open(Array.from(e.dataTransfer.files), now.side, dropped.current)

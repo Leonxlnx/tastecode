@@ -15,7 +15,13 @@
   border-radius: calc(18px * var(--th-round, 1));
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms ease;
+  transition:
+    opacity 140ms ease,
+    border-color 140ms ease;
+}
+
+.f-drop[data-attach] {
+  border-color: transparent;
 }
 
 .f-drop[data-on] {
@@ -24,6 +30,7 @@
 
 .f-drop[data-side] {
   right: auto;
+  bottom: 6px;
   left: 6px;
   width: calc(var(--nd-rail-now, var(--nd-rail-w)) - 12px);
   border-radius: calc(12px * var(--th-round, 1));

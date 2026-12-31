@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { FolderOpenIcon } from '../../pages/NavIcons'
-import { openWords, type FolderDrag } from './folderDrop'
+import { dropWords, type FolderDrag } from './folderDrop'
 import '../../styles/features/folder-drop.css'
 
 /**
  * Where dragged folders would be opened, and what a drop does: a line around the sidebar or the
  * page, whichever they are over, with the words in it. It takes no pointer and moves nothing under
- * it, and the chat box is left to say its own.
+ * it. Over the chat box the line is the box's own (`data-drop`), and only the words stay.
  */
 export function FolderDropArea({ over }: { over: FolderDrag | null }) {
   // What it said last stays while it fades.
@@ -18,12 +18,15 @@ export function FolderDropArea({ over }: { over: FolderDrag | null }) {
       className="f-drop"
       data-on={over ? '' : undefined}
       data-side={last.side || undefined}
+      data-attach={last.attach || undefined}
       aria-hidden
     >
       <div className="f-drop__words">
         <FolderOpenIcon />
-        <span>{openWords(last.folders)}</span>
-        {last.box && !last.side && <span className="f-drop__more">or attach on the chat box</span>}
+        <span>{dropWords(last)}</span>
+        {last.box && !last.side && !last.attach && (
+          <span className="f-drop__more">or attach on the chat box</span>
+        )}
       </div>
     </div>
   )
