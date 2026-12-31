@@ -1,7 +1,8 @@
 /* ---------- Settings › Appearance: the app in small, and light and dark to press ---------- */
 .f-scene {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* The three pictures to press need the room more than the preview does. */
+  grid-template-columns: minmax(0, 9fr) minmax(0, 11fr);
   gap: 16px;
   align-items: stretch;
   padding: 4px 0 12px;
@@ -38,7 +39,7 @@
   .f-set__body:has(.f-scene) {
     --f-set-over: 0px;
     /* What the keys or the search go to stops under it, not behind it. */
-    scroll-padding-top: 248px;
+    scroll-padding-top: 228px;
   }
 }
 

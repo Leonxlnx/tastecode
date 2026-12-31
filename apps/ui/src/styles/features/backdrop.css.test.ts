@@ -19,6 +19,18 @@ describe('a chat over a picture of its person', () => {
     expect(real).toBeGreaterThanOrEqual(8)
   })
 
+  it('lights the row under the pointer with the page’s colour in the light, less than the chosen one', () => {
+    const sheet = css('backdrop.css')
+    const chosen = share(sheet.match(/--bd-lit: var\(--nd-main-bg\);\s*--bd-lit-share: ([\d.]+);/))
+    const hover = share(
+      sheet.match(
+        /\[data-theme='light'\][^{]*> \.nd-rail \{\s*--nd-row-hover: rgb\(from var\(--bd-lit\) r g b \/ ([\d.]+)\);/,
+      ),
+    )
+    expect(hover).toBeGreaterThanOrEqual(0.25)
+    expect(hover).toBeLessThan(chosen)
+  })
+
   it('has the same plate in the preview in Settings', () => {
     const mini = share(
       css('looks.css').match(
