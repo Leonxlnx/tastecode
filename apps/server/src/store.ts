@@ -2185,7 +2185,8 @@ export class Store {
     if (retained) return retained
     const project: StoredProject = {
       path: projectPath,
-      name: name ?? path.basename(projectPath),
+      // A drive has no name in its path: it is called by its letter.
+      name: name ?? (path.basename(projectPath) || projectPath.replace(/(?<=.)[\\/]+$/, '')),
       pinned: false,
       createdAt,
     }

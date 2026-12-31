@@ -219,6 +219,20 @@ describe('limit snapshot', () => {
   })
 })
 
+describe('the name of a project', () => {
+  it('is its folder, and the letter of a drive that has none', () => {
+    const names = (paths: string[]) => {
+      for (const one of paths) store.addProject(one)
+      return Object.fromEntries(store.projects().map((project) => [project.path, project.name]))
+    }
+    expect(names(['/work/site', 'D:\\', '/'])).toEqual({
+      '/work/site': 'site',
+      'D:\\': 'D:',
+      '/': '/',
+    })
+  })
+})
+
 describe('sidebar thread snapshots', () => {
   it('keeps earlier snapshots immutable across a batch and a mid-batch read', () => {
     store.addProject('/repo')
