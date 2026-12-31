@@ -2253,11 +2253,12 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-turn[data-state='failed'] {
   position: relative;
   align-self: stretch;
-  gap: 10px;
+  /* Under the card of its files: the corners of that one, its mark and words under those there. */
+  gap: 9px;
   margin-top: 2px;
-  padding: 7px 8px 7px 12px;
+  padding: 7px 8px 7px 15px;
   border: 1px solid var(--yl-menu-line);
-  border-radius: calc(12px * var(--th-round, 1));
+  border-radius: var(--yl-r-panel) / min(var(--yl-r-panel), 49%);
   corner-shape: squircle;
   background: rgb(var(--yl-fg) / 2.5%);
   font-size: 13px;
@@ -5389,8 +5390,10 @@ html[data-render='soft'] .yl-thread__scroll {
   min-width: 0;
 }
 
+/* It begins with a button, which stands as far from this side as the last one from the other. */
 .yl-limitc .yl-wrap__tray {
   justify-content: flex-start;
+  padding-left: 8px;
 }
 
 .yl-queue {

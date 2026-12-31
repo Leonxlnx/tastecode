@@ -43,6 +43,20 @@ describe('the rows of a turn under way', () => {
     expect(Number(own.exec(story)?.[1])).toBeLessThan(Number(all.exec(css)?.[1]))
   })
 
+  it('have what broke the turn under the card of its files, column under column', () => {
+    const rule = (name: string) => css.split(`\n${name} {`)[1]?.split('}')[0] ?? ''
+    const failed = rule(".yl-turn[data-state='failed']")
+    const px = (body: string, what: RegExp) => Number(what.exec(body)?.[1])
+    // The card has 4 px around its first line, whose mark is 14 px wide; this line's is 12 px.
+    const [side, gap] = [
+      4 + px(rule('.yl-files__head'), /padding: 0 (\d+)px;/),
+      px(rule('.yl-files__head'), /gap: (\d+)px;/),
+    ]
+    expect(px(failed, /padding: \d+px \d+px \d+px (\d+)px;/)).toBe(side + 1)
+    expect(px(failed, /gap: (\d+)px;/)).toBe(gap + 1)
+    expect(failed).toContain('border-radius: var(--yl-r-panel) / min(var(--yl-r-panel), 49%);')
+  })
+
   it('have what the line does now, and its time on one base line', () => {
     // On lines of different heights one of them stood a pixel lower.
     const line = /\n\.yl-now \{([^}]*)\}/.exec(css)?.[1] ?? ''
