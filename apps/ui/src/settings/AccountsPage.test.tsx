@@ -196,6 +196,53 @@ describe('Settings › Accounts: what each account offers', () => {
     expect([...parts].map((one) => one.textContent)).toEqual(['me@example.com', ' · Max'])
   })
 
+  it('says a plan once where the account goes by it, and beside a name that was given', () => {
+    show([
+      {
+        ...claude,
+        accounts: [
+          account('default', { plan: 'max' }),
+          account('acc-2', { plan: 'max' }),
+          account('acc-3', { plan: 'max', label: 'Work' }),
+        ],
+      },
+    ])
+    expect(
+      rows().map((row) => [
+        row.querySelector('.f-acct__name')?.textContent,
+        row.querySelector('.f-acct__about')?.textContent,
+      ]),
+    ).toEqual([
+      ['Max', undefined],
+      ['Max 2', undefined],
+      ['Work', 'Max'],
+    ])
+  })
+
+  it('brings an agent’s accounts into view only when they were asked for', () => {
+    const seen = vi.fn()
+    const real = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element) {
+      if (this.hasAttribute('data-agent')) seen(this.getAttribute('data-agent'))
+    }
+    try {
+      const go = (find: () => HTMLElement | undefined) => act(() => find()!.click())
+      const button = (text: RegExp) => () =>
+        [...page.querySelectorAll<HTMLElement>('button, [role="tab"]')].find((one) =>
+          text.test(one.getAttribute('aria-label') ?? one.textContent ?? ''),
+        )
+      go(button(/^Claude Code: models/))
+      go(button(/^4 accounts/))
+      expect(seen).toHaveBeenCalledExactlyOnceWith('claude-code')
+      go(button(/^Usage$/))
+      go(button(/^Accounts$/))
+      expect(page.querySelector('[data-section]')?.getAttribute('data-section')).toBe('accounts')
+      expect(seen).toHaveBeenCalledOnce()
+    } finally {
+      Element.prototype.scrollIntoView = real
+    }
+  })
+
   it('does not say an agent’s name twice where nothing else tells an account', () => {
     show([{ ...claude, accounts: [account('default', {})] }])
     expect(rows()[0]!.querySelector('.f-acct__name')?.textContent).toBe('Your account')

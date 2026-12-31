@@ -742,12 +742,15 @@ export function Settings({
   const [section, setSection] = useState<SettingsSection>(asked)
   /** The agent whose page is up; none while the list of them is. */
   const [agentAt, setAgentAt] = useState<string | null>(null)
+  /** The agent whose accounts were asked for from its row or its page: they come into view. */
+  const [accountsOf, setAccountsOf] = useState<string | null>(null)
   const [taken, setTaken] = useState(run)
   const [query, setQuery] = useState('')
   if (run !== taken) {
     setTaken(run)
     setSection(asked)
     setAgentAt(null)
+    setAccountsOf(null)
     setQuery('')
   }
   // A build without phone access has no page about it.
@@ -773,16 +776,15 @@ export function Settings({
   const go = (id: SettingsSection, agent: string | null) => {
     if (back === null) leftAt.current = { shown, top: body.current?.scrollTop ?? 0 }
     setAgentAt(agent)
+    setAccountsOf(null)
     if (agent) keepAgent(agent)
     setSection(id)
     onSection?.(id)
   }
   const pick = (id: SettingsSection) => go(id, null)
-  /** The agent whose accounts were asked for from its row or its page: they come into view. */
-  const [accountsOf, setAccountsOf] = useState<string | null>(null)
   const toAccounts = (agent: string) => {
-    setAccountsOf(agent)
     pick('accounts')
+    setAccountsOf(agent)
   }
   const setUp = useOnToSignIn(top === 'agents' && !closing, useSetup().roster, (agent) => {
     // On to its accounts, where a sign-in says what to do; not away from another agent's page.
