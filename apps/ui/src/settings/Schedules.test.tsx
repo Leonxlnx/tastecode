@@ -3,6 +3,7 @@ import type { ScheduledChat, ScheduleDraft, SchedulesState } from '@yolren/contr
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fieldIn } from './Form.test-support'
 
 const fake = vi.hoisted(() => ({
   schedules: undefined as unknown,
@@ -433,6 +434,22 @@ describe('Settings › Schedules', () => {
       prompt: 'Update the packages. Then run the tests.',
       when: { kind: 'weekdays', days: [2, 3, 4, 5], time: '09:00' },
     })
+  })
+
+  it('takes no name or prompt that is longer than the server keeps, and says why', async () => {
+    await draw()
+    await act(async () => button('New schedule').click())
+    expect(fieldIn(el, 'Name').maxLength).toBe(120)
+    const words = el.querySelector<HTMLTextAreaElement>('form textarea')!
+    await typeInto(words, 'word '.repeat(4_001))
+    expect(el.querySelector('form [role="alert"]')?.textContent).toBe(
+      'A prompt can have at most 20,000 letters.',
+    )
+    await submit()
+    expect(fake.saved).toEqual([])
+    await typeInto(words, 'word '.repeat(4_000))
+    await submit()
+    expect(fake.saved).toHaveLength(1)
   })
 
   it('says in one sentence when, where and with what it runs, and what it is asked', async () => {
