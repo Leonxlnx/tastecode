@@ -790,8 +790,7 @@ export function Composer({
     page.addEventListener('dragover', over)
     page.addEventListener('dragleave', leave)
     page.addEventListener('drop', drop)
-    const box = form.current!
-    const stop = takesFiles(box, (files) => attachDropped.current(files))
+    const stop = takesFiles(field.current!, (files) => attachDropped.current(files))
     return () => {
       stop()
       page.removeEventListener('dragover', over)

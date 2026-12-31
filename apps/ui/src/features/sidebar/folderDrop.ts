@@ -169,18 +169,17 @@ async function open(
 
 const boxes = new Map<Element, (files: File[]) => void>()
 
-/** A chat box that takes files dropped beside it. Returns how it stops. */
-export function takesFiles(box: Element, take: (files: File[]) => void): () => void {
-  boxes.set(box, take)
+/** A chat box, by its field, that takes files dropped beside it. Returns how it stops. */
+export function takesFiles(field: Element, take: (files: File[]) => void): () => void {
+  boxes.set(field, take)
   return () => {
-    if (boxes.get(box) === take) boxes.delete(box)
+    if (boxes.get(field) === take) boxes.delete(field)
   }
 }
 
-/** Gives files to the chat box this is in; false when it takes none. */
-export function giveFiles(within: Element | null | undefined, files: File[]): boolean {
-  const box = within?.closest('form')
-  const take = box ? boxes.get(box) : undefined
+/** Gives files to the chat box with this field; false when it takes none. */
+export function giveFiles(field: Element | null, files: File[]): boolean {
+  const take = field ? boxes.get(field) : undefined
   take?.(files)
   return !!take
 }

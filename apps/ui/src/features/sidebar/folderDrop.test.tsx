@@ -219,12 +219,10 @@ it('finds the folders among dropped files for a place that takes only those', as
 })
 
 it('gives files to the chat box a drop beside it belongs to, for as long as it takes them', () => {
-  const box = document.createElement('form')
-  const field = document.createElement('textarea')
-  box.append(field)
+  const field = document.createElement('div')
   const take = vi.fn()
   expect(giveFiles(field, [])).toBe(false)
-  const stop = takesFiles(box, take)
+  const stop = takesFiles(field, take)
   const files = [new File([''], 'a')]
   expect(giveFiles(field, files)).toBe(true)
   expect(take).toHaveBeenCalledExactlyOnceWith(files)
