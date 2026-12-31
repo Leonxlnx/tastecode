@@ -77,6 +77,8 @@ html[data-backdrop='app'] .nd > :is(.nd-rail, .nd-views, .nd-toggle, .nd-toggle-
 html[data-backdrop='start']
   .nd[data-shows='home']
   > :is(.nd-rail, .nd-views, .nd-toggle, .nd-toggle-ghost),
+html[data-backdrop='app'] .nd > .yl-panel .yl-ptabs,
+html[data-backdrop='start'] .nd[data-shows='home'] > .yl-panel .yl-ptabs,
 html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-main > .yl-page,
 html[data-backdrop] .nd[data-shows='home'] .f-home-line {
   --nd-text-2: var(--bd-soft);
