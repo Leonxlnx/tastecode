@@ -164,6 +164,31 @@ it('cuts a very long name of this device off before the word beside it', async (
   expect(rule('.yl-set__version')).toContain('flex: none')
 })
 
+it('keeps the name of a share and how it starts beside a very long device name', async () => {
+  const name = 'the-build-computer-under-the-stairs-with-a-name-nobody-ever-shortened.fritz.box'
+  const laptop = peer({ id: 'laptop', name, direction: 'incoming' })
+  const tests: Share = {
+    id: 's1',
+    name: 'Unit tests',
+    peerId: 'laptop',
+    projectPath: '/w/site',
+    recipe: { kind: 'check', executable: 'pnpm', args: ['test'] },
+    minutes: 30,
+    autoApprove: true,
+  }
+  await draw(fleet({ peers: [laptop], shares: [tests] }))
+  const state = el.querySelector('.f-dev-asks')!
+  expect(state.textContent).toBe(`Starts by itself · ${name}`)
+  // Its own width would push the name and the arrow out of the row.
+  expect(state.hasAttribute('data-whole')).toBe(false)
+  const css = readFileSync(
+    path.join(import.meta.dirname, '../styles/features/device-settings.css'),
+    'utf8',
+  )
+  const rule = css.split('.f-set__body .yl-set__state.f-dev-asks {')[1]?.split('}')[0]
+  expect(Number(/min-width: (\d+)px/.exec(rule ?? '')?.[1])).toBeGreaterThan(100)
+})
+
 it('keeps “Offline” beside a very long name, and only the reason gives way', async () => {
   const away = { direction: 'outgoing' as const, online: false, error: 'connect ETIMEDOUT' }
   await draw(fleet({ peers: [peer({ ...away, name: 'the-build-computer-under-the-stairs' })] }))
@@ -348,6 +373,9 @@ describe('Settings › Devices: linked devices', () => {
     fake.refuse = 'This invite has expired.'
     await act(async () => el.querySelector<HTMLElement>('form [type="submit"]')!.click())
     expect(text()).toContain('This invite has expired.')
+    // Something is written in it: the first one asks, the second closes.
+    await act(async () => void closeInnermost())
+    expect(field('Code from').value).toBe('left behind')
     await act(async () => void closeInnermost())
     await folded()
     await press('Link to a device')

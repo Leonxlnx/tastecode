@@ -98,7 +98,10 @@ function PromptRow({ prompt, onEdit }: { prompt: SavedPrompt; onEdit: () => void
           <span className="yl-set__name" {...whenCut(prompt.name)}>
             {prompt.name}
           </span>
-          <span className="yl-set__state">/{typedName(prompt.name)}</span>
+          {/* The name once more, as it is typed: a long one gives way to the name itself. */}
+          <span className="yl-set__state">
+            <span className="yl-set__state-text">/{typedName(prompt.name)}</span>
+          </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
       </div>

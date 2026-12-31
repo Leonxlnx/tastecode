@@ -21,6 +21,11 @@
   min-width: 64px;
 }
 
+/* As "Offline" is: whether a share starts by itself or asks first stays, beside any names. */
+.f-set__body .yl-set__state.f-dev-asks {
+  min-width: 120px;
+}
+
 /* Where others reach this device, under its name and lined up with it. */
 .f-dev-reach {
   display: flex;

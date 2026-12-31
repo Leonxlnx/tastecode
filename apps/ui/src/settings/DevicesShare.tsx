@@ -150,10 +150,9 @@ function ShareRow({
           </span>
           <span className="yl-set__tag">{KIND_NAME[recipe.kind]}</span>
           <span
-            className="yl-set__state"
+            // The device's name gives way. Whether it asks somebody is never what is cut.
+            className="yl-set__state f-dev-asks"
             data-high={share.autoApprove || undefined}
-            // That it asks nobody is never what is cut.
-            data-whole={share.autoApprove || undefined}
             title={`For ${device}`}
           >
             <span className="yl-set__state-text">
