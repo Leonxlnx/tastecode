@@ -2014,6 +2014,34 @@ describe('chat.send', () => {
     expect(JSON.stringify(said)).not.toContain('Pick the other one again')
   })
 
+  it('moves to the account of another agent that was picked, with the next message', async () => {
+    const { service, asked, of } = engine({
+      'thread.changeProvider': () => ({}),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't2' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const claude = { agent: 'claude-code', model: '', effort: '', mode: 'ask' as const }
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { ...claude, account: 'work' } })
+    // Another of its accounts, picked before anything was sent.
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { account: 'team' } })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([])
+    const told = () =>
+      of('chat.events')
+        .flatMap((one) => one.events)
+        .flatMap((one) => ('info' in one && one.info ? [one.info] : []))
+    expect(JSON.stringify(told().at(-1))).toContain('"nextAccount":"team"')
+    // The box sends the account the chat is on, which is none of that agent's.
+    const setup = { ...claude, account: 'default' }
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'Go on' }], setup })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ provider: 'claude-code', accountId: 'team' }),
+    ])
+  })
+
   it('says a move at once above its message, until the server’s own line takes its place', async () => {
     let moved: (() => void) | undefined
     const { service, of, transport } = engine({

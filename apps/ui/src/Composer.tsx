@@ -68,6 +68,8 @@ import { filesFor, readFiles, useFiles, useFilesCut } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { usePromptCommands } from './features/prompts/prompts'
 import { AccountMenu } from './features/accounts/AccountMenu'
+import { modelThere, useElsewhere } from './features/accounts/elsewhere'
+import { sameSource } from './engine/core/sources'
 import { logoFor, shortNameOf, useAgents } from './agents'
 import { ProviderLogo } from './ProviderLogo'
 import {
@@ -437,24 +439,39 @@ export function Composer({
   const stops = canStop(chat)
   const accounts =
     runner && runner.can?.accounts !== false ? runner.accounts.filter((one) => one.signedIn) : []
-  const [ownAccount, setOwnAccount] = useState('')
+  // Two agents each have an account called `default`: a pick is one agent's.
+  const [ownAccount, setOwnAccount] = useState({ agent: '', id: '' })
+  // The other agents' accounts, to go on in one of those. The box names the account once an agent
+  // has several, and then for every agent, or the way back would go with the one it moved to.
+  const elsewhere = useElsewhere(runner?.id)
+  const namesAccount =
+    accounts.length > 1 || (!!runner && elsewhere.some((one) => one.accounts.length > 1))
+  // Another agent was picked for the next message: the chat's account is one of the agent it is
+  // on, and says nothing of that one's.
+  const leaving = !!chat && !!info?.setup && !sameSource(info.setup.agent, chat.agent)
   const account = chat
-    ? (info?.account ?? '')
-    : accounts.some((one) => one.id === ownAccount)
-      ? ownAccount
+    ? leaving
+      ? ''
+      : (info?.account ?? '')
+    : ownAccount.agent === runner?.id && accounts.some((one) => one.id === ownAccount.id)
+      ? ownAccount.id
       : ''
   // Another one picked for the chat shows at once. A turn under way ends on its own account
   // first, which the box says, and the menu can stop it and move the chat now.
   const nextAccount = info?.nextAccount || ''
   const shownAccount = nextAccount || account
-  const switchesLater = nextAccount !== '' && nextAccount !== account && working
+  const switchesLater = nextAccount !== '' && nextAccount !== account && working && !leaving
   const later = switchesLater ? AFTER_TURN : ''
   const onAccount = accounts.find((one) => one.id === (shownAccount || runner?.active))
   const accountName = (id: string) => {
     const one = accounts.find((each) => each.id === id)
     return one && runner ? shortNameOf(runner, one) : 'Account'
   }
-  const accountSaid = onAccount ? accountName(onAccount.id) + later : 'Account'
+  const accountSaid = onAccount
+    ? accountName(onAccount.id) + later
+    : accounts.length > 0 || !runner
+      ? 'Account'
+      : runner.name
   // The modes the model's agent can run (all of them where it doesn't say), and the level
   // of effort as the model names it (its own default for one it doesn't have).
   const modes = PERMISSIONS.filter((one) => !runner?.modes || runner.modes.includes(one.id))
@@ -1395,6 +1412,8 @@ export function Composer({
     model?: string
     questions?: boolean
     wait?: Wait
+    /** With a model of another agent: the account to go on in there. */
+    account?: string
   }) => {
     // Another model keeps the effort's intent on its own scale (models.ts: carryEffort).
     const next = change.model ? modelById(change.model) : undefined
@@ -1453,6 +1472,7 @@ export function Composer({
         : {}),
       ...(change.questions !== undefined ? { questions: change.questions } : {}),
       ...(change.wait !== undefined ? { wait: change.wait } : {}),
+      ...(change.account !== undefined ? { account: change.account } : {}),
     })
   }
   const pickEffort = (picked: string) => {
@@ -1517,7 +1537,7 @@ export function Composer({
   // New chat page; in a chat, whose header names its folder, there is no tray and they join the
   // first line (the account to choose, a worktree worth knowing).
   const docked = Boolean(chat)
-  const accountButton = accounts.length > 1 && (
+  const accountButton = namesAccount && (
     <button
       ref={accountChip}
       type="button"
@@ -2172,6 +2192,7 @@ export function Composer({
           label={chat ? 'Account for this chat' : 'Account for the new chat'}
           agent={runner}
           accounts={accounts}
+          others={elsewhere}
           value={onAccount?.id ?? ''}
           working={working}
           onNow={
@@ -2182,8 +2203,17 @@ export function Composer({
           onPick={(id) => {
             if (id === onAccount?.id) return
             // The one new chats use anyway is no choice of its own: it goes along when that changes.
-            if (!chat) return setOwnAccount(id === runner.active ? '' : id)
+            if (!chat)
+              return setOwnAccount({ agent: runner.id, id: id === runner.active ? '' : id })
             setChatSetup(chat.id, { account: id })
+          }}
+          onElsewhere={(there, id) => {
+            const next = modelThere(there)
+            if (!next) return
+            setModel(next.id)
+            rememberChatModel(next.id)
+            choose({ model: next.id, account: id })
+            if (!chat) setOwnAccount({ agent: there.id, id: id === there.active ? '' : id })
           }}
           onClose={(returnFocus, picked) => closeTray(accountChip, returnFocus, picked)}
         />
