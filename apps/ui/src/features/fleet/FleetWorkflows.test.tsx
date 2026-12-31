@@ -152,6 +152,9 @@ describe('the workflows', () => {
     expect(() => choiceIn(step(2), 'Before it')).toThrow()
     await pickIn(step(3), 'Runs', 'Review')
     expect(button('Add').disabled).toBe(true)
+    expect(step(3).querySelector('textarea')!.placeholder).toContain(
+      'what the steps before it found',
+    )
     await type(step(3).querySelector('textarea')!, 'Review it')
     await pickIn(step(3), 'Before it', 'Asks me first')
     expect(step(3).textContent).toContain('Studio approves each run')

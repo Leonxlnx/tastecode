@@ -191,7 +191,11 @@ function StepFields({
           small
           max={PROMPT_LENGTH}
           value={step.prompt}
-          placeholder="What should it do? For example: Review these changes and list what needs a fix."
+          placeholder={
+            number > 1 && !step.parallel
+              ? 'What should it do? It also gets what the steps before it found.'
+              : 'What should it do? For example: Review these changes and list what needs a fix.'
+          }
           onChange={(prompt) => onChange({ prompt })}
         />
       )}
