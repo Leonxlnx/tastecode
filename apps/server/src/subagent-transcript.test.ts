@@ -95,6 +95,34 @@ describe('native subagent transcripts', () => {
     expect(store.history('parent')).toHaveLength(1)
   })
 
+  it('reads one agent of a workflow, and only one the workflow names', async () => {
+    const run: Item = {
+      ...call,
+      id: 'run',
+      subagent: {
+        id: 'w1',
+        state: 'running',
+        workflow: {
+          name: 'review-everything',
+          agents: [{ id: '1', label: 'Reviewer', state: 'completed', transcriptId: 'inner1' }],
+        },
+      },
+    }
+    store.append('parent', { type: 'item.started', item: run })
+    const read = (agentId: string) =>
+      history.readSubagentTranscript('parent', run.id, undefined, agentId)
+    await expect(read('inner1')).resolves.toEqual(items)
+    expect(source.readSubagentTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'native-session' }),
+      {
+        ...run,
+        subagent: { id: 'inner1', transcriptId: 'inner1', state: 'completed' },
+      },
+    )
+    await expect(read('someone-else')).rejects.toThrow('Agent not found in this workflow')
+    expect(source.readSubagentTranscript).toHaveBeenCalledOnce()
+  })
+
   it('passes linked saved-session metadata and the newest stored snapshot', async () => {
     const session: ProviderHistorySession = {
       id: 'native-session',

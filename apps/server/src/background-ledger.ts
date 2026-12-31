@@ -6,6 +6,8 @@ import { sliceCodeUnits } from './slice-code-units.js'
 export type BackgroundWork = {
   id: string
   kind: 'agent' | 'command'
+  /** That agent is a workflow. */
+  workflow?: true
   /** What it is, in the agent's words. */
   description: string
   /** When it started, where the caller knows; otherwise when the ledger first heard of it. */
@@ -157,6 +159,7 @@ export class BackgroundLedger {
     const next = work.map((one) => ({
       id: one.id,
       kind: one.kind,
+      ...(one.workflow ? { workflow: one.workflow } : {}),
       description: one.description,
       startedAt: one.startedAt ?? was.find((old) => old.id === one.id)?.startedAt ?? now,
     }))
@@ -241,8 +244,10 @@ export class BackgroundLedger {
       return
     }
     const commands = work.filter((one) => one.kind === 'command')
+    const workflows = work.filter((one) => one.workflow).length
     const now: ThreadBackground = {
       agents: work.length - commands.length,
+      ...(workflows ? { workflows } : {}),
       commands: commands.length,
       since: Math.min(...work.map((one) => one.startedAt)),
       ...(commands.length
@@ -251,6 +256,7 @@ export class BackgroundLedger {
     }
     if (
       was?.agents === now.agents &&
+      was.workflows === now.workflows &&
       was.commands === now.commands &&
       was.since === now.since &&
       was.newestCommandAt === now.newestCommandAt

@@ -29,7 +29,7 @@ import { PRODUCT_NAME } from '@harness/contracts'
 import { patience, type Patience } from '@harness/proc/patience'
 import type { ModelListRead } from './model-list-cache.js'
 import { retryableLazy } from './retryable-lazy.js'
-import type { BackgroundTaskEnd } from './task-ends.js'
+import type { BackgroundTaskEnd, ReportedTask } from './task-ends.js'
 import {
   isProviderSessionMissing,
   mapProviderSession,
@@ -202,7 +202,7 @@ export interface AgentSession {
    * The background work a user can see and stop (a shell command such as a local server, a
    * monitor; not a helper), as the agent last reported it. Absent: the agent reports none.
    */
-  backgroundTasks?(): ReadonlyArray<{ id: string; description: string }>
+  backgroundTasks?(): ReadonlyArray<ReportedTask>
   /**
    * The helpers (sub-agents, workflows) that work in the background of the agent's process, as
    * it last reported them. One that `backgroundTasks` lists too, by the same id, counts as a

@@ -36,6 +36,16 @@ it('counts what a restart ended as lost, but not the sub-agents that go on after
   ])
 })
 
+it('counts a workflow as one agent, and says how many of them are workflows', () => {
+  const ledger = restarted(undefined)
+  const work = [{ id: 'a1', kind: 'agent' as const, description: 'Review' }]
+  ledger.set('chat', 'process', work)
+  expect(ledger.running('chat')).toMatchObject({ agents: 1, commands: 0 })
+  expect(ledger.running('chat')).not.toHaveProperty('workflows')
+  ledger.set('chat', 'process', [{ ...work[0]!, workflow: true }])
+  expect(ledger.running('chat')).toMatchObject({ agents: 1, workflows: 1, commands: 0 })
+})
+
 it('tells the work this start found running from what was lost before it', () => {
   let saved: string | undefined = JSON.stringify({
     ran: { running: [{ name: 'Tests' }] },
