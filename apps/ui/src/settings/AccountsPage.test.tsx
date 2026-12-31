@@ -190,6 +190,11 @@ describe('Settings › Accounts: what each account offers', () => {
     expect(page.querySelector('[role="radio"], .yl-set__tag')).toBeNull()
   })
 
+  it('does not say an agent’s name twice where nothing else tells an account', () => {
+    show([{ ...claude, accounts: [account('default', {})] }])
+    expect(rows()[0]!.querySelector('.f-acct__name')?.textContent).toBe('Your account')
+  })
+
   it('goes on to what the agent is and can, and has nothing of that itself', () => {
     act(() =>
       page

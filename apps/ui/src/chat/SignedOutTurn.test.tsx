@@ -77,7 +77,7 @@ describe('a failed turn of a signed-out agent', () => {
     expect(host.textContent).toContain('Claude Code is signed out.')
     expect(button('Try again')).toBeTruthy()
     act(() => button('Accounts')!.click())
-    expect(askSettings).toHaveBeenCalledWith('agents')
+    expect(askSettings).toHaveBeenCalledWith('accounts')
   })
 
   it('offers no Accounts while the account is signed in', () => {

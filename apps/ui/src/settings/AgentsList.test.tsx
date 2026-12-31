@@ -13,7 +13,11 @@ vi.mock('../host', () => ({
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./AgentGroups', () => ({ AgentGroups: () => null, AccountGroups: () => null }))
 
-const state = vi.hoisted(() => ({ agents: [] as Agent[], setup: {} as AgentsSetup }))
+const state = vi.hoisted(() => ({
+  agents: [] as Agent[],
+  setup: {} as AgentsSetup,
+  heard: new Set<() => void>(),
+}))
 const done = vi.hoisted(() => [] as string[])
 const own = vi.hoisted(() => ({ error: undefined as string | undefined, silent: false }))
 vi.mock('../agents', async (original) => ({
@@ -23,9 +27,19 @@ vi.mock('../agents', async (original) => ({
   readLimits: () => {},
   signIn: (agent: string) => done.push(`sign in ${agent}`),
 }))
-vi.mock('../features/agentset/store', () => ({
+vi.mock('../features/agentset/store', async () => ({
   canSetUp: () => true,
-  useSetup: () => state.setup,
+  useSetup: await import('react').then(
+    ({ useSyncExternalStore }) =>
+      () =>
+        useSyncExternalStore(
+          (hear) => {
+            state.heard.add(hear)
+            return () => state.heard.delete(hear)
+          },
+          () => state.setup,
+        ),
+  ),
   listAgent: (agent: string, on: boolean) => done.push(`${on ? 'list' : 'drop'} ${agent}`),
   installAgent: (agent: string) => done.push(`install ${agent}`),
   updateAgent: (agent: string) => done.push(`update ${agent}`),
@@ -121,6 +135,12 @@ const menuRow = (name: string) =>
   [...page.querySelectorAll<HTMLElement>('[role="option"]')].find((one) =>
     one.textContent?.includes(name),
   )
+/** The engine tells what goes on now. */
+const become = (setup: Partial<AgentsSetup>) =>
+  act(() => {
+    state.setup = { ...state.setup, ...setup }
+    for (const hear of state.heard) hear()
+  })
 const openMenu = () => press(page.querySelector('button[aria-label="Add agents"]'))
 
 describe('Settings › Agents: what stands on the page', () => {
@@ -201,19 +221,15 @@ describe('Settings › Agents: a row', () => {
   })
 
   it('keeps one that is switched off in the list, where it is switched on again', () => {
-    state.agents = []
-    show()
-    expect(names()).toEqual(['Claude Code'])
-    expect(row('claude-code').querySelector('button.f-set__go')).toBeNull()
-    act(() => root.unmount())
-    page.remove()
-    state.agents = [claude]
     state.setup = {
       ...state.setup,
       roster: [...roster, choice('codex', 'Codex', { added: false })],
     }
     show()
     expect(names()).toEqual(['Claude Code', 'Codex'])
+    // It opens nothing: there is only its switch.
+    expect(row('codex').querySelector('button.f-set__go')).toBeNull()
+    expect(row('claude-code').querySelector('button.f-set__go')).not.toBeNull()
     press(row('codex').querySelector('[role="switch"]'))
     expect(done).toEqual(['list codex'])
   })
@@ -224,6 +240,11 @@ describe('Settings › Agents: a row', () => {
         accounts: [{ id: 'default', builtIn: true, signedIn: false, limits: [], standing: 'off' }],
       }),
     ]
+    // A newer version of it doesn't take the button away.
+    state.setup = {
+      ...state.setup,
+      updates: [{ agent: 'claude-code', latest: '2.2.0', canUpdate: true, url: 'https://e.com' }],
+    }
     show()
     press(row('claude-code').querySelector('[aria-label="Sign in to Claude Code"]'))
     expect(page.querySelector('[data-section]')?.getAttribute('data-section')).toBe('accounts')
@@ -232,17 +253,15 @@ describe('Settings › Agents: a row', () => {
   })
 
   it('says in place what an update waits for, how it goes and how it ended', () => {
-    const during = (run: AgentRun) => {
-      state.setup = { ...state.setup, runs: [run] }
-      act(() => root.render(<Settings section="agents" onClose={() => {}} />))
-    }
+    const during = (run: AgentRun) => become({ runs: [run] })
     const text = () => row('claude-code').querySelector('.yl-set__about')?.textContent
     const acts = () =>
       [...row('claude-code').querySelectorAll('.yl-set__btn')].map((one) => one.textContent)
     show()
     during({ agent: 'claude-code', kind: 'update', phase: 'waiting', chats: 2 })
     expect(text()).toBe('Waits for 2 chats to finish')
-    expect(acts()).toEqual(['Don’t update'])
+    // It is called off over the list, as all of them are.
+    expect(acts()).toEqual([])
     during({
       agent: 'claude-code',
       kind: 'update',
@@ -251,7 +270,7 @@ describe('Settings › Agents: a row', () => {
       line: 'added 1',
     })
     expect(text()).toBe('Updating to 2.2.0…added 1')
-    expect(acts()).toEqual(['Stop'])
+    expect(acts()).toEqual([])
     during({ agent: 'claude-code', kind: 'update', phase: 'done', version: '2.2.0' })
     expect(text()).toBe('Updated to 2.2.0')
     expect(acts()).toEqual([])
@@ -273,10 +292,6 @@ describe('Settings › Agents: newer versions', () => {
     ...more,
   })
   const line = () => page.querySelector('.f-agent-updates')
-  const again = (setup: Partial<AgentsSetup>) => {
-    state.setup = { ...state.setup, ...setup }
-    act(() => root.render(<Settings section="agents" onClose={() => {}} />))
-  }
 
   it('are one line over the list, taken with one press, and a mark in each row', () => {
     state.agents = [{ ...claude, version: '2.1.350' }, codex]
@@ -303,7 +318,7 @@ describe('Settings › Agents: newer versions', () => {
   it('say in the same line what runs, what comes after it, and end it all', () => {
     state.agents = [claude, codex]
     show()
-    again({
+    become({
       runs: [
         { agent: 'codex', kind: 'update', phase: 'waiting', chats: 1, version: '0.150.0' },
         { agent: 'claude-code', kind: 'update', phase: 'running', version: '2.1.358' },
@@ -317,7 +332,7 @@ describe('Settings › Agents: newer versions', () => {
     )
     press(line()!.querySelector('.yl-set__btn'))
     expect(done).toEqual(['stop claude-code', 'stop codex'])
-    again({ runs: [{ agent: 'claude-code', kind: 'update', phase: 'done', version: '2.1.358' }] })
+    become({ runs: [{ agent: 'claude-code', kind: 'update', phase: 'done', version: '2.1.358' }] })
     expect(line()?.textContent).toBe('Claude Code 2.1.358 is in')
   })
 

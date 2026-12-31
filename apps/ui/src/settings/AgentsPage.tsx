@@ -90,8 +90,12 @@ function AgentRow({
         : version || (agent.installed === null ? 'Looking for it' : (choice?.about ?? 'Installed'))
   /** It stands here because it was asked for, and nothing goes on with it: it can go again. */
   const drops = missing && choice?.asked && !run
-  // The newest version is taken over the list; here it is only marked.
-  const acts = run && run.phase !== 'update' ? run.acts.filter((act) => act.label !== 'OK') : []
+  // The newest version is taken over the list, and stopped there; here it is only marked.
+  const overList =
+    run?.phase === 'update' ||
+    ((run?.phase === 'running' || run?.phase === 'waiting') &&
+      setup.runs.some((one) => one.agent === id && one.kind === 'update'))
+  const acts = run && !overList ? run.acts.filter((act) => act.label !== 'OK') : []
   const dismiss = run?.acts.find((act) => act.label === 'OK')
   const words = (
     <>
@@ -130,7 +134,7 @@ function AgentRow({
         </div>
       )}
       <span className="f-agent__end">
-        {canOpen && !run && (signedOut(agent) || failed) && (
+        {canOpen && (!run || run.phase === 'update') && (signedOut(agent) || failed) && (
           <button
             type="button"
             className="yl-set__btn"

@@ -97,7 +97,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Accounts', words: 'plan email address limits claude codex grok which new chats use' },
     { label: 'Sign in', words: 'login log in sign out switch account' },
     { label: 'Add another account', words: 'login new second account work private' },
-    { label: 'Rename', words: 'name label account work private' },
+    { label: 'Rename an account', words: 'name label work private' },
     { label: 'Read limits again', words: 'usage plan refresh quota' },
     {
       label: 'Hand work to your other accounts',

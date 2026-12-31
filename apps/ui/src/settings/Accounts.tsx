@@ -118,6 +118,13 @@ const hasAccounts = (agent: Agent) =>
   agent.accounts.length > 0 &&
   (!!agent.login || agent.accounts.some((account) => account.signedIn !== null || account.problem))
 
+/** What an account is called on its own agent's sheet: one that nothing tells apart goes by its agent
+    elsewhere, whose name stands right over it here. */
+const calledHere = (agent: Agent, account: AgentAccount) => {
+  const name = shortNameOf(agent, account)
+  return name === agent.name ? 'Your account' : name
+}
+
 /** An account's name, changed in place where it stands. Nothing typed takes it back to its address. */
 function AccountName({
   agent,
@@ -142,10 +149,10 @@ function AccountName({
     setHad(account.label)
     setTyped(null)
   }
-  const name =
-    typed === null
-      ? shortNameOf(agent, account)
-      : shortNameOf(agent, { ...account, label: typed || undefined })
+  const name = calledHere(
+    agent,
+    typed === null ? account : { ...account, label: typed || undefined },
+  )
   if (agent.can?.accounts !== true)
     return (
       <span className="yl-set__label f-acct__name" title={nameOf(agent, account)}>
@@ -174,7 +181,7 @@ function AccountName({
         className="f-acct__field"
         aria-label="Account name"
         defaultValue={typed ?? account.label ?? ''}
-        placeholder={shortNameOf(agent, { ...account, label: undefined })}
+        placeholder={calledHere(agent, { ...account, label: undefined })}
         maxLength={80}
         spellCheck={false}
         autoComplete="off"
@@ -239,7 +246,7 @@ function Account({
   useEscapeCloses(removing, () => setRemoving(false))
   const display = useLimitDisplay()
   const state = standingText(account, now, display)
-  const name = shortNameOf(agent, account)
+  const name = calledHere(agent, account)
   const keyProblem = isExternalKeyProblem(account.problem)
   const signedOut = needsSignIn(account)
   const failed = checkFailed(account)

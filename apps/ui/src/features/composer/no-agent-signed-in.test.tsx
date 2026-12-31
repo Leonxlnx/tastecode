@@ -42,6 +42,7 @@ const agent = (id: string, name: string, signedIn: boolean, model: string) =>
     name,
     logo: 'anthropic',
     installed: true,
+    login: 'browser',
     active: 'default',
     chosen: 'default',
     accounts: [{ id: 'default', builtIn: true, signedIn, limits: [], standing: 'ready' }],
