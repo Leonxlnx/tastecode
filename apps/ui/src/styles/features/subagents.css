@@ -8,9 +8,11 @@
 /* In the chat: the end of an Agent row. */
 .f-subagents-meta {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 auto;
   align-items: baseline;
   gap: 10px;
+  min-width: 0;
+  max-width: 62%;
   height: 20px;
   color: var(--nd-text-3);
   font: 400 12px / 18px var(--font-ui);
@@ -23,6 +25,18 @@
   content: '\200b';
   margin-right: -10px;
   font-size: 13px;
+}
+
+.f-subagents-meta > * {
+  flex: none;
+}
+
+/* What is known gives way before what it is for does. */
+.f-subagents-meta > .f-subagents-facts {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* What it is for keeps its room: a narrow chat has the time alone, the rest is in the Tasks tab. */
