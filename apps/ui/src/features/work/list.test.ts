@@ -57,7 +57,15 @@ describe('what runs now', () => {
       ['Chat y', ['db']],
       ['Chat z', ['far']],
     ])
-    expect(running(work, null)[0]).toEqual(['Chat y', ['db']])
+    expect(running(work, null)[1]).toEqual(['Chat y', ['db']])
+  })
+
+  it('has a chat with something that waits for you right after the open one', () => {
+    const work = all([task('dev', 'x', undefined), task('db', 'y', undefined, { started: 99 })], {
+      z: [helper('asks', 1, { needs: 'approval' })],
+    })
+    expect(running(work, 'x').map(([from]) => from)).toEqual(['Chat x', 'Chat z', 'Chat y'])
+    expect(running(work, null).map(([from]) => from)[0]).toBe('Chat z')
   })
 
   it('has a workflow once, though it is a task of its chat and a row of it', () => {

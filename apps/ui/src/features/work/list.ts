@@ -123,7 +123,8 @@ export type ChatWork = { chat: string | undefined; from: string; work: Work[] }
 /** What waits for you comes first, what waits for room last. */
 const rank = ({ helper, run }: Work) => (helper?.needs || run?.needs ? 0 : helper?.queued ? 2 : 1)
 
-/** What runs now, by chat: the open one's first, then the chat something began in last. */
+/** What runs now, by chat: the open one's first, then those with something that waits for you,
+    then the chat something began in last. */
 export function runningByChat(work: readonly Work[], here: string | null): ChatWork[] {
   const chats = new Map<string | undefined, ChatWork>()
   for (const one of work.filter((one) => one.running).sort((a, b) => b.at - a.at)) {
@@ -135,8 +136,9 @@ export function runningByChat(work: readonly Work[], here: string | null): ChatW
   }
   const groups = [...chats.values()]
   for (const { work } of groups) work.sort((a, b) => rank(a) - rank(b) || b.at - a.at)
-  const own = (group: ChatWork) => (here !== null && group.chat === here ? 0 : 1)
-  return groups.sort((a, b) => own(a) - own(b))
+  const place = ({ chat, work }: ChatWork) =>
+    here !== null && chat === here ? 0 : rank(work[0]!) === 0 ? 1 : 2
+  return groups.sort((a, b) => place(a) - place(b))
 }
 
 export type DayWork = {
