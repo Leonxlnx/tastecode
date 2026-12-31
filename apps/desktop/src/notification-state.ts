@@ -41,16 +41,10 @@ export function macState(said: number): NotificationState {
 }
 
 /** The system's page where it is changed; none on Linux, whose desktops have no common one. */
-export function settingsPage(
-  platform: NodeJS.Platform,
-  state: NotificationState,
-  bundle: string,
-): string | undefined {
+export function settingsPage(platform: NodeJS.Platform, bundle: string): string | undefined {
   if (platform === 'win32') return 'ms-settings:notifications'
   if (platform !== 'darwin') return undefined
-  return state === 'quiet'
-    ? 'x-apple.systempreferences:com.apple.Focus-Settings.extension'
-    : `x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=${bundle}`
+  return `x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=${bundle}`
 }
 
 /** How long a word holds where nobody asked for a fresh one. */

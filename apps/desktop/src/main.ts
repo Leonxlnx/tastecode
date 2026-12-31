@@ -1751,10 +1751,8 @@ registerLuneriIpc({
   notificationState: (fresh) => notificationStates.ask(fresh),
   testNotification: tryNotification,
   openNotificationSettings: () => {
-    void notificationStates.ask().then((state) => {
-      const page = settingsPage(process.platform, state, appUserModelId(true))
-      if (page) void shell.openExternal(page)
-    })
+    const page = settingsPage(process.platform, appUserModelId(true))
+    if (page) void shell.openExternal(page)
   },
   setTheme: applyLuneriTheme,
   setGrounds: applyLuneriGrounds,

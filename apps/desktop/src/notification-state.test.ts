@@ -124,9 +124,9 @@ describe('asking', () => {
 })
 
 it('leads to the system’s own page, and nowhere where there is none', () => {
-  expect(settingsPage('win32', 'quiet', 'x')).toBe('ms-settings:notifications')
-  expect(settingsPage('darwin', 'app-off', 'dev.tastecode.desktop')).toMatch(
+  expect(settingsPage('win32', 'x')).toBe('ms-settings:notifications')
+  expect(settingsPage('darwin', 'dev.tastecode.desktop')).toMatch(
     /^x-apple\.systempreferences:.*Notifications.*id=dev\.tastecode\.desktop$/,
   )
-  expect(settingsPage('linux', 'unknown', 'x')).toBeUndefined()
+  expect(settingsPage('linux', 'x')).toBeUndefined()
 })
