@@ -967,6 +967,18 @@ export type SimDevice = { udid: string; name: string; runtime: string; state: st
 
 export type WindowMaterial = 'glass' | 'vibrancy' | 'acrylic' | 'none'
 
+/**
+ * What the system does with this app's notifications now: it shows them (`on`), or why not.
+ * `quiet`: Do not disturb is on, they go to its list without a word. `list-only`: they always go
+ * there, showing them is off for this app. `app-off`, `all-off`: switched off for this app, or for
+ * every app. `unasked`: the person has not answered yet whether it may (macOS). `unknown`: the
+ * system doesn't say.
+ */
+export type NotificationState =
+  'on' | 'quiet' | 'list-only' | 'app-off' | 'all-off' | 'unasked' | 'unknown'
+
+export type SystemNote = { title: string; body: string; tag: string; silent?: boolean }
+
 export type DesktopBridge = {
   platform: string
   material: WindowMaterial
@@ -984,6 +996,21 @@ export type DesktopBridge = {
   /** A notification that isn't silent came up on a desktop that plays no sound of its own with
       one (Linux): the page plays it. */
   onNotificationSound?(listener: () => void): void
+  /** What the system does with the notifications, and which of them are done with. Missing in a
+      desktop app from before it. */
+  notifications?: {
+    /** The chats of these tags were seen: their notifications go, from the system's list too. */
+    seen(tags: string[]): void
+    /** `fresh`: asked anew, not what was heard a moment ago. */
+    state(fresh?: boolean): Promise<NotificationState>
+    /** Shows one and says what came of it. */
+    test(note: SystemNote): Promise<{ sent: boolean; state: NotificationState }>
+    /** Opens the system's own page about them. */
+    openSettings(): void
+    /** Whether the window is in front of you: it has the focus (a web page inside it, too) and the
+        screen is not locked. Called with what holds now, then with each change. */
+    onFront(listener: (front: boolean) => void): void
+  }
   /** Shows the menu of a right click in a terminal: Copy (of what is selected) and Paste. */
   terminalMenu(selected: boolean): void
   theme(source: 'system' | 'light' | 'dark'): Promise<boolean>
