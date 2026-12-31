@@ -422,6 +422,22 @@ describe('deleting several chats', () => {
     expect(titles()).toEqual(['c1', 'c3', 'c2', 'c4'])
   })
 
+  it('stops the helpers a chat goes on with, and what they end does not keep it', async () => {
+    const background = { agents: 1, commands: 0, since: NOW, busy: true }
+    list([chat('c1', { background }), chat('c2')])
+    await show()
+    await key(main('c1'), 'Delete')
+    const answers = [...bar().querySelectorAll('.f-choose__answers button')]
+    await click(answers.at(-1)!)
+    expect(sent('chat.stop')).toEqual([{ type: 'chat.stop', chat: 'c1' }])
+    // Its agent still says a word about them.
+    await act(async () => list([chat('c1', { state: 'running', updated: NOW + 600 }), chat('c2')]))
+    await pass(DELETE_UNDO_MS + 100)
+    await deleteAll()
+    expect(sent('chat.delete').map((one) => one.chat)).toEqual(['c1'])
+    expect(titles()).toEqual(['c2'])
+  })
+
   it('words that come meanwhile wait for the Undo, which is the only way back', async () => {
     list([chat('c1'), chat('c2')])
     await show()
