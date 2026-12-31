@@ -11,8 +11,7 @@ import {
 import { createPortal } from 'react-dom'
 import {
   beforeChatsChange,
-  deleteChat,
-  markChat,
+  markChats,
   renameChat,
   useChatReady,
   useChats,
@@ -60,6 +59,7 @@ import { ChatMenu } from './features/menubar/ChatMenu'
 import { IconMenu } from './IconMenu'
 import {
   ActivityIcon,
+  CheckDiscIcon,
   CopyIcon,
   FailedIcon,
   ForkIcon,
@@ -75,10 +75,19 @@ import {
   UnreadIcon,
   WaitingIcon,
 } from './icons'
+import { eachFew } from './each-few'
+import { NameField } from './NameField'
 import { bezier, reducedMotion, tween } from './pages/motion'
 import { isCut, whenCut } from './settings/cut'
 import { allProjects, placeName, setProjectLook, useWorkspace } from './workspace'
-import { ChevronIcon, DotsIcon, FolderIcon, ProjectIcon, SortIcon } from './pages/NavIcons'
+import {
+  CheckIcon,
+  ChevronIcon,
+  DotsIcon,
+  FolderIcon,
+  ProjectIcon,
+  SortIcon,
+} from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { NO_FOLDER, type Project } from './places'
 import { colorClass } from './projectLook'
@@ -88,36 +97,52 @@ import {
   ArchiveIcon,
   BellIcon,
   SnoozeIcon,
+  ToTopIcon,
   UnarchiveIcon,
   WakeIcon,
 } from './features/sidebar/icons'
 import { CarryMenu } from './features/carry/CarryMenu'
 import { carryOn } from './features/carry/carry'
+import {
+  actsFor,
+  between,
+  lossWords,
+  putAwayWords,
+  toggled,
+  workingIn,
+  type Chosen,
+} from './features/sidebar/choose'
+import { deleteChats } from './features/sidebar/deleting'
 import { isMuted, setMuted, useMuted } from './features/sidebar/muted'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import {
   loadChatOrder,
   loadProjectOrder,
   moveId,
+  moveIds,
   saveChatOrder,
   saveProjectOrder,
 } from './features/sidebar/order'
 import { restOff, restOn } from './features/sidebar/rest'
 import { clearShifts, heldAmong, showShifts, slotAt, type Held } from './features/sidebar/slots'
+import { SelectBar, type Asking } from './features/sidebar/SelectBar'
 import { backLong, backShort, snoozeTimes } from './features/sidebar/snooze'
 import { createStill } from './features/sidebar/still'
 import {
   archiveChat,
-  pinChat,
+  archiveChats,
+  pinChats,
   placed,
   renamePlace,
   sayNotice,
   shelved,
   snoozeChat,
+  snoozeChats,
   usePlaces,
   useWishes,
 } from './features/sidebar/store'
 import { copyText } from './clipboard'
+import { checkoutOf, real as hasServer } from './features/git/where'
 import { dayAndTime } from './when'
 
 const ORGANIZE: (Choice & { id: Organize })[] = [
@@ -146,6 +171,14 @@ const SAID: Record<ChatStatus, string> = {
     never next to real ones. */
 const EXAMPLES = host.demo
 
+const NONE: ReadonlySet<string> = new Set()
+/** A Mac's laptop has no other key for it. */
+const MAC = navigator.userAgent.includes('Mac')
+const deletes = (e: KeyboardEvent<HTMLElement>) =>
+  (e.key === 'Delete' || (MAC && e.key === 'Backspace')) && !e.altKey && !e.shiftKey
+/** How many chats' own folders are looked at at a time. */
+const LOOK_AT = 6
+
 const { stir, leave, keep, hold: holdPlaces, beforeMove, useHeld } = createStill<Places>()
 
 const STEP = 30
@@ -158,6 +191,8 @@ const RETURN = { duration: 200, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }
 
 type Drag = {
   id: string
+  /** The other chosen chats that go with it, in the list's order. */
+  others: string[]
   from: number | null
   over: number | null
   box: DOMRect
@@ -286,7 +321,6 @@ export function ChatList({
   onNewChat,
   onGone,
   onReveal,
-  folderOver = false,
 }: {
   selected: string | null
   onSelect: (id: string, another?: boolean) => void
@@ -294,13 +328,11 @@ export function ChatList({
   onGone: (id: string) => void
   /** The sidebar has to be open for what comes: a name is about to be typed in it. */
   onReveal?: () => void
-  /** A folder from the system is dragged over the sidebar: dropped, it becomes a project. */
-  folderOver?: boolean
 }) {
   const [{ chats: examples, pinned: kept }, setData] = useState(() => loadChats(EXAMPLES))
   const real = useChats()
   const known = useChatsKnown()
-  const { opened } = useWorkspace()
+  const { opened, fresh, show: toShow } = useWorkspace()
   const glyphOf = (id: string) => opened.find((one) => one.id === id)?.icon
   const hueOf = (id: string) => opened.find((one) => one.id === id)?.color
   const [lookFor, setLookFor] = useState<string | null>(null)
@@ -318,7 +350,21 @@ export function ChatList({
   const [hold, setHold] = useState<Hold | null>(null)
   // The places the rows keep while the pointer is at them (features/sidebar/still).
   const held = useHeld()
-  const [menu, setMenu] = useState<'organize' | 'chat' | 'project' | 'carry' | null>(null)
+  const [menu, setMenu] = useState<'organize' | 'chat' | 'chosen' | 'project' | 'carry' | null>(
+    null,
+  )
+  // Several chats chosen (features/sidebar/choose); none: a click opens a chat, as ever.
+  const [chosen, setChosen] = useState<Chosen | null>(null)
+  const [asking, setAsking] = useState<Asking | null>(null)
+  // Where a range begins, the chat chosen last by itself, and what was chosen besides it.
+  const range = useRef<{ from: string | null; base: ReadonlySet<string> }>({
+    from: null,
+    base: NONE,
+  })
+  /** The project whose menu began it: All means its chats. */
+  const chooseIn = useRef<string | null>(null)
+  /** Counts what was asked to be deleted: an answer that comes for an earlier one is late. */
+  const looks = useRef(0)
   const [menuChat, setMenuChat] = useState<string | null>(null)
   // The projects its chat can be carried on in, as they were when that was asked for.
   const [carryPlaces, setCarryPlaces] = useState<Project[]>([])
@@ -369,11 +415,20 @@ export function ChatList({
     view,
     now,
     hold,
-    projectsOf(chats, EXAMPLES, places, projectOrder, view.sort, held),
+    projectsOf(chats, EXAMPLES, places, projectOrder, view.sort, held, fresh),
     order,
     held,
   )
   const label = ORGANIZE.find((one) => one.id === view.organize)!.label
+  const archivedShown = archivedOpen || archived.some((chat) => chat.id === selected)
+  const snoozedShown = snoozedOpen || snoozed.some((chat) => chat.id === selected)
+  /** Those chosen that are still listed, in the list's order. */
+  const listedAmong = (ids: ReadonlySet<string>) =>
+    [...pins, ...sections.flatMap((one) => one.chats), ...snoozed, ...archived].filter((chat) =>
+      ids.has(chat.id),
+    )
+  const chosenChats = chosen ? listedAmong(chosen.ids) : []
+  const choosing = chosen !== null && (chosen.stays || chosenChats.length > 0)
   const dragged = drag ? chats.find((chat) => chat.id === drag.id) : undefined
 
   const setChats = (change: (data: { chats: Chat[]; pinned: string[] }) => typeof data) =>
@@ -398,13 +453,16 @@ export function ChatList({
     )
   }
 
-  const setStatus = (id: string, status: ChatStatus) => {
-    if (real.some((chat) => chat.id === id)) return markChat(id, status === 'ready')
+  const setStatuses = (ids: readonly string[], status: ChatStatus) => {
+    const theirs = ids.filter((id) => real.some((chat) => chat.id === id))
+    if (theirs.length) markChats(theirs, status === 'ready')
+    if (theirs.length === ids.length) return
     setChats(({ chats, pinned }) => ({
-      chats: chats.map((chat) => (chat.id === id ? { ...chat, status } : chat)),
+      chats: chats.map((chat) => (ids.includes(chat.id) ? { ...chat, status } : chat)),
       pinned,
     }))
   }
+  const setStatus = (id: string, status: ChatStatus) => setStatuses([id], status)
 
   useEffect(() => {
     if (known && pinned.length !== kept.length) setChats(({ chats }) => ({ chats, pinned }))
@@ -432,24 +490,40 @@ export function ChatList({
   /** Whether the server keeps a chat's pin (it says one way or the other). */
   const keptThere = (id: string) => chats.find((chat) => chat.id === id)?.pinned !== undefined
 
-  /** Pins a chat (at `at`, else last), or moves a pinned one there. */
-  const pin = (id: string, at?: number, place?: Snapshot) => {
+  /** Pins chats together, or moves pinned ones: last, or at `to.at` among the pinned ones without
+      the one held (`to.held`). */
+  const pinAll = (ids: readonly string[], to?: { at: number; held: string }, place?: Snapshot) => {
     moving(place)
-    if (!pinned.includes(id) && keptThere(id)) pinChat(id, true)
+    pinChats(
+      ids.filter((id) => !pinned.includes(id) && keptThere(id)),
+      true,
+    )
     // In sight for good now, so no longer snoozed.
-    if (chats.find((chat) => chat.id === id)?.snoozed !== undefined) snoozeChat(id, null)
-    setChats(({ chats, pinned }) => {
-      const rest = pinned.filter((one) => one !== id)
-      const index = at === undefined ? rest.length : Math.min(at, rest.length)
-      return { chats, pinned: [...rest.slice(0, index), id, ...rest.slice(index)] }
-    })
+    snoozeChats(
+      chats.flatMap((chat) =>
+        ids.includes(chat.id) && chat.snoozed !== undefined ? [chat.id] : [],
+      ),
+      null,
+    )
+    setChats(({ chats, pinned }) => ({
+      chats,
+      pinned: to
+        ? moveIds([...pinned, ...ids.filter((id) => !pinned.includes(id))], to.held, ids, to.at)
+        : [...pinned.filter((id) => !ids.includes(id)), ...ids],
+    }))
   }
+  const pin = (id: string, at?: number) =>
+    pinAll([id], at === undefined ? undefined : { at, held: id })
 
-  const unpin = (id: string, place?: Snapshot) => {
+  const unpinAll = (ids: readonly string[], place?: Snapshot) => {
     moving(place)
-    if (keptThere(id)) pinChat(id, false)
-    setChats(({ chats, pinned }) => ({ chats, pinned: pinned.filter((one) => one !== id) }))
+    pinChats(ids.filter(keptThere), false)
+    setChats(({ chats, pinned }) => ({
+      chats,
+      pinned: pinned.filter((one) => !ids.includes(one)),
+    }))
   }
+  const unpin = (id: string) => unpinAll([id])
 
   /** The chats of a chat's project as the Projects view lists them (none in other views). */
   const projectChatsOf = (chat: Chat) => {
@@ -460,11 +534,17 @@ export function ChatList({
     return section ? section.chats.map((one) => one.id) : null
   }
 
-  /** Moves a chat to `to` among its project's chats (counted without it); that project
-      keeps the order from then on. `taken`: where the rows glide from (a drag's rows,
-      with the room they made), else where they are. */
-  const reorder = (chat: Chat, ids: string[], to: number, taken?: Snapshot) => {
-    const next = moveId(ids, chat.id, to)
+  /** Moves a chat to `to` among its project's chats (counted without it), and `others` of them
+      with it; that project keeps the order from then on. `taken`: where the rows glide from (a
+      drag's rows, with the room they made), else where they are. */
+  const reorder = (
+    chat: Chat,
+    ids: string[],
+    to: number,
+    taken?: Snapshot,
+    others: readonly string[] = [],
+  ) => {
+    const next = moveIds(ids, chat.id, others, to)
     if (next.every((id, index) => id === ids[index])) return false
     if (taken) flipFrom.current = taken
     else moving()
@@ -476,26 +556,46 @@ export function ChatList({
     return true
   }
 
-  /** Archives a chat, or snoozes it `until` then, and offers to take that back. */
-  const putAway = (id: string, until?: number) => {
+  /** Archives chats, or snoozes them `until` then, and offers to take that back in one go. `of`:
+      how many were chosen, those that stay included. */
+  const putAwayAll = (ids: readonly string[], until?: number, of = ids.length) => {
+    const [first] = ids
+    if (first === undefined) return
     moving()
-    if (hold?.id === id) setHold(null)
-    if (until === undefined) archiveChat(id, true)
-    else snoozeChat(id, until)
+    if (hold && ids.includes(hold.id)) setHold(null)
+    if (until === undefined) archiveChats(ids, true)
+    else snoozeChats(ids, until)
     sayNotice(
-      until === undefined ? 'Chat archived' : `Snoozed until ${backLong(until, Date.now())}`,
+      putAwayWords(ids.length, of, until === undefined ? undefined : backLong(until, Date.now())),
       (byKeys) => {
         moving()
-        if (byKeys) refocus.current = id
-        if (until === undefined) archiveChat(id, false, true)
-        else snoozeChat(id, null, true)
+        if (byKeys) refocus.current = first
+        if (until === undefined) archiveChats(ids, false, true)
+        else snoozeChats(ids, null, true)
       },
     )
   }
+  const putAway = (id: string, until?: number) => putAwayAll([id], until)
 
-  const snooze = (id: string, time: string) => {
+  const snoozeAll = (ids: readonly string[], time: string, of?: number) => {
     const until = snoozeTimes(Date.now()).find((one) => one.id === time)?.at
-    if (until !== undefined) putAway(id, until)
+    if (until !== undefined) putAwayAll(ids, until, of)
+  }
+  const snooze = (id: string, time: string) => snoozeAll([id], time)
+
+  /** Deletes chats, with one Undo for all of them; the chat that was up comes up again with it. */
+  const remove = (ids: readonly string[], discard: readonly string[] = []) => {
+    const front = selected !== null && ids.includes(selected) ? selected : null
+    moving()
+    deleteChats(ids, {
+      discard,
+      back: (byKeys) => {
+        moving()
+        if (byKeys) refocus.current = ids[0] ?? null
+        if (front) onSelect(front)
+      },
+    })
+    for (const id of ids) onGone(id)
   }
 
   // The desktop menu's Pin or Unpin Chat and Archive Chat: the chat that's up (desktopMenu.ts).
@@ -558,7 +658,8 @@ export function ChatList({
 
   useEffect(() => beforeChatsChange(() => holdPlaces(() => placesNow(chats))))
   useEffect(() => beforeMove(() => moving()))
-  const busy = menu !== null || renaming !== null || drag !== null || lifted !== null
+  // While several are chosen as well: a row that moved would be pressed in another's place.
+  const busy = menu !== null || renaming !== null || drag !== null || lifted !== null || choosing
   useEffect(() => {
     keep(busy)
     return () => keep(false)
@@ -603,6 +704,293 @@ export function ChatList({
     }
   })
 
+  /* ---------- Several at once ---------- */
+
+  /** The rows as they stand, without those of a folded project or behind "Show more". */
+  const shownOrder = () => {
+    const ids = pins.map((chat) => chat.id)
+    const add = (key: string, all: Chat[], first: number) => {
+      const more = view.more.includes(key)
+      const { rows } = foldChats(all, first, selected, view.sort === 'updated', held)
+      for (const row of rows) {
+        if (!Array.isArray(row)) ids.push(row.id)
+        else if (more) for (const chat of row) ids.push(chat.id)
+      }
+    }
+    for (const section of sections) {
+      if (section.kind === 'flat') ids.push(...section.chats.map((chat) => chat.id))
+      else if (!view.collapsed.includes(section.key))
+        add(section.key, section.chats, section.kind === 'project' ? FIRST.project : FIRST.group)
+    }
+    if (snoozedShown) add('snoozed', snoozed, FIRST.group)
+    if (archivedShown) add('archived', archived, FIRST.group)
+    return ids
+  }
+
+  /** The list a chat stands in: its project, its group, Pinned, Snoozed, Archived. */
+  const listOf = (id: string | null) => {
+    const has = (all: Chat[]) => all.some((chat) => chat.id === id)
+    if (has(pins)) return { key: 'pins', name: 'Pinned', chats: pins }
+    const section = sections.find((one) => has(one.chats))
+    if (section)
+      return {
+        key: section.key,
+        name:
+          section.kind === 'project'
+            ? section.project.name
+            : section.kind === 'group'
+              ? section.label
+              : '',
+        chats: section.chats,
+      }
+    if (has(snoozed)) return { key: 'snoozed', name: 'Snoozed', chats: snoozed }
+    if (has(archived)) return { key: 'archived', name: 'Archived', chats: archived }
+    return null
+  }
+
+  const endChoosing = () => {
+    looks.current += 1
+    range.current = { from: null, base: NONE }
+    chooseIn.current = null
+    setAsking(null)
+    setChosen(null)
+  }
+
+  /** One more, or one fewer. */
+  const choose = (id: string) => {
+    const next = toggled(choosing ? chosen : null, id)
+    if (!next) return endChoosing()
+    looks.current += 1
+    range.current = { from: id, base: next.ids }
+    setAsking(null)
+    setChosen(next)
+  }
+
+  /** From the one chosen last (at first, the chat that's up) to this one. */
+  const chooseTo = (id: string) => {
+    const order = shownOrder()
+    const { from, base } = range.current
+    const start = from !== null && order.includes(from) ? from : selected
+    looks.current += 1
+    range.current = { from: start !== null && order.includes(start) ? start : id, base }
+    setAsking(null)
+    setChosen({
+      ids: new Set([...base, ...between(order, range.current.from, id)]),
+      stays: chosen?.stays ?? false,
+    })
+  }
+
+  /** Shift and an arrow: the row beside it too, which has the focus then. */
+  const chooseStep = (id: string, by: 1 | -1) => {
+    const order = shownOrder()
+    const next = order[order.indexOf(id) + by]
+    if (next === undefined) return
+    if (!choosing || range.current.from === null)
+      range.current = { from: id, base: new Set([...(chosen?.ids ?? []), id]) }
+    chooseTo(next)
+    setAim((was) => ({ id: next, n: (was?.n ?? 0) + 1 }))
+  }
+
+  /** All of a project's chats or a group's, those behind "Show more" too: it opens. */
+  const chooseAll = (list: { key: string; chats: Chat[] } | null) => {
+    if (!list?.chats.length) return
+    const ids = new Set([...(chosen?.ids ?? []), ...list.chats.map((chat) => chat.id)])
+    looks.current += 1
+    range.current = { from: range.current.from, base: ids }
+    setAsking(null)
+    setChosen({ ids, stays: chosen?.stays ?? false })
+    if (!view.more.includes(list.key) || view.collapsed.includes(list.key))
+      setView({
+        ...view,
+        more: [...view.more.filter((key) => key !== list.key), list.key],
+        collapsed: view.collapsed.filter((key) => key !== list.key),
+      })
+  }
+
+  /** What All means now: the project it was begun in, else the list of the chat chosen last. */
+  const allHere = () => {
+    const project = sections.find(
+      (one) => one.kind === 'project' && one.project.id === chooseIn.current,
+    )
+    if (project && !chosenChats.length) return { key: project.key, chats: project.chats }
+    return (
+      listOf(range.current.from) ??
+      listOf(selected) ??
+      sections.find((one) => one.chats.length > 0) ??
+      null
+    )
+  }
+
+  /** Select in a chat's menu or a project's. */
+  const startChoosing = (id: string | null, project: string | null = null) => {
+    const ids: ReadonlySet<string> = id === null ? NONE : new Set([id])
+    range.current = { from: id, base: ids }
+    chooseIn.current = project
+    setChosen({ ids, stays: true })
+    if (project !== null && view.collapsed.includes(`project:${project}`))
+      toggle('collapsed', `project:${project}`)
+  }
+
+  const acts = actsFor(chosenChats, pinned, isMuted)
+
+  /** Whether the keyboard is in the list or its bar: then it needs a row to go on from. */
+  const keyboardHere = () =>
+    menu === 'chosen' ||
+    (!!document.activeElement?.closest('.yl-chats, .f-choose-fold') &&
+      !document.activeElement.closest('[inert]'))
+
+  /** The row to go on from once these are gone: the next one after them, else the one before. */
+  const rowBeside = (ids: readonly string[]) => {
+    const order = shownOrder()
+    const gone = new Set(ids)
+    const last = order.findLastIndex((id) => gone.has(id))
+    return (
+      order.slice(last + 1).find((id) => !gone.has(id)) ??
+      order.findLast((id) => !gone.has(id)) ??
+      null
+    )
+  }
+
+  const removeNow = (ids: readonly string[], discard: readonly string[]) => {
+    const beside = keyboardHere() ? rowBeside(ids) : null
+    endChoosing()
+    remove(ids, discard)
+    refocus.current = beside
+  }
+
+  /** Deletes chats with one Undo, and asks before only when more than their messages would go:
+      a chat at work, work in a folder of its own that nobody saved. */
+  const askDelete = async (ids: readonly string[]) => {
+    if (!ids.length) return
+    const run = (looks.current += 1)
+    const own = hasServer()
+      ? real.flatMap((one) => (one.checkout !== undefined && ids.includes(one.id) ? [one.id] : []))
+      : []
+    if (own.length) setAsking({ ids: [...ids], looking: true, title: '', detail: '', discard: [] })
+    const states = await eachFew(own, LOOK_AT, checkoutOf)
+    // Taken back, or something else was chosen meanwhile.
+    if (run !== looks.current) return
+    const lost = own.filter((_, i) => states[i]!.isolated && states[i]!.uncommitted)
+    const unchecked = states.filter((one) => one.isolated && one.uncommitted && one.unchecked)
+    const words = lossWords(ids.length, {
+      working: workingIn(chats.filter((chat) => ids.includes(chat.id))),
+      unsaved: lost.length - unchecked.length,
+      unchecked: unchecked.length,
+    })
+    if (!words) return removeNow(ids, [])
+    setChosen((was) => was ?? { ids: new Set(ids), stays: false })
+    setAsking({ ids: [...ids], ...words, discard: lost })
+  }
+
+  const dontDelete = () => {
+    looks.current += 1
+    setAsking(null)
+    refocus.current = range.current.from ?? asking?.ids[0] ?? null
+  }
+
+  /** The chosen ones of each project first in it, in the Projects view; the pinned ones first
+      among the pinned. */
+  const toTop = () => {
+    const ids = chosenChats.map((chat) => chat.id)
+    const moved: Record<string, string[]> = {}
+    if (view.organize === 'project')
+      for (const section of sections) {
+        if (section.kind !== 'project') continue
+        const all = section.chats.map((chat) => chat.id)
+        const first = all.find((id) => ids.includes(id))
+        if (first === undefined) continue
+        const next = moveIds(all, first, ids, 0)
+        if (next.some((id, i) => id !== all[i])) moved[section.project.id] = next
+      }
+    const firstPin = pinned.find((id) => ids.includes(id))
+    const nextPins = firstPin === undefined ? pinned : moveIds(pinned, firstPin, ids, 0)
+    const pinsMove = nextPins.some((id, i) => id !== pinned[i])
+    if (!pinsMove && !Object.keys(moved).length) return null
+    return { moved, pins: pinsMove ? nextPins : null }
+  }
+
+  const moveToTop = () => {
+    const to = toTop()
+    if (!to) return
+    moving()
+    setOrderState((was) => {
+      const changed = { ...was, ...to.moved }
+      saveChatOrder(changed)
+      return changed
+    })
+    const { pins } = to
+    if (pins) setChats(({ chats }) => ({ chats, pinned: pins }))
+  }
+
+  /** What the bar and the chosen chats' menu do. Done, nothing is chosen any more. */
+  const doForChosen = (choice: string, time?: string) => {
+    const of = chosenChats.length
+    if (choice === 'remove') return void askDelete(acts.remove)
+    if (choice === 'all') return chooseAll(allHere())
+    const goes = choice === 'archive' || choice === 'snooze'
+    const beside = !keyboardHere()
+      ? null
+      : goes
+        ? rowBeside(choice === 'snooze' ? acts.snooze : (acts.archive?.ids ?? []))
+        : (range.current.from ?? chosenChats[0]?.id ?? null)
+    endChoosing()
+    if (choice === 'pin') {
+      if (acts.pin.on) pinAll(acts.pin.ids)
+      else unpinAll(acts.pin.ids)
+    } else if (choice === 'read' && acts.read) {
+      const { ids, mark } = acts.read
+      moving()
+      if (hold && ids.includes(hold.id)) setHold(null)
+      setStatuses(ids, mark === 'read' ? 'idle' : 'ready')
+    } else if (choice === 'mute' && acts.mute) {
+      for (const id of acts.mute.ids) setMuted(id, acts.mute.on)
+    } else if (choice === 'archive' && acts.archive) {
+      if (acts.archive.on) putAwayAll(acts.archive.ids, undefined, of)
+      else {
+        moving()
+        archiveChats(acts.archive.ids, false)
+      }
+    } else if (choice === 'wake') {
+      moving()
+      snoozeChats(acts.wake, null)
+    } else if (choice === 'snooze' && time !== undefined) {
+      snoozeAll(acts.snooze, time, of)
+    } else if (choice === 'top') moveToTop()
+    refocus.current = beside
+  }
+
+  /** Escape and Delete anywhere in the list or its bar. */
+  const onChooseKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.defaultPrevented || menu !== null || !choosing) return
+    if ((e.target as HTMLElement).matches('input, textarea, [contenteditable="true"]')) return
+    if (e.key === 'Escape') {
+      if (asking) dontDelete()
+      else {
+        const from = range.current.from
+        endChoosing()
+        if ((e.target as HTMLElement).closest('.f-choose-fold')) refocus.current = from ?? selected
+      }
+    } else if (deletes(e) && chosenChats.length && !asking) void askDelete(acts.remove)
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
+  // A press beside everything leaves no control with the focus, and a look at Settings leaves it on
+  // the sidebar's own row: Escape ends it from there too.
+  useEffect(() => {
+    if (!choosing) return
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      const at = e.target as Element
+      if (at !== document.body && !at.closest?.('.nd-rail')) return
+      e.preventDefault()
+      endChoosing()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [choosing])
+
   const openOrganize = (fromKeys: boolean) => {
     if (menu === 'organize') return setMenu(null)
     menuReturn.current = organizeButton.current
@@ -623,6 +1011,19 @@ export function ChatList({
     setMenuChat(chat.id)
     setMenuKeys(fromKeys)
     setMenu('chat')
+  }
+
+  const openChosenMenu = (
+    anchor: HTMLElement,
+    back: HTMLElement,
+    fromKeys: boolean,
+    point: { x: number; y: number } | null = null,
+  ) => {
+    menuAnchor.current = anchor
+    menuReturn.current = back
+    setMenuPoint(point)
+    setMenuKeys(fromKeys)
+    setMenu('chosen')
   }
 
   const closeMenu = (returnFocus: boolean) => {
@@ -654,6 +1055,7 @@ export function ChatList({
           icon: <PinIcon pinned={pinned.includes(menuOf.id)} />,
         },
         { id: 'rename', label: 'Rename', icon: <PencilIcon /> },
+        { id: 'choose', label: 'Select', icon: <CheckDiscIcon size={14} /> },
         ...(marks
           ? [
               {
@@ -703,6 +1105,8 @@ export function ChatList({
       else pin(one.id)
     } else if (choice === 'rename') {
       startRename(one.id)
+    } else if (choice === 'choose') {
+      startChoosing(one.id)
     } else if (choice === 'read') {
       moving()
       if (hold?.id === one.id) setHold(null)
@@ -775,11 +1179,15 @@ export function ChatList({
     ? chats.filter((chat) => chat.real && chat.project === projectMenuOf.path)
     : []
 
+  const startProjectRename = (path: string) => {
+    projectEditing.current = path
+    setRenamingProject(path)
+  }
+
   const renameProject = () => {
     if (!projectMenuOf) return
     keepFocus.current = true
-    projectEditing.current = projectMenuOf.path
-    setRenamingProject(projectMenuOf.path)
+    startProjectRename(projectMenuOf.path)
   }
 
   const lookProject = () => {
@@ -792,16 +1200,16 @@ export function ChatList({
     setLookFor(projectMenuOf.path)
   }
 
-  const endProjectRename = (path: string, value: string | null) => {
-    // Once: the field going (Enter, Escape) takes its focus with it too.
+  const endProjectRename = (path: string, name: string | null, keys: boolean) => {
     if (projectEditing.current !== path) return
     projectEditing.current = null
     setRenamingProject(null)
-    const name = value?.trim()
-    if (name && name !== placeOf(path)?.name) renamePlace(path, name)
-    list.current
-      ?.querySelector<HTMLElement>(`[data-flip="project:${CSS.escape(path)}"] .yl-cproj`)
-      ?.focus({ preventScroll: true })
+    if (name) renamePlace(path, name)
+    // Not after a press elsewhere: that has the focus now.
+    if (keys)
+      list.current
+        ?.querySelector<HTMLElement>(`[data-flip="project:${CSS.escape(path)}"] .yl-cproj`)
+        ?.focus({ preventScroll: true })
   }
 
   /* ---------- Renaming ---------- */
@@ -812,6 +1220,47 @@ export function ChatList({
   }
 
   const shownChat = chats.find((chat) => chat.id === selected)
+  const chosenChoices: Choice[] =
+    menu === 'chosen'
+      ? [
+          {
+            id: 'pin',
+            label: acts.pin.on ? 'Pin' : 'Unpin',
+            icon: <PinIcon pinned={!acts.pin.on} />,
+          },
+          ...(acts.read
+            ? [
+                {
+                  id: 'read',
+                  label: acts.read.mark === 'read' ? 'Mark as read' : 'Mark as unread',
+                  icon: <UnreadIcon />,
+                },
+              ]
+            : []),
+          ...(acts.mute
+            ? [
+                {
+                  id: 'mute',
+                  label: acts.mute.on ? 'Mute' : 'Unmute',
+                  icon: <BellIcon off={acts.mute.on} />,
+                },
+              ]
+            : []),
+          ...(toTop() ? [{ id: 'top', label: 'Move to top', icon: <ToTopIcon /> }] : []),
+          ...(acts.wake.length ? [{ id: 'wake', label: 'Wake now', icon: <WakeIcon /> }] : []),
+          ...(acts.archive
+            ? [
+                acts.archive.on
+                  ? { id: 'archive', label: 'Archive', icon: <ArchiveIcon /> }
+                  : { id: 'archive', label: 'Unarchive', icon: <UnarchiveIcon /> },
+              ]
+            : []),
+          ...(allHere()?.chats.some((chat) => !chosenChats.includes(chat))
+            ? [{ id: 'all', label: 'Select all', icon: <CheckDiscIcon size={14} /> }]
+            : []),
+        ]
+      : []
+
   /** Asked for outside the list: the sidebar opens, and the chat's project with it. */
   const renameInSight = (chat: Chat) => {
     onReveal?.()
@@ -821,12 +1270,11 @@ export function ChatList({
     startRename(chat.id)
   }
 
-  const endRename = (value: string | null, scrolled = 0) => {
+  const endRename = (title: string | null, { keys = false, scrolled = 0 } = {}) => {
     const id = editing.current
     if (!id) return
     editing.current = null
     slideBack.current = scrolled > 0.5 ? { id, by: scrolled } : null
-    const title = value?.trim()
     if (title && real.some((chat) => chat.id === id)) renameChat(id, title)
     else if (title) {
       setChats(({ chats, pinned }) => ({
@@ -835,7 +1283,8 @@ export function ChatList({
       }))
     }
     setRenaming(null)
-    refocus.current = id
+    // Not after a press elsewhere: that has the focus now.
+    if (keys) refocus.current = id
   }
 
   const landing = (x: number, y: number, from: number | null): number | null => {
@@ -875,6 +1324,10 @@ export function ChatList({
     const from = pinned.includes(chat.id) ? pinned.indexOf(chat.id) : null
     // In the Projects view a chat also moves among its project's chats (those shown).
     const ids = projectChatsOf(chat)
+    // A chosen one takes the others along.
+    const others = chosen?.ids.has(chat.id)
+      ? chosenChats.flatMap((one) => (one.id === chat.id ? [] : [one.id]))
+      : []
     let slots: Held | null = null
     let current: Drag | null = null
     let pointer = { x: startX, y: startY }
@@ -951,6 +1404,7 @@ export function ChatList({
         frame = requestAnimationFrame(scroll)
         current = {
           id: chat.id,
+          others,
           from,
           over: landing(ev.clientX, ev.clientY, from),
           box,
@@ -1032,7 +1486,7 @@ export function ChatList({
         // The rows' places now, with the room they made, are where they glide from.
         const taken = list.current ? snapshot(list.current, place) : undefined
         among.clear()
-        if (reorder(chat, among.ids, to, taken)) {
+        if (reorder(chat, among.ids, to, taken, done.others)) {
           setDrag(null)
           return
         }
@@ -1045,8 +1499,16 @@ export function ChatList({
         box.dataset['instant'] = ''
         window.setTimeout(() => delete box.dataset['instant'], 60)
       }
-      if (done.over !== null) pin(done.id, done.over, place)
-      else unpin(done.id, place)
+      const all = new Set([done.id, ...done.others])
+      const ids = listedAmong(all).map((one) => one.id)
+      if (done.over !== null) pinAll(ids, { at: done.over, held: done.id }, place)
+      else
+        unpinAll(
+          ids.filter((id) => pinned.includes(id)),
+          place,
+        )
+      // Chosen to be moved, and they were.
+      if (done.others.length) endChoosing()
       setDrag(null)
       return
     }
@@ -1068,6 +1530,25 @@ export function ChatList({
       e.preventDefault()
       startRename(chat.id)
       return
+    }
+    const primary = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey
+    if (e.key === ' ' && primary) {
+      e.preventDefault()
+      return choose(chat.id)
+    }
+    if (e.key.toLowerCase() === 'a' && primary) {
+      e.preventDefault()
+      return chooseAll(listOf(chat.id))
+    }
+    if (e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+      e.preventDefault()
+      return chooseStep(chat.id, e.key === 'ArrowUp' ? -1 : 1)
+    }
+    // With several chosen, Delete is for them (onChooseKey).
+    if (deletes(e) && !choosing) {
+      e.preventDefault()
+      return void askDelete(chat.real ? [chat.id] : [])
     }
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
@@ -1130,6 +1611,15 @@ export function ChatList({
   }
 
   const onProjectKey = (e: KeyboardEvent<HTMLButtonElement>, project: Project) => {
+    if (e.key === 'F2' && placeOf(project.id)) {
+      e.preventDefault()
+      return startProjectRename(project.id)
+    }
+    if (e.key.toLowerCase() === 'a' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      e.preventDefault()
+      const key = `project:${project.id}`
+      return chooseAll(sections.find((one) => one.key === key) ?? null)
+    }
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
     const ids = projectIdsBeside(project)
@@ -1274,6 +1764,17 @@ export function ChatList({
     e.preventDefault()
     const row = e.currentTarget.closest<HTMLElement>('.yl-crow')
     if (!row) return
+    // One of several chosen: the menu is for all of them.
+    if (chosenChats.length > 1 && chosen?.ids.has(chat.id)) {
+      if (!asking)
+        openChosenMenu(
+          row,
+          e.currentTarget,
+          e.button !== 2,
+          e.button === 2 ? { x: e.clientX, y: e.clientY } : null,
+        )
+      return
+    }
     if (e.button === 2) {
       openChatMenu(chat, row, e.currentTarget, false, { x: e.clientX, y: e.clientY })
       return
@@ -1363,6 +1864,22 @@ export function ChatList({
     revealing.current = bringIntoView(area, rowNow, atOnce)
   }, [known, selected, !shownChat])
 
+  // A folder just opened, or dropped again: its project comes into sight, wherever it stands.
+  const shownProject = useRef(toShow.n)
+  const listedProject = sections.some((one) => one.key === `project:${toShow.id}`)
+  useEffect(() => {
+    if (shownProject.current === toShow.n || !listedProject) return
+    shownProject.current = toShow.n
+    revealing.current?.()
+    const area = scroller.current
+    if (!area) return
+    revealing.current = bringIntoView(
+      area,
+      () => area.querySelector<HTMLElement>(`[data-flip="${CSS.escape(`project:${toShow.id}`)}"]`),
+      reducedMotion() || !!area.closest('[inert]'),
+    )
+  }, [toShow, listedProject])
+
   // The row the keys went to is made by now (WindowedRows keeps it): focus it, then bring it
   // into view.
   useLayoutEffect(() => {
@@ -1382,16 +1899,20 @@ export function ChatList({
     const at = rowTime(chat, view.sort)
     const menuOpen = menu === 'chat' && menuChat === chat.id
     const isRenaming = renaming === chat.id
+    const isChosen = choosing && !!chosen?.ids.has(chat.id)
+    const carried =
+      drag && !drag.returning && (drag.id === chat.id || drag.others.includes(chat.id))
     return (
       <div
         key={chat.id}
         className="yl-crow"
+        data-chosen={isChosen || undefined}
         data-flip={`chat:${chat.id}`}
         data-status={chat.status}
         data-current={current || undefined}
         data-menu={menuOpen || undefined}
         data-renaming={isRenaming || undefined}
-        data-dragged={drag?.id === chat.id && !drag.returning ? '' : undefined}
+        data-dragged={carried ? '' : undefined}
         style={isPinned && drag ? { translate: `0 ${shiftOf(pinAt)}px` } : undefined}
         onPointerEnter={() => chat.real && restOn(chat.id)}
         onPointerLeave={restOff}
@@ -1399,6 +1920,8 @@ export function ChatList({
         <span className="yl-crow__field" aria-hidden />
         <button
           className="yl-crow__main"
+          role={choosing ? 'checkbox' : undefined}
+          aria-checked={choosing ? isChosen : undefined}
           aria-current={current ? 'page' : undefined}
           tabIndex={isRenaming ? -1 : undefined}
           aria-keyshortcuts={
@@ -1410,7 +1933,13 @@ export function ChatList({
           onBlur={restOff}
           onPointerDown={(e) => press(e, chat)}
           onClick={(e) => {
-            if (!suppressClick.current) open(chat, e.metaKey || e.ctrlKey)
+            if (suppressClick.current) return
+            if (e.shiftKey) chooseTo(chat.id)
+            else if (choosing || e.metaKey || e.ctrlKey) choose(chat.id)
+            else open(chat)
+          }}
+          onDoubleClick={(e) => {
+            if (!choosing && !e.shiftKey && !e.metaKey && !e.ctrlKey) startRename(chat.id)
           }}
           onMouseDown={(e) => {
             if (e.button === 1) e.preventDefault()
@@ -1421,8 +1950,14 @@ export function ChatList({
           onContextMenu={(e) => onContextMenu(e, chat)}
           onKeyDown={(e) => onRowKey(e, chat, pinAt)}
         >
-          <span className="yl-crow__mark" key={chat.status}>
-            <Mark status={chat.status} id={chat.id} agent={chat.agent} />
+          <span className="yl-crow__mark" key={choosing ? 'tick' : chat.status}>
+            {choosing ? (
+              <span className="f-choose__tick" data-on={isChosen || undefined} aria-hidden>
+                {isChosen && <CheckIcon size={12} />}
+              </span>
+            ) : (
+              <Mark status={chat.status} id={chat.id} agent={chat.agent} />
+            )}
             {SAID[chat.status] && <span className="yl-sr">{SAID[chat.status]}: </span>}
           </span>
           <span
@@ -1439,8 +1974,16 @@ export function ChatList({
           </span>
           <span className="yl-crow__end">
             <span className="yl-crow__room" aria-hidden />
-            <span className="yl-crow__meta">
-              {chat.snoozed === undefined ? (
+            <span
+              className="yl-crow__meta"
+              data-mark={
+                (choosing && !!SAID[chat.status] && chat.status !== 'stopped') || undefined
+              }
+            >
+              {choosing && SAID[chat.status] && chat.status !== 'stopped' ? (
+                // Its mark's place is the tick's now, and what it says counts for what is done.
+                <Mark status={chat.status} id={chat.id} agent={chat.agent} />
+              ) : chat.snoozed === undefined ? (
                 meta
               ) : (
                 <>
@@ -1452,29 +1995,14 @@ export function ChatList({
           </span>
         </button>
         {isRenaming && (
-          <input
+          <NameField
             className="yl-crow__input"
-            aria-label="Chat name"
-            defaultValue={chat.title}
-            spellCheck={false}
-            autoComplete="off"
-            ref={(input) => {
-              if (input && document.activeElement !== input) {
-                input.focus({ preventScroll: true })
-                input.select()
-              }
-            }}
-            onKeyDown={(e) => {
-              e.stopPropagation()
-              if (e.nativeEvent.isComposing) return
-              const field = e.currentTarget
-              if (e.key === 'Enter') endRename(field.value, field.scrollLeft)
-              else if (e.key === 'Escape') endRename(null, field.scrollLeft)
-            }}
-            onBlur={(e) => endRename(e.currentTarget.value, e.currentTarget.scrollLeft)}
+            label="Chat name"
+            name={chat.title}
+            onEnd={endRename}
           />
         )}
-        <span className="yl-crow__actions">
+        <span className="yl-crow__actions" hidden={choosing}>
           <button
             className="yl-crow__act"
             aria-label={isPinned ? 'Unpin' : 'Pin'}
@@ -1559,39 +2087,33 @@ export function ChatList({
   }
 
   const pinsRoom = drag && drag.from === null && drag.over !== null ? STEP : 0
-  const archivedShown = archivedOpen || archived.some((chat) => chat.id === selected)
-  const snoozedShown = snoozedOpen || snoozed.some((chat) => chat.id === selected)
 
   return (
-    <nav
-      ref={scroller}
-      className="yl-chats"
-      aria-label="Chats"
-      onPointerMove={stir}
-      onPointerDown={stir}
-      onPointerLeave={leave}
-      onWheel={stir}
-      onKeyDownCapture={stir}
-    >
-      <div
-        ref={list}
-        className="yl-chats__list"
-        data-dragging={drag || lifted ? '' : undefined}
-        onKeyDown={onListsKey}
+    <>
+      <nav
+        ref={scroller}
+        className="yl-chats"
+        aria-label="Chats"
+        data-choosing={choosing || undefined}
+        onKeyDown={onChooseKey}
+        onPointerMove={stir}
+        onPointerDown={stir}
+        onPointerLeave={leave}
+        onWheel={stir}
+        onKeyDownCapture={stir}
       >
         <div
-          className="yl-acc yl-chats__dropwrap"
-          data-open={folderOver || (drag && !drag.returning && pins.length === 0) ? '' : undefined}
-          inert
+          ref={list}
+          className="yl-chats__list"
+          data-dragging={drag || lifted ? '' : undefined}
+          onKeyDown={onListsKey}
         >
-          <div className="yl-acc__inner">
-            {folderOver ? (
-              // The same place and look as Drop to pin: what a drop here will do.
-              <div className="yl-chats__drop" data-over="">
-                <FolderIcon />
-                Drop to add a project
-              </div>
-            ) : (
+          <div
+            className="yl-acc yl-chats__dropwrap"
+            data-open={drag && !drag.returning && pins.length === 0 ? '' : undefined}
+            inert
+          >
+            <div className="yl-acc__inner">
               <div
                 ref={dropField}
                 className="yl-chats__drop"
@@ -1600,483 +2122,562 @@ export function ChatList({
                 <PinIcon pinned={drag?.over != null} />
                 Drop to pin
               </div>
-            )}
-          </div>
-        </div>
-
-        {pins.length > 0 && (
-          <section className="yl-chats__section">
-            <h2
-              className="yl-chats__head"
-              data-flip="head:pinned"
-              data-over={drag?.over != null || undefined}
-            >
-              Pinned
-            </h2>
-            <div ref={pinsBox} className="yl-chats__pins" style={{ paddingBottom: pinsRoom }}>
-              {pins.map((chat, index) => row(chat, index))}
             </div>
-          </section>
-        )}
+          </div>
 
-        <section className="yl-chats__section">
-          <h2 className="yl-chats__head" data-flip="head:chats">
-            <button
-              ref={organizeButton}
-              className="yl-chats__organize"
-              aria-label={`Organize chats: ${label}`}
-              aria-haspopup="dialog"
-              aria-expanded={menu === 'organize'}
-              onClick={(e) => openOrganize(e.detail === 0)}
-            >
-              <SwapText text={label} />
-              <ChevronIcon size={12} className="yl-chats__chevron" />
-            </button>
-          </h2>
-          {/* An empty project says so itself. */}
-          {chats.length === 0 && known && sections.length === 0 && (
-            <div className="yl-chats__empty yl-chats__empty--none">No chats yet</div>
+          {pins.length > 0 && (
+            <section className="yl-chats__section">
+              <h2
+                className="yl-chats__head"
+                data-flip="head:pinned"
+                data-over={drag?.over != null || undefined}
+              >
+                Pinned
+              </h2>
+              <div ref={pinsBox} className="yl-chats__pins" style={{ paddingBottom: pinsRoom }}>
+                {pins.map((chat, index) => row(chat, index))}
+              </div>
+            </section>
           )}
-          {sections.map((section) => {
-            if (section.kind === 'project') {
-              const unfolded = !view.collapsed.includes(section.key)
-              const quiet = unfolded ? null : loudest(section.chats)
+
+          <section className="yl-chats__section">
+            <h2 className="yl-chats__head" data-flip="head:chats">
+              <button
+                ref={organizeButton}
+                className="yl-chats__organize"
+                aria-label={`Organize chats: ${label}`}
+                aria-haspopup="dialog"
+                aria-expanded={menu === 'organize'}
+                onClick={(e) => openOrganize(e.detail === 0)}
+              >
+                <SwapText text={label} />
+                <ChevronIcon size={12} className="yl-chats__chevron" />
+              </button>
+            </h2>
+            {/* An empty project says so itself. */}
+            {chats.length === 0 && known && sections.length === 0 && (
+              <div className="yl-chats__empty yl-chats__empty--none">No chats yet</div>
+            )}
+            {sections.map((section) => {
+              if (section.kind === 'project') {
+                const unfolded = !view.collapsed.includes(section.key)
+                const quiet = unfolded ? null : loudest(section.chats)
+                // Folded away, those of it that are chosen are still counted, and say so.
+                const picked =
+                  choosing && !unfolded
+                    ? section.chats.filter((one) => chosen?.ids.has(one.id)).length
+                    : 0
+                return (
+                  <div
+                    key={section.key}
+                    className="yl-chats__group yl-chats__group--project"
+                    data-order-group={projectGroupOf(section.project, places) ?? undefined}
+                    data-project={section.project.id}
+                    data-dragged={lifted?.id === section.project.id || undefined}
+                  >
+                    <div className="yl-cproj__row" data-flip={section.key}>
+                      <button
+                        className="yl-cproj"
+                        aria-expanded={unfolded}
+                        aria-keyshortcuts={
+                          projectGroupOf(section.project, places)
+                            ? 'Alt+ArrowUp Alt+ArrowDown F2'
+                            : undefined
+                        }
+                        onPointerDown={(e) => pressProject(e, section.project)}
+                        onKeyDown={(e) => onProjectKey(e, section.project)}
+                        onClick={() => {
+                          if (!suppressClick.current) toggle('collapsed', section.key)
+                        }}
+                        // The two clicks folded and unfolded it: it stands as it did.
+                        onDoubleClick={() => {
+                          if (placeOf(section.project.id)) startProjectRename(section.project.id)
+                        }}
+                        onContextMenu={(e) => {
+                          // A project the server keeps: its menu, which has the icon and
+                          // colour too (features/sidebar).
+                          if (placeOf(section.project.id)) {
+                            e.preventDefault()
+                            const at = e.button === 2 ? { x: e.clientX, y: e.clientY } : null
+                            openProjectMenu(
+                              section.project.id,
+                              e.currentTarget,
+                              e.currentTarget,
+                              at,
+                            )
+                            return
+                          }
+                          // A folder's icon and colour (the user's ask); not No folder's, nor
+                          // an example's.
+                          if (!section.project.opened) return
+                          e.preventDefault()
+                          lookAnchor.current = e.currentTarget.querySelector('.yl-cproj__icon')
+                          setLookFor(section.project.id)
+                        }}
+                      >
+                        <span className="yl-cproj__icon">
+                          {section.project === NO_FOLDER ? (
+                            <NoFolderIcon />
+                          ) : (
+                            <ProjectIcon
+                              id={glyphOf(section.project.id)}
+                              className={colorClass(hueOf(section.project.id))}
+                            />
+                          )}
+                          <ChevronIcon className="yl-cproj__chevron" />
+                        </span>
+                        <span
+                          className="yl-cproj__name"
+                          // Its folder is gone as the server last looked: said on hover, with
+                          // the chat box's note in its chats (no new look on the row).
+                          {...(placeOf(section.project.id)?.gone
+                            ? { title: `${section.project.path} is gone (moved or deleted)` }
+                            : whenCut(section.project.name))}
+                        >
+                          {section.project.name}
+                        </span>
+                        {picked > 0 && (
+                          <span className="f-choose__n">
+                            {picked}
+                            <span className="yl-sr"> selected</span>
+                          </span>
+                        )}
+                        {quiet && picked === 0 && (
+                          <span className="yl-cproj__mark" key={quiet}>
+                            <Mark
+                              status={quiet}
+                              id={section.key}
+                              agent={section.chats.find((one) => one.status === 'running')?.agent}
+                            />
+                            <span className="yl-sr">{SAID[quiet]}</span>
+                          </span>
+                        )}
+                        <span className="yl-cproj__room" aria-hidden />
+                      </button>
+                      {renamingProject === section.project.id && (
+                        <NameField
+                          className="f-sidebar-rename"
+                          label="Project name"
+                          name={section.project.name}
+                          onEnd={(name, { keys }) =>
+                            endProjectRename(section.project.id, name, keys)
+                          }
+                        />
+                      )}
+                      <button
+                        className={`yl-crow__act yl-cproj__new${renamingProject === section.project.id ? ' f-sidebar-away' : ''}`}
+                        aria-label={`New chat in ${section.project.name}`}
+                        onClick={(e) => onNewChat(section.project.id, e.metaKey || e.ctrlKey)}
+                        onMouseDown={(e) => {
+                          if (e.button === 1) e.preventDefault()
+                        }}
+                        onAuxClick={(e) => {
+                          if (e.button === 1) onNewChat(section.project.id, true)
+                        }}
+                      >
+                        <PlusIcon size={14} />
+                      </button>
+                    </div>
+                    <div className="yl-acc" data-open={unfolded || undefined} inert={!unfolded}>
+                      <div className="yl-acc__inner">
+                        <FoldedRows open={unfolded}>
+                          {() =>
+                            section.chats.length ? (
+                              rowsOf(section.key, section.chats, FIRST.project)
+                            ) : (
+                              <div className="yl-chats__empty">
+                                {emptyWords(
+                                  chats.filter((one) => one.project === section.project.id),
+                                )}
+                              </div>
+                            )
+                          }
+                        </FoldedRows>
+                      </div>
+                    </div>
+                  </div>
+                )
+              }
+              if (section.kind === 'group') {
+                const unfolded = !view.collapsed.includes(section.key)
+                return (
+                  <div key={section.key} className="yl-chats__group yl-chats__group--label">
+                    <button
+                      className="yl-cgroup"
+                      data-flip={section.key}
+                      aria-expanded={unfolded}
+                      onClick={() => toggle('collapsed', section.key)}
+                    >
+                      <span className="yl-cgroup__icon">
+                        <ChevronIcon className="yl-cgroup__chevron" />
+                      </span>
+                      <span className="yl-cgroup__name">{section.label}</span>
+                      <Count n={section.chats.length} />
+                    </button>
+                    <div className="yl-acc" data-open={unfolded || undefined} inert={!unfolded}>
+                      <div className="yl-acc__inner">
+                        <FoldedRows open={unfolded}>
+                          {() => rowsOf(section.key, section.chats, FIRST.group)}
+                        </FoldedRows>
+                      </div>
+                    </div>
+                  </div>
+                )
+              }
+              // One long list (All chats): only the rows near the visible part are made.
               return (
                 <div
                   key={section.key}
-                  className="yl-chats__group yl-chats__group--project"
-                  data-order-group={projectGroupOf(section.project, places) ?? undefined}
-                  data-project={section.project.id}
-                  data-dragged={lifted?.id === section.project.id || undefined}
+                  className="yl-chats__group"
+                  onKeyDown={(e) => onListKey(e, section.chats)}
                 >
-                  <div className="yl-cproj__row" data-flip={section.key}>
-                    <button
-                      className="yl-cproj"
-                      aria-expanded={unfolded}
-                      aria-keyshortcuts={
-                        projectGroupOf(section.project, places)
-                          ? 'Alt+ArrowUp Alt+ArrowDown'
-                          : undefined
-                      }
-                      onPointerDown={(e) => pressProject(e, section.project)}
-                      onKeyDown={(e) => onProjectKey(e, section.project)}
-                      onClick={() => {
-                        if (!suppressClick.current) toggle('collapsed', section.key)
-                      }}
-                      onContextMenu={(e) => {
-                        // A project the server keeps: its menu, which has the icon and
-                        // colour too (features/sidebar).
-                        if (placeOf(section.project.id)) {
-                          e.preventDefault()
-                          const at = e.button === 2 ? { x: e.clientX, y: e.clientY } : null
-                          openProjectMenu(section.project.id, e.currentTarget, e.currentTarget, at)
-                          return
-                        }
-                        // A folder's icon and colour (the user's ask); not No folder's, nor
-                        // an example's.
-                        if (!section.project.opened) return
-                        e.preventDefault()
-                        lookAnchor.current = e.currentTarget.querySelector('.yl-cproj__icon')
-                        setLookFor(section.project.id)
-                      }}
-                    >
-                      <span className="yl-cproj__icon">
-                        {section.project === NO_FOLDER ? (
-                          <NoFolderIcon />
-                        ) : (
-                          <ProjectIcon
-                            id={glyphOf(section.project.id)}
-                            className={colorClass(hueOf(section.project.id))}
-                          />
-                        )}
-                        <ChevronIcon className="yl-cproj__chevron" />
-                      </span>
-                      <span
-                        className="yl-cproj__name"
-                        // Its folder is gone as the server last looked: said on hover, with
-                        // the chat box's note in its chats (no new look on the row).
-                        {...(placeOf(section.project.id)?.gone
-                          ? { title: `${section.project.path} is gone (moved or deleted)` }
-                          : whenCut(section.project.name))}
-                      >
-                        {section.project.name}
-                      </span>
-                      {quiet && (
-                        <span className="yl-cproj__mark" key={quiet}>
-                          <Mark
-                            status={quiet}
-                            id={section.key}
-                            agent={section.chats.find((one) => one.status === 'running')?.agent}
-                          />
-                          <span className="yl-sr">{SAID[quiet]}</span>
-                        </span>
-                      )}
-                      <span className="yl-cproj__room" aria-hidden />
-                    </button>
-                    {renamingProject === section.project.id && (
-                      <input
-                        className="f-sidebar-rename"
-                        aria-label="Project name"
-                        defaultValue={section.project.name}
-                        spellCheck={false}
-                        autoComplete="off"
-                        ref={(input) => {
-                          if (input && document.activeElement !== input) {
-                            input.focus({ preventScroll: true })
-                            input.select()
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          e.stopPropagation()
-                          if (e.nativeEvent.isComposing) return
-                          if (e.key === 'Enter')
-                            endProjectRename(section.project.id, e.currentTarget.value)
-                          else if (e.key === 'Escape') endProjectRename(section.project.id, null)
-                        }}
-                        onBlur={(e) => endProjectRename(section.project.id, e.currentTarget.value)}
-                      />
-                    )}
-                    <button
-                      className={`yl-crow__act yl-cproj__new${renamingProject === section.project.id ? ' f-sidebar-away' : ''}`}
-                      aria-label={`New chat in ${section.project.name}`}
-                      onClick={(e) => onNewChat(section.project.id, e.metaKey || e.ctrlKey)}
-                      onMouseDown={(e) => {
-                        if (e.button === 1) e.preventDefault()
-                      }}
-                      onAuxClick={(e) => {
-                        if (e.button === 1) onNewChat(section.project.id, true)
-                      }}
-                    >
-                      <PlusIcon size={14} />
-                    </button>
-                  </div>
-                  <div className="yl-acc" data-open={unfolded || undefined} inert={!unfolded}>
-                    <div className="yl-acc__inner">
-                      <FoldedRows open={unfolded}>
-                        {() =>
-                          section.chats.length ? (
-                            rowsOf(section.key, section.chats, FIRST.project)
-                          ) : (
-                            <div className="yl-chats__empty">
-                              {emptyWords(
-                                chats.filter((one) => one.project === section.project.id),
-                              )}
-                            </div>
-                          )
-                        }
-                      </FoldedRows>
-                    </div>
-                  </div>
-                </div>
-              )
-            }
-            if (section.kind === 'group') {
-              const unfolded = !view.collapsed.includes(section.key)
-              return (
-                <div key={section.key} className="yl-chats__group yl-chats__group--label">
-                  <button
-                    className="yl-cgroup"
-                    data-flip={section.key}
-                    aria-expanded={unfolded}
-                    onClick={() => toggle('collapsed', section.key)}
+                  <WindowedRows
+                    items={section.chats}
+                    flipOf={(chat) => `chat:${chat.id}`}
+                    step={STEP}
+                    scroller={scroller}
+                    keep={madeAlways}
+                    places={windowPlaces}
                   >
-                    <span className="yl-cgroup__icon">
-                      <ChevronIcon className="yl-cgroup__chevron" />
-                    </span>
-                    <span className="yl-cgroup__name">{section.label}</span>
-                    <Count n={section.chats.length} />
-                  </button>
-                  <div className="yl-acc" data-open={unfolded || undefined} inert={!unfolded}>
-                    <div className="yl-acc__inner">
-                      <FoldedRows open={unfolded}>
-                        {() => rowsOf(section.key, section.chats, FIRST.group)}
-                      </FoldedRows>
-                    </div>
-                  </div>
+                    {(chat) => row(chat)}
+                  </WindowedRows>
                 </div>
               )
-            }
-            // One long list (All chats): only the rows near the visible part are made.
-            return (
-              <div
-                key={section.key}
-                className="yl-chats__group"
-                onKeyDown={(e) => onListKey(e, section.chats)}
-              >
-                <WindowedRows
-                  items={section.chats}
-                  flipOf={(chat) => `chat:${chat.id}`}
-                  step={STEP}
-                  scroller={scroller}
-                  keep={madeAlways}
-                  places={windowPlaces}
+            })}
+          </section>
+
+          {/* Snoozed, before Archived and like it: each row says when it comes back. */}
+          {snoozed.length > 0 && (
+            <section className="yl-chats__section" aria-label="Snoozed">
+              <div className="yl-chats__group yl-chats__group--label">
+                <button
+                  className="yl-cgroup"
+                  data-flip="snoozed"
+                  aria-expanded={snoozedShown}
+                  onClick={() => setSnoozedOpen(!snoozedShown)}
                 >
-                  {(chat) => row(chat)}
-                </WindowedRows>
-              </div>
-            )
-          })}
-        </section>
-
-        {/* Snoozed, before Archived and like it: each row says when it comes back. */}
-        {snoozed.length > 0 && (
-          <section className="yl-chats__section" aria-label="Snoozed">
-            <div className="yl-chats__group yl-chats__group--label">
-              <button
-                className="yl-cgroup"
-                data-flip="snoozed"
-                aria-expanded={snoozedShown}
-                onClick={() => setSnoozedOpen(!snoozedShown)}
-              >
-                <span className="yl-cgroup__icon">
-                  <ChevronIcon className="yl-cgroup__chevron" />
-                </span>
-                <span className="yl-cgroup__name">Snoozed</span>
-                <Count n={snoozed.length} />
-              </button>
-              <div className="yl-acc" data-open={snoozedShown || undefined} inert={!snoozedShown}>
-                <div className="yl-acc__inner">
-                  <FoldedRows open={snoozedShown}>
-                    {() => rowsOf('snoozed', snoozed, FIRST.group)}
-                  </FoldedRows>
+                  <span className="yl-cgroup__icon">
+                    <ChevronIcon className="yl-cgroup__chevron" />
+                  </span>
+                  <span className="yl-cgroup__name">Snoozed</span>
+                  <Count n={snoozed.length} />
+                </button>
+                <div className="yl-acc" data-open={snoozedShown || undefined} inert={!snoozedShown}>
+                  <div className="yl-acc__inner">
+                    <FoldedRows open={snoozedShown}>
+                      {() => rowsOf('snoozed', snoozed, FIRST.group)}
+                    </FoldedRows>
+                  </div>
                 </div>
               </div>
-            </div>
-          </section>
-        )}
+            </section>
+          )}
 
-        {/* Archived, at the end: a group like Activity's, folded until you open it (the
+          {/* Archived, at the end: a group like Activity's, folded until you open it (the
             chat you're on is never folded away). */}
-        {archived.length > 0 && (
-          <section className="yl-chats__section" aria-label="Archived">
-            <div className="yl-chats__group yl-chats__group--label">
-              <button
-                className="yl-cgroup"
-                data-flip="archived"
-                aria-expanded={archivedShown}
-                onClick={() => setArchivedOpen(!archivedShown)}
-              >
-                <span className="yl-cgroup__icon">
-                  <ChevronIcon className="yl-cgroup__chevron" />
-                </span>
-                <span className="yl-cgroup__name">Archived</span>
-                <Count n={archived.length} />
-              </button>
-              <div className="yl-acc" data-open={archivedShown || undefined} inert={!archivedShown}>
-                <div className="yl-acc__inner">
-                  <FoldedRows open={archivedShown}>
-                    {() => rowsOf('archived', archived, FIRST.group)}
-                  </FoldedRows>
+          {archived.length > 0 && (
+            <section className="yl-chats__section" aria-label="Archived">
+              <div className="yl-chats__group yl-chats__group--label">
+                <button
+                  className="yl-cgroup"
+                  data-flip="archived"
+                  aria-expanded={archivedShown}
+                  onClick={() => setArchivedOpen(!archivedShown)}
+                >
+                  <span className="yl-cgroup__icon">
+                    <ChevronIcon className="yl-cgroup__chevron" />
+                  </span>
+                  <span className="yl-cgroup__name">Archived</span>
+                  <Count n={archived.length} />
+                </button>
+                <div
+                  className="yl-acc"
+                  data-open={archivedShown || undefined}
+                  inert={!archivedShown}
+                >
+                  <div className="yl-acc__inner">
+                    <FoldedRows open={archivedShown}>
+                      {() => rowsOf('archived', archived, FIRST.group)}
+                    </FoldedRows>
+                  </div>
                 </div>
               </div>
-            </div>
-          </section>
-        )}
-      </div>
+            </section>
+          )}
+        </div>
 
-      <ChoiceMenu
-        open={menu === 'organize'}
-        fromKeys={menuKeys}
-        anchor={organizeButton}
-        label="Organize chats"
-        width={248}
-        twoLine
-        iconMid={HEAD_ICON}
-        choices={ORGANIZE}
-        value={view.organize}
-        actions={[
-          {
-            id: 'sort',
-            label: 'Sort by',
-            icon: <SortIcon />,
-            options: [
-              { id: 'updated', label: 'Last activity' },
-              { id: 'created', label: 'Created' },
-            ],
-            value: view.sort,
-            onChange: (id) => resort(id as Sort),
-          },
-        ]}
-        onPick={(id) => reorganize(id as Organize)}
-        onClose={closeMenu}
-      />
-      <ChoiceMenu
-        open={menu === 'chat'}
-        fromKeys={menuKeys}
-        anchor={menuAnchor}
-        label="Chat"
-        width={200}
-        iconMid={MORE_ICON}
-        point={menuPoint}
-        choices={chatChoices}
-        value=""
-        actions={
-          menuOf?.real
-            ? [
-                // TasteCode's: a new chat in another project that knows this one (features/carry).
-                ...(carryable
-                  ? [
-                      {
-                        id: 'carry',
-                        label: 'Continue in project…',
-                        icon: <ForkIcon />,
-                        onSelect: () => {
-                          setCarryPlaces(
-                            allProjects(opened).filter((one) => one.id !== menuOf.project),
-                          )
-                          setMenu('carry')
+        <ChoiceMenu
+          open={menu === 'organize'}
+          fromKeys={menuKeys}
+          anchor={organizeButton}
+          label="Organize chats"
+          width={248}
+          twoLine
+          iconMid={HEAD_ICON}
+          choices={ORGANIZE}
+          value={view.organize}
+          actions={[
+            {
+              id: 'sort',
+              label: 'Sort by',
+              icon: <SortIcon />,
+              options: [
+                { id: 'updated', label: 'Last activity' },
+                { id: 'created', label: 'Created' },
+              ],
+              value: view.sort,
+              onChange: (id) => resort(id as Sort),
+            },
+          ]}
+          onPick={(id) => reorganize(id as Organize)}
+          onClose={closeMenu}
+        />
+        <ChoiceMenu
+          open={menu === 'chat'}
+          fromKeys={menuKeys}
+          anchor={menuAnchor}
+          label="Chat"
+          width={200}
+          iconMid={MORE_ICON}
+          point={menuPoint}
+          choices={chatChoices}
+          value=""
+          actions={
+            menuOf?.real
+              ? [
+                  // TasteCode's: a new chat in another project that knows this one (features/carry).
+                  ...(carryable
+                    ? [
+                        {
+                          id: 'carry',
+                          label: 'Continue in project…',
+                          icon: <ForkIcon />,
+                          onSelect: () => {
+                            setCarryPlaces(
+                              allProjects(opened).filter((one) => one.id !== menuOf.project),
+                            )
+                            setMenu('carry')
+                          },
                         },
-                      },
-                    ]
-                  : []),
-                ...(archivable(menuOf, pinned.includes(menuOf.id))
-                  ? [
-                      {
-                        id: 'snooze',
-                        label: 'Snooze',
-                        icon: <SnoozeIcon />,
-                        options: snoozeTimes(now),
-                        onChange: (time: string) => snooze(menuOf.id, time),
-                      },
-                    ]
-                  : []),
-                {
-                  id: 'delete',
-                  label: 'Delete chat',
-                  icon: <TrashIcon />,
-                  confirm: discard.confirm ?? {
-                    detail: `Its messages go from ${PRODUCT_NAME}. The files it changed stay as they are.`,
-                    verb: 'Delete',
+                      ]
+                    : []),
+                  ...(archivable(menuOf, pinned.includes(menuOf.id))
+                    ? [
+                        {
+                          id: 'snooze',
+                          label: 'Snooze',
+                          icon: <SnoozeIcon />,
+                          options: snoozeTimes(now),
+                          onChange: (time: string) => snooze(menuOf.id, time),
+                        },
+                      ]
+                    : []),
+                  {
+                    id: 'delete',
+                    label: 'Delete chat',
+                    icon: <TrashIcon />,
+                    confirm: discard.confirm ?? {
+                      detail: `Its messages go from ${PRODUCT_NAME}. The files it changed stay as they are.`,
+                      verb: 'Delete',
+                    },
+                    onSelect: () => {
+                      const id = menuOf.id
+                      discard.guard((lost) => {
+                        setMenu(null)
+                        remove([id], lost ? [id] : [])
+                      })
+                    },
                   },
-                  onSelect: () => {
-                    const id = menuOf.id
-                    discard.guard(() => {
-                      setMenu(null)
-                      deleteChat(id)
-                      onGone(id)
-                    })
-                  },
-                },
-              ]
-            : []
-        }
-        onPick={pickForChat}
-        onClose={closeMenu}
-      />
-      {/* TasteCode's: the chat that's up, in the Mac's menu bar. */}
-      <ChatMenu
-        chat={shownChat}
-        pinned={!!shownChat && pinned.includes(shownChat.id)}
-        places={shownChat ? allProjects(opened).filter((one) => one.id !== shownChat.project) : []}
-        act={{
-          rename: () => shownChat && renameInSight(shownChat),
-          pin: () => shownChat && doForChat('pin', shownChat),
-          read: () => shownChat && doForChat('read', shownChat),
-          mute: () => shownChat && doForChat('mute', shownChat),
-          wake: () => shownChat && doForChat('wake', shownChat),
-          copy: () => shownChat && doForChat('markdown', shownChat),
-          archive: () => shownChat && doForChat('archive', shownChat),
-          snooze: (time) => shownChat && snooze(shownChat.id, time),
-          carry: (project) => {
-            if (!shownChat) return
-            carryOn(shownChat.id)
+                ]
+              : []
+          }
+          onPick={pickForChat}
+          onClose={closeMenu}
+        />
+        {/* TasteCode's: the chat that's up, in the Mac's menu bar. */}
+        <ChatMenu
+          chat={shownChat}
+          pinned={!!shownChat && pinned.includes(shownChat.id)}
+          places={
+            shownChat ? allProjects(opened).filter((one) => one.id !== shownChat.project) : []
+          }
+          act={{
+            rename: () => shownChat && renameInSight(shownChat),
+            pin: () => shownChat && doForChat('pin', shownChat),
+            read: () => shownChat && doForChat('read', shownChat),
+            mute: () => shownChat && doForChat('mute', shownChat),
+            wake: () => shownChat && doForChat('wake', shownChat),
+            copy: () => shownChat && doForChat('markdown', shownChat),
+            archive: () => shownChat && doForChat('archive', shownChat),
+            snooze: (time) => shownChat && snooze(shownChat.id, time),
+            carry: (project) => {
+              if (!shownChat) return
+              carryOn(shownChat.id)
+              onNewChat(project)
+            },
+          }}
+          onDelete={(id, lost) => remove([id], lost ? [id] : [])}
+        />
+        <ChoiceMenu
+          open={menu === 'chosen'}
+          fromKeys={menuKeys}
+          anchor={menuAnchor}
+          label="Selected chats"
+          width={200}
+          iconMid={MORE_ICON}
+          point={menuPoint}
+          choices={chosenChoices}
+          value=""
+          actions={
+            menu === 'chosen'
+              ? [
+                  ...(acts.snooze.length
+                    ? [
+                        {
+                          id: 'snooze',
+                          label: 'Snooze',
+                          icon: <SnoozeIcon />,
+                          options: snoozeTimes(now),
+                          onChange: (time: string) => doForChosen('snooze', time),
+                        },
+                      ]
+                    : []),
+                  ...(acts.remove.length
+                    ? [
+                        {
+                          id: 'delete',
+                          label:
+                            acts.remove.length === 1
+                              ? 'Delete chat'
+                              : `Delete ${acts.remove.length} chats`,
+                          icon: <TrashIcon />,
+                          onSelect: () => doForChosen('remove'),
+                        },
+                      ]
+                    : []),
+                ]
+              : []
+          }
+          onPick={(choice) => doForChosen(choice)}
+          onClose={closeMenu}
+        />
+        <CarryMenu
+          open={menu === 'carry'}
+          places={carryPlaces}
+          anchor={menuAnchor}
+          point={menuPoint}
+          fromKeys={menuKeys}
+          onPick={(project) => {
+            if (!menuOf) return
+            keepFocus.current = true
+            carryOn(menuOf.id)
             onNewChat(project)
-          },
-        }}
-        onDelete={(id) => {
-          deleteChat(id)
-          onGone(id)
-        }}
-      />
-      <CarryMenu
-        open={menu === 'carry'}
-        places={carryPlaces}
-        anchor={menuAnchor}
-        point={menuPoint}
-        fromKeys={menuKeys}
-        onPick={(project) => {
-          if (!menuOf) return
-          keepFocus.current = true
-          carryOn(menuOf.id)
-          onNewChat(project)
-        }}
-        onClose={closeMenu}
-      />
-      <ProjectMenu
-        open={menu === 'project'}
-        place={projectMenuOf}
-        chats={projectChats}
-        look={{
-          icon: projectMenuOf && glyphOf(projectMenuOf.path),
-          color: projectMenuOf && hueOf(projectMenuOf.path),
-        }}
-        anchor={menuAnchor}
-        point={menuPoint}
-        fromKeys={menuKeys}
-        onRename={renameProject}
-        onLook={lookProject}
-        onMove={() => moving()}
-        onGone={onGone}
-        onClose={closeMenu}
-      />
-      <IconMenu
-        open={!!lookFor}
-        anchor={lookAnchor}
-        icon={(lookFor && glyphOf(lookFor)) || 'folder'}
-        color={(lookFor && hueOf(lookFor)) || ''}
-        onIcon={(icon) => lookFor && void setProjectLook(lookFor, { icon })}
-        onColor={(color) => lookFor && void setProjectLook(lookFor, { color })}
-        onClose={(returnFocus) => {
-          setLookFor(null)
-          if (returnFocus) lookAnchor.current?.closest('button')?.focus({ preventScroll: true })
-        }}
-      />
+          }}
+          onClose={closeMenu}
+        />
+        <ProjectMenu
+          open={menu === 'project'}
+          place={projectMenuOf}
+          chats={projectChats}
+          look={{
+            icon: projectMenuOf && glyphOf(projectMenuOf.path),
+            color: projectMenuOf && hueOf(projectMenuOf.path),
+          }}
+          anchor={menuAnchor}
+          point={menuPoint}
+          fromKeys={menuKeys}
+          onRename={renameProject}
+          onLook={lookProject}
+          onMove={() => moving()}
+          onChoose={() => {
+            if (!projectMenuOf) return
+            startChoosing(null, projectMenuOf.path)
+          }}
+          onDelete={remove}
+          onGone={onGone}
+          onClose={closeMenu}
+        />
+        <IconMenu
+          open={!!lookFor}
+          anchor={lookAnchor}
+          icon={(lookFor && glyphOf(lookFor)) || 'folder'}
+          color={(lookFor && hueOf(lookFor)) || ''}
+          onIcon={(icon) => lookFor && void setProjectLook(lookFor, { icon })}
+          onColor={(color) => lookFor && void setProjectLook(lookFor, { color })}
+          onClose={(returnFocus) => {
+            setLookFor(null)
+            if (returnFocus) lookAnchor.current?.closest('button')?.focus({ preventScroll: true })
+          }}
+        />
 
-      {lifted &&
-        host &&
-        createPortal(
-          <div
-            ref={liftedCopy}
-            className="yl-chats__ghost"
-            aria-hidden
-            style={{
-              left: lifted.box.left + lifted.dx,
-              top: lifted.box.top + lifted.dy,
-              width: lifted.box.width,
-            }}
-          >
-            <span className="yl-cproj__icon">
-              <ProjectIcon id={glyphOf(lifted.id)} className={colorClass(hueOf(lifted.id))} />
-            </span>
-            <span className="yl-crow__title">
-              {sections.flatMap((one) =>
-                one.kind === 'project' && one.project.id === lifted.id ? [one.project.name] : [],
-              )[0] ?? ''}
-            </span>
-          </div>,
-          host,
-        )}
-      {drag &&
-        dragged &&
-        host &&
-        createPortal(
-          <div
-            ref={ghost}
-            className="yl-chats__ghost"
-            aria-hidden
-            style={{
-              left: drag.box.left + drag.dx,
-              top: drag.box.top + drag.dy,
-              width: drag.box.width,
-            }}
-          >
-            <span className="yl-crow__mark">
-              <Mark status={dragged.status} id={dragged.id} agent={dragged.agent} />
-            </span>
-            <span className="yl-crow__title">{dragged.title}</span>
-          </div>,
-          host,
-        )}
-    </nav>
+        {lifted &&
+          host &&
+          createPortal(
+            <div
+              ref={liftedCopy}
+              className="yl-chats__ghost"
+              aria-hidden
+              style={{
+                left: lifted.box.left + lifted.dx,
+                top: lifted.box.top + lifted.dy,
+                width: lifted.box.width,
+              }}
+            >
+              <span className="yl-cproj__icon">
+                <ProjectIcon id={glyphOf(lifted.id)} className={colorClass(hueOf(lifted.id))} />
+              </span>
+              <span className="yl-crow__title">
+                {sections.flatMap((one) =>
+                  one.kind === 'project' && one.project.id === lifted.id ? [one.project.name] : [],
+                )[0] ?? ''}
+              </span>
+            </div>,
+            host,
+          )}
+        {drag &&
+          dragged &&
+          host &&
+          createPortal(
+            <div
+              ref={ghost}
+              className="yl-chats__ghost"
+              data-several={drag.others.length ? '' : undefined}
+              aria-hidden
+              style={{
+                left: drag.box.left + drag.dx,
+                top: drag.box.top + drag.dy,
+                width: drag.box.width,
+              }}
+            >
+              <span className="yl-crow__mark">
+                <Mark status={dragged.status} id={dragged.id} agent={dragged.agent} />
+              </span>
+              <span className="yl-crow__title">{dragged.title}</span>
+              {drag.others.length > 0 && (
+                <span className="f-choose__n">{drag.others.length + 1}</span>
+              )}
+            </div>,
+            host,
+          )}
+      </nav>
+      <SelectBar
+        open={choosing}
+        count={chosenChats.length}
+        acts={acts}
+        asking={asking}
+        menuOpen={menu === 'chosen' && menuPoint === null}
+        onAct={doForChosen}
+        onAll={() => chooseAll(allHere())}
+        onMenu={(button, fromKeys) => openChosenMenu(button, button, fromKeys)}
+        onYes={() => asking && removeNow(asking.ids, asking.discard)}
+        onNo={dontDelete}
+        onEnd={() => {
+          const from = keyboardHere() ? (range.current.from ?? selected) : null
+          endChoosing()
+          refocus.current = from
+        }}
+        onKeyDown={onChooseKey}
+      />
+    </>
   )
 }

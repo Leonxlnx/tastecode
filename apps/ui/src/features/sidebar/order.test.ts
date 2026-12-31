@@ -6,6 +6,7 @@ import {
   CLASSIC_CHAT_ORDER_KEY,
   loadChatOrder,
   moveId,
+  moveIds,
   parseChatOrder,
   saveChatOrder,
   applyProjectOrder,
@@ -54,6 +55,26 @@ describe('applyChatOrder', () => {
       'd',
     ])
     expect(applyChatOrder(chats, ['gone'])).toBe(chats)
+  })
+})
+
+describe('moveIds', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e']
+
+  it('moves several together, in the order they had', () => {
+    // `to` counts without the held one.
+    expect(moveIds(ids, 'a', ['d'], 2)).toEqual(['b', 'c', 'a', 'd', 'e'])
+    expect(moveIds(ids, 'd', ['a'], 4)).toEqual(['b', 'c', 'e', 'a', 'd'])
+    expect(moveIds(ids, 'e', ['c'], 0)).toEqual(['c', 'e', 'a', 'b', 'd'])
+  })
+
+  it('lands before the next one that is not among them', () => {
+    expect(moveIds(ids, 'a', ['b', 'c'], 0)).toEqual(ids)
+    expect(moveIds(ids, 'b', ['c', 'd'], 2)).toEqual(['a', 'b', 'c', 'd', 'e'])
+  })
+
+  it('is moveId with none else', () => {
+    for (const to of [0, 2, 4]) expect(moveIds(ids, 'c', [], to)).toEqual(moveId(ids, 'c', to))
   })
 })
 

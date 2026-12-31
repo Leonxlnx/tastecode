@@ -6,18 +6,41 @@ import type { BrowserTab } from '../panel/Browser'
 
 // The window's shell without its heavy parts: the top tabs and their pages are under test.
 const nothing = () => null
-// A chat's view stands in as its chat box's field alone (the box is drawn inside it).
-vi.mock('../chat/ChatView', () => ({
-  ChatView: () => <textarea className="yl-chat__field" />,
-}))
-// The chat box stands in as its field alone: where the caret goes is under test.
-const composer = vi.hoisted(() => ({ sent: (_chat: string) => {} }))
-vi.mock('../Composer', () => ({
-  Composer: ({ draft, onSent }: { draft?: string; onSent: (chat: string) => void }) => {
-    composer.sent = onSent
-    return <textarea className="yl-chat__field" data-draft={draft} />
-  },
-}))
+// The chat box stands in as its field alone, with what files it was given: where the caret and
+// what is dropped beside it go is under test. A chat's view is its box (which is drawn in it).
+const composer = vi.hoisted(() => ({ sent: (_chat: string) => {}, given: [] as string[] }))
+const fieldOf = vi.hoisted(() => async (whose: string) => {
+  const { useEffect, useRef } = await import('react')
+  const { takesFiles } = await import('../features/sidebar/folderDrop')
+  return () => {
+    const field = useRef<HTMLTextAreaElement>(null)
+    useEffect(
+      () =>
+        takesFiles(field.current!, (files) =>
+          composer.given.push(...files.map((file) => `${whose}: ${file.name}`)),
+        ),
+      [],
+    )
+    return field
+  }
+})
+vi.mock('../chat/ChatView', async () => {
+  const useField = await fieldOf('chat')
+  return { ChatView: () => <textarea ref={useField()} className="yl-chat__field" /> }
+})
+vi.mock('../Composer', async () => {
+  const useField = await fieldOf('new chat')
+  return {
+    Composer: ({ draft, onSent }: { draft?: string; onSent: (chat: string) => void }) => {
+      composer.sent = onSent
+      return (
+        <form className="yl-chat" onDrop={(e) => e.preventDefault()}>
+          <textarea ref={useField()} className="yl-chat__field" data-draft={draft} />
+        </form>
+      )
+    },
+  }
+})
 // One chat for the palette to offer.
 const listed = vi.hoisted(() => [{ id: 'c1', title: 'Fix the login loop', cwd: '', updated: 1 }])
 // The chats let go of because the server kept stopping, and those only read ahead.
@@ -402,6 +425,59 @@ describe('Open folder in the palette', () => {
     folder.chosen = true
     await fromPalette('Open folder…')
     expect(onLabel()).toBe('New chat')
+  })
+})
+
+describe('folders dropped on the window', () => {
+  const bridge = window as unknown as { yolren?: unknown }
+  const FILES = [new File([''], 'site'), new File(['words'], 'notes.txt', { type: 'text/plain' })]
+  const drop = async (on: Element, files = FILES) => {
+    composer.given = []
+    bridge.yolren = {
+      pathForFile: () => '',
+      dropped: async (all: File[]) =>
+        all.map(({ name }) =>
+          name === 'site' ? { name, folder: '/work/site' } : { name, why: 'file' },
+        ),
+    }
+    const event = new Event('drop', { bubbles: true, cancelable: true })
+    Object.assign(event, {
+      dataTransfer: {
+        types: ['Files'],
+        items: files.map((file) => ({ kind: 'file', type: file.type })),
+        files,
+      },
+    })
+    // As in the app: React draws when it does, not at the end of a step of the test.
+    const steps = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    steps.IS_REACT_ACT_ENVIRONMENT = false
+    on.dispatchEvent(event)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    steps.IS_REACT_ACT_ENVIRONMENT = true
+    delete bridge.yolren
+  }
+  const projects = () =>
+    (JSON.parse(localStorage.getItem('yolren.projects') ?? '[]') as { id: string }[]).map(
+      (one) => one.id,
+    )
+  const field = () => host.querySelector('.yl-page[data-on] .yl-chat__field')!
+
+  it('shows a new chat in the project from any page, with the files among them in its box', async () => {
+    await start()
+    await fromPalette('Fix the login loop')
+    expect(onLabel()).toBe('Fix the login loop')
+    await drop(host.querySelector('.nd-main')!)
+    expect(onLabel()).toBe('New chat')
+    expect(projects()).toContain('/work/site')
+    // Not in the box of the chat that was up.
+    expect(composer.given).toEqual(['new chat: notes.txt'])
+  })
+
+  it('makes no project of one dropped on the chat box', async () => {
+    await start()
+    await drop(field())
+    expect(projects()).not.toContain('/work/site')
+    expect(composer.given).toEqual([])
   })
 })
 

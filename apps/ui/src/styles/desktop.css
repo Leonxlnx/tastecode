@@ -2921,7 +2921,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-chat[data-drop] {
-  --yl-chat-edge: var(--th-outline, light-dark(#a9abb1, #545456));
+  /* The colour of every place that would take the drop (styles/features/folder-drop.css). */
+  --yl-chat-edge: var(--yl-accent);
 }
 
 .yl-mp {

@@ -144,6 +144,7 @@ import {
   type Mark,
 } from './navigator'
 import { ChatRail } from './ChatRail'
+import { ChatTitle } from './ChatTitle'
 import { SayRow } from './smooth'
 import { useThoughtsShown } from './thoughts'
 import { VisualAnswer, type VisualReply } from './visualKit'
@@ -1485,7 +1486,7 @@ export function ChatView({
       }}
     >
       <header className="yl-thread__head">
-        <h1 className="yl-thread__title">{summary.title}</h1>
+        <ChatTitle key={id} chat={id} title={summary.title} />
         <div className="yl-thread__where">
           {!summary.cwd ? (
             <span className="yl-thread__chip">

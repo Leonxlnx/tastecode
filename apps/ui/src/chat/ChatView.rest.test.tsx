@@ -245,7 +245,7 @@ describe('a chat tab further back rests', () => {
   it('keeps the title, the head and the plan card', async () => {
     await draw(true)
     await wait(REST_MS)
-    expect($('.yl-thread__title')!.textContent).toBe('A chat')
+    expect($('.yl-thread__words')!.textContent).toBe('A chat')
     expect($('.plan')).toBeNull()
     await draw(false)
     expect($('.plan')!.textContent).toBe('The plan')

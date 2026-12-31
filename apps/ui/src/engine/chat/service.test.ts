@@ -1342,6 +1342,48 @@ describe('chat.send', () => {
     ])
   })
 
+  it('keeps a name given to a chat while it was being started', async () => {
+    let started: (made: { threadId: string }) => void = () => {}
+    const { service, of, asked } = engine({
+      'projects.createChatFolder': () => ({
+        path: 'E:/data/chats/new',
+        name: 'new',
+        pinned: false,
+        createdAt: 9,
+        chat: true,
+      }),
+      'thread.start': () => new Promise((made) => (started = made)),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'Build it' }],
+      setup,
+      cwd: '',
+    })
+    await wait()
+    service.handle({ type: 'chat.rename', chat: 'ui-1', title: ' My  own name ' })
+    await wait()
+    expect(of('chat.list').at(-1)?.chats[0]).toMatchObject({ title: 'My own name' })
+    started({ threadId: 'th-new' })
+    await wait()
+    // Neither its first words nor what a small model would call it.
+    expect(asked('thread.rename')).toEqual([{ threadId: 'th-new', title: 'My own name' }])
+    expect(asked('backgroundModel.generateTitle')).toEqual([])
+  })
+
+  it('cuts a long name between letters', async () => {
+    const { service, asked } = engine({})
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.rename', chat: 'th-1', title: `${'x'.repeat(119)}🎉` })
+    service.handle({ type: 'chat.rename', chat: 'th-1', title: ' \u200b ' })
+    expect(asked('thread.rename')).toEqual([{ threadId: 'th-1', title: 'x'.repeat(119) }])
+  })
+
   it('starts a new chat on the account picked for it', async () => {
     const { service, asked } = engine({
       'thread.start': () => ({ threadId: 'th-new' }),
@@ -3478,6 +3520,42 @@ describe('what else the window asks', () => {
     // Given up while the line is down: the server never had it.
     transport.emitState('reconnecting')
     expect(await remove('th-2')).toEqual({ ...kept, chat: 'th-2', lost: true })
+  })
+
+  it('deletes one of many without its own words: the window says once what stayed, and why', async () => {
+    const { service, of, transport } = engine({
+      'thread.unsavedWork': (params: { threadId: string }) => ({
+        isolated: params.threadId === 'th-1',
+        uncommitted: params.threadId === 'th-1',
+      }),
+      'thread.delete': () => {
+        throw new Error('Not now.')
+      },
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const remove = async (chat: string, quiet?: true) => {
+      service.handle({ type: 'chat.delete', chat, ...(quiet ? { quiet } : {}) })
+      await wait()
+      return of('chat.deleted').at(-1)
+    }
+    expect(await remove('th-1', true)).toEqual({
+      type: 'chat.deleted',
+      chat: 'th-1',
+      gone: false,
+      why: expect.stringContaining('committed'),
+    })
+    expect(await remove('th-2', true)).toEqual({
+      type: 'chat.deleted',
+      chat: 'th-2',
+      gone: false,
+      why: expect.stringContaining('Not now.'),
+    })
+    expect(of('engine.notice')).toEqual([])
+    // One deleted alone still says it itself.
+    await remove('th-1')
+    expect(of('engine.notice')).toHaveLength(1)
+    expect(transport).toBeTruthy()
   })
 
   it('searches every chat, three hits a chat', async () => {

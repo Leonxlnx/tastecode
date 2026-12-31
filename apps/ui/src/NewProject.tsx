@@ -4,7 +4,8 @@ import { ChoiceMenu } from './ChoiceMenu'
 import { cloneProject, createProject, projectsHome } from './connect'
 import { keepHome, keepKind, lastHome, repoAddress, repoName } from './features/projects/address'
 import { Fold } from './Fold'
-import { pickFolder } from './host'
+import { foldersIn, foldersOf } from './features/sidebar/folderDrop'
+import { pickFolder, pickFolders } from './host'
 import { BranchIcon, RunningIcon } from './icons'
 import { closeNewProject, type ProjectKind } from './projectDialog'
 import {
@@ -20,7 +21,7 @@ import { folderName } from './places'
 import { IconMenu } from './IconMenu'
 import { colorValue } from './projectLook'
 import { Tip } from './Tip'
-import { addFolder } from './workspace'
+import { addFolder, openFolders } from './workspace'
 
 const KINDS: {
   id: ProjectKind
@@ -88,7 +89,10 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   const [url, setUrl] = useState('')
   const [git, setGit] = useState(true)
   const [parent, setParent] = useState(lastHome)
-  const [folder, setFolder] = useState('')
+  // Existing ones can be several: each becomes a project of its own.
+  const [folders, setFolders] = useState<string[]>([])
+  const folder = folders[0] ?? ''
+  const several = kind === 'folder' && folders.length > 1
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // Made, with something to know about it: said here until Done closes the sheet.
@@ -183,9 +187,18 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   }
 
   const pickExisting = async () => {
-    const path = await pickFolder()
-    if (!path) return
-    setFolder(path)
+    const paths = await pickFolders()
+    if (!paths.length) return
+    setFolders(paths)
+    setError('')
+  }
+
+  /** Folders dropped on the sheet are chosen, as from the dialog. */
+  const takeDropped = async (files: File[]) => {
+    const paths = await foldersOf(files)
+    if (!paths.length) return setError('That isn’t a folder that can be opened.')
+    setKind('folder')
+    setFolders(paths)
     setError('')
   }
 
@@ -218,7 +231,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
     if (kind !== 'folder') keepHome(parent)
     keepKind(kind)
     // Also when the cancel came too late to stop it: a folder that is there is listed.
-    await addFolder(result.path, look.current.icon, look.current.color)
+    if (several) await openFolders(folders)
+    else await addFolder(result.path, look.current.icon, look.current.color)
     if (calledOff.signal.aborted) return
     setBusy(false)
     made.current = true
@@ -251,6 +265,16 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
         aria-modal
         aria-label="New project"
         data-closing={closing || undefined}
+        onDragOver={(e) => {
+          if (set || !foldersIn(e.dataTransfer, true)) return
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'copy'
+        }}
+        onDrop={(e) => {
+          if (set || !foldersIn(e.dataTransfer, true)) return
+          e.preventDefault()
+          void takeDropped(Array.from(e.dataTransfer.files))
+        }}
         onKeyDown={(e) => {
           const target = e.target as HTMLElement
           if (e.key !== 'Enter' || e.shiftKey || target.tagName !== 'INPUT') return
@@ -296,7 +320,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
               type="button"
               className="yl-np__glyph yl-hov yl-tipped"
               aria-label="Icon and color"
-              disabled={!!note}
+              // One look for all of them would tell none apart.
+              disabled={!!note || several}
               data-color={colorValue(color) ? '' : undefined}
               style={
                 colorValue(color) ? ({ '--yl-pc': colorValue(color) } as CSSProperties) : undefined
@@ -324,11 +349,19 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
                 onClick={() => void pickExisting()}
               >
                 <span className="yl-np__title" data-quiet={!folder || undefined}>
-                  {folder ? folderName(folder) : 'Choose a folder…'}
+                  {several
+                    ? `${folders.length} folders`
+                    : folder
+                      ? folderName(folder)
+                      : 'Choose folders…'}
                 </span>
                 <span className="yl-np__where">
                   <span className="yl-np__path">
-                    {folder ? `‎${shortPath(folder)}‎` : 'A folder already on this computer'}
+                    {several
+                      ? folders.map(folderName).join(', ')
+                      : folder
+                        ? `‎${shortPath(folder)}‎`
+                        : 'One or more already on this computer'}
                   </span>
                   {folder && !set && <span className="yl-np__change">Change</span>}
                 </span>

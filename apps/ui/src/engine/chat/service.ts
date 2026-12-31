@@ -109,6 +109,7 @@ import {
   track,
   type Live,
 } from './summary'
+import { cleanName } from '../../names'
 import { commandAskKey, commandEcho, resolveCommandTarget, type CommandsAsk } from './commands-ask'
 import { collectSearchHits } from './search-hits'
 import { createWaiting } from './waiting'
@@ -178,6 +179,9 @@ export const NOT_DELETED_WORK =
   'That chat wasn’t deleted: its own checkout has changes that aren’t committed.'
 export const NOT_DELETED_UNCHECKED =
   'That chat wasn’t deleted: its own checkout couldn’t be checked for changes that aren’t committed.'
+/** Why a chat deleted with others was kept, where the window says it for all of them. */
+export const KEPT_WORK = 'Work in its own folder isn’t committed.'
+export const KEPT_UNCHECKED = 'Its own folder couldn’t be checked for work that isn’t committed.'
 
 /** Without the places service (a test): only a chat you put away is put away. */
 const ARCHIVED_BY_YOU: Pick<PlacesService, 'archived' | 'subscribe'> = {
@@ -2227,16 +2231,18 @@ export function createChatService(deps: {
     }
     // Apply any setup changes picked while thread.start was in flight.
     applyDeferredSetup(chat)
-    // Named from its first words at once, then by the server's small model if it has one.
-    const title = titleOf(parts)
+    // Named from its first words at once, then by the server's small model if it has one. A name
+    // given to it while it was being started stays.
+    const given = row?.named ? row.summary.title : undefined
+    const title = given ?? titleOf(parts)
     const prompt = parts
       .map((part) => ('text' in part ? part.text : ''))
       .join(' ')
       .trim()
-    chat.unnamed = !prompt && title === VOICE_MESSAGE
+    chat.unnamed = !given && !prompt && title === VOICE_MESSAGE
     void request('thread.rename', { threadId, title })
       .then(() =>
-        prompt
+        prompt && !given
           ? request('backgroundModel.generateTitle', {
               threadId,
               prompt: prompt.slice(0, 40_000),
@@ -3804,12 +3810,15 @@ export function createChatService(deps: {
   }
 
   function rename(ui: string, name: string) {
-    const title = String(name).replace(/\s+/g, ' ').trim().slice(0, 120)
+    const title = cleanName(String(name))
     const threadId = threadOf(ui)
     if (!title) return
     if (!threadId) {
       const row = fresh.get(ui)
-      if (row) row.summary = { ...row.summary, title }
+      if (row) {
+        row.summary = { ...row.summary, title }
+        row.named = true
+      }
       failedStarts.retitle(ui, title)
       outbox.retitle(ui, title)
       return tellList()
@@ -3838,7 +3847,7 @@ export function createChatService(deps: {
       request('thread.history', { threadId, afterSeq: Number.MAX_SAFE_INTEGER }).catch(() => {})
   }
 
-  async function remove(ui: string) {
+  async function remove(ui: string, quiet: boolean) {
     const chat = chats.get(ui)
     const threadId = chat?.thread ?? threadOf(ui)
     const unsent = pending.cancelAll(ui)
@@ -3855,8 +3864,10 @@ export function createChatService(deps: {
     fresh.delete(ui)
     failedStarts.forget(ui)
     let gone: boolean
+    let kept: string | undefined
     if (threadId) {
-      gone = await deleteThread(threadId)
+      kept = await deleteThread(threadId, quiet)
+      gone = kept === undefined
       if (!gone && chat) chat.removed = false
     } else {
       tellList()
@@ -3866,7 +3877,13 @@ export function createChatService(deps: {
       gone = local.aliased(ui) === undefined
     }
     const lost = unanswered.delete(threadId ?? local.aliased(ui) ?? '')
-    emit({ type: 'chat.deleted', chat: ui, gone, ...(lost ? { lost } : {}) })
+    emit({
+      type: 'chat.deleted',
+      chat: ui,
+      gone,
+      ...(lost ? { lost } : {}),
+      ...(quiet && kept !== undefined ? { why: kept } : {}),
+    })
     // The chat is still there, and so is what was written in it.
     if (!gone)
       for (const { data } of unsent)
@@ -3876,9 +3893,9 @@ export function createChatService(deps: {
   /** Chats whose deletion got no answer (the line went), until `remove` has said so. */
   const unanswered = new Set<string>()
 
-  /** Deletes a chat the server has; whether it is gone. */
-  async function deleteThread(threadId: string): Promise<boolean> {
-    let gone = true
+  /** Deletes a chat the server has; why it is still there, if it is. `quiet`: that is not said in
+      the sidebar, it is one of several (`chat.delete`). */
+  async function deleteThread(threadId: string, quiet = false): Promise<string | undefined> {
     projects.remove(threadId)
     lives.delete(threadId)
     activityAt.delete(threadId)
@@ -3896,22 +3913,26 @@ export function createChatService(deps: {
       local.forget(threadId)
     } catch (error) {
       // Not deleted: it comes back, and the sidebar says why.
-      gone = false
       if (isIndeterminate(error) || connection.state !== 'open') unanswered.add(threadId)
       projects.remove(threadId, true)
       const reason = why(error)
-      emit({
-        type: 'engine.notice',
-        text:
-          reason === UNCOMMITTED
-            ? NOT_DELETED_WORK
-            : reason === UNCHECKED
-              ? NOT_DELETED_UNCHECKED
-              : `${NOT_DELETED} ${reason}`,
-      })
+      if (!quiet)
+        emit({
+          type: 'engine.notice',
+          text:
+            reason === UNCOMMITTED
+              ? NOT_DELETED_WORK
+              : reason === UNCHECKED
+                ? NOT_DELETED_UNCHECKED
+                : `${NOT_DELETED} ${reason}`,
+        })
+      void projects.refresh()
+      return reason === UNCOMMITTED ? KEPT_WORK : reason === UNCHECKED ? KEPT_UNCHECKED : reason
     }
-    void projects.refresh()
-    return gone
+    // The server tells every list what changed. Two hundred deleted together would each have the
+    // whole list read once more.
+    if (!quiet) void projects.refresh()
+    return undefined
   }
 
   /** Pins a chat on the server (every client shows it), or takes its pin away. */
@@ -4170,7 +4191,7 @@ export function createChatService(deps: {
       case 'chat.read':
         return read(message.chat, message.unread === true)
       case 'chat.delete':
-        return void remove(message.chat)
+        return void remove(message.chat, message.quiet === true)
       case 'chat.pin':
         return pin(message.chat, message.pinned === true)
       case 'chat.archive':
@@ -4247,12 +4268,12 @@ export function createChatService(deps: {
     }
   }
 
-  function restoreStart({ summary, setup, why, where, from, account }: FailedStart) {
+  function restoreStart({ summary, setup, why, where, from, account, named }: FailedStart) {
     const cwd = summary.cwd || summary.work || ''
     const chat = make(summary.id, undefined, cwd, setup)
     chat.mirror.patchInfo({ since: summary.created, ...(account ? { account } : {}) })
     chat.mirror.note(FAILED_START, why)
-    fresh.set(summary.id, { summary, where: cwd ? where : undefined, from, account })
+    fresh.set(summary.id, { summary, where: cwd ? where : undefined, from, account, named })
   }
 
   for (const failed of failedStarts.all()) {

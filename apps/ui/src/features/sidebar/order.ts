@@ -93,6 +93,22 @@ export function moveId(ids: readonly string[], id: string, to: number): string[]
   return [...rest.slice(0, at), id, ...rest.slice(at)]
 }
 
+/** The same for several: they land together, in the order they had, before the one that is at
+    `to` in the list without `id` (the one held), or behind all of them. */
+export function moveIds(
+  ids: readonly string[],
+  id: string,
+  others: readonly string[],
+  to: number,
+): string[] {
+  const held = new Set([id, ...others])
+  const rest = ids.filter((one) => one !== id)
+  const before = rest.slice(Math.max(0, to)).find((one) => !held.has(one))
+  const stays = ids.filter((one) => !held.has(one))
+  const at = before === undefined ? stays.length : stays.indexOf(before)
+  return [...stays.slice(0, at), ...ids.filter((one) => held.has(one)), ...stays.slice(at)]
+}
+
 /* ---------- Projects ---------- */
 
 /** The projects' folders, top first. */

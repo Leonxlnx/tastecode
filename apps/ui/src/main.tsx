@@ -17,6 +17,7 @@ import { startBackdrop } from './features/backdrop/store'
 import { startDeviceNews } from './features/notify/devices'
 import { startThemes } from './features/themes/store'
 import { startCloseSide } from './features/tabs/closeSide'
+import { startDeleting } from './features/sidebar/deleting'
 import { finishDeletions } from './features/sidechat/later'
 import { Recover } from './Recover'
 import { startTasks } from './tasks'
@@ -45,6 +46,8 @@ if (isMainWindow()) startDeviceNews()
 if (isMainWindow()) startTasks()
 // A side chat deleted just before its window closed is deleted by the main window (sidechat/later.ts).
 if (isMainWindow()) finishDeletions()
+// What a window that closed had still to delete of the sidebar's chats (sidebar/deleting.ts).
+if (isMainWindow()) startDeleting()
 window.yolren?.onFullScreen?.((full) => {
   if (full) document.documentElement.dataset['fullscreen'] = ''
   else delete document.documentElement.dataset['fullscreen']

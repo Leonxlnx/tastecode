@@ -3,6 +3,9 @@ export const LUNERI_CHANNELS = {
   hostConnect: 'luneri:hostConnect',
   hostPort: 'luneri:hostPort',
   openFolder: 'luneri:openFolder',
+  openFolders: 'luneri:openFolders',
+  /** What the things dropped on the page are: folders, or why not. */
+  dropped: 'luneri:dropped',
   fullScreen: 'luneri:fullScreen',
   maximized: 'luneri:maximized',
   trash: 'luneri:trash',

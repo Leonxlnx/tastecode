@@ -64,7 +64,8 @@ it('focuses an opened chat after restoring its draft and when returning to its t
   expect(document.activeElement).toBe(first)
   expect(first.textContent).toBe('Unfinished')
   expect(window.getSelection()?.getRangeAt(0).startOffset).toBe(first.childNodes.length)
-  fireEvent.click(screen.getByText('Second'), { ctrlKey: true })
+  // The wheel's click opens it in a tab of its own, as in a browser.
+  fireEvent(screen.getByText('Second'), new MouseEvent('auxclick', { bubbles: true, button: 1 }))
   expect(document.activeElement).not.toBe(first)
   expect(document.activeElement?.getAttribute('aria-label')).toBe('Message')
 

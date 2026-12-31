@@ -114,6 +114,7 @@ import {
 } from './chat/composerNote'
 import { whileWorkingWords } from './chat/whileWorking'
 import { backToBox } from './chat/backToBox'
+import { foldersIn, takesFiles } from './features/sidebar/folderDrop'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, startBranch, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
@@ -759,7 +760,10 @@ export function Composer({
     const elsewhere = (e: DragEvent) =>
       !!e.dataTransfer &&
       carriesFiles([...e.dataTransfer.types]) &&
-      !form.current?.contains(e.target as Node | null)
+      !form.current?.contains(e.target as Node | null) &&
+      // Beside the box folders become projects (features/sidebar/folderDrop), which gives the
+      // files among them back to this box.
+      !foldersIn(e.dataTransfer)
     const over = (e: DragEvent) => {
       if (!elsewhere(e)) return
       e.preventDefault()
@@ -770,15 +774,17 @@ export function Composer({
       if (!page.contains(e.relatedTarget as Node | null)) setDropping(false)
     }
     const drop = (e: DragEvent) => {
+      setDropping(false)
       if (!elsewhere(e)) return
       e.preventDefault()
-      setDropping(false)
       attachDropped.current(e.dataTransfer!.files)
     }
     page.addEventListener('dragover', over)
     page.addEventListener('dragleave', leave)
     page.addEventListener('drop', drop)
+    const stop = takesFiles(field.current!, (files) => attachDropped.current(files))
     return () => {
+      stop()
       page.removeEventListener('dragover', over)
       page.removeEventListener('dragleave', leave)
       page.removeEventListener('drop', drop)
@@ -906,7 +912,7 @@ export function Composer({
         stay(CANT_FORK)
         return 'kept'
       }
-    } else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
+    } else if (name === 'rename' && chat && rest) renameChat(chat.id, rest)
     else if (name === 'feedback') {
       if (!openFeedback('slash_command', { message: rest, chat: chat?.id })) {
         stay(FEEDBACK_OFF)

@@ -17,7 +17,8 @@ import { ImportOffer } from '../features/imports/ImportOffer'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { CHAT_LEFT_OUT } from '../features/sidebar/server-start'
 import { sayNotice } from '../features/sidebar/store'
-import { useFolderDrop } from '../features/sidebar/folderDrop'
+import { FolderDropArea } from '../features/sidebar/FolderDropArea'
+import { giveFiles, useFolderDrop } from '../features/sidebar/folderDrop'
 import { Welcome } from '../Welcome'
 import { useOnboardAsked } from '../features/onboard/state'
 import {
@@ -770,10 +771,24 @@ export function NewDesign() {
   // The shown page's chat box; none while the first-run sheet is up on it (it keeps the focus).
   const focusBox = () =>
     requestAnimationFrame(() => shownChatBox(shell.current)?.focus({ preventScroll: true }))
-  // A folder dropped on the sidebar became a project (or was one): a new chat in it.
-  const folderDrop = useFolderDrop(() => {
-    go('new-chat')
-    focusBox()
+  // Folders dropped on the window became projects (or were some): a new chat in the first one.
+  // The files among them go to the chat box that is up then, once it is drawn.
+  const attachShown = (files: File[], frames = 12): void => {
+    if (giveFiles(shownChatBox(shell.current), files) || !frames) return
+    requestAnimationFrame(() => attachShown(files, frames - 1))
+  }
+  const folderDrop = useFolderDrop((project, files) => {
+    if (project !== undefined) {
+      // At once: until New chat is drawn, the box that is up is the last page's, and the files
+      // would be put into that chat.
+      flushSync(() => {
+        closeSettings()
+        go('new-chat')
+      })
+      focusBox()
+    } else if (!shownChatBox(shell.current)) return false
+    if (files.length) attachShown(files)
+    return true
   })
   // What a page opened from the palette or as a new tab types into (a Browser tab's address
   // field, a chat's box) takes the focus once it is drawn, which can take a few frames; the
@@ -1640,14 +1655,9 @@ export function NewDesign() {
       data-cramped={cramped || undefined}
       data-chat={panel.open && panel.wide ? 'hidden' : undefined}
       style={{ '--yl-panel-w': `${panel.width}px` } as CSSProperties}
+      {...folderDrop.handlers}
     >
-      <aside
-        className="nd-rail"
-        aria-label="Sidebar"
-        ref={rail}
-        inert={!railOpen && !peek}
-        {...folderDrop.handlers}
-      >
+      <aside className="nd-rail" aria-label="Sidebar" ref={rail} inert={!railOpen && !peek}>
         <div
           className="nd-rail__inner"
           onPointerEnter={() => {
@@ -1708,7 +1718,6 @@ export function NewDesign() {
           />
           <ChatList
             selected={chat}
-            folderOver={folderDrop.over}
             onSelect={(id, another) => {
               if (another) inTab(`chat:${id}`)
               else go(`chat:${id}`)
@@ -2059,6 +2068,7 @@ export function NewDesign() {
           }}
         />
       )}
+      <FolderDropArea over={folderDrop.over} />
       {search && (
         <Palette
           key={searchRun}

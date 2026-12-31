@@ -174,6 +174,12 @@ describe('letters that show nothing', () => {
     )
   })
 
+  it('are what a person sees as one, an emoji of several parts too', async () => {
+    await act(async () => root.render(<SwapText text="👩‍👩‍👧 Trip" />))
+    const word = page.querySelector('.nd-swap__word')!
+    expect([...word.children].map((ch) => ch.textContent)).toEqual(['👩‍👩‍👧', ' ', 'T', 'r', 'i', 'p'])
+  })
+
   it('move where the whole word shows, the spaces aside', async () => {
     await act(async () => root.render(<SwapText text="Low" />))
     await act(async () => root.render(<SwapText text="Extra high" />))

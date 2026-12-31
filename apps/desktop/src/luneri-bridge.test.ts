@@ -197,6 +197,18 @@ describe('createLuneriBridge', () => {
     expect(await api.trash('C:\\x')).toBe(false)
   })
 
+  it('asks for several folders, and what was dropped by its paths', async () => {
+    const api = await bridge()
+    electron.invoke.mockResolvedValueOnce(['C:\\a', 4, 'C:\\b'])
+    expect(await api.openFolders!()).toEqual(['C:\\a', 'C:\\b'])
+    electron.invoke.mockResolvedValueOnce(undefined)
+    expect(await api.openFolders!()).toEqual([])
+    const things = [{ name: 'a.png', why: 'file' }]
+    electron.invoke.mockResolvedValueOnce(things)
+    expect(await api.dropped!([{} as File])).toEqual(things)
+    expect(electron.invoke).toHaveBeenLastCalledWith('luneri:dropped', ['C:\\Users\\me\\a.png'])
+  })
+
   it('reads a dropped file path, and "" when there is none', async () => {
     const api = await bridge()
     expect(api.pathForFile({} as File)).toBe('C:\\Users\\me\\a.png')

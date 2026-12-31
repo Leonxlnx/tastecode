@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import type { Place } from '@yolren/contracts'
+import { eachFew } from './each-few'
 import { addPlace, foldersMoved, watchPlaces } from './features/sidebar/store'
-import { host, pickFolder, readGit } from './host'
+import { host, pickFolders, readGit } from './host'
 import {
   EXAMPLE_PROJECTS,
   folderName,
@@ -22,6 +23,11 @@ export type Workspace = {
   /** TasteCode's server's projects that weren't opened here (kept by the server, not on
       this machine): an upgraded install's projects, and those another window added. */
   known: Project[]
+  /** The folders opened while this window runs, those opened last first and those opened together
+      in the order they were given: until they have chats nothing else says where they belong. */
+  fresh: string[]
+  /** The project to bring into sight in the sidebar, counted: the same one can be asked for again. */
+  show: { id: string; n: number }
 }
 
 const firstOpened = loadOpened()
@@ -38,7 +44,14 @@ const start =
     : lastPick === NO_FOLDER.id
       ? NO_FOLDER
       : (firstOpened.find((one) => one.id === lastPick) ?? { id: lastPick, main: 'main' })
-let state: Workspace = { opened: firstOpened, project: start.id, branch: start.main, known: [] }
+let state: Workspace = {
+  opened: firstOpened,
+  project: start.id,
+  branch: start.main,
+  known: [],
+  fresh: [],
+  show: { id: '', n: 0 },
+}
 /** Whether the server's list of projects has come (with no server it never does). */
 let listed = false
 /** The listed projects whose folder is gone (moved or deleted). */
@@ -211,10 +224,16 @@ export async function refreshProject(id: string, follow: boolean) {
   if (follow && git.branch && state.project === id) setBranch(git.branch)
 }
 
-export async function addFolder(path: string, icon?: string, color?: string) {
-  const git = await readGit(path)
+/** An opened folder joins the list, and the server's. */
+function keepFolder(
+  path: string,
+  git: Awaited<ReturnType<typeof readGit>>,
+  look: Partial<Project>,
+) {
   const main = git.branch ?? 'main'
   const was = state.opened.find((one) => one.id === path)
+  const icon = look.icon ?? was?.icon
+  const color = look.color || was?.color
   const folder: Project = {
     id: path,
     name: folderName(path),
@@ -222,14 +241,27 @@ export async function addFolder(path: string, icon?: string, color?: string) {
     main,
     branches: git.branches.length ? git.branches : [main],
     opened: true,
-    ...((icon ?? was?.icon) ? { icon: icon ?? was?.icon } : {}),
-    ...(color || was?.color ? { color: color || was?.color } : {}),
+    ...(icon ? { icon } : {}),
+    ...(color ? { color } : {}),
   }
   // Shown before the server lists it (and, if it can't add it, for as long as this window runs).
   if (!state.known.some((one) => one.id === path)) waiting.add(path)
   keepOpened((all) => [folder, ...all.filter((one) => one.id !== path)])
   // And one of TasteCode's server's projects, which the sidebar lists (features/sidebar).
   addPlace(path)
+  return main
+}
+
+/** These stand first among the projects without chats, and the first of them comes into sight. */
+const bringUp = (ids: readonly string[]) =>
+  set({
+    fresh: [...new Set([...ids, ...state.fresh])],
+    show: { id: ids[0]!, n: state.show.n + 1 },
+  })
+
+export async function addFolder(path: string, icon?: string, color?: string) {
+  const main = keepFolder(path, await readGit(path), { icon, color })
+  bringUp([path])
   switchProject(path, main)
 }
 
@@ -254,26 +286,31 @@ const samePath = (one: string, other: string) => {
 export const projectAt = (path: string): string | undefined =>
   allProjects(state.opened).find((one) => one.id !== NO_FOLDER.id && samePath(one.id, path))?.id
 
+/** Folders read at a time: on a drive that sleeps or a network each can take seconds. */
+const AT_ONCE = 4
+
 /**
- * Folders dropped on the sidebar: each becomes a project (as New project › Existing folder
- * adds one), one that already is a project is not added twice, and the first one dropped
- * ends up chosen. Answers that project's id.
+ * Opens folders, dropped or picked together: each becomes a project, in the order given, one that
+ * already is a project is not added twice, and the first one is shown. Answers that project's id.
  */
-export async function addDroppedFolders(paths: readonly string[]): Promise<string | undefined> {
-  const [first, ...rest] = paths
+export async function openFolders(paths: readonly string[]): Promise<string | undefined> {
+  const first = paths[0]
   if (first === undefined) return undefined
-  for (const path of rest) if (!projectAt(path)) await addFolder(path)
-  const id = projectAt(first) ?? first
-  await chooseProject(id)
-  return id
+  const added = paths.filter(
+    (path, at) => !projectAt(path) && !paths.slice(0, at).some((one) => samePath(one, path)),
+  )
+  const read = await eachFew(added, AT_ONCE, readGit)
+  // The last one first: each goes on top of the list of opened folders.
+  for (let at = added.length - 1; at >= 0; at--) keepFolder(added[at]!, read[at]!, {})
+  const ids = paths.map((path) => projectAt(path) ?? path)
+  bringUp(ids)
+  await chooseProject(ids[0]!)
+  return ids[0]
 }
 
-/** Asks for a folder and makes it a project. False when none was chosen. */
+/** Asks for folders and makes each a project. False when none was chosen. */
 export async function openFolder(): Promise<boolean> {
-  const path = await pickFolder()
-  if (!path) return false
-  await addFolder(path)
-  return true
+  return (await openFolders(await pickFolders())) !== undefined
 }
 
 /** A project's icon (one of `PROJECT_ICONS`' ids; `folder` or none is the folder) or its

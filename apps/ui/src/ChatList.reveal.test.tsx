@@ -33,6 +33,7 @@ vi.mock('./chat/store', async (original) => ({
 }))
 
 const { ChatList } = await import('./ChatList')
+const { openFolders } = await import('./workspace')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -196,4 +197,17 @@ it('stays where it is while the chat is in sight, and when the list changes unde
   await show('c258')
   await pass(400)
   expect(area().scrollTop).toBe(0)
+})
+
+it('brings the project of a folder dropped or opened again into sight', async () => {
+  await show('c1')
+  expect(area().scrollTop).toBe(0)
+  await act(async () => void (await openFolders(['/p20'])))
+  await pass(500)
+  expect(topOf('project:/p20')).toBeCloseTo(MIDDLE)
+  // The person goes elsewhere; the same folder once more is found again.
+  area().scrollTop = 0
+  await act(async () => void (await openFolders(['/p20'])))
+  await pass(500)
+  expect(topOf('project:/p20')).toBeCloseTo(MIDDLE)
 })

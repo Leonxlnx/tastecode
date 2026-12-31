@@ -238,6 +238,7 @@ export function keptOutbox(kept: Kept) {
       for (const one of list) {
         if (one.chat !== chat || !one.start) continue
         one.start.summary.title = title
+        one.start.named = true
         changed = true
       }
       if (changed) write(list)
