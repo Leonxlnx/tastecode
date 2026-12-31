@@ -606,6 +606,8 @@ export type ChatSummary = {
   unread: boolean
   /** At rest after its last turn was cut when the app closed: it reads as stopped. */
   stopped?: boolean
+  /** It goes on by itself in a moment with what that cut off: nobody has to press Continue. */
+  goesOnSoon?: boolean
   /** What its agent goes on with outside its turn. Absent when nothing does, and from a host
       that doesn't say. */
   background?: ChatBackground
