@@ -424,10 +424,10 @@ describe('the line over the chat box while a step runs', () => {
 
   it('is as short as the step row: the verb and a short object, never a pipeline or a path', () => {
     const pipeline =
-      'Get-ChildItem -Force -Recurse -Depth 2 | Select-Object FullName, Length | Sort-Object Length'
+      'Compress-Archive -Force -Path dist/site -DestinationPath site.zip | Select-Object FullName'
     const run = doingAfter([started, step({ id: 'r', type: 'command', command: pipeline })]) ?? ''
     expect(run).toBe(`Running ${shortDetail('run', pipeline)}`)
-    expect(run).toBe('Running Get-ChildItem -Force -Recurse -Depth 2…')
+    expect(run).toBe('Running Compress-Archive -Force -Path dist/site…')
     expect(run).not.toContain('|')
     const deep = 'E:/work/app/apps/ui/src/features/composer/very/deep/folder/Composer.tsx'
     expect(doingAfter([started, step({ id: 'e', type: 'file_change', path: deep })])).toBe(
@@ -450,6 +450,22 @@ describe('the line over the chat box while a step runs', () => {
       const object = said.replace(/…$/, '').split(' ').at(-1)!
       expect(pipeline + query).toContain(`${object} `)
     }
+  })
+
+  it('says what a command is for where the agent said so, and what it looks at where it only looks', () => {
+    const said = (command: string, purpose?: string) =>
+      doingAfter([
+        started,
+        step({ id: 'r', type: 'command', command, ...(purpose ? { purpose } : {}) }),
+      ])
+    expect(said('pnpm test 2>&1 | tail -30', 'Run the tests of the login form.')).toBe(
+      'Run the tests of the login form',
+    )
+    expect(said("Get-ChildItem -Recurse -Filter '*.ts' src | Select-Object FullName")).toBe(
+      'Listing files *.ts in src',
+    )
+    expect(said("sed -n '1,80p' src/login/form.ts")).toBe('Reading form.ts')
+    expect(said("rg -n 'signIn' src | head -40")).toBe('Searching for signIn in src')
   })
 
   it('cuts a title that carries its object as the row does', () => {

@@ -101,6 +101,13 @@ export function commandWords(
   return { detail, ...(whole !== detail ? { full: whole } : {}) }
 }
 
+/** What an agent says a command is for, as its row says it: its first line, without the full stop
+    a line of the chat has not got. */
+const purposeOf = (said: string | undefined): { about?: string } => {
+  const about = oneLine(said ?? '', 120).replace(/([^.])\.$/, '$1')
+  return about ? { about } : {}
+}
+
 /** An address without its scheme. */
 const site = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
@@ -427,7 +434,7 @@ export function describe(
   name: string,
   args: Record<string, unknown> | unknown[] | undefined,
   cwd: string,
-): { tool: ChatToolKind; title: string; detail?: string; full?: string } {
+): { tool: ChatToolKind; title: string; detail?: string; full?: string; about?: string } {
   const fields: Record<string, unknown> = args && !Array.isArray(args) ? args : {}
   const path = label(str(fields['file_path'] || fields['notebook_path'] || fields['path']), cwd)
   const some = (detail: string) => (detail ? { detail } : {})
@@ -496,7 +503,12 @@ export function describe(
   }
   const call = name.replace(/^functions\./, '')
   if (SHELL.test(call))
-    return { tool: 'run', title: TOOL.run, ...commandWords(commandIn(fields), cwd) }
+    return {
+      tool: 'run',
+      title: TOOL.run,
+      ...commandWords(commandIn(fields), cwd),
+      ...purposeOf(str(fields['description'])),
+    }
   const say = {
     cwd,
     file: (path: string) => label(path, cwd),
@@ -764,6 +776,7 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
       name: 'shell',
       title: TOOL.run,
       ...commandWords(item.command, cwd),
+      ...purposeOf(item.purpose),
       state: failed ? 'failed' : stateOf(item),
       ...clipEnd(item.exitCode ? item.text?.replace(EXIT_LINE, '') : item.text),
       ...(page ? { page } : {}),
