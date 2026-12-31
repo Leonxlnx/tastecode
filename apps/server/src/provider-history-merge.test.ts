@@ -398,6 +398,34 @@ describe('reading a saved session again', () => {
     expect(store.latestTurnState(THREAD)).toMatchObject({ turnId: 'own', status: 'failed' })
   })
 
+  it('leaves a chat alone whose signed-out error only names the settings page as it is now', () => {
+    const store = newStore()
+    const read = (text: string) => {
+      const failed: DomainEvent = {
+        type: 'item.completed',
+        item: { id: 'why', turnId: 'turn', type: 'error', status: 'completed', text, createdAt: 1 },
+      }
+      const steps = [step('ask', 'turn', 'Test it', 'user'), failed]
+      return store.mergeProviderHistory(
+        THREAD,
+        text,
+        entriesOf([{ id: 'turn', at: 1, steps, ended: true }]),
+      )
+    }
+    read('Claude Code is signed out. Sign in again in Settings › Agents.')
+    store.append(THREAD, {
+      type: 'turn.started',
+      turn: { id: 'own', threadId: THREAD, status: 'running', createdAt: 2 },
+    })
+    store.append(THREAD, { type: 'turn.completed', turnId: 'own', status: 'failed' })
+    const last = store.lastSeq(THREAD)
+    expect(read('Claude Code is signed out. Sign in again in Settings › Accounts.')).toBe(false)
+    expect(store.lastSeq(THREAD)).toBe(last)
+    expect(store.latestTurnState(THREAD)).toMatchObject({ turnId: 'own', status: 'failed' })
+    // Any other error is news.
+    expect(read('Claude is overloaded right now. Try again in a few minutes.')).toBe(true)
+  })
+
   it('counts the tokens a report says now, not those it said before', () => {
     const store = newStore()
     const turn = (tokens: number): Turn => ({

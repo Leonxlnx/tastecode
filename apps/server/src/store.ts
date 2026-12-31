@@ -3355,10 +3355,15 @@ export class Store {
          AND json_extract(payload, '$.item.text') = '${SUBAGENTS_FINISHED_LINE_ONCE}'
          AND json_remove(payload, '$.item.text') = json_remove(?, '$.item.text')`,
     )
+    const sameButPage = this.#db.prepare(
+      `SELECT 1 FROM events
+       WHERE seq = ? AND replace(payload, 'Settings › Agents', 'Settings › Accounts') = ?`,
+    )
     /** The time limit of a command that ended says nothing any more, and what one was for is no
         news either: a reader that came to know them does not write every command of every chat
-        anew. Nor does a line of our own that is worded anew: with nothing new after it, the end
-        of the last imported turn would follow the chat's own turns. */
+        anew. Nor does a line of our own that is worded anew, or an error that sends the reader to
+        the page sign-ins had before: with nothing new after it, the end of the last imported
+        turn would follow the chat's own turns. */
     const unchanged = (seq: number, event: DomainEvent, payload: string) =>
       samePayload.get(seq, payload) !== undefined ||
       (event.type === 'item.completed' &&
@@ -3367,7 +3372,10 @@ export class Store {
       (event.type === 'item.completed' &&
         event.item.type === 'notice' &&
         event.item.text === SUBAGENTS_FINISHED_LINE &&
-        sameButWording.get(seq, payload) !== undefined)
+        sameButWording.get(seq, payload) !== undefined) ||
+      (event.type === 'item.completed' &&
+        event.item.type === 'error' &&
+        sameButPage.get(seq, payload) !== undefined)
     const storedNames = this.#db.prepare(
       `SELECT json_extract(payload, '$.item.id') AS item,
          COALESCE(json_extract(payload, '$.item.turnId'), json_extract(payload, '$.turn.id'),
