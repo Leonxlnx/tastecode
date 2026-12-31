@@ -99,6 +99,22 @@ it('shows the last of two pictures, whichever is ready first', async () => {
   expect(backdropView().backdrop!.id).toBe(id)
 })
 
+it('asks to drag the picture only where there is something of it to bring into view', async () => {
+  await hand('drop', [photo()])
+  expect(page.textContent).toContain('Drag to choose what stays in view')
+  const size = {
+    width: Math.max(innerWidth, screen.width),
+    height: Math.max(innerHeight, screen.height),
+  }
+  vi.stubGlobal('innerWidth', size.width)
+  vi.stubGlobal('innerHeight', size.height)
+  prepared.mockResolvedValue({ ...READY, size })
+  await hand('drop', [photo()])
+  expect(page.textContent).toContain('All of it is in view')
+  expect(page.querySelector('.f-focus input:not(:disabled)')).toBeNull()
+  vi.unstubAllGlobals()
+})
+
 it('is set by keys as well: where it shows, how strong, what stays in view, and gone', async () => {
   await hand('drop', [photo()])
   const slide = (label: string, value: number) => {

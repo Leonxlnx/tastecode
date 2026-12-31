@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Choose, Heading, SettingRow, Sign } from '../../settings/parts'
 import { BlurIcon, DimIcon, PictureRowIcon, WhereIcon } from '../../settings/RowIcons'
 import { Range } from '../home/Range'
-import { FocusPick } from './FocusPick'
+import { FocusPick, FocusSaid } from './FocusPick'
 import { PictureError } from './picture'
 import {
   editBackdrop,
@@ -140,9 +140,11 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
                 <span className="yl-set__label">Your own picture</span>
                 <span className="yl-set__about">
                   {said ??
-                    (backdrop.soft
-                      ? 'It is small, so it looks soft'
-                      : 'Drag to choose what stays in view')}
+                    (backdrop.soft ? (
+                      'It is small, so it looks soft'
+                    ) : (
+                      <FocusSaid backdrop={backdrop} />
+                    ))}
                 </span>
                 <span className="f-ground__acts">
                   {button('Change')}

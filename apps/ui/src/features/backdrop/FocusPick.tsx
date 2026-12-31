@@ -14,17 +14,28 @@ const AXES = [
   { axis: 'y', label: 'Up and down' },
 ] as const
 
-export function FocusPick({ backdrop, src }: { backdrop: Backdrop; src: string }) {
+/** The part of the picture the window shows, and which way it can go. */
+function useSeen(backdrop: Backdrop) {
   const window = useWindowShape()
-  const box = useRef<HTMLDivElement>(null)
-  const from = useRef<{ pointer: Point; middle: Point } | null>(null)
-  const [dragging, setDragging] = useState(false)
   const drawn = drawnOn(stageOf(window, screenSize()), backdrop.size)
   const part = partOf(drawn, window, placed(drawn, window, backdrop.focus))
   /** How far each side can go: a window as wide as the picture shows all of it. */
   const room = { x: 1 - part.width, y: 1 - part.height }
+  return { part, room, free: { x: room.x > 0.005, y: room.y > 0.005 } }
+}
+
+/** What can be done with it: nothing to drag where the window shows the whole picture. */
+export function FocusSaid({ backdrop }: { backdrop: Backdrop }) {
+  const { free } = useSeen(backdrop)
+  return free.x || free.y ? 'Drag to choose what stays in view' : 'All of it is in view'
+}
+
+export function FocusPick({ backdrop, src }: { backdrop: Backdrop; src: string }) {
+  const { part, room, free } = useSeen(backdrop)
+  const box = useRef<HTMLDivElement>(null)
+  const from = useRef<{ pointer: Point; middle: Point } | null>(null)
+  const [dragging, setDragging] = useState(false)
   const middle = { x: part.left + part.width / 2, y: part.top + part.height / 2 }
-  const free = { x: room.x > 0.005, y: room.y > 0.005 }
 
   /** From the middle that is wanted to one the window can have, so a drag back moves at once. */
   const put = (to: Point) => {

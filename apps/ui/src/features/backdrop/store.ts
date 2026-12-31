@@ -298,14 +298,18 @@ function keptBlob(): Promise<Blob> {
 
 function originalOf(of: Backdrop) {
   if (original?.id !== of.id) original = { id: of.id, blob: keptBlob() }
-  const held = original
-  held.bitmap ??= held.blob.then((blob) => createImageBitmap(blob))
-  return held
+  return original
+}
+
+function openedOf(of: Backdrop) {
+  const held = originalOf(of)
+  return (held.bitmap ??= held.blob.then((blob) => createImageBitmap(blob)))
 }
 
 function letGo() {
   const held = original
-  original = undefined
+  // A plain browser has no shell to ask for it again.
+  original = held && !host.available ? { id: held.id, blob: held.blob } : undefined
   void held?.bitmap?.then(
     (bitmap) => bitmap.close(),
     () => {},
@@ -342,14 +346,13 @@ let wanted: { blur: number; fine: boolean } | undefined
 let rest = 0
 
 async function make(of: Backdrop, blur: number, fine: boolean) {
-  const held = originalOf(of)
-  if (blur === 0) return { blob: await held.blob, tone: of.sharp }
+  if (blur === 0) return { blob: await originalOf(of).blob, tone: of.sharp }
   const { width, height } = drawnOn(stageOf(windowSize(), screenSize()), of.size)
   // A little blur on a wide picture: as many pixels as are still told apart, or it would jump from
   // sharp to soft with the first step of the slider.
   const told = (Math.max(width, height) * devicePixelRatio) / Math.max(1, blurPx(blur) * 0.75)
   const edge = fine ? Math.min(KEPT_EDGE, Math.max(FINE_EDGE, told)) : LIVE_EDGE
-  return blurred(await held.bitmap!, blur, width, Math.round(edge))
+  return blurred(await openedOf(of), blur, width, Math.round(edge))
 }
 
 /** Draws the last blur asked for; one at a time, and what came meanwhile is left out. */
