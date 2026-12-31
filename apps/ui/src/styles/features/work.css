@@ -92,6 +92,7 @@
 }
 
 .f-work__facts > .f-work__of {
+  flex-shrink: 4;
   min-width: 40%;
   white-space: pre;
 }
@@ -235,6 +236,11 @@
 
 .f-work__chat:not(.yl-tasks__head + .f-work__chat) {
   margin-top: 6px;
+}
+
+/* Its words end where the times under it do. */
+.f-work__chat > .yl-tasks__clear {
+  margin-right: 3px;
 }
 
 .f-work__chat > h4 {
