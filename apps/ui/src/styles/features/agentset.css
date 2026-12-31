@@ -51,76 +51,12 @@
   font-family: var(--font-mono);
 }
 
-:is(.f-agentset-run, .f-agentset-line)[data-phase='failed'] .nd-icon {
+.f-agentset-run[data-phase='failed'] .nd-icon {
   color: var(--yl-error);
 }
 
 .f-agentset-run .yl-set__btn + .yl-set__btn {
   margin-left: -5px;
-}
-
-/* In the list: the third line of the agent's own row. Its button is a word, as a choice's value is:
-   there may be one under every name. */
-.f-agentset-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  /* Drawn up to the line over it, as that one is to the name. */
-  margin-top: -6px;
-  padding: 0 var(--f-set-end) 9px calc(var(--f-set-pad) + var(--f-set-lead));
-  color: var(--nd-text-3);
-  font: 400 12px / 18px var(--font-ui);
-  font-variant-numeric: tabular-nums;
-}
-
-.f-agentset-line > :is(svg, .yl-run) {
-  flex: none;
-  width: 12px;
-  height: 12px;
-}
-
-.f-agentset-line__words {
-  flex: none;
-}
-
-.f-agentset-line__said {
-  min-width: 0;
-  overflow: hidden;
-  font: 400 11.5px / 18px var(--font-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.f-agentset-line__acts {
-  display: flex;
-  flex: none;
-  gap: 14px;
-  margin-left: auto;
-  padding-left: 8px;
-}
-
-.f-agentset-line__acts > button {
-  position: relative;
-  color: var(--nd-text);
-  font: 500 12.5px / 18px var(--font-ui);
-  transition: color 120ms ease;
-}
-
-/* Larger to press than it looks. */
-.f-agentset-line__acts > button::after {
-  content: '';
-  position: absolute;
-  inset: -3px -7px;
-}
-
-.f-agentset-line__acts > button:hover {
-  color: var(--nd-text-2);
-}
-
-.f-agentset-line__acts > button:focus-visible {
-  border-radius: 4px;
-  outline: 1.5px solid var(--nd-text);
-  outline-offset: 3px;
 }
 
 /* ---------- A sign-in in the agent's own terminal (settings/SignInScreen.tsx) ----------
