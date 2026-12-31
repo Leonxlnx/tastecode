@@ -1,0 +1,174 @@
+/* ---------- Several chats chosen (features/sidebar/SelectBar.tsx, ChatList.tsx) ----------
+   While chats are being chosen every row has a tick where its mark was, its mark where its time
+   was, and no buttons of its own: the bar at the list's foot has them, for all of them. */
+
+.f-choose__tick {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 1px solid rgb(var(--yl-fg) / 28%);
+  border-radius: 4px;
+  corner-shape: squircle;
+  color: var(--yl-on-accent);
+  transition:
+    border-color var(--dur-hover) ease,
+    background-color var(--dur-hover) ease;
+}
+
+.yl-crow:hover .f-choose__tick:not([data-on]) {
+  border-color: rgb(var(--yl-fg) / 48%);
+}
+
+.f-choose__tick[data-on] {
+  border-color: var(--yl-accent);
+  background: var(--yl-accent);
+}
+
+.f-choose__tick > svg {
+  animation: yl-mark-in 160ms var(--nd-glide) backwards;
+}
+
+.yl-crow[data-chosen] {
+  background-color: rgb(var(--yl-fg) / 5%);
+}
+
+.yl-crow[data-chosen] .yl-crow__main {
+  color: var(--nd-text);
+}
+
+/* No buttons come in at a row's end, so what stands there stays. */
+.yl-chats[data-choosing] .yl-crow .yl-crow__room {
+  width: 0;
+}
+
+.yl-chats[data-choosing] .yl-crow .yl-crow__meta {
+  opacity: 1;
+}
+
+.yl-crow__actions[hidden] {
+  display: none;
+}
+
+.yl-chats[data-choosing] .yl-crow__meta:has(> :not(.yl-sr, span[aria-hidden])) {
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+}
+
+/* How many of a folded project's are chosen, and how many a drag takes along. */
+.f-choose__n {
+  flex: none;
+  color: var(--nd-text-2);
+  font: 500 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-chats__ghost > .f-choose__n {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--yl-accent);
+  color: var(--yl-on-accent);
+}
+
+/* ---------- The bar ---------- */
+
+.f-choose-fold {
+  margin: 0 8px;
+}
+
+.f-choose {
+  margin: 4px 0 6px;
+  padding: 3px;
+  border: 0.5px solid var(--yl-card-line);
+  border-radius: calc(var(--yl-r-control) + 3px);
+  corner-shape: squircle;
+  background: var(--nd-main-bg);
+  background-clip: padding-box;
+  box-shadow: var(--yl-card-float);
+}
+
+.f-choose__row {
+  display: flex;
+  align-items: center;
+  height: 26px;
+}
+
+.f-choose__count {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 4px 0 7px;
+  color: var(--nd-text);
+  font: 500 13px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-choose__act {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--yl-r-control);
+  color: var(--nd-text-2);
+}
+
+.f-choose__act:disabled {
+  color: var(--nd-text-3);
+  opacity: 0.45;
+}
+
+.f-choose__act:disabled::before {
+  display: none;
+}
+
+.f-choose__all {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 13px / 16px var(--font-ui);
+  transition: background-color var(--dur-hover) ease;
+}
+
+.f-choose__all:is(:hover, :focus-visible) {
+  background: var(--nd-row-hover);
+  color: var(--nd-text);
+}
+
+.f-choose__ask {
+  padding: 7px 7px 9px;
+}
+
+.f-choose__title {
+  margin: 0;
+  color: var(--nd-text);
+  font: 600 13px / 18px var(--font-ui);
+}
+
+.f-choose__detail {
+  margin: 2px 0 10px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.f-choose__answers {
+  display: flex;
+  gap: 6px;
+}
+
+.f-choose__answers > .yl-cm__btn {
+  flex: 1;
+  justify-content: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-choose__tick > svg {
+    animation: none;
+  }
+}

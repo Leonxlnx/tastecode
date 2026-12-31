@@ -5,7 +5,6 @@ import { ProjectMenu } from './ProjectMenu'
 import { removePlace } from './store'
 
 vi.mock('./store', () => ({ pinPlace: vi.fn(), removePlace: vi.fn() }))
-vi.mock('../../chat/store', () => ({ deleteChat: vi.fn() }))
 vi.mock('../../running', () => ({ drawRunning: () => {} }))
 vi.mock('../../menu', () => ({ light: vi.fn() }))
 
@@ -28,6 +27,8 @@ it('keeps removal separate from Delete chats and shows the question through the 
     onRename: vi.fn(),
     onLook: vi.fn(),
     onMove: vi.fn(),
+    onChoose: vi.fn(),
+    onDelete: vi.fn(),
     onGone: vi.fn(),
     onClose: vi.fn(),
   }
@@ -54,4 +55,42 @@ it('keeps removal separate from Delete chats and shows the question through the 
   rerender(<ProjectMenu {...props} open={false} place={undefined} chats={[]} />)
   expect(prompt().hasAttribute('data-closing')).toBe(true)
   expect(prompt().textContent).toContain('1 active chat will stop.')
+})
+
+it('hands all the chats over at once to be deleted, and starts choosing among them', () => {
+  const place = { name: 'Docs', path: 'E:/docs', created: 1, pinned: false }
+  const chat = (id: string) =>
+    ({ id, title: id, project: place.path, created: 1, updated: 1, status: 'idle' }) as const
+  const host = document.createElement('div')
+  host.className = 'nd'
+  document.body.append(host)
+  const props = {
+    open: true,
+    place,
+    chats: [chat('one'), chat('two')],
+    look: {},
+    anchor: { current: host },
+    point: { x: 20, y: 30 },
+    fromKeys: false,
+    onRename: vi.fn(),
+    onLook: vi.fn(),
+    onMove: vi.fn(),
+    onChoose: vi.fn(),
+    onDelete: vi.fn(),
+    onGone: vi.fn(),
+    onClose: vi.fn(),
+  }
+  const { rerender } = render(<ProjectMenu {...props} />, { container: host })
+  fireEvent.click(screen.getByText('Select chats'))
+  expect(props.onChoose).toHaveBeenCalledExactlyOnceWith()
+
+  fireEvent.click(screen.getByText('Delete chats'))
+  expect(props.onDelete).not.toHaveBeenCalled()
+  const prompt = screen.getByRole('dialog', { name: /Delete/ })
+  fireEvent.click(within(prompt).getByRole('button', { name: 'Delete' }))
+  expect(props.onDelete).toHaveBeenCalledExactlyOnceWith(['one', 'two'])
+
+  // With one chat there is nothing to choose among.
+  rerender(<ProjectMenu {...props} chats={[chat('one')]} />)
+  expect(screen.queryByText('Select chats')).toBeNull()
 })

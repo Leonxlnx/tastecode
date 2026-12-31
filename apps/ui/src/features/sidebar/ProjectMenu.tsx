@@ -9,11 +9,10 @@
  */
 import type { RefObject } from 'react'
 import type { Place } from '@yolren/contracts'
-import { deleteChat } from '../../chat/store'
 import type { Chat } from '../../chats'
 import { ChoiceMenu, type Action, type Choice } from '../../ChoiceMenu'
 import { host, revealEntry } from '../../host'
-import { HistoryIcon, PencilIcon, PinIcon, TrashIcon } from '../../icons'
+import { CheckDiscIcon, HistoryIcon, PencilIcon, PinIcon, TrashIcon } from '../../icons'
 import { FolderOpenIcon, ProjectIcon } from '../../pages/NavIcons'
 import { colorClass } from '../../projectLook'
 import { REVEAL } from '../../system'
@@ -38,6 +37,8 @@ export function ProjectMenu({
   onRename,
   onLook,
   onMove,
+  onChoose,
+  onDelete,
   onGone,
   onClose,
 }: {
@@ -55,6 +56,10 @@ export function ProjectMenu({
   onLook: () => void
   /** The list is about to change: its rows glide to where they go. */
   onMove: () => void
+  /** Several of its chats are about to be chosen. */
+  onChoose: () => void
+  /** Deletes these chats, with one Undo for all of them. */
+  onDelete: (ids: string[]) => void
   /** A chat left the list (its tab closes). */
   onGone: (id: string) => void
   onClose: (returnFocus: boolean) => void
@@ -73,6 +78,9 @@ export function ProjectMenu({
           label: 'Icon and color…',
           icon: <ProjectIcon id={look.icon} className={colorClass(look.color)} />,
         },
+        ...(chats.length > 1
+          ? [{ id: 'choose', label: 'Select chats', icon: <CheckDiscIcon size={14} /> }]
+          : []),
         { id: 'schedules', label: 'Schedules…', icon: <HistoryIcon /> },
         ...(host.available && editor
           ? [{ id: 'editor', label: `Open in ${editor.name}`, icon: <EditorIcon /> }]
@@ -92,11 +100,7 @@ export function ProjectMenu({
                 confirm: { detail: deleteChatsDetail(chats.length), verb: 'Delete' },
                 onSelect: () => {
                   onClose(false)
-                  onMove()
-                  for (const chat of chats) {
-                    deleteChat(chat.id)
-                    onGone(chat.id)
-                  }
+                  onDelete(chats.map((chat) => chat.id))
                 },
               },
             ]
@@ -128,6 +132,7 @@ export function ProjectMenu({
       pinPlace(place.path, !place.pinned)
     } else if (id === 'rename') onRename()
     else if (id === 'look') onLook()
+    else if (id === 'choose') onChoose()
     // Settings › Schedules, with this project's schedules alone.
     else if (id === 'schedules') showSchedulesOf(place.path)
     else if (id === 'editor') void openInEditor({ root: place.path })
