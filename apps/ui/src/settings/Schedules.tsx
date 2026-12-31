@@ -87,6 +87,9 @@ const repeatOf = (when: ScheduleWhen | undefined): Repeat =>
     : (when?.kind ?? 'daily')
 /** What the server takes after the prompt (SCHEDULE_STEPS_MAX of the server's contracts). */
 const MOST_STEPS = 9
+/** The longest name and the longest prompt it takes (ScheduleSetupFields). */
+const LONGEST_NAME = 120
+const LONGEST_PROMPT = 20_000
 
 const ACCESS = PERMISSIONS.map(({ id, label, detail }) => ({ id: id as ChatMode, label, detail }))
 const accessName = (mode: ChatMode) => ACCESS.find((one) => one.id === mode)?.label ?? mode
@@ -642,8 +645,12 @@ function ScheduleForm({
   const timeOk =
     repeat === 'webhook' ||
     (TIME_PATTERN.test(time) && (repeat !== 'once' || DATE_PATTERN.test(date)))
+  const long = [prompt, ...steps.map((step) => step.prompt)].some(
+    (words) => words.trim().length > LONGEST_PROMPT,
+  )
   const ok =
     prompt.trim() !== '' &&
+    !long &&
     cwd !== '' &&
     timeOk &&
     (repeat !== 'some' || days.length > 0) &&
@@ -700,7 +707,13 @@ function ScheduleForm({
       busy={saving || phase === 'sent'}
       // Only what came of this form's own save: the engine keeps the reason of the last one, also of a
       // form that has been closed.
-      error={phase === 'refused' && sent === filled ? failed : undefined}
+      error={
+        long
+          ? 'A prompt can have at most 20,000 letters.'
+          : phase === 'refused' && sent === filled
+            ? failed
+            : undefined
+      }
       note={
         repeat === 'webhook'
           ? 'Once added, it has an address a program can call.'
@@ -786,7 +799,7 @@ function ScheduleForm({
       onCancel={onDone}
     >
       {/* Until it is given one it goes by its first words. */}
-      <Title value={name} placeholder="Name (optional)" onChange={setName} />
+      <Title value={name} placeholder="Name (optional)" max={LONGEST_NAME} onChange={setName} />
       {/* With steps after it, it is the first of them. */}
       <div className={steps.length > 0 ? 'f-form__step' : undefined}>
         {steps.length > 0 && (

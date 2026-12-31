@@ -29,7 +29,7 @@ const KEY = 'tastecode.chats.deleting'
 type Going = {
   /** When Delete was pressed. */
   pressed: number
-  /** It was at work then, and was told to stop. */
+  /** It, or a helper of its, was at work then and was told to stop. */
   stopped?: true
   /** The person was told that work in its own folder goes with it. */
   discard?: true
@@ -72,6 +72,8 @@ function saved(): [string, Going][] {
 }
 
 const working = (chat: ChatSummary) => chat.state === 'running' || chat.state === 'waiting'
+/** Its helpers go on after its turn: they write files too, and each that ends begins a turn. */
+const helped = (chat: ChatSummary) => (chat.background?.agents ?? 0) > 0
 
 /** Whether a chat was used since Delete was pressed: then it is never deleted. Its `updated` is
     when a turn of it last began or ended, or its agent last wrote to its log. */
@@ -180,7 +182,7 @@ export function deleteChats(
   const pressed = Date.now()
   for (const id of ids) {
     const chat = toldChat(id)
-    const stopped = !!chat && working(chat)
+    const stopped = !!chat && (working(chat) || helped(chat))
     // At once: it could go on writing files for as long as Undo is up.
     if (stopped) stopChat(id)
     going.set(id, {

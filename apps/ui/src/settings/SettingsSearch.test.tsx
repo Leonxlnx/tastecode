@@ -286,6 +286,11 @@ describe('Settings search field', () => {
     expect(marked?.closest('.yl-set__sheet')?.textContent).toContain('Text size in chats')
   })
 
+  it('brings up the choice of a theme, whose row is called Dark theme or Light theme', async () => {
+    const marked = await broughtUp('high contrast')
+    expect(marked?.getAttribute('aria-label')).toMatch(/^Theme: /)
+  })
+
   it('brings up what hides a setting while that is not on its page', async () => {
     // With no headline there is nothing to edit: the choice of one comes up.
     const { setFace } = await import('../features/home/face')

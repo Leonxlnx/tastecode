@@ -40,6 +40,12 @@ describe('a chat over a picture of its person', () => {
     expect(rule(`${tab}__r`)).toContain('0 var(--yl-r-control) var(--yl-r-control) 0;')
   })
 
+  it('writes the time as strong as the name on every lit row, also on one of several chosen', () => {
+    expect(css('backdrop.css')).toMatch(
+      /\.yl-crow:is\(\[data-current\], \[data-chosen\]\) \{\s*--nd-text-3: var\(--nd-text\);/,
+    )
+  })
+
   it('has the same plate in the preview in Settings', () => {
     const mini = share(
       css('looks.css').match(

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { Look } from '../../theme'
 import { contrastOf, laid, MOST, READABLE, toneOf, veilOf, type Paper, type Rgb } from './veil'
@@ -57,6 +60,39 @@ describe('the veil over a background picture', () => {
             ).toBeGreaterThanOrEqual(READABLE)
         }
       })
+
+  it('keeps the counts of added and removed lines readable in a chat', () => {
+    const css = (name: string) =>
+      readFileSync(
+        path.join(path.dirname(fileURLToPath(import.meta.url)), '../../styles', name),
+        'utf8',
+      )
+    for (const kind of ['add', 'del']) {
+      const share =
+        Number(
+          css('features/backdrop.css').match(
+            new RegExp(
+              `--yl-${kind}: color-mix\\(in srgb, rgb\\(var\\(--yl-${kind}-rgb\\)\\) (\\d+)%`,
+            ),
+          )?.[1] ?? 100,
+        ) / 100
+      const [light, dark] = [
+        ...css('desktop.css').matchAll(new RegExp(`--yl-${kind}-rgb: (\\d+) (\\d+) (\\d+);`, 'g')),
+      ].map((found) => found.slice(1).map(Number) as unknown as Rgb)
+      for (const look of LOOKS)
+        for (const [name, pixels] of Object.entries(PICTURES)) {
+          const paper = PAPER[look]
+          const veil = veilOf(look, toneOf(pixels, WIDE), paper, 0)
+          const ink = laid((look === 'dark' ? dark : light)!, share, paper.text)
+          expect(
+            worst(pixels, ink, (pixel) =>
+              laid(paper.page, veil.chat, laid(paper.ground, veil.ground, pixel)),
+            ),
+            `${kind} on ${name}, ${look}`,
+          ).toBeGreaterThanOrEqual(READABLE)
+        }
+    }
+  })
 
   it('lets more of a picture through that helps the words than of one that fights them', () => {
     const of = (look: Look, name: string) =>

@@ -153,13 +153,23 @@ export function useFolderDrop(onDropped: (project: string | undefined, files: Fi
   }
 }
 
+/** What each of them is; shorter than what was asked where the shell can't look at the rest. */
+async function lookAt(files: File[]): Promise<DroppedThing[]> {
+  const things: DroppedThing[] = []
+  // It looks at so many at a time and leaves the others out.
+  while (things.length < files.length) {
+    const some = await shell()
+      ?.dropped?.(files.slice(things.length))
+      .catch(() => undefined)
+    if (!some?.length) break
+    things.push(...some)
+  }
+  return things
+}
+
 /** The folders among dropped files, for a place that takes only those. */
 export async function foldersOf(files: File[]): Promise<string[]> {
-  const things =
-    (await shell()
-      ?.dropped?.(files)
-      .catch(() => undefined)) ?? []
-  return things.flatMap((one) => (one.folder ? [one.folder] : []))
+  return (await lookAt(files)).flatMap((one) => (one.folder ? [one.folder] : []))
 }
 
 async function open(
@@ -167,9 +177,9 @@ async function open(
   side: boolean,
   onDropped: (project: string | undefined, files: File[]) => boolean,
 ) {
-  const looked = await shell()!.dropped!(files).catch(() => null)
+  const looked = await lookAt(files)
   const things = files.map((file, i): DroppedThing => {
-    const thing = looked?.[i]
+    const thing = looked[i]
     return thing ? { ...thing, name: thing.name || file.name } : { name: file.name, why: 'file' }
   })
   const project = await openFolders(things.flatMap((one) => (one.folder ? [one.folder] : [])))
