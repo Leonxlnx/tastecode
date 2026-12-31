@@ -333,7 +333,10 @@ function bringUp({ label, behind }: Pick<Hit, 'label' | 'behind'>) {
     const called = (name: string) =>
       all.find(
         (one) => one.textContent?.trim() === name || one.getAttribute('aria-label') === name,
-      ) ?? all.find((one) => one.textContent?.trim().startsWith(name))
+      ) ??
+      all.find((one) => one.textContent?.trim().startsWith(name)) ??
+      // A choice that isn't called like its row says what it is, and what is chosen: "Theme: Dawn".
+      all.find((one) => one.getAttribute('aria-label')?.startsWith(`${name}: `))
     const found = called(label) ?? (behind && tries >= GIVEN_UP ? called(behind) : undefined)
     if (found && found === last) steady += 1
     else steady = 0
