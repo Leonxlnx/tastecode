@@ -202,6 +202,8 @@
   color: var(--nd-text);
 }
 
+.f-work .yl-task__main:focus-visible,
+.f-work__chatline:focus-visible,
 .f-work__tool:focus-visible,
 .f-flow :is(.f-flow__head, .f-flow__row):focus-visible {
   outline: 1.5px solid var(--nd-text);
