@@ -109,6 +109,7 @@ import {
   between,
   lossWords,
   putAwayWords,
+  putBack,
   toggled,
   workingIn,
   type Chosen,
@@ -587,12 +588,15 @@ export function ChatList({
   /** Deletes chats, with one Undo for all of them; the chat that was up comes up again with it. */
   const remove = (ids: readonly string[], discard: readonly string[] = []) => {
     const front = selected !== null && ids.includes(selected) ? selected : null
+    // While they are gone the list forgets where they stood among the pinned ones.
+    const pins = pinned.some((id) => ids.includes(id)) ? pinned : null
     moving()
     deleteChats(ids, {
       discard,
       back: (byKeys) => {
         moving()
         if (byKeys) refocus.current = ids[0] ?? null
+        if (pins) setChats(({ chats, pinned }) => ({ chats, pinned: putBack(pinned, pins, ids) }))
         if (front) onSelect(front)
       },
     })

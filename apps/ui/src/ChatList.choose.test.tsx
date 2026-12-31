@@ -410,6 +410,18 @@ describe('deleting several chats', () => {
     expect(localStorage.getItem('tastecode.chats.deleting')).toBeNull()
   })
 
+  it('Undo puts a pinned chat back where it stood among the pinned ones', async () => {
+    list(['c1', 'c2', 'c3', 'c4'].map((id) => chat(id, { pinned: id !== 'c4' })))
+    await show()
+    await key(main('c3'), 'ArrowUp', { altKey: true })
+    expect(titles()).toEqual(['c1', 'c3', 'c2', 'c4'])
+    for (const id of ['c1', 'c3', 'c4']) await click(main(id), { ctrlKey: true })
+    await click(tool('Delete'))
+    expect(titles()).toEqual(['c2'])
+    await undo()
+    expect(titles()).toEqual(['c1', 'c3', 'c2', 'c4'])
+  })
+
   it('words that come meanwhile wait for the Undo, which is the only way back', async () => {
     list([chat('c1'), chat('c2')])
     await show()

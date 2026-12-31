@@ -25,6 +25,18 @@ export function between(order: readonly string[], from: string | null, to: strin
   return order.slice(Math.min(start, end), Math.max(start, end) + 1)
 }
 
+/** `now` with the ones that come `back` to it where they stood in `was`. */
+export function putBack(now: readonly string[], was: readonly string[], back: readonly string[]) {
+  const order = [...now]
+  for (const [i, id] of was.entries()) {
+    if (!back.includes(id) || order.includes(id)) continue
+    // Behind the nearest that stood before it, wherever that is now; first with none.
+    const before = was.slice(0, i).findLast((one) => order.includes(one))
+    order.splice(before === undefined ? 0 : order.indexOf(before) + 1, 0, id)
+  }
+  return order
+}
+
 export type ManyActs = {
   /** What Pin does: unpins once all of them are pinned. */
   pin: { on: boolean; ids: string[] }
