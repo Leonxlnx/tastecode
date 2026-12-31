@@ -5,8 +5,9 @@
  */
 import type { AgentId, ChatHelper, ChatSummary, ScheduledChat } from '@yolren/contracts'
 import { dayHead } from '../../when'
-import type { Task } from '../../tasks'
+import { oneLine, type Task } from '../../tasks'
 import { endOf as helperEnd, type Asks } from '../subagents/asked'
+import { isWorkflow } from './words'
 
 /** A run of a schedule, while it is not over: a chat of its own, which no other one waits for. */
 export type ScheduledRun = {
@@ -78,6 +79,16 @@ export function scheduledRuns(
   })
 }
 
+/** Whether a task kept from before the app said what one is (no `kind`, no `item`) is this workflow:
+    both have its words, and the task began with the row or after it. */
+function isKeptOf(task: Task, helper: ChatHelper) {
+  const { task: words, at } = helper
+  if (task.kind || task.item || !task.live || !words || !isWorkflow(helper)) return false
+  if (at > task.started + 1000) return false
+  const said = oneLine(task.command).replace(/…$/, '')
+  return said !== '' && oneLine(words).startsWith(said)
+}
+
 /** All of it, each once: a workflow is a task of its chat and a row of it as well. */
 export function gather(
   tasks: readonly Task[],
@@ -105,6 +116,7 @@ export function gather(
     }
   for (const task of tasks) {
     if (task.chat && task.item && known.has(helperId(task.chat, task.item))) continue
+    if (task.chat && helpers.get(task.chat)?.some((helper) => isKeptOf(task, helper))) continue
     all.push({
       id: task.id,
       chat: task.chat,
