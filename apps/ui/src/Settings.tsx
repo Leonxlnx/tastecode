@@ -698,6 +698,16 @@ function shortcutGroups(chosen: Choices): { name: string; rows: ShortcutRow[] }[
       ]),
     },
     {
+      name: 'Sidebar',
+      rows: fixed([
+        ['Choose several chats', MAC ? '⌘ click' : 'Ctrl click'],
+        ['Choose all chats up to one', MAC ? '⇧ click' : 'Shift click'],
+        ['Choose all chats of a project', mod('A')],
+        ['Delete the chosen chats', MAC ? '⌫' : 'Del'],
+        ['Rename a chat or project', 'F2'],
+      ]),
+    },
+    {
       name: 'Right panel',
       rows: own(panelKeyRows(chosen)),
     },
