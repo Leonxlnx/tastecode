@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { commandLabel, commandName } from './commands'
+import { commandDoing, commandLabel, commandName } from './commands'
 
 it.each([
   ['pnpm dev', 'Dev server'],
@@ -57,4 +57,50 @@ it.each([
   ['C:/tools/ffmpeg.exe -i a.mp4 b.webm', 'ffmpeg'],
   ['$x = Get-Item .; $x.Name', 'Script'],
   ['Start the dev server', 'Start the dev server'],
+  // An agent's own words, with what a shell would part a line at.
+  ['Watch CI: build & deploy', 'Watch CI: build & deploy'],
+  ['启动开发服务器', '启动开发服务器'],
+  ['left behind', 'left behind'],
+  // What stands in quotes, in $(…) or in a here-document is no command of its own.
+  ['rg "foo|bar" src', 'rg'],
+  ['vitest run -t "one | two; three"', 'Tests'],
+  ['PORT=$(cat port | head -1) node serve.mjs', 'serve.mjs'],
+  ["cat > run.mjs <<'E'\nnpm test\nE\nnode run.mjs", 'run.mjs'],
+  ["python - <<'E'\nimport os\nprint(os.name)\nE", 'Script'],
+  ['python -m tools.report --out x', 'tools.report'],
+  // A loop goes by its work; one that only sleeps waits.
+  ['for f in *.mjs; do node build.mjs $f; done', 'build.mjs'],
+  ['while true; do node sync.mjs; sleep 60; done', 'sync.mjs'],
+  ['while read url; do curl "$url"; done < urls.txt', 'curl'],
+  ['until curl -sf http://127.0.0.1 | grep ok; do sleep 1; done', 'Waiting'],
+  ['until a && b; do sleep 1; done; pnpm test', 'Tests'],
+  ['do { Start-Sleep 5 } until (Test-Path done.txt)', 'Waiting'],
+  // What only starts a program, reads its output or tidies up after it.
+  ['timeout 60 node shoot.mjs', 'shoot.mjs'],
+  ['nohup pnpm dev &', 'Dev server'],
+  ['env -u HOME NAME="a b" uv run pytest -q', 'Tests'],
+  ['git -C "E:/a folder" push', 'git push'],
+  ['cat list.txt | node run.mjs | tail -3', 'run.mjs'],
+  ['node run.mjs; grep FAIL run.log', 'run.mjs'],
+  ['bash -lc "pnpm test"', 'Tests'],
+  ['bash -e scripts/run.sh', 'run.sh'],
+  ['pwsh -NoProfile -Command "node shoot.mjs"', 'shoot.mjs'],
+  ['(cd apps/ui && node shoot.mjs)', 'shoot.mjs'],
 ])('calls %j %s', (line, name) => expect(commandLabel(line)).toBe(name))
+
+it.each([
+  ['pnpm test', 'Running tests'],
+  ['pnpm install', 'Installing packages'],
+  ['sleep 60', 'Waiting'],
+  ['pnpm test && gh run watch 1', 'Running tests and watching a GitHub run'],
+  ['node scripts/Shoot.mjs', 'Running Shoot.mjs'],
+  ['git push', 'Running git push'],
+  ['node -e "1"', 'Running a script'],
+  ['the tests', 'Running the tests'],
+])('says of %j at work: %s', (line, said) => expect(commandDoing(line)).toBe(said))
+
+it('takes no time over a very long line', () => {
+  const from = performance.now()
+  for (const one of ['"', "a '", 'x | tail ', '$(', '<<A\n', ' ']) commandLabel(one.repeat(100_000))
+  expect(performance.now() - from).toBeLessThan(2000)
+})
