@@ -1342,6 +1342,47 @@ describe('chat.send', () => {
     ])
   })
 
+  it('keeps a name given to a chat while it was being started', async () => {
+    let started: (made: { threadId: string }) => void = () => {}
+    const { service, of, asked } = engine({
+      'projects.createChatFolder': () => ({
+        path: 'E:/data/chats/new',
+        name: 'new',
+        pinned: false,
+        createdAt: 9,
+        chat: true,
+      }),
+      'thread.start': () => new Promise((made) => (started = made)),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'Build it' }],
+      setup,
+      cwd: '',
+    })
+    await wait()
+    service.handle({ type: 'chat.rename', chat: 'ui-1', title: ' My  own name ' })
+    expect(of('chat.list').at(-1)?.chats[0]).toMatchObject({ title: 'My own name' })
+    started({ threadId: 'th-new' })
+    await wait()
+    // Neither its first words nor what a small model would call it.
+    expect(asked('thread.rename')).toEqual([{ threadId: 'th-new', title: 'My own name' }])
+    expect(asked('backgroundModel.generateTitle')).toEqual([])
+  })
+
+  it('cuts a long name between letters', async () => {
+    const { service, asked } = engine({})
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.rename', chat: 'th-1', title: `${'x'.repeat(119)}🎉` })
+    service.handle({ type: 'chat.rename', chat: 'th-1', title: ' \u200b ' })
+    expect(asked('thread.rename')).toEqual([{ threadId: 'th-1', title: 'x'.repeat(119) }])
+  })
+
   it('starts a new chat on the account picked for it', async () => {
     const { service, asked } = engine({
       'thread.start': () => ({ threadId: 'th-new' }),
@@ -3501,7 +3542,7 @@ describe('what else the window asks', () => {
       type: 'chat.deleted',
       chat: 'th-1',
       gone: false,
-      why: expect.stringContaining('work'),
+      why: expect.stringContaining('committed'),
     })
     expect(await remove('th-2', true)).toEqual({
       type: 'chat.deleted',

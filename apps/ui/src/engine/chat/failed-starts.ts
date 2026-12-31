@@ -28,6 +28,8 @@ export type SavedStart = {
   from?: string
   /** The account it was meant to start as (`chat.send`'s `account`). */
   account?: string
+  /** Its title is a name given to it, not its first words: no other takes its place. */
+  named?: true
 }
 
 export type FailedStart = SavedStart & {
@@ -66,6 +68,7 @@ export function parseSavedStart(value: unknown): SavedStart | undefined {
     ...(where ? { where } : {}),
     ...(isString(from) && from ? { from } : {}),
     ...(isString(account) && account ? { account } : {}),
+    ...(value.named === true ? { named: true } : {}),
   }
 }
 
@@ -116,6 +119,7 @@ export function keptFailedStarts(kept: Kept) {
       const one = list.find((was) => was.summary.id === id)
       if (!one) return
       one.summary = { ...one.summary, title }
+      one.named = true
       write(list)
     },
     forget(id: string) {

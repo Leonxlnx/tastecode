@@ -14,6 +14,7 @@ import { setGoneFolders } from './gone'
 import { useSyncExternalStore } from 'react'
 import type { ChatSummary, EngineState, HostMessage, Place } from '@yolren/contracts'
 import { host } from '../../host'
+import { cleanName } from '../../names'
 
 // Holds the window's state: a hot update would start it over empty. A change reloads.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -311,7 +312,7 @@ export function addPlace(path: string) {
 }
 
 export function renamePlace(path: string, name: string) {
-  const next = name.replace(/\s+/g, ' ').trim()
+  const next = cleanName(name)
   if (!next) return
   wish(`place-name:${path}`, next)
   host.send({ type: 'places.rename', path, name: next })

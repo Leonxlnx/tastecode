@@ -914,7 +914,7 @@ export function Composer({
         stay(CANT_FORK)
         return 'kept'
       }
-    } else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
+    } else if (name === 'rename' && chat && rest) renameChat(chat.id, rest)
     else if (name === 'feedback') {
       if (!openFeedback('slash_command', { message: rest, chat: chat?.id })) {
         stay(FEEDBACK_OFF)

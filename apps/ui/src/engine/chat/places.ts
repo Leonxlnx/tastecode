@@ -13,6 +13,7 @@
  * - Put away until a time is its "snoozed" lifecycle: the server brings the chat back.
  */
 import type { EngineState, Place, PlacesClientMessage } from '@yolren/contracts'
+import { cleanName } from '../../names'
 import type { ConnectionState, ResultOf } from '../core/dev'
 import type { Connection, Emit, ProjectsStore, ServerProject, ServerSession } from '../core/types'
 
@@ -22,7 +23,6 @@ export type SidebarSettings = ResultOf<'sidebar.settings'>
 const FIRST_SETTINGS: SidebarSettings = { mode: 'classic', autoSettleDays: 3 }
 /** The most days the server takes. */
 export const DAYS_MAX = 90
-const NAME_MAX = 120
 
 /** What the server turned down, said in the sidebar's foot. */
 export const NOT_RENAMED = 'Couldn’t rename that project.'
@@ -179,7 +179,7 @@ export function createPlacesService(deps: {
 
   function rename(path: string, name: string) {
     const project = projectOf(path)
-    const next = String(name).replace(/\s+/g, ' ').trim().slice(0, NAME_MAX)
+    const next = cleanName(String(name))
     if (!project || !next || next === project.name) return
     const before = project.name
     projects.patchProject(path, { name: next })

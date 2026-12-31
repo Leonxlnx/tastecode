@@ -108,6 +108,7 @@ import {
   track,
   type Live,
 } from './summary'
+import { cleanName } from '../../names'
 import { commandAskKey, commandEcho, resolveCommandTarget, type CommandsAsk } from './commands-ask'
 import { collectSearchHits } from './search-hits'
 import { createWaiting } from './waiting'
@@ -2219,16 +2220,18 @@ export function createChatService(deps: {
     }
     // Apply any setup changes picked while thread.start was in flight.
     applyDeferredSetup(chat)
-    // Named from its first words at once, then by the server's small model if it has one.
-    const title = titleOf(parts)
+    // Named from its first words at once, then by the server's small model if it has one. A name
+    // given to it while it was being started stays.
+    const given = row?.named ? row.summary.title : undefined
+    const title = given ?? titleOf(parts)
     const prompt = parts
       .map((part) => ('text' in part ? part.text : ''))
       .join(' ')
       .trim()
-    chat.unnamed = !prompt && title === VOICE_MESSAGE
+    chat.unnamed = !given && !prompt && title === VOICE_MESSAGE
     void request('thread.rename', { threadId, title })
       .then(() =>
-        prompt
+        prompt && !given
           ? request('backgroundModel.generateTitle', {
               threadId,
               prompt: prompt.slice(0, 40_000),
@@ -3796,12 +3799,15 @@ export function createChatService(deps: {
   }
 
   function rename(ui: string, name: string) {
-    const title = String(name).replace(/\s+/g, ' ').trim().slice(0, 120)
+    const title = cleanName(String(name))
     const threadId = threadOf(ui)
     if (!title) return
     if (!threadId) {
       const row = fresh.get(ui)
-      if (row) row.summary = { ...row.summary, title }
+      if (row) {
+        row.summary = { ...row.summary, title }
+        row.named = true
+      }
       failedStarts.retitle(ui, title)
       outbox.retitle(ui, title)
       return tellList()
@@ -4251,12 +4257,12 @@ export function createChatService(deps: {
     }
   }
 
-  function restoreStart({ summary, setup, why, where, from, account }: FailedStart) {
+  function restoreStart({ summary, setup, why, where, from, account, named }: FailedStart) {
     const cwd = summary.cwd || summary.work || ''
     const chat = make(summary.id, undefined, cwd, setup)
     chat.mirror.patchInfo({ since: summary.created, ...(account ? { account } : {}) })
     chat.mirror.note(FAILED_START, why)
-    fresh.set(summary.id, { summary, where: cwd ? where : undefined, from, account })
+    fresh.set(summary.id, { summary, where: cwd ? where : undefined, from, account, named })
   }
 
   for (const failed of failedStarts.all()) {

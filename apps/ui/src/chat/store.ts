@@ -21,6 +21,7 @@ import { clearNote } from '../features/sidechat/left'
 import { isTalk } from '../features/subagents/talk'
 import { fileMark, titleWithout } from '../engine/chat/voice-messages'
 import { NOT_READ } from '../engine/chat/words'
+import { cleanName } from '../names'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
 import { isMainWindow } from '../windowKind'
@@ -1036,7 +1037,9 @@ export const dismissWrap = (chat: string, item: string) =>
   send({ type: 'chat.dismiss', chat, item })
 const change = (id: string, to: Partial<ChatSummary>) =>
   set({ chats: state.chats.map((one) => (one.id === id ? { ...one, ...to } : one)) })
-export function renameChat(chat: string, title: string) {
+export function renameChat(chat: string, name: string) {
+  const title = cleanName(name)
+  if (!title) return
   change(chat, { title })
   send({ type: 'chat.rename', chat, title })
 }
