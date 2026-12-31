@@ -2,9 +2,10 @@
  * Settings › Agents: every agent there is, behind the tool in the section's heading, in groups: what
  * is on this computer, with a switch that lists it or stops listing it, the menu left open; what can
  * be installed from here, which shows the line that does it before it runs (InstallAsk.tsx); what can
- * be too once a program it needs is here; and what takes a few steps on its makers' page. The line under a name says who makes it. Listed agents
- * are the only ones the model picker and Settings show (the server's provider roster, as the classic
- * client's Settings › Providers keeps it). Shown only where the server can say which.
+ * be too once a program it needs is here; and what takes a few steps on its makers' page. The line
+ * under a name says who makes it. Listed agents are the only ones the model picker and Settings show
+ * (the server's provider roster, as the classic client's Settings › Providers keeps it). Shown only
+ * where the server can say which.
  */
 import { useRef, useState } from 'react'
 import type { AgentChoice, AgentsSetup } from '@yolren/contracts'
@@ -37,6 +38,14 @@ const aboutOf = (choice: AgentChoice) =>
     ? 'Looking for it'
     : (choice.about ?? (choice.installed ? 'Installed' : 'Not installed'))
 
+/** At the end of a row whose press opens a page: said there too, since a search leaves the
+    groups' names away. */
+const Leaves = () => (
+  <span className="f-agentset-leaves" role="img" aria-label="Opens its guide">
+    <ExternalIcon size={14} />
+  </span>
+)
+
 /** The rows of the menu, group by group; what isn't here in the order of its names. */
 export function agentRows({ roster, runs }: Pick<AgentsSetup, 'roster' | 'runs'>): Choice[] {
   const all = roster.map((choice) => ({ choice, group: groupOf(choice) }))
@@ -58,7 +67,13 @@ export function agentRows({ roster, runs }: Pick<AgentsSetup, 'roster' | 'runs'>
       detail: aboutOf(choice),
       icon: logoOfChoice(choice),
       group,
-      ...(!missing ? { on: choice.added } : running ? { end: 'Installing' } : {}),
+      ...(!missing
+        ? { on: choice.added }
+        : running
+          ? { end: 'Installing' }
+          : group === STEPS && choice.guide
+            ? { end: <Leaves /> }
+            : {}),
       ...(ask ? { ask } : {}),
     }
   })

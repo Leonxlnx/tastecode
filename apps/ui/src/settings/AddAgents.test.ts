@@ -35,12 +35,19 @@ describe('the menu of all agents', () => {
       ],
       runs: [{ agent: 'acp:zeta', kind: 'install', phase: 'running' }],
     })
-    expect(rows.map((row) => [row.group, row.label, row.end ?? row.on])).toEqual([
+    expect(
+      rows.map((row) => [
+        row.group,
+        row.label,
+        // A search leaves the groups' names away: such a row says itself that it opens a page.
+        typeof row.end === 'object' ? 'page' : (row.end ?? row.on),
+      ]),
+    ).toEqual([
       ['On this computer', 'Here', true],
       ['Install in one press', 'alpha', undefined],
       ['Install in one press', 'Zeta', 'Installing'],
       ['Needs Node.js first', 'Waits', undefined],
-      ['Install in a few steps', 'Guide', undefined],
+      ['Install in a few steps', 'Guide', 'page'],
     ])
     // Nothing is asked of one that is here, is on its way, or is only installed by its page.
     expect(rows.filter((row) => row.ask).map((row) => row.label)).toEqual(['alpha', 'Waits'])

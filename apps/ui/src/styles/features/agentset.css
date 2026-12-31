@@ -293,6 +293,10 @@
   align-items: center;
 }
 
+.f-agentset-leaves {
+  display: grid;
+}
+
 /* An account folder found on this computer: where it is, when it was used, Add. */
 .f-agentset-found .yl-set__about {
   overflow: hidden;
