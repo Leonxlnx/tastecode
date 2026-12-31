@@ -200,6 +200,18 @@ describe('folders dropped on the window', () => {
     expect(notices).toEqual(['“Z:” couldn’t be opened. Check its drive, network or permissions.'])
   })
 
+  it('opens more folders than the shell looks at in one go', async () => {
+    const all = look
+    look = (files) => all(files.slice(0, 128))
+    await drop(at('#words'), transfer(Array.from({ length: 300 }, () => FOLDER)))
+    expect(opened.paths).toHaveLength(1)
+    expect(opened.paths[0]).toHaveLength(300)
+    expect(opened.paths[0]!.at(-1)).toBe('E:\\drop\\f299')
+    // None of them is a file for the chat box.
+    expect(onDropped).toHaveBeenCalledExactlyOnceWith('E:\\drop\\f0', [])
+    expect(notices).toEqual([])
+  })
+
   it('does not fail when the shell cannot look at them', async () => {
     look = async () => Promise.reject(new Error('gone'))
     onDropped.mockReturnValue(false)
