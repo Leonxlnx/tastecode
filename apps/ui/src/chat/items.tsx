@@ -401,6 +401,14 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
               isCheck(scriptOf(item.full ?? item.detail ?? ''))
             ? 'Passed'
             : null
+  const ended = note && (
+    <span
+      className="yl-tl__note"
+      title={item.state === 'failed' && item.exit ? `Exit code ${item.exit}` : undefined}
+    >
+      {note}
+    </span>
+  )
   // The file a read or an edit names, in the chat's folder: Ctrl, Shift and the right button
   // open it (features/links); a plain click still folds the row.
   const named = inFolder(
@@ -494,15 +502,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
               </span>
             )}
           </span>
-          {item.helper && <HelperMeta chat={chat} helper={item.helper} />}
           {item.file && !asking && <Counts file={item.file} />}
-          {note && (
-            <span
-              className="yl-tl__note"
-              title={item.state === 'failed' && item.exit ? `Exit code ${item.exit}` : undefined}
-            >
-              {note}
-            </span>
+          {item.helper ? (
+            <HelperMeta chat={chat} helper={item.helper}>
+              {ended}
+            </HelperMeta>
+          ) : (
+            ended
           )}
           <StepTime item={item} />
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}

@@ -34,11 +34,13 @@ import { stopHelpers, useHelperTalk } from '../features/subagents/store'
 import { askedIn } from '../features/waiting/items'
 import { HelperMark } from '../features/work/parts'
 import {
+  doingOf,
   HELPER_ENDS,
   helperFacts,
   helperKind,
   helperTitle,
   isWorkflow,
+  modelOf,
   NEEDS_YOU,
   QUEUED,
   STOPPING,
@@ -68,6 +70,13 @@ function Status({ helper, from }: { helper: ChatHelper; from?: string | undefine
     `${took(helper.ms)}, ${clockWords(helper.at)} to ${clockWords(endOf(helper))}`
   ) : null
   const facts = [helperKind(helper), ...helperFacts(helper), tokensOf(helper)].filter(Boolean)
+  // Its model stands among the facts already.
+  const where =
+    !isWorkflow(helper) &&
+    helper.on
+      ?.split(' · ')
+      .filter((part) => part !== modelOf(helper) && part !== 'Model not reported')
+      .join(' · ')
   const places = [
     helper.branch && `On branch ${helper.branch}`,
     from && `For the chat “${from}”`,
@@ -81,7 +90,7 @@ function Status({ helper, from }: { helper: ChatHelper; from?: string | undefine
         {time && <> · {time}</>}
       </p>
       <p>{facts.join(' · ')}</p>
-      {helper.on && !isWorkflow(helper) && <p>{helper.on}</p>}
+      {where && <p>{where}</p>}
       {places.length > 0 && <p>{places.join(' · ')}</p>}
     </div>
   )
@@ -343,8 +352,8 @@ function Known({ helper, missing }: { helper: ChatHelper; missing: boolean }) {
   return (
     <>
       <Said label="Asked" text={helper.task} />
-      {running && <Said label="Now" text={helper.now} />}
-      <Report helper={helper} />
+      {/* While it works its report is the step it is at. */}
+      {running ? <Said label="Now" text={doingOf(helper)} /> : <Report helper={helper} />}
       {note && <p className="f-subagents-note">{note}</p>}
     </>
   )

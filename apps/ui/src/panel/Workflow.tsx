@@ -191,8 +191,7 @@ function AgentRow({
         <div className="f-flow__more">
           {facts.length > 0 && <p className="f-subagents-note">{facts.join(' · ')}</p>}
           <Said label="Asked" text={agent.task} />
-          {state === 'running' && <Said label="Now" text={agent.now} />}
-          <Report helper={agent} />
+          {state === 'running' ? <Said label="Now" text={agent.now} /> : <Report helper={agent} />}
           {!agent.task && !agent.now && !agent.report && !agent.transcript && (
             <p className="f-subagents-note">Its agent told no more of it.</p>
           )}

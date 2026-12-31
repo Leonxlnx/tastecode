@@ -59,6 +59,10 @@ it('calls a subagent stopped that you or the app’s end stopped, and counts it 
     (one) => one.querySelector('.yl-tl__note')?.textContent,
   )
   expect(notes).toEqual([undefined, 'Failed', 'Stopped', 'Stopped'])
+  // How it ended, then how long that took, as in the Tasks tab.
+  const long = { ...agent('failed').helper!, type: 'Explore', ms: 68_000 }
+  header([{ ...agent('failed'), helper: long }], false)
+  expect(host.querySelector('.f-subagents-meta')!.textContent).toBe('ExploreFailed1m 8s')
 })
 
 it('shows a subagent that needs you or waits its turn as waiting, not as at work', () => {

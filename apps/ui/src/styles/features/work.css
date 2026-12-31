@@ -49,13 +49,13 @@
   white-space: nowrap;
 }
 
-.f-work .yl-task__when[data-end='failed'],
+.yl-task.f-work .yl-task__when[data-end='failed'],
 .f-work__state[data-end='failed'],
 .f-work__line[data-bad] {
   color: var(--yl-error);
 }
 
-.f-work .yl-task__when[data-end='needs'],
+.yl-task.f-work .yl-task__when[data-end='needs'],
 .f-work__state[data-end='needs'] {
   color: var(--yl-warn);
 }

@@ -68,3 +68,31 @@ it('answers in a helper’s conversation what a helper of its own asks', async (
   expect(steps()).toEqual([])
   await act(async () => root.unmount())
 })
+
+it('says once what it runs on, and what it does until it has a result', async () => {
+  const page = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(page)
+  const show = async (more: Partial<ChatHelper>) => {
+    const helper: ChatHelper = {
+      item: 'h2',
+      task: 'Check the menu',
+      state: 'running',
+      at: 1,
+      model: 'opus',
+      modelName: 'Opus 5.6',
+      on: 'Claude Code · Opus 5.6 · work@example.com',
+      ...more,
+    }
+    await act(async () =>
+      root.render(<HelperView chat="c1" helper={helper} active onBack={() => {}} />),
+    )
+    return page.textContent!
+  }
+  const working = await show({ report: 'Reading rows.ts' })
+  expect(working.match(/Opus 5\.6/g)).toHaveLength(1)
+  expect(working).toContain('Claude Code · work@example.com')
+  expect(working).toContain('NowReading rows.ts')
+  expect(working).not.toContain('Result')
+  expect(await show({ state: 'done', report: 'All fine.' })).toContain('ResultAll fine.')
+  await act(async () => root.unmount())
+})

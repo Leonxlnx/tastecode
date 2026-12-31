@@ -93,9 +93,18 @@ function useNamed(helper: ChatHelper, agent: AgentId | undefined): ChatHelper {
 
 /**
  * At the end of the row of the call that started a subagent or a workflow, in the chat: what is
- * known of it, in the words and the order of the Tasks tab, and its time (ticking while it runs).
+ * known of it, how it ended (`children`) and its time (ticking while it runs), in the words and the
+ * order of the Tasks tab.
  */
-export function HelperMeta({ chat, helper: told }: { chat: string; helper: ChatHelper }) {
+export function HelperMeta({
+  chat,
+  helper: told,
+  children,
+}: {
+  chat: string
+  helper: ChatHelper
+  children?: ReactNode
+}) {
   const agent = useSummary(chat)?.agent
   const helper = useNamed(told, agent)
   const running = helper.state === 'running'
@@ -113,6 +122,7 @@ export function HelperMeta({ chat, helper: told }: { chat: string; helper: ChatH
     <span className="f-subagents-meta">
       {running && helper.needs && <span className="f-subagents-needs">{NEEDS_YOU}</span>}
       {facts && <span className="f-subagents-facts">{facts}</span>}
+      {children}
       {time && <span>{time}</span>}
     </span>
   )
