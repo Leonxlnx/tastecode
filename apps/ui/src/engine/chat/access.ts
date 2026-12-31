@@ -106,6 +106,8 @@ export function foldSetupChanges(
     const previousAgent = current.agent
     current = { ...current, ...change }
     if (hasAgent && agent !== previousAgent) {
+      // An account is one agent's: that of the agent before is none of this one's.
+      if (!change.account) delete current.account
       const target = sourceOf(agent)
       current.mode =
         mode && mode !== autoDowngradedMode ? mode : runnableModeFor(target, confirmedMode)

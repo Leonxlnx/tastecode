@@ -13,6 +13,10 @@ const line = vi.hoisted(() => ({
 }))
 vi.mock('../host', async (original) => ({
   ...(await original<typeof import('../host')>()),
+  request: async (make: (id: string) => unknown) => {
+    line.sent.push(make('ask'))
+    return { ok: true }
+  },
   host: {
     available: true,
     engine: true,
@@ -150,6 +154,56 @@ describe('Continue after the app closed', () => {
     await press()
     expect(sent('chat.send')).toHaveLength(1)
     expect(sent('chat.queued')).toEqual([{ type: 'chat.queued', chat: 'c1', item: 'go' }])
+  })
+})
+
+describe('Continue in another agent', () => {
+  it('takes the one that waits back first, so that one goes there and none to the agent it leaves', async () => {
+    const account = (id: string, percent: number) => ({
+      id,
+      builtIn: true,
+      signedIn: true,
+      standing: percent === 100 ? 'held' : 'ready',
+      limits: [{ id: 'five_hour', label: '5-hour', percent, kind: 'session' }],
+    })
+    const agent = (id: string, name: string, percent: number) => ({
+      id,
+      name,
+      installed: true,
+      active: 'default',
+      chosen: 'default',
+      accounts: [account('default', percent)],
+      models: [{ id: `${id}-model`, name: 'Model', efforts: ['high'], default: true }],
+      modes: ['ask', 'auto'],
+      can: { accounts: true, images: false, questions: false, stop: true, plan: false },
+    })
+    await tell({
+      type: 'agents.state',
+      complete: true,
+      agents: [agent('codex', 'Codex', 100), agent('claude-code', 'Claude Code', 10)],
+    })
+    const setup = { agent: 'codex', model: 'codex-model', effort: 'high', mode: 'ask' }
+    await tell({
+      type: 'chat.history',
+      chat: 'c1',
+      items: [
+        asked('u1', 'Build it'),
+        { id: 'turn:t1', kind: 'turn', state: 'failed', limit: true, ms: 5000, files: [] },
+        asked('go', CONTINUE, true),
+      ],
+      info: { setup, tasks: [], account: 'default' },
+    })
+    await queue(['go'], true)
+    const there = [...page.querySelectorAll('button')].find(
+      (one) => one.textContent === 'Continue in Claude Code',
+    )
+    line.sent.length = 0
+    await act(async () => there!.click())
+    expect(sent('chat.unqueue')).toMatchObject([{ chat: 'c1', item: 'go' }])
+    expect(sent('chat.queued')).toEqual([])
+    expect(sent('chat.send')).toMatchObject([
+      { parts: [{ text: CONTINUE }], setup: { agent: 'claude-code', account: 'default' } },
+    ])
   })
 })
 

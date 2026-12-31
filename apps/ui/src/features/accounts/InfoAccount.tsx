@@ -1,34 +1,35 @@
 /** The account a chat runs as, in the chat's info: pressed, the others to go on in. */
 import { useRef, useState } from 'react'
-import type { Agent, ChatInfo } from '@yolren/contracts'
+import type { Agent, AgentId, ChatInfo } from '@yolren/contracts'
 import { accountOf, nameOf, shortNameOf } from '../../agents'
 import { setChatSetup } from '../../chat/store'
 import { ChevronIcon } from '../../pages/NavIcons'
 import { AccountMenu } from './AccountMenu'
-import { setupThere, useElsewhere } from './elsewhere'
+import { pickable, setupThere, useElsewhere } from './elsewhere'
 
 export function InfoAccount({
   chat,
   agent,
   info,
   working,
-  leaving = false,
+  on,
 }: {
   chat: string
   agent: Agent
   info: ChatInfo
   working: boolean
-  /** The next message takes the chat to `agent`: the account it is on is none of that one's. */
-  leaving?: boolean
+  /** The agent the chat is on, where the next message takes it to `agent`: the account it is on is
+      none of that one's. */
+  on?: AgentId | undefined
 }) {
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
   const button = useRef<HTMLButtonElement>(null)
-  const others = useElsewhere(agent.id)
-  const now = (leaving ? info.nextAccount : info.account) || agent.active
+  const others = useElsewhere(agent.id, true)
+  const now = (on ? info.nextAccount : info.account) || agent.active
   const next = info.nextAccount || now
   const account = accountOf(agent, next)
   if (!account) return null
-  const accounts = agent.can?.accounts !== false ? agent.accounts.filter((one) => one.signedIn) : []
+  const accounts = agent.can?.accounts !== false ? pickable(agent) : []
   if (accounts.length < 2 && others.length === 0) return nameOf(agent, account)
   const later = working && next !== now
   return (
@@ -65,7 +66,7 @@ export function InfoAccount({
           if (id !== next) setChatSetup(chat, { account: id })
         }}
         onElsewhere={(there, id) => {
-          const setup = setupThere(chat, info.setup, there, id)
+          const setup = setupThere(chat, info.setup, there, id, on)
           if (setup) setChatSetup(chat, setup)
         }}
         onClose={(returnFocus) => {

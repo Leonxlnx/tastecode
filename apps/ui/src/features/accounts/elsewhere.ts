@@ -8,7 +8,7 @@ import type { Agent, AgentAccount, AgentId, ChatSetup } from '@yolren/contracts'
 import { useAgents } from '../../agents'
 import { atLimit } from '../../chat/accountRoom'
 import { pickerModel, runnableMode } from '../../chat/outgoing'
-import { sameSource } from '../../engine/core/sources'
+import { parseSourceId, sameSource } from '../../engine/core/sources'
 import { carryEffort, modelById, modelKey, startsOn, usable } from '../../models'
 import { tierFor } from '../agentset/fast'
 
@@ -29,19 +29,26 @@ export function elsewhereOf(
   known: boolean,
   complete: boolean,
   own: AgentId | undefined,
+  /** For a chat that is there already: it can't move to an API connection. */
+  moves: boolean,
 ): Elsewhere[] {
   return usable(agents, known, complete).flatMap((provider) => {
     if (own && sameSource(provider.id, own)) return []
+    if (moves && parseSourceId(provider.id)?.connectionId) return []
     const agent = agents.find((one) => one.id === provider.id)
     const accounts = agent ? pickable(agent) : []
     return agent && accounts.length > 0 ? [{ agent, accounts }] : []
   })
 }
 
-/** Every other agent you can use now, in the agents' order, each with its accounts. */
-export function useElsewhere(own: AgentId | undefined): Elsewhere[] {
+/** Every other agent you can use now, in the agents' order, each with its accounts: for a chat that
+    `moves` there, or a new one that starts there. */
+export function useElsewhere(own: AgentId | undefined, moves: boolean): Elsewhere[] {
   const { agents, known, complete } = useAgents()
-  return useMemo(() => elsewhereOf(agents, known, complete, own), [agents, known, complete, own])
+  return useMemo(
+    () => elsewhereOf(agents, known, complete, own, moves),
+    [agents, known, complete, own, moves],
+  )
 }
 
 /** The model an agent goes on with when one of its accounts is picked. */
@@ -61,13 +68,16 @@ export function roomThere(others: readonly Elsewhere[]) {
 }
 
 /** What a chat's setup becomes on an account of another agent: that agent's model, with the effort and
-    the permissions the chat has now, as far as that agent has them. */
+    the permissions the chat has now, as far as that agent has them. `on`: the agent the chat is on
+    still, whose own model it goes back to. */
 export function setupThere(
   chat: string,
   now: ChatSetup,
   agent: Agent,
   account: string,
-): ChatSetup | undefined {
+  on?: AgentId,
+): Partial<ChatSetup> | undefined {
+  if (on && sameSource(agent.id, on)) return { agent: agent.id, account }
   const model = modelThere(agent)
   if (!model) return undefined
   const from = pickerModel(now.agent, now.model) ?? modelKey(now.agent, now.model)

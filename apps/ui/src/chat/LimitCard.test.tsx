@@ -217,6 +217,7 @@ describe('LimitCard', () => {
     })
     expect(setChatSetup).toHaveBeenCalledExactlyOnceWith('chat-1', moved)
     expect(onSay).toHaveBeenCalledExactlyOnceWith(CONTINUE, { setup: moved })
+    expect(onSay.mock.lastCall?.[1].setup.effort).toBeTypeOf('string')
     // Every one of them stands behind Accounts too.
     click('Accounts')
     const rows = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
@@ -224,6 +225,20 @@ describe('LimitCard', () => {
     expect(onSay).toHaveBeenLastCalledWith(CONTINUE, {
       setup: expect.objectContaining({ agent: 'claude-code', account: 'team' }),
     })
+  })
+
+  it('offers no API connection to go on in, as a chat can’t move to one', () => {
+    set([account('default', true)])
+    now.agents.push({
+      ...now.agents[0]!,
+      id: 'api:mine',
+      name: 'My API',
+      accounts: [account('default', false)],
+      models: [{ id: 'm', name: 'M', efforts: [], default: true }],
+    } as unknown as Agent)
+    render()
+    expect(host.textContent).not.toContain('My API')
+    expect(button('Continue in')).toBeUndefined()
   })
 
   it('arms the turn on this chat’s own account, and Don’t continue drops it', () => {

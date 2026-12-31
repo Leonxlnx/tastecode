@@ -83,7 +83,7 @@ import {
 import type { Say } from './Cards'
 import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
-import { QueueRowActs, useQueue, useWaiting, type Queue } from './Queued'
+import { QueueRowActs, unqueue, useQueue, useWaiting, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
 import { asOneTurn, partsBefore } from './one-turn'
 import { CONTINUE } from './resume'
@@ -1313,8 +1313,14 @@ export function ChatView({
 
   const say: Say = (text, { passedOn, setup } = {}) => {
     // One waits already, so no second is sent: that one goes now.
-    if (text === CONTINUE && goesOn !== undefined)
-      return void (!working && sendQueuedNow(id, goesOn))
+    if (text === CONTINUE && goesOn !== undefined) {
+      if (!setup) return void (!working && sendQueuedNow(id, goesOn))
+      // It would go to the agent the chat leaves, and the server moves no chat with a message waiting.
+      return void unqueue(id, goesOn).then(
+        (gone) => gone && sendMessage(id, [{ text }], setup),
+        () => {},
+      )
+    }
     if (info) sendMessage(id, [{ text, ...(passedOn ? { passedOn } : {}) }], setup ?? info.setup)
   }
   // The items as they are when you ask: held here, every streamed piece would make this a new

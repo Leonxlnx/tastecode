@@ -87,7 +87,7 @@ export function LimitCard({
   onSay: Say
 }) {
   const { agents } = useAgents()
-  const elsewhere = useElsewhere(setup && agentId)
+  const elsewhere = useElsewhere(setup && agentId, true)
   const armedFor = useArmed(chat)
   const armed = armedFor?.turn === turn ? armedFor : undefined
   const now = useNow(armed ? 5_000 : 30_000)
@@ -116,7 +116,7 @@ export function LimitCard({
     if (!moved) return
     disarmResume(chat)
     setChatSetup(chat, moved)
-    onSay(CONTINUE, { setup: moved })
+    onSay(CONTINUE, { setup: { ...setup, ...moved } })
   }
   /** The name of who goes on: an account of this agent, else the other agent. */
   const nextName = agent && next ? shortNameOf(agent, next) : there?.agent.name

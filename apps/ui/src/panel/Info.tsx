@@ -221,7 +221,7 @@ export function InfoPane({ open }: PaneProps) {
                 agent={agent}
                 info={info}
                 working={busy}
-                leaving={leaving}
+                on={leaving ? chat.agent : undefined}
               />
             </Row>
           )}

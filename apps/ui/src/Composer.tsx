@@ -68,7 +68,7 @@ import { filesFor, readFiles, useFiles, useFilesCut } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { usePromptCommands } from './features/prompts/prompts'
 import { AccountMenu } from './features/accounts/AccountMenu'
-import { modelThere, useElsewhere } from './features/accounts/elsewhere'
+import { modelThere, pickable, useElsewhere } from './features/accounts/elsewhere'
 import { sameSource } from './engine/core/sources'
 import { logoFor, shortNameOf, useAgents } from './agents'
 import { ProviderLogo } from './ProviderLogo'
@@ -437,13 +437,12 @@ export function Composer({
   // it runs on, a new one the account in use or the one picked here.
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const stops = canStop(chat)
-  const accounts =
-    runner && runner.can?.accounts !== false ? runner.accounts.filter((one) => one.signedIn) : []
+  const accounts = runner && runner.can?.accounts !== false ? pickable(runner) : []
   // Two agents each have an account called `default`: a pick is one agent's.
   const [ownAccount, setOwnAccount] = useState({ agent: '', id: '' })
   // The other agents' accounts, to go on in one of those. The box names the account once an agent
   // has several, and then for every agent, or the way back would go with the one it moved to.
-  const elsewhere = useElsewhere(runner?.id)
+  const elsewhere = useElsewhere(runner?.id, !!chat)
   const namesAccount =
     accounts.length > 1 || (!!runner && elsewhere.some((one) => one.accounts.length > 1))
   // Another agent was picked for the next message: the chat's account is one of the agent it is
@@ -2208,6 +2207,9 @@ export function Composer({
             setChatSetup(chat.id, { account: id })
           }}
           onElsewhere={(there, id) => {
+            // Back to the agent it is on still, with the model it has there.
+            if (chat && sameSource(there.id, chat.agent))
+              return setChatSetup(chat.id, { agent: there.id, account: id })
             const next = modelThere(there)
             if (!next) return
             setModel(next.id)
