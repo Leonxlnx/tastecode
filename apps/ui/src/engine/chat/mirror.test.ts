@@ -1525,6 +1525,26 @@ describe('questions', () => {
     expect(off.history().items[0]).toMatchObject({ letGo: { by: 'off' } })
   })
 
+  it('leaves out what an answer means where that is only its name again', () => {
+    const named = {
+      ...request,
+      questions: [
+        {
+          ...request.questions[0]!,
+          options: [
+            { label: 'A', description: 'A' },
+            { label: 'B', description: 'the second' },
+          ],
+        },
+      ],
+    }
+    const chat = run([started(), { type: 'user_input.requested', request: named }])
+    expect(chat.history().items[0]).toMatchObject({
+      questions: [{ options: [{ label: 'A' }, { label: 'B', detail: 'the second' }] }],
+    })
+    expect(chat.history().items[0]).not.toHaveProperty('questions.0.options.0.detail')
+  })
+
   it('says which questions take words of your own, and which are typed hidden', () => {
     const typed = {
       ...request,

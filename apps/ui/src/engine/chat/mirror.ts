@@ -1823,7 +1823,9 @@ export class ChatMirror {
       multi: one.multiSelect === true,
       options: (one.options ?? []).map((option) => ({
         label: option.label,
-        ...(option.description ? { detail: option.description } : {}),
+        ...(option.description && option.description !== option.label
+          ? { detail: option.description }
+          : {}),
       })),
       // Words of your own: where the agent takes them, and always where there's nothing to pick.
       ...(one.allowOther || !one.options?.length ? { other: true } : {}),
