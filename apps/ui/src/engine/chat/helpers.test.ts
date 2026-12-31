@@ -86,6 +86,50 @@ describe('helperOf', () => {
     expect(one).not.toHaveProperty('needs')
   })
 
+  it('has a workflow with its agents by phase, and counts them where only they were told', () => {
+    const at = { id: 'c1', createdAt: 1000 }
+    const agents = [
+      {
+        id: '1',
+        label: 'Map',
+        phase: 0,
+        state: 'completed' as const,
+        durationMs: 9,
+        summary: 'Two.',
+      },
+      { id: '2', label: 'Look', phase: 1, state: 'failed' as const, effort: 'high' },
+      {
+        id: '3',
+        state: 'running' as const,
+        startedAt: 5,
+        doing: 'Reading a.ts',
+        transcriptId: 't3',
+      },
+      { id: '4', state: 'queued' as const, task: 'Look at b.ts' },
+    ]
+    const flow = { name: 'review-all', phases: ['Map', 'Look'], agents }
+    expect(helperOf(at, agent({ type: 'x', effort: 'low', workflow: flow }))).toMatchObject({
+      type: 'x',
+      effort: 'low',
+      workflow: {
+        name: 'review-all',
+        phases: ['Map', 'Look'],
+        agents: [
+          { id: '1', label: 'Map', phase: 0, state: 'done', ms: 9, report: 'Two.' },
+          { id: '2', label: 'Look', phase: 1, state: 'failed', effort: 'high' },
+          { id: '3', state: 'running', at: 5, now: 'Reading a.ts', transcript: 't3' },
+          { id: '4', state: 'queued', task: 'Look at b.ts' },
+        ],
+        total: 4,
+        ended: 2,
+        failed: 1,
+      },
+    })
+    // Told of more than are listed: what was told counts.
+    const told = { agents: agents.slice(0, 1), total: 22, ended: 7, failed: 0 }
+    expect(helperOf(at, agent({ workflow: told })).workflow).toMatchObject({ total: 22, ended: 7 })
+  })
+
   it('names the four ways a helper can stand', () => {
     const states = (['running', 'completed', 'failed', 'interrupted'] as const).map(
       (state) => helperOf({ id: 'c', createdAt: 0 }, agent({ state })).state,
@@ -236,6 +280,14 @@ describe('HelperRows', () => {
     ])
     // The same again changes nothing.
     expect(rows.whole([text, row('c1', { name: 'Explore' }, 'Found it')])).toBe(false)
+    // One of a workflow’s agents went on: the same row, and a change of it.
+    const flow = (ended: number) =>
+      row('c1', { name: 'Explore', workflow: { total: 2, ended, failed: 0 } }, 'Found it')
+    expect([rows.whole([flow(0)]), rows.whole([flow(1)]), rows.whole([flow(1)])]).toEqual([
+      true,
+      true,
+      false,
+    ])
     // One gone (the chat read again without it) is gone here too.
     expect(rows.whole([text])).toBe(true)
     expect(rows.size).toBe(0)

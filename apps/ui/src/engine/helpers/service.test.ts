@@ -431,6 +431,91 @@ describe('chat.helpers', () => {
   })
 })
 
+describe('the agents of a workflow', () => {
+  it('go by their models’ names, and each has a conversation of its own to read', async () => {
+    let state: 'running' | 'completed' = 'running'
+    const flow = (): Subagent => ({
+      ...agent({ name: 'Workflow' }),
+      workflow: {
+        name: 'review-all',
+        agents: [
+          { id: '1', state, model: 'claude-sonnet-5-6', transcriptId: 'run/agent-1' },
+          { id: '2', state: 'queued' },
+        ],
+      },
+    })
+    const { send, lists, of, asked, transport } = engine({
+      'thread.history': ({ threadId }: { threadId: string }) => ({
+        events:
+          threadId === 'th-2'
+            ? [
+                { seq: 1, event: turn('th-2') },
+                { seq: 2, event: { type: 'item.started', item: call('c1', flow()) } },
+              ]
+            : [],
+        running: threadId === 'th-2',
+        page: { olderCursor: null, snapshotSeq: 2 },
+      }),
+      'thread.subagentTranscript': () => ({
+        items: [
+          {
+            id: 's',
+            turnId: 'x',
+            type: 'message',
+            role: 'assistant',
+            status: 'completed',
+            text: 'Looked.',
+            createdAt: 1,
+          },
+        ],
+      }),
+    })
+    send({ type: 'chat.watch' })
+    await wait()
+    send({ type: 'chat.open', chat: 'th-2' })
+    send({ type: 'chat.helpers', chat: 'th-2', watch: true })
+    await wait(60)
+    const row = lists('th-2').at(-1)!.helpers[0]!
+    expect(row.workflow?.agents).toEqual([
+      {
+        id: '1',
+        state: 'running',
+        model: 'claude-sonnet-5-6',
+        modelName: 'Sonnet 5.6',
+        transcript: 'run/agent-1',
+      },
+      { id: '2', state: 'queued' },
+    ])
+    // The workflow itself has none: its agents do.
+    expect(row).not.toHaveProperty('transcript')
+
+    const open = { type: 'chat.helper', chat: 'th-2', item: 'c1', as: 'h:1', open: true } as const
+    send({ ...open, agent: 'run/agent-1' })
+    await wait()
+    const reads = () => asked('thread.subagentTranscript')
+    expect(reads()).toEqual([{ threadId: 'th-2', itemId: 'c1', agentId: 'run/agent-1' }])
+    const talk = () => of('chat.history').filter((message) => message.chat === 'h:1')
+    expect(talk().at(-1)?.items).toEqual([{ id: 's', kind: 'text', text: 'Looked.' }])
+
+    // Over before its workflow is: read once more, and no longer after that.
+    state = 'completed'
+    transport.emit('thread.event', {
+      threadId: 'th-2',
+      seq: 3,
+      event: { type: 'item.completed', item: call('c1', flow(), 'completed') },
+    })
+    await wait(SAVED_POLL_MS)
+    const after = reads().length
+    await wait(SAVED_POLL_MS * 3)
+    expect(reads()).toHaveLength(after)
+
+    // One nobody told of is not asked for.
+    send({ ...open, as: 'h:2', agent: 'run/agent-9' })
+    await wait()
+    expect(reads()).toHaveLength(after)
+  })
+})
+
 describe('chat.helperStop', () => {
   const running = (thread: string, subagent: Subagent) => ({
     'thread.history': () => ({
