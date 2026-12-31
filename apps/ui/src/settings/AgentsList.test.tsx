@@ -333,7 +333,7 @@ describe('Settings › Agents: newer versions', () => {
     press(line()!.querySelector('.yl-set__btn'))
     expect(done).toEqual(['stop claude-code', 'stop codex'])
     become({ runs: [{ agent: 'claude-code', kind: 'update', phase: 'done', version: '2.1.358' }] })
-    expect(line()?.textContent).toBe('Claude Code 2.1.358 is in')
+    expect(line()?.textContent).toBe('Claude Code updated to 2.1.358')
   })
 
   it('that can’t be put in from here lead to their page', () => {

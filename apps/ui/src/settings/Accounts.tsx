@@ -289,12 +289,13 @@ function Account({
   ]
 
   const plan = planName(account.plan)
+  const address = account.email !== name ? (account.email ?? '') : ''
   const about = [
-    account.email !== name && account.email,
     // One without a name or an address goes by its plan: that is said once.
     plan !== nameOf(agent, { ...account, label: undefined }) && plan,
     account.org !== account.email && account.org,
   ].filter(Boolean)
+  const told = [address, ...about].filter(Boolean).join(' · ')
   // What is wrong takes the line of whose it is: a whole sentence has the room there.
   const trouble =
     account.problem && !account.signingIn
@@ -339,9 +340,15 @@ function Account({
               {trouble}
             </span>
           ) : (
-            about.length > 0 && (
-              <span className="yl-set__about" title={about.join(' · ')}>
-                {about.join(' · ')}
+            told && (
+              <span className="yl-set__about f-acct__about" title={told}>
+                {address && <span>{address}</span>}
+                {about.length > 0 && (
+                  <span>
+                    {address && ' · '}
+                    {about.join(' · ')}
+                  </span>
+                )}
               </span>
             )
           )}

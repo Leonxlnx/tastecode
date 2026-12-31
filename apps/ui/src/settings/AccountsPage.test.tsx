@@ -190,6 +190,12 @@ describe('Settings › Accounts: what each account offers', () => {
     expect(page.querySelector('[role="radio"], .yl-set__tag')).toBeNull()
   })
 
+  it('keeps the plan apart from the address, which may be cut', () => {
+    show([{ ...claude, accounts: [account('default', { email: 'me@example.com', plan: 'max' })] }])
+    const parts = rows()[0]!.querySelectorAll('.f-acct__about > span')
+    expect([...parts].map((one) => one.textContent)).toEqual(['me@example.com', ' · Max'])
+  })
+
   it('does not say an agent’s name twice where nothing else tells an account', () => {
     show([{ ...claude, accounts: [account('default', {})] }])
     expect(rows()[0]!.querySelector('.f-acct__name')?.textContent).toBe('Your account')

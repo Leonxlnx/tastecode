@@ -9,7 +9,7 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  width: 172px;
+  width: 168px;
   min-width: 0;
   text-align: left;
 }
@@ -163,6 +163,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A long address gives way before the plan after it does. */
+.f-set__body .f-acct__about {
+  display: flex;
+}
+
+.f-acct__about > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.f-acct__about > span:last-child:not(:first-child) {
+  flex: none;
+  max-width: 60%;
 }
 
 /* A name that is changed where it stands: a press, F2, or Rename in its menu. */
@@ -393,6 +410,15 @@
 
 .f-agent__end > :is(button, code) {
   pointer-events: auto;
+}
+
+.f-agent__end > .f-agentset-drop {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 0 -4px 0 0;
 }
 
 .f-agent__switch {

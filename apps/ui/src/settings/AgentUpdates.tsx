@@ -62,7 +62,7 @@ export function AgentUpdates() {
 
 const doneWords = (done: Under[]) =>
   done.length === 1
-    ? `${versioned(done[0]!.agent, done[0]!.run.version)} is in`
+    ? `${done[0]!.agent.name} updated${done[0]!.run.version ? ` to ${done[0]!.run.version}` : ''}`
     : `${plural(done.length, 'agent', 'agents')} updated`
 
 function Line({
