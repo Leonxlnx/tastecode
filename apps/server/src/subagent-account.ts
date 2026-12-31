@@ -246,7 +246,7 @@ export function noAccountText(
   const parts = [`No ${providerName} account can take a sub-agent now.`]
   if (choice.full.length > 0) parts.push(`At or near a plan limit: ${choice.full.join(', ')}.`)
   if (choice.signedOut.length > 0)
-    parts.push(`Signed out: ${choice.signedOut.join(', ')} (sign in under Settings > Agents).`)
+    parts.push(`Signed out: ${choice.signedOut.join(', ')} (sign in under Settings > Accounts).`)
   if (choice.noModel.length > 0)
     parts.push(`Without ${options.model ?? 'that model'}: ${choice.noModel.join(', ')}.`)
   if (choice.nextResetAt !== undefined)

@@ -12,7 +12,7 @@ export const JSONRPC_METHOD_NOT_FOUND = -32601
 export const JSONRPC_INVALID_PARAMS = -32602
 
 export const GROK_SIGN_IN_AGAIN =
-  'Sign in to Grok again under Settings › Agents, or run `grok login` in a terminal.'
+  'Sign in to Grok again under Settings › Accounts, or run `grok login` in a terminal.'
 
 const GENERIC_RPC_MESSAGES = new Set([
   '',

@@ -21,7 +21,7 @@ export const EXTERNAL_API_KEY_TEXT =
  * "Failed to authenticate.") or structured `authentication_failed`.
  */
 const SIGNED_OUT = /(?:^|\s)\/login\b|^(?:Failed to authenticate\.\s*)?API Error: 401\b/u
-export const SIGNED_OUT_TEXT = 'Claude Code is signed out. Sign in again in Settings › Agents.'
+export const SIGNED_OUT_TEXT = 'Claude Code is signed out. Sign in again in Settings › Accounts.'
 
 /** Whether an error text says an external API key (not a subscription sign-in) was refused. */
 export function externalApiKeyError(text: string): boolean {
