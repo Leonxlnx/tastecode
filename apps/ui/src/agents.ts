@@ -7,11 +7,12 @@ import devinLogo from './assets/providers/devin.png'
 import grokLogo from './assets/providers/grok.png'
 import openaiLogo from './assets/providers/openai.png'
 import opencodeLogo from './assets/providers/opencode.png'
-import { notifyLevel, showNotification } from './chat/store'
 import { limitName } from './engine/agents/limit-words'
 import { isElapsed, planLimits } from './engine/agents/limits'
 import { markUrl, warmMarks } from './engine/agents/logos'
 import { agentOrder } from './features/agentset/order'
+import { placeTag } from './features/notify/places'
+import { knowSpent, tellNote, untell } from './features/notify/tell'
 import { host } from './host'
 import { CLOCK, WORDS } from './locale'
 import { isMainWindow } from './windowKind'
@@ -40,26 +41,35 @@ const listeners = new Set<() => void>()
 const out = (account: AgentAccount | undefined) =>
   account?.signedIn === true && (account.standing === 'held' || account.standing === 'spent')
 
+/** Every account this chat's agent could run as is used up. */
+knowSpent((chat) => {
+  const accounts = state.agents.find((one) => one.id === chat.agent)?.accounts ?? []
+  return accounts.some(out) && !accounts.some((one) => one.signedIn && !out(one))
+})
+
 /**
- * An account that was ready and now isn't (a window every model shares is full): a system
- * notification, whatever the focus, in the main window only and unless notifications are off.
+ * An account that was ready and now isn't (a window every model shares is full) is told as a chat
+ * that stops on an error is, once, by the main window; ready again, it is taken back.
  * One whose limits weren't read yet (`unknown`, as the roster fills in) says nothing.
  */
 function tellLimits(was: Agent[], now: Agent[]) {
-  if (!isMainWindow() || notifyLevel() === 'off') return
+  if (!isMainWindow()) return
   for (const agent of now)
     for (const account of agent.accounts) {
       const before = was
         .find((one) => one.id === agent.id)
         ?.accounts.find((one) => one.id === account.id)
+      const tag = placeTag('agents', `${agent.id}/${account.id}`)
+      if (account.standing === 'ready' && out(before)) untell(tag)
       if (!out(account) || before?.standing !== 'ready') continue
       const full = tightest(account)
       const back = account.until ?? full?.resetsAt
-      showNotification(
-        `${agent.name} reached its limit`,
-        `${nameOf(agent, account)} has reached its ${limitName(full?.label)}.${back ? ` Back ${when(back)}.` : ''}`,
-        '',
-      )
+      tellNote({
+        tag,
+        kind: 'failed',
+        title: `${agent.name} reached its limit`,
+        body: `${nameOf(agent, account)} has reached its ${limitName(full?.label)}.${back ? ` Back ${when(back)}.` : ''}`,
+      })
     }
 }
 

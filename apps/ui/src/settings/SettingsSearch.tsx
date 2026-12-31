@@ -39,15 +39,27 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   general: [
     { label: 'Close button on tabs', words: 'close tab x cross left right side' },
     {
-      label: 'Notify me when a chat stops',
-      words: 'tell me notifications alerts finished needs you off never',
+      label: 'When a chat is done',
+      words: 'notify me tell me notifications alerts finished stops off never',
+    },
+    {
+      label: 'When a chat needs you',
+      words: 'notify me tell me notifications alerts question approval waits off never',
+    },
+    {
+      label: 'When a chat hits an error',
+      words: 'notify me tell me notifications alerts failed stopped usage limit off never',
     },
     {
       label: 'Play a sound',
       words: 'notification sounds alert audio chime mute silent quiet',
-      behind: 'Notify me when a chat stops',
+      behind: 'When a chat is done',
     },
-    { label: 'Try a notification', words: 'send a test' },
+    {
+      label: 'Try a notification',
+      words: 'send a test do not disturb focus blocked missing',
+      behind: 'When a chat is done',
+    },
     { label: 'Model', words: 'new chats default start last used provider' },
     {
       label: 'Effort',

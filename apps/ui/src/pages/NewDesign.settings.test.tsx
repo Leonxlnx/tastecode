@@ -62,7 +62,15 @@ vi.mock('../features/sidebar/UpdateRow', () => ({ UpdateRow: nothing }))
 vi.mock('../WindowControls', () => ({ WindowControls: nothing }))
 vi.mock('../Tip', () => ({ Tip: nothing }))
 
+vi.mock('../RightPanel', async (original) => ({
+  ...(await original<typeof import('../RightPanel')>()),
+  RightPanel: ({ open, pane }: { open: boolean; pane: string | null }) => (
+    <div id="panel" data-pane={open ? pane : undefined} />
+  ),
+}))
+
 const { NewDesign } = await import('./NewDesign')
+const { pressed } = await import('../features/notify/system')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -177,6 +185,25 @@ describe('Settings comes back on the section the user was on', () => {
     await settingsKey()
     await settle()
     expect(shown()).toBe('usage')
+  })
+
+  it('makes way for what a pressed note is about', async () => {
+    const on = () => document.querySelector('.yl-mtabs [aria-selected="true"]')?.textContent
+    await start()
+    await act(async () => pressed('at:agents'))
+    await settle()
+    expect(shown()).toBe('agents')
+    // A side chat comes up beside the chat, in its place in the panel.
+    const chat = on()
+    await act(async () => pressed('side:s1'))
+    await settle()
+    expect(shown()).toBe('closed')
+    expect(document.getElementById('panel')?.dataset['pane']).toMatch(/^chat/)
+    expect(on()).toBe(chat)
+    // What waits has a page of its own.
+    await act(async () => pressed('at:waiting'))
+    await settle()
+    expect(on()).toContain('Waiting')
   })
 
   it('a new start opens General', async () => {

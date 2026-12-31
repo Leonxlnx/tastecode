@@ -32,7 +32,8 @@ vi.mock('../flip', async (original) => ({
   play: () => {},
 }))
 
-const { SideChatPane } = await import('./SideChat')
+const { bringSideChat, SideChatPane } = await import('./SideChat')
+const { sidesInPanel } = await import('../features/sidechat/shown')
 
 const tell = async (message: unknown) => {
   await act(async () => {
@@ -95,6 +96,38 @@ async function ask(words: string) {
   )
 }
 const asked = () => sent.findLast((one) => one.type === 'chat.send')!.chat!
+
+describe('a side chat brought up by its note', () => {
+  it('takes the place of the one in the panel, and the box keeps what is typed', async () => {
+    const chat = (id: string, title: string) => ({
+      id,
+      title,
+      kind: 'side',
+      state: 'idle',
+      agent: 'codex',
+      cwd: '',
+      created: 1,
+      updated: 1,
+      unread: false,
+    })
+    const rows = [chat('one', 'Which files?'), chat('two', 'Who calls it?')]
+    await tell({ type: 'chat.list', chats: rows })
+    await act(async () => root.render(<SideChatPane active close={() => {}} />))
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        field(),
+        'half a question',
+      )
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect([...sidesInPanel()]).toEqual([])
+    await act(async () => bringSideChat('two'))
+    expect([...sidesInPanel()]).toEqual(['two'])
+    expect(field().value).toBe('half a question')
+    await act(async () => root.render(<SideChatPane active={false} close={() => {}} />))
+    expect([...sidesInPanel()]).toEqual([])
+  })
+})
 
 describe('a question that could not be sent', () => {
   beforeEach(async () => {

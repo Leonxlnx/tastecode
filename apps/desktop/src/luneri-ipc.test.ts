@@ -194,6 +194,10 @@ describe('registerLuneriIpc', () => {
       popOut: vi.fn(),
       isSideChatWindow: () => false,
       notify: vi.fn(),
+      notificationsSeen: vi.fn(),
+      notificationState: vi.fn(async () => 'quiet' as const),
+      testNotification: vi.fn(async () => ({ sent: true, state: 'on' as const })),
+      openNotificationSettings: vi.fn(),
       terminalMenu: vi.fn(),
       setTheme: vi.fn(() => true),
       setGrounds: vi.fn(),
@@ -216,6 +220,42 @@ describe('registerLuneriIpc', () => {
     const refused = setup(false)
     refused.call(LUNERI_CHANNELS.terminalMenu, true)
     expect(refused.deps.terminalMenu).not.toHaveBeenCalled()
+  })
+
+  it('says what the system does with notifications, tries one and forgets seen ones', async () => {
+    const allowed = setup(true)
+    const note = { title: 'a', body: 'b', tag: '' }
+    expect(await allowed.call(LUNERI_CHANNELS.notificationState, true)).toBe('quiet')
+    expect(allowed.deps.notificationState).toHaveBeenLastCalledWith(true)
+    expect(await allowed.call(LUNERI_CHANNELS.notificationTest, note)).toEqual({
+      sent: true,
+      state: 'on',
+    })
+    expect(allowed.deps.testNotification).toHaveBeenCalledWith(note, allowed.sender)
+    allowed.call(LUNERI_CHANNELS.notificationsSeen, ['a', 'b'])
+    expect(allowed.deps.notificationsSeen).toHaveBeenCalledExactlyOnceWith(['a', 'b'])
+    allowed.call(LUNERI_CHANNELS.notificationSettings)
+    expect(allowed.deps.openNotificationSettings).toHaveBeenCalledOnce()
+
+    // Anything malformed is ignored whole.
+    for (const bad of ['a', [1], ['x'.repeat(300)], Array.from({ length: 5001 }, () => 'a')])
+      allowed.call(LUNERI_CHANNELS.notificationsSeen, bad)
+    expect(allowed.deps.notificationsSeen).toHaveBeenCalledOnce()
+    expect(await allowed.call(LUNERI_CHANNELS.notificationTest, { title: 1 })).toEqual({
+      sent: false,
+      state: 'unknown',
+    })
+
+    const refused = setup(false)
+    expect(await refused.call(LUNERI_CHANNELS.notificationState)).toBe('unknown')
+    expect(await refused.call(LUNERI_CHANNELS.notificationTest, note)).toMatchObject({
+      sent: false,
+    })
+    refused.call(LUNERI_CHANNELS.notificationSettings)
+    refused.call(LUNERI_CHANNELS.notificationsSeen, ['a'])
+    expect(refused.deps.testNotification).not.toHaveBeenCalled()
+    expect(refused.deps.openNotificationSettings).not.toHaveBeenCalled()
+    expect(refused.deps.notificationsSeen).not.toHaveBeenCalled()
   })
 
   it('hands the host port only to an allowed sender', () => {
@@ -342,6 +382,10 @@ describe('registerLuneriIpc', () => {
         popOut: vi.fn(),
         isSideChatWindow: () => false,
         notify: vi.fn(),
+        notificationsSeen: vi.fn(),
+        notificationState: vi.fn(async () => 'quiet' as const),
+        testNotification: vi.fn(async () => ({ sent: true, state: 'on' as const })),
+        openNotificationSettings: vi.fn(),
         terminalMenu: vi.fn(),
         setTheme: vi.fn(() => true),
         setGrounds: vi.fn(),

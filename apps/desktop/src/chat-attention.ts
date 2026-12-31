@@ -150,6 +150,13 @@ function notificationTitle(title: string): string {
     : `${flat.slice(0, MAX_NOTIFICATION_TITLE_LENGTH - 1).trimEnd()}…`
 }
 
+/** An agent is at work, and the person wants to be told what comes of it: the moment for macOS to
+    ask whether the app may. Never for somebody who has switched the notifications off. */
+export function worksToTell(value: unknown): boolean {
+  const report = parseChatAttentionReport(value)
+  return !!report && report.mode !== 'off' && report.chats.some((chat) => chat.state === 'working')
+}
+
 /** The renderer is the least trusted process: anything malformed is ignored whole. */
 export function parseChatAttentionReport(value: unknown): ChatAttentionReport | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined

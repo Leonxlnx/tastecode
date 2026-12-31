@@ -834,6 +834,7 @@ describe('while the app quits', () => {
       chatNotifier: { report: vi.fn() },
       chatToOpen: undefined,
       appIsQuitting: false,
+      process: { platform: 'win32' },
     }
     // Drop the handler's one type annotation so the slice runs as JavaScript.
     vm.runInNewContext(source.replace('report: unknown', 'report'), context)

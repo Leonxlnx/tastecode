@@ -4,6 +4,7 @@ import {
   MAX_REPORTED_CHATS,
   NOTICE_TEXT,
   parseChatAttentionReport,
+  worksToTell,
   type ChatState,
   type NotificationMode,
 } from './chat-attention.js'
@@ -29,6 +30,15 @@ function tracker(chats: Record<string, ChatState> = {}, mode?: NotificationMode)
   attention.report(report(chats, mode), true)
   return attention
 }
+
+describe('when macOS is to ask whether the app may notify', () => {
+  it('as an agent works, but not for a person who has notifications switched off', () => {
+    expect(worksToTell(report({ a: 'input', b: 'working' }, 'badge-only'))).toBe(true)
+    expect(worksToTell(report({ a: 'input' }, 'badge-only'))).toBe(false)
+    expect(worksToTell(report({ a: 'working' }, 'off'))).toBe(false)
+    expect(worksToTell(undefined)).toBe(false)
+  })
+})
 
 describe('ChatAttention', () => {
   it('announces nothing for the first report, whatever it holds', () => {

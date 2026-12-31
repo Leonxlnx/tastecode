@@ -4,16 +4,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEv
 import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
 import { logoFor, useAgents, useNow } from './agents'
 import {
-  useNotifyLevel,
   setBullets,
-  setNotifyLevel,
   setWhileWorking,
-  testNotification,
   useBullets,
   useCurrentChat,
   useSummary,
   useWhileWorking,
-  type NotifyLevel,
   type WhileWorking,
 } from './chat/store'
 import { setThoughtsShown, useThoughtsShown } from './chat/thoughts'
@@ -22,7 +18,6 @@ import { OPEN_MENU } from './chat/escape'
 import { INDEX_KEYS, STEP_KEYS } from './chat/navigator'
 import { STEER_KEYS } from './chat/whileWorking'
 import { MicIcon } from './features/composer/icons'
-import { setNotifySound, useNotifySound } from './features/notify/sound'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { WAITING_WORDS } from './features/waiting/items'
 import { WAITING_PAGE_KEYS } from './features/waiting/keys'
@@ -32,15 +27,7 @@ import { ShortcutsPage, type ShortcutRow } from './features/shortcuts/ShortcutsP
 
 import { host } from './host'
 import { GlobeIcon, ThoughtIcon, YouIcon } from './icons'
-import {
-  AgainIcon,
-  BellIcon,
-  BringIcon,
-  BulletsIcon,
-  SoundIcon,
-  TabSideIcon,
-  TryIcon,
-} from './settings/RowIcons'
+import { AgainIcon, BringIcon, BulletsIcon, TabSideIcon } from './settings/RowIcons'
 import { settingsProjectOf, useWorkspace } from './workspace'
 import { CloseIcon } from './pages/NavIcons'
 import { ProviderLogo } from './ProviderLogo'
@@ -50,13 +37,13 @@ import { GoRow, Heading, Nothing, Pick, SettingRow, Sign, ToolsPlace } from './s
 import { usePhone } from './features/phone/phone'
 import { Phone } from './settings/Phone'
 import { NewChats } from './settings/NewChats'
+import { Notifications } from './settings/Notifications'
 import { SavedPrompts } from './settings/SavedPrompts'
 import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
 import { Usage, usageAvailable } from './settings/Usage'
 
-import { WINDOWS } from './system'
 import './styles/features/settings-sheet.css'
 
 import { Tip } from './Tip'
@@ -199,12 +186,6 @@ const DEVICE_TABS: { id: SettingsSection; label: string }[] = [
 ]
 const labelOf = (id: SettingsSection) => SECTIONS.find((one) => one.id === id)?.label ?? ''
 
-const NOTIFY: { id: NotifyLevel; label: string }[] = [
-  { id: 'all', label: 'Every time' },
-  { id: 'needs-you', label: 'Only when it needs you' },
-  { id: 'off', label: 'Never' },
-]
-
 const WHILE: { id: WhileWorking; label: string }[] = [
   { id: 'queue', label: 'Wait' },
   { id: 'now', label: 'Interrupt' },
@@ -216,77 +197,14 @@ const CLOSE_SIDES: { id: CloseSide; label: string }[] = [
 ]
 
 function General({ onPage }: { onPage: (id: SettingsSection) => void }) {
-  const level = useNotifyLevel()
-  const sound = useNotifySound()
   const closeSide = useCloseSide()
-  const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
   const bullets = useBullets()
   const thoughts = useThoughtsShown()
   const voice = useVoiceMessages()
   const busy = useWhileWorking()
   return (
     <>
-      <Heading title="Notifications" />
-      <div className="yl-set__sheet">
-        <SettingRow
-          icon={<BellIcon />}
-          label="Notify me when a chat stops"
-          info="When it’s done, needs you or hits an error"
-        >
-          <Pick<NotifyLevel>
-            label="Notify me when a chat stops"
-            value={level}
-            width={230}
-            options={NOTIFY}
-            onChange={(next) => {
-              setNotifyLevel(next)
-              setTested(null)
-            }}
-          />
-        </SettingRow>
-        <Fold>
-          {level !== 'off' && (
-            <Toggle
-              icon={<SoundIcon />}
-              label="Play a sound"
-              info="With each notification"
-              on={sound}
-              onChange={setNotifySound}
-            />
-          )}
-        </Fold>
-        <Fold>
-          {level !== 'off' && (
-            <SettingRow
-              icon={<TryIcon />}
-              label="Try a notification"
-              info="See what one looks like"
-              detail={
-                tested && (
-                  <span className="yl-arrive" key={tested} role="status">
-                    {tested === 'blocked'
-                      ? 'Your browser blocks them.'
-                      : // macOS shows none of an app until it is allowed to, and doesn't say so here.
-                        MAC && host.available
-                        ? 'Sent. Not there? Allow it in System Settings.'
-                        : // Windows shows notifications at the bottom right.
-                          `Sent, at the ${WINDOWS ? 'bottom' : 'top'} right of your screen.`}
-                  </span>
-                )
-              }
-            >
-              <button
-                className="yl-set__btn"
-                onClick={() =>
-                  void testNotification().then((ok) => setTested(ok ? 'sent' : 'blocked'))
-                }
-              >
-                Send
-              </button>
-            </SettingRow>
-          )}
-        </Fold>
-      </div>
+      <Notifications />
 
       <NewChats />
 

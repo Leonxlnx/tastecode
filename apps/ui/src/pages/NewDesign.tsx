@@ -36,8 +36,8 @@ import {
   askFind,
   leaveChatsAhead,
   leaveCrashedChat,
-  onNotified,
   searchMessages,
+  setChatCovered,
   setCurrentChat,
   stopChat,
   useChats,
@@ -47,6 +47,9 @@ import { Composer } from '../Composer'
 import { host } from '../host'
 import { onMenuCommand, shownProjectChip, steppedTab } from '../desktopMenu'
 import { toggleFast } from '../features/agentset/fast'
+import { NotesInWindow } from '../features/notify/InWindow'
+import { openPlace, sideOf, WAITING_TAG } from '../features/notify/places'
+import { onNotified } from '../features/notify/system'
 import {
   AppearanceIcon,
   BrowserIcon,
@@ -141,7 +144,7 @@ import { askRun, useScripts } from '../panel/scripts'
 import { EDITOR_KEYS, openInEditor, useEditors } from '../features/editors/editors'
 import { EditorIcon } from '../features/editors/EditorIcon'
 import { MenuBar } from '../features/menubar/MenuBar'
-import { SIDE_BACK, sideChatReturned } from '../panel/SideChat'
+import { bringSideChat, SIDE_BACK, sideChatReturned } from '../panel/SideChat'
 import { Tip } from '../Tip'
 import { WindowControls } from '../WindowControls'
 import { bezier, reducedMotion, tween } from './motion'
@@ -1581,9 +1584,26 @@ export function NewDesign() {
     leaveCrashedChat(left)
     sayNotice(CHAT_LEFT_OUT)
   }, [])
+  // Behind Settings, or the right panel at full width, the chat isn't seen: what happens in it is
+  // told, and it isn't read.
+  const chatCovered = settingsOpen ? 'settings' : panel.open && panel.wide ? 'panel' : null
+  useEffect(() => setChatCovered(chatCovered), [chatCovered])
   const showChat = useRef<(id: string) => void>(() => {})
   useEffect(() => {
-    showChat.current = (id) => go(`chat:${id}`)
+    // A pressed note: of a page in Settings, of what waits, of a side chat, or of a chat.
+    showChat.current = (id) => {
+      const waits = id === WAITING_TAG
+      if (!waits && openPlace(id)) return
+      if (settingsOpen) closeSettings()
+      if (waits) return inTab('waiting')
+      const side = sideOf(id)
+      if (side) {
+        bringSideChat(side)
+        return openTool('chat')
+      }
+      go(`chat:${id}`)
+      focusShown(shownChatBox)
+    }
   })
   useEffect(() => onNotified((id) => showChat.current(id)), [])
   // The server did, with this window up: a chat in front is left as at a start, and unmounted (its
@@ -1874,6 +1894,8 @@ export function NewDesign() {
         onMove={(id, to) => setPages((was) => moveTab(was, id, to))}
       />
       <ZoomPill />
+      {/* What happened in another chat meanwhile (features/notify). */}
+      <NotesInWindow low={settingsOpen} onOpen={(id) => showChat.current(id)} />
       {/* TasteCode's: what the window can do now, in the Mac's menu bar. */}
       <MenuBar
         settingsOpen={settingsOpen}

@@ -14,6 +14,7 @@ import { startResumes } from './chat/resumeWatch'
 import { startRenderMark } from './engine/core/render'
 import { startAppAnswers } from './features/appctl/answer'
 import { startBackdrop } from './features/backdrop/store'
+import { startDeviceNews } from './features/notify/devices'
 import { startThemes } from './features/themes/store'
 import { startCloseSide } from './features/tabs/closeSide'
 import { finishDeletions } from './features/sidechat/later'
@@ -38,6 +39,8 @@ startRenderMark()
 if (isMainWindow()) startResumes()
 // The agent tools app_read and app_change are answered by the main window only (features/appctl).
 if (isMainWindow()) startAppAnswers()
+// Steps between devices that ask here are told by the main window only (features/notify).
+if (isMainWindow()) startDeviceNews()
 // What agents leave running, and a turn's long commands, are listed from the start (tasks.ts).
 if (isMainWindow()) startTasks()
 // A side chat deleted just before its window closed is deleted by the main window (sidechat/later.ts).

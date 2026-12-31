@@ -17,16 +17,20 @@ vi.mock('../host', () => ({
   request: vi.fn(),
 }))
 
-const list = (state: string, more: Partial<ChatSummary> = {}) =>
+/** The list as it is now, and the moment news waits to be true. */
+const list = (state: string, more: Partial<ChatSummary> = {}) => {
   hear({
     type: 'chat.list',
     chats: [{ id: 'a', title: 'Fix the login', unread: false, state, updated: 1, ...more }],
   } as unknown as HostMessage & { chats: ChatSummary[] })
+  vi.advanceTimersByTime(3_000)
+}
 
 const notify = vi.fn()
 
 beforeEach(() => {
   vi.resetModules()
+  vi.useFakeTimers()
   localStorage.clear()
   notify.mockClear()
   window.yolren = { notify } as unknown as NonNullable<typeof window.yolren>
@@ -36,6 +40,7 @@ beforeEach(() => {
 afterEach(() => {
   delete (window as { yolren?: unknown }).yolren
   location.hash = ''
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -49,6 +54,30 @@ describe('a chat that ends while its window is away', () => {
       body: 'Finished',
       tag: 'a',
     })
+  })
+
+  it('goes from the system again once the chat is opened, goes on or is gone', async () => {
+    const seen = vi.fn()
+    const { setCurrentChat } = await (async () => {
+      window.yolren = {
+        notify,
+        notifications: { seen, onFront: () => {}, state: async () => 'on' },
+      } as unknown as NonNullable<typeof window.yolren>
+      return import('./store')
+    })()
+    list('running')
+    list('idle')
+    expect(seen).not.toHaveBeenCalled()
+    list('running')
+    expect(seen).toHaveBeenCalledExactlyOnceWith(['a'])
+    list('idle')
+    setCurrentChat('a')
+    expect(seen).toHaveBeenCalledTimes(2)
+    setCurrentChat(null)
+    list('running')
+    list('idle')
+    hear({ type: 'chat.list', chats: [] } as unknown as HostMessage)
+    expect(seen).toHaveBeenCalledTimes(3)
   })
 
   it('says what it asks and what it answered', async () => {
@@ -93,6 +122,48 @@ describe('a chat that ends while its window is away', () => {
     expect(isMuted('a')).toBe(false)
   })
 
+  it('is told of a side chat too, under a tag that opens it beside the chat', async () => {
+    await import('./store')
+    const side = { kind: 'side' } as const
+    list('running', side)
+    list('idle', { ...side, ended: { said: 'It is in the engine folder.' } })
+    expect(notify).toHaveBeenCalledExactlyOnceWith({
+      title: 'Fix the login',
+      body: 'It is in the engine folder.',
+      tag: 'side:a',
+    })
+  })
+
+  it('says nothing of a side chat you see: in the panel, or in its own window in front', async () => {
+    const store = await import('./store')
+    const { notesHere } = await import('../features/notify/here')
+    const { showsInPanel } = await import('../features/sidechat/shown')
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const side = { kind: 'side' } as const
+    const turn = () => {
+      list('running', side)
+      list('idle', side)
+    }
+    const gone = showsInPanel({}, 'a')
+    // The panel at full width lies over the chat, not over its own side chat.
+    store.setChatCovered('panel')
+    turn()
+    expect(notesHere()).toEqual([])
+    store.setChatCovered('settings')
+    turn()
+    expect(notesHere()).toMatchObject([{ tag: 'side:a' }])
+    store.setChatCovered(null)
+    expect(notesHere()).toEqual([])
+    gone()
+    focused.mockReturnValue(false)
+    localStorage.setItem('yolren.sidechat.front', 'a')
+    turn()
+    expect(notify).not.toHaveBeenCalled()
+    localStorage.removeItem('yolren.sidechat.front')
+    turn()
+    expect(notify).toHaveBeenCalledOnce()
+  })
+
   it('is not announced again by the popped-out side chat, which holds the same list', async () => {
     location.hash = '#side-chat'
     await import('./store')
@@ -106,8 +177,9 @@ describe('the sound of a notification', () => {
   const last = () => notify.mock.lastCall?.[0] as { silent?: boolean } | undefined
 
   it('is left to the system, and asked for as silent once it is switched off', async () => {
-    const store = await import('./store')
+    await import('./store')
     const { setNotifySound } = await import('../features/notify/sound')
+    const { testNotification } = await import('../features/notify/system')
     list('running')
     list('idle')
     expect(last()).not.toHaveProperty('silent')
@@ -116,19 +188,20 @@ describe('the sound of a notification', () => {
     list('idle')
     expect(last()).toMatchObject({ tag: 'a', silent: true })
     // Trying one is no different.
-    await store.testNotification()
+    await testNotification()
     expect(last()).toMatchObject({ tag: '', silent: true })
     setNotifySound(true)
-    await store.testNotification()
+    await testNotification()
     expect(last()).not.toHaveProperty('silent')
   })
 
   it('has nothing to go with while notifications are off or the window is in front', async () => {
-    const store = await import('./store')
-    store.setNotifyLevel('off')
+    await import('./store')
+    const { setNotifyLevel } = await import('../features/notify/choices')
+    setNotifyLevel('off')
     list('running')
     list('idle')
-    store.setNotifyLevel('all')
+    setNotifyLevel('all')
     vi.spyOn(document, 'hasFocus').mockReturnValue(true)
     list('running')
     list('idle')

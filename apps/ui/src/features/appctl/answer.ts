@@ -16,7 +16,8 @@ import {
   type ThemeSelection,
 } from '@harness/contracts'
 import { answerAppCommands } from '../../engine/lib/app-control'
-import { notifyLevel, setBullets, whileWorking } from '../../chat/store'
+import { setBullets, whileWorking } from '../../chat/store'
+import { notifyLevel } from '../notify/choices'
 import { setThemeChoice, shownLook, themeChoice } from '../../theme'
 import { face, LONGEST_PHRASE, MOST_PHRASES, phrasesText, setFace, wordsIn } from '../home/face'
 import { missingFonts } from '../themes/fonts'

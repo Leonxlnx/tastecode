@@ -57,10 +57,12 @@ vi.mock('../imports/imports', async (real) => ({
   useImports: () => fake.imports,
 }))
 vi.mock('../imports/ImportOffer', () => ({ answerImportOffer: () => (fake.answered += 1) }))
-vi.mock('../../chat/store', () => ({
+vi.mock('../notify/choices', () => ({
   notifyLevel: () => localStorage.getItem('notify') ?? 'all',
   setNotifyLevel: (level: string) => localStorage.setItem('notify', level),
-  testNotification: async () => true,
+}))
+vi.mock('../notify/system', () => ({
+  testNotification: async () => ({ sent: true, state: 'on' }),
 }))
 vi.mock('../home/BracesFace', () => ({ BracesFace: () => null }))
 vi.mock('../../WindowControls', () => ({ WindowControls: () => null }))
