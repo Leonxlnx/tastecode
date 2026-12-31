@@ -145,6 +145,8 @@ const isCapabilities = objectValidator<Capabilities>({
 const isSetup = objectValidator<ProviderSetup>({
   installUrl: isUrl,
   installCommand: optional(isString),
+  installLine: optional(isString),
+  installNeeds: optional(isString),
   login: enumValidator<ProviderSetup['login']>({ app: true, provider: true }),
   loginOpensBrowser: optional(isBoolean),
 })
@@ -175,6 +177,7 @@ const isProvider = objectValidator<ProviderStatus>({
 type Project = ResultOf<'projects.list'>['projects'][number]
 const isBackground = objectValidator<ThreadBackground>({
   agents: isNonnegativeInteger,
+  workflows: optional(isNonnegativeInteger),
   commands: isNonnegativeInteger,
   since: isFiniteNumber,
   newestCommandAt: optional(isFiniteNumber),
@@ -202,6 +205,7 @@ const isSession = objectValidator<Project['sessions'][number]>({
   status: optional(isInboxStatus),
   unread: optional(isBoolean),
   stopped: optional(isBoolean),
+  goesOnSoon: optional(isBoolean),
   background: optional(isBackground),
   lostBackground: optional(isLostBackground),
   writingBeside: optional(arrayOf(isNonEmptyString)),
