@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-// jsdom lays nothing out, so this reads the rules themselves: in Settings › Agents an account
+// jsdom lays nothing out, so this reads the rules themselves: in Settings an opened
 // row's name keeps its whole width before its status does; a long status gives way first.
 const css = readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), 'desktop.css'),
@@ -12,7 +12,7 @@ const css = readFileSync(
 
 const rule = (selector: RegExp) => css.match(new RegExp(`${selector.source}\\s*\\{([^}]*)\\}`))?.[1]
 
-describe('an account row in Settings › Agents', () => {
+describe('a row in Settings that says how it stands', () => {
   it('lets the status take only the room the name leaves, kept to the right', () => {
     const state = rule(/\n\.yl-set__state:has\(>\s*\.yl-set__state-text\)/)
     expect(state).toMatch(/flex:\s*1 1 0(px)?;/)

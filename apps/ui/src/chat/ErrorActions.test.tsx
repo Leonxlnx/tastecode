@@ -17,6 +17,8 @@ vi.mock('../agents', () => ({
   agentsNow: () => ({ agents: agentList.current, known: true }),
   logoFor: () => '',
   nameOf: (_agent: unknown, account: { label?: string; id: string }) => account.label ?? account.id,
+  shortNameOf: (_agent: unknown, account: { label?: string; id: string }) =>
+    account.label ?? account.id,
 }))
 vi.mock('../host', () => ({
   host: { available: false, engine: false, send: () => {}, on: () => () => {} },
@@ -248,7 +250,10 @@ describe('carrying a failed chat on in another agent', () => {
     // Another account of the same agent: this chat itself goes on there.
     const before = sendMessage.mock.calls.length
     await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-pick=":account"]')!.click()
+      // One press on its name, no menu in between.
+      ;[...box.querySelectorAll<HTMLButtonElement>('.yl-now button')]
+        .find((one) => one.textContent?.startsWith('Continue in '))!
+        .click()
       await new Promise((done) => setTimeout(done, 0))
     })
     expect(sendMessage).toHaveBeenCalledTimes(before)
