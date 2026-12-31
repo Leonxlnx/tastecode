@@ -189,6 +189,43 @@ describe('LimitCard', () => {
     expect(onSay).toHaveBeenCalledWith(CONTINUE)
   })
 
+  it('offers another agent where no account of this one has room, and moves the chat there', () => {
+    const codex = (accounts: AgentAccount[]) => {
+      set(accounts)
+      now.agents.push({
+        ...now.agents[0]!,
+        id: 'claude-code',
+        name: 'Claude Code',
+        accounts: [account('default', false), account('team', false)],
+        models: [{ id: 'opus', name: 'Opus', efforts: ['high'], default: true }],
+      } as unknown as Agent)
+    }
+    // An account of its own goes first.
+    codex([account('default', true), account('work', false)])
+    render()
+    expect(button('Continue in work')).toBeTruthy()
+    expect(button('Continue in Claude Code')).toBeUndefined()
+    codex([account('default', true), account('work', true)])
+    render()
+    expect(host.textContent).toContain('Claude Code has 80% left.')
+    expect(host.querySelectorAll('[data-ink]')).toHaveLength(1)
+    click('Continue in Claude Code')
+    const moved = expect.objectContaining({
+      agent: 'claude-code',
+      model: 'opus',
+      account: 'default',
+    })
+    expect(setChatSetup).toHaveBeenCalledExactlyOnceWith('chat-1', moved)
+    expect(onSay).toHaveBeenCalledExactlyOnceWith(CONTINUE, { setup: moved })
+    // Every one of them stands behind Accounts too.
+    click('Accounts')
+    const rows = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    act(() => rows.at(-1)!.click())
+    expect(onSay).toHaveBeenLastCalledWith(CONTINUE, {
+      setup: expect.objectContaining({ agent: 'claude-code', account: 'team' }),
+    })
+  })
+
   it('arms the turn on this chat’s own account, and Don’t continue drops it', () => {
     set([account('default', true), account('work', false)])
     render()

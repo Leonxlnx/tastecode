@@ -71,7 +71,7 @@ import '../styles/features/turn-story.css'
 import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
 import { HelperMeta, HelperRowMark } from '../features/work/parts'
 import { undoAppSetting } from '../features/appctl/answer'
-import { CutCard, LimitCard } from './Cards'
+import { CutCard, LimitCard, type Say } from './Cards'
 import { Compacting } from './Compacting'
 import { compactionOf } from './compaction'
 import { directionOf } from './direction'
@@ -950,8 +950,8 @@ export const GATHER_WAIT_MS = 400
 /** While you read in it (scrolled up from the end), how often it looks whether you still do. */
 export const READING_MS = 250
 
-/** How a turn's line begins, by how it ended. */
-const ENDED = { done: 'Worked for', stopped: 'Stopped early after', failed: 'Failed after' }
+/** How a turn's line begins, by how it ended. One that failed says so under its work, with why. */
+const ENDED = { done: 'Worked for', stopped: 'Stopped early after', failed: 'Worked for' }
 
 /** What an ended turn's line says: how long it worked, and the most useful things about that
     (`did`). Its tokens are in the panel's Info and under the pointer. One that was cut off as the
@@ -1032,7 +1032,8 @@ export function Work({
   const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
   const open = has && (opened || gathering)
   const head = headOf(end, did)
-  if (!head) return null
+  // One that failed before it did anything (a limit, a sign-in) has only that to say: its end does.
+  if (!head || (end.state === 'failed' && !has)) return null
   return (
     <div className="yl-work" ref={root} data-open={open || undefined} data-state={end.state}>
       <button
@@ -1887,7 +1888,7 @@ export function Turn({
   said: string
   onFork: (() => void) | null
   onChanges: () => void
-  onSay: (text: string) => void
+  onSay: Say
   /** Try again, under a turn that failed (again.ts). */
   onAgain?: () => void
   /** More controls after Fork (TasteCode's: chat/Restore.tsx), given whether hints show. */

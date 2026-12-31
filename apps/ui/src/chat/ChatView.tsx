@@ -80,6 +80,7 @@ import {
   Work,
   WrapBox,
 } from './items'
+import type { Say } from './Cards'
 import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
 import { QueueRowActs, useQueue, useWaiting, type Queue } from './Queued'
@@ -586,7 +587,7 @@ const ChatRow = memo(function ChatRow({
   info: ChatInfo | null
   queue: Queue
   points: Points
-  say: (text: string, passedOn?: true) => void
+  say: Say
   /** Try again, under a turn that failed. */
   again: (turn: string) => void
   fork: (at: { before: string } | { after: string }) => void
@@ -686,7 +687,7 @@ const ChatRow = memo(function ChatRow({
           more={flow.turn(item, info?.setup.agent)}
           undo={flow.undo(item)}
           undone={points.undone === item.id}
-          checks={flow.checks(item, (text) => say(text, true))}
+          checks={flow.checks(item, (text) => say(text, { passedOn: true }))}
           folded={folded}
         />
       )
@@ -1310,11 +1311,11 @@ export function ChatView({
     )
   }
 
-  const say = (text: string, passedOn?: true) => {
+  const say: Say = (text, { passedOn, setup } = {}) => {
     // One waits already, so no second is sent: that one goes now.
     if (text === CONTINUE && goesOn !== undefined)
       return void (!working && sendQueuedNow(id, goesOn))
-    if (info) sendMessage(id, [{ text, ...(passedOn ? { passedOn } : {}) }], info.setup)
+    if (info) sendMessage(id, [{ text, ...(passedOn ? { passedOn } : {}) }], setup ?? info.setup)
   }
   // The items as they are when you ask: held here, every streamed piece would make this a new
   // function and draw every row of the chat again.
