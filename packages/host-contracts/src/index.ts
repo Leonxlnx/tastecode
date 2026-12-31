@@ -233,7 +233,9 @@ export type ClientMessage =
   | { type: 'chat.dismiss'; chat: string; item: string }
   | { type: 'chat.rename'; chat: string; title: string }
   | { type: 'chat.read'; chat: string; unread: boolean }
-  | { type: 'chat.delete'; chat: string }
+  /** `quiet`: one of several deleted together. Turned down, `chat.deleted` says why (`why`) and no
+      `engine.notice` does: the window says it once for all of them. */
+  | { type: 'chat.delete'; chat: string; quiet?: true }
   | { type: 'chat.commands'; cwd: string; agent?: string; account?: string; chat?: string }
   | { type: 'chat.search'; id: string; query: string }
   /** Opens a page (https only) in your browser: a link in a chat. */
@@ -401,8 +403,9 @@ export type HostMessage =
   | ChatDraftSentMessage
   /** What came of a `chat.delete`: the chat is gone for good, or it was kept and is in the list
       again (`engine.notice` says why). `lost`: nobody refused, the server's answer didn't come,
-      so the chat may be gone all the same. */
-  | { type: 'chat.deleted'; chat: string; gone: boolean; lost?: true }
+      so the chat may be gone all the same. `why`: the reason it was kept, for one asked with
+      `quiet`. */
+  | { type: 'chat.deleted'; chat: string; gone: boolean; lost?: true; why?: string }
   | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }
   | { type: 'mcp.done'; id: string; ok: boolean; error?: string }
   | { type: 'skills.list'; cwd: string; skills: Skill[] }
@@ -983,11 +986,25 @@ export type NotificationState =
 
 export type SystemNote = { title: string; body: string; tag: string; silent?: boolean }
 
+/** What something dropped on the window is. `folder`: its whole path (what a shortcut or a link
+    leads to counts as dropped itself). Else why there is none: it is a file, it isn't there (any
+    more), or it can't be read. */
+export type DroppedThing = {
+  name: string
+  folder?: string
+  why?: 'file' | 'missing' | 'unreadable'
+}
+
 export type DesktopBridge = {
   platform: string
   material: WindowMaterial
   connect(): void
   openFolder(): Promise<string | null>
+  /** The same dialog with several folders to choose in one go; none: it was cancelled. Missing in
+      a desktop app from before it. */
+  openFolders?(): Promise<string[]>
+  /** What the dropped things are, in the order they came. Missing in a desktop app from before it. */
+  dropped?(files: File[]): Promise<DroppedThing[]>
   onFullScreen(listener: (full: boolean) => void): void
   trash(path: string): Promise<boolean>
   reveal(path: string): void
