@@ -178,7 +178,7 @@ function PromptForm({
     >
       <Title
         value={name}
-        placeholder={nameOf(text) || 'Name'}
+        placeholder="Name (optional)"
         max={NAME_MAX}
         focus={!editing}
         onChange={setName}

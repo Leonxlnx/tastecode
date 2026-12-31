@@ -6,7 +6,7 @@
 import { useState } from 'react'
 import type { FleetShare, FleetState } from '@harness/contracts'
 import { Fold, FoldEach } from '../Fold'
-import { AgentsIcon, PlusIcon, RunningIcon, TaskDoneIcon } from '../icons'
+import { AgentsIcon, RunningIcon, TaskDoneIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { folderName } from '../places'
 import { Heading } from '../Settings'
@@ -14,6 +14,7 @@ import { Acts } from './Acts'
 import { Issue, KIND_NAME, LOCAL, useFleetDo } from './DevicesParts'
 import { RecipeLine, ShareForm } from './DevicesShare'
 import { useEscapeCloses } from './escape'
+import { AddRow } from './Form'
 
 export function LocalActions({ fleet }: { fleet: FleetState }) {
   const [open, setOpen] = useState(false)
@@ -45,13 +46,9 @@ export function LocalActions({ fleet }: { fleet: FleetState }) {
             )}
           </FoldEach>
         </div>
-        <button className="yl-set__add" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
-            <PlusIcon />
-          </span>
-          Add a check or an agent
-        </button>
-        <Fold>{open && <ShareForm fleet={fleet} peerId={LOCAL} onDone={close} />}</Fold>
+        <AddRow label="Add a check or an agent" open={open} onOpen={() => setOpen(true)}>
+          <ShareForm fleet={fleet} peerId={LOCAL} onDone={close} />
+        </AddRow>
       </div>
     </>
   )

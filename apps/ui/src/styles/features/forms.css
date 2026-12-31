@@ -19,12 +19,8 @@
   transition: border-color 160ms ease;
 }
 
-.f-form:hover {
-  border-color: var(--f-set-type-near);
-}
-
 .f-form:focus-within {
-  border-color: var(--f-set-type-now);
+  border-color: rgb(var(--yl-fg) / 22%);
 }
 
 /* In a list it stands clear of the rows beside it, as a row's light does. */
@@ -81,7 +77,7 @@
 .f-form .f-form__text {
   display: block;
   field-sizing: content;
-  min-height: 84px;
+  min-height: 74px;
   max-height: min(320px, 44vh);
   padding: 2px var(--f-form-pad) 12px;
   overflow-y: auto;
@@ -382,8 +378,26 @@
   pointer-events: none;
 }
 
-.f-form__step > .f-form__choices {
+.f-form__step > :is(.f-form__choices, .f-form__hint, .yl-set__ask) {
   padding: 0 var(--f-form-pad) 2px calc(var(--f-form-pad) + 22px);
+}
+
+/* A step that begins with a choice: its number stands beside that. */
+.f-form__number + .f-form__choices {
+  padding-top: 8px;
+  padding-right: 40px;
+}
+
+.f-form__number:has(+ .f-form__choices) {
+  top: 12px;
+}
+
+.f-form__number:has(+ .f-form__choices) ~ .f-form__drop {
+  top: 9px;
+}
+
+.f-form__choices ~ .f-form__text[data-small] {
+  padding-block: 4px 2px;
 }
 
 .f-form .f-form__drop {
@@ -426,7 +440,11 @@
   height: 14px;
 }
 
-.f-form .f-form__add:hover {
+.f-form .f-form__add:disabled {
+  color: var(--nd-text-3);
+}
+
+.f-form .f-form__add:not(:disabled):hover {
   background: var(--f-set-fill);
   color: var(--nd-text);
 }

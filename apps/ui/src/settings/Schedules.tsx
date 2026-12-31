@@ -403,19 +403,31 @@ function ScheduleRow({
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
-            <p className="yl-set__note">
-              {whenText(schedule.when)} · {project?.name ?? schedule.cwd}
+            <p className="f-sched-says">
+              {whenText(schedule.when)} in {project?.name ?? folderName(schedule.cwd)}, with{' '}
+              {modelName(schedule.agent, schedule.model)}. {accessName(schedule.mode)}.
             </p>
-            <p className="yl-set__note">
-              {modelName(schedule.agent, schedule.model)} · {accessName(schedule.mode)}
-            </p>
-            {steps && (
-              <p className="yl-set__note">
-                Then{' '}
-                {steps
-                  .map((step) => (step.ask ? `${step.name} (asks first)` : step.name))
-                  .join(', ')}
-              </p>
+            {steps ? (
+              <ol className="f-sched-steps">
+                <li>{schedule.prompt}</li>
+                {steps.map((step, at) => (
+                  <li key={at}>
+                    {step.prompt}
+                    {(step.ask || step.agent) && (
+                      <span>
+                        {[
+                          ...(step.ask ? ['Asks you first'] : []),
+                          ...(step.agent
+                            ? [`In a new chat with ${modelName(step.agent, step.model ?? '')}`]
+                            : []),
+                        ].join(' · ')}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="f-sched-words">{schedule.prompt}</p>
             )}
             {progress && (
               <div className="yl-set__ask f-sched-wrap">
@@ -772,7 +784,7 @@ function ScheduleForm({
       onCancel={onDone}
     >
       {/* Until it is given one it goes by its first words. */}
-      <Title value={name} placeholder={nameOf(prompt) || 'Name'} onChange={setName} />
+      <Title value={name} placeholder="Name (optional)" onChange={setName} />
       <Text
         label="Prompt"
         value={prompt}

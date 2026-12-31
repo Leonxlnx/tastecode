@@ -9,11 +9,12 @@ import type { FleetState, FleetWorkflow } from '@harness/contracts'
 import { useCallback, useState } from 'react'
 import { copyText } from '../../clipboard'
 import { Fold, FoldEach } from '../../Fold'
-import { PlusIcon, RunningIcon } from '../../icons'
+import { RunningIcon } from '../../icons'
 import { ChevronIcon } from '../../pages/NavIcons'
 import { Heading } from '../../Settings'
 import { Acts } from '../../settings/Acts'
 import { useEscapeCloses } from '../../settings/escape'
+import { AddRow, InPlace } from '../../settings/Form'
 import '../../styles/features/fleet-workflows.css'
 import { fleetAction, useFleet } from './store'
 import { WorkflowForm } from './WorkflowForm'
@@ -53,39 +54,33 @@ function Workflows({ state }: { state: FleetState }) {
           </Fold>
           <FoldEach items={state.workflows} keyOf={(workflow) => workflow.id}>
             {(workflow) => (
-              <WorkflowRow
-                state={state}
-                workflow={workflow}
-                onEdit={() => {
-                  setForm(workflow)
-                }}
-              />
+              <InPlace
+                form={
+                  form !== null &&
+                  form !== 'new' &&
+                  form.id === workflow.id && (
+                    <WorkflowForm
+                      key={workflow.id}
+                      state={state}
+                      editing={form}
+                      onDone={closeForm}
+                    />
+                  )
+                }
+              >
+                <WorkflowRow state={state} workflow={workflow} onEdit={() => setForm(workflow)} />
+              </InPlace>
             )}
           </FoldEach>
         </div>
-        <button
-          className="yl-set__add"
-          aria-expanded={open}
-          disabled={none && !open}
-          onClick={() => {
-            setForm(open ? null : 'new')
-          }}
+        <AddRow
+          label="New workflow"
+          open={form === 'new'}
+          disabled={none}
+          onOpen={() => setForm('new')}
         >
-          <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
-            <PlusIcon />
-          </span>
-          New workflow
-        </button>
-        <Fold>
-          {open && (
-            <WorkflowForm
-              key={form === 'new' ? 'new' : form.id}
-              state={state}
-              editing={form === 'new' ? null : form}
-              onDone={closeForm}
-            />
-          )}
-        </Fold>
+          <WorkflowForm key="new" state={state} editing={null} onDone={closeForm} />
+        </AddRow>
       </div>
     </>
   )
