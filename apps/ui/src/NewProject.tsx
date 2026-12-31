@@ -266,12 +266,12 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
         aria-label="New project"
         data-closing={closing || undefined}
         onDragOver={(e) => {
-          if (set || !foldersIn(e.dataTransfer)) return
+          if (set || !foldersIn(e.dataTransfer, true)) return
           e.preventDefault()
           e.dataTransfer.dropEffect = 'copy'
         }}
         onDrop={(e) => {
-          if (set || !foldersIn(e.dataTransfer)) return
+          if (set || !foldersIn(e.dataTransfer, true)) return
           e.preventDefault()
           void takeDropped(Array.from(e.dataTransfer.files))
         }}

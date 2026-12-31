@@ -15,14 +15,24 @@ import { sayNotice } from './store'
  * goes to the chat box too, as it would have there.
  */
 
-/** How many things of this drag may be folders; 0: none, or no shell that could open them. */
-export function foldersIn(transfer: DataTransfer | null): number {
+/** The types of files that folders are named like: `three.js` is typed as a script, folder or not. */
+const NAMED_LIKE_A_FILE = /^text\/|mpeg-tts$/
+
+/**
+ * How many things of this drag may be folders; 0: none, or no shell that could open them. Where
+ * files have no use (`only`), one that is named like a file may be a folder too. Once they are
+ * dropped the engine tells a folder by itself, whatever it is called.
+ */
+export function foldersIn(transfer: DataTransfer | null, only = false): number {
   if (!transfer || !Array.from(transfer.types).includes('Files')) return 0
   if (typeof shell()?.dropped !== 'function') return 0
   const items = Array.from(transfer.items ?? [])
   // No list of items to read (an older engine): offered, and the shell sorts it out.
   if (items.length === 0) return 1
-  return items.filter((item) => item.kind === 'file' && item.type === '').length
+  const files = items.filter((item) => item.kind === 'file')
+  const folders = files.filter((item) => item.type === '' || item.webkitGetAsEntry?.()?.isDirectory)
+  if (folders.length || !only) return folders.length
+  return files.filter((item) => NAMED_LIKE_A_FILE.test(item.type)).length
 }
 
 const shell = () => (typeof window === 'undefined' ? undefined : window.yolren)
@@ -86,11 +96,12 @@ export function useFolderDrop(onDropped: (project: string | undefined, files: Fi
   const on = (e: DragEvent): FolderDrag | null => {
     const target = e.target instanceof Element ? e.target : null
     const attach = !!target?.closest('form.yl-chat')
-    const folders = e.defaultPrevented && !attach ? 0 : foldersIn(e.dataTransfer)
+    const side = !!target?.closest('.nd-rail')
+    const folders = e.defaultPrevented && !attach ? 0 : foldersIn(e.dataTransfer, side)
     if (!folders || document.querySelector(COVERED)) return null
     return {
       folders,
-      side: !!target?.closest('.nd-rail'),
+      side,
       box: attach || !!document.querySelector('.yl-page[data-on] .yl-chat__field'),
       attach,
     }

@@ -782,9 +782,9 @@ export function Composer({
       if (!page.contains(e.relatedTarget as Node | null)) setDropping(false)
     }
     const drop = (e: DragEvent) => {
+      setDropping(false)
       if (!elsewhere(e)) return
       e.preventDefault()
-      setDropping(false)
       attachDropped.current(e.dataTransfer!.files)
     }
     page.addEventListener('dragover', over)

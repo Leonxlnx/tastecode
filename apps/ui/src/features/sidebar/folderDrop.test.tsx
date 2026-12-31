@@ -20,7 +20,7 @@ const { FolderDropArea } = await import('./FolderDropArea')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-type Item = { kind: string; type: string }
+type Item = { kind: string; type: string; webkitGetAsEntry?: () => { isDirectory: boolean } | null }
 /** What the system hands a drag from its file manager: a folder is an item with no type. */
 const transfer = (items: Item[], types = ['Files']) =>
   ({
@@ -32,6 +32,9 @@ const transfer = (items: Item[], types = ['Files']) =>
 
 const FOLDER = { kind: 'file', type: '' }
 const PICTURE = { kind: 'file', type: 'image/png' }
+/** A folder called `three.js`: typed as a script, and only once it is dropped known as a folder. */
+const NAMED = { kind: 'file', type: 'text/javascript', webkitGetAsEntry: () => null }
+const NAMED_DROPPED = { ...NAMED, webkitGetAsEntry: () => ({ isDirectory: true }) }
 
 let look: (files: File[]) => Promise<DroppedThing[]>
 const bridge = () => (window as unknown as { yolren?: { dropped?: unknown } }).yolren
@@ -55,6 +58,13 @@ describe('what a drag may carry', () => {
   it('counts the things that may be folders', () => {
     expect(foldersIn(transfer([FOLDER]))).toBe(1)
     expect(foldersIn(transfer([PICTURE, FOLDER, FOLDER]))).toBe(2)
+  })
+
+  it('knows a folder that is named like a file once it is dropped, and may take it where files have no use', () => {
+    expect(foldersIn(transfer([NAMED]))).toBe(0)
+    expect(foldersIn(transfer([NAMED]), true)).toBe(1)
+    expect(foldersIn(transfer([PICTURE]), true)).toBe(0)
+    expect(foldersIn(transfer([NAMED_DROPPED, PICTURE]))).toBe(1)
   })
 
   it('is nothing for typed files only, a drag of text, and outside the desktop app', () => {
@@ -162,6 +172,15 @@ describe('folders dropped on the window', () => {
     expect(onDropped.mock.calls[0]![0]).toBe('E:\\drop\\f1')
     expect(onDropped.mock.calls[0]![1].map((file) => file.name)).toEqual(['f0'])
     expect(notices).toEqual([])
+  })
+
+  it('opens a folder that is named like a file, beside the chat box and on the sidebar', async () => {
+    look = async (files) => files.map((file) => ({ name: file.name, folder: '/work/three.js' }))
+    await drop(at('#words'), transfer([NAMED_DROPPED]))
+    fire('dragover', at('#side'), transfer([NAMED]))
+    expect(area()!.textContent).toBe('Open folder')
+    await drop(at('#side'), transfer([NAMED_DROPPED]))
+    expect(opened.paths).toEqual([['/work/three.js'], ['/work/three.js']])
   })
 
   it('has no use for a file on the sidebar, and says which it left', async () => {

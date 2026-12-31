@@ -833,6 +833,49 @@ describe('a file dropped on a chip', () => {
   })
 })
 
+describe('what is dropped beside the box', () => {
+  const bridge = window as unknown as { yolren?: unknown }
+  const script = new File(['a'], 'three.js', { type: 'text/javascript' })
+  const fire = (type: string, isDirectory: boolean | null) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    const entry = isDirectory === null ? null : { isDirectory }
+    Object.assign(event, {
+      dataTransfer: {
+        types: ['Files'],
+        items: [{ kind: 'file', type: script.type, webkitGetAsEntry: () => entry }],
+        files: [script],
+      },
+    })
+    return act(async () => void shell.querySelector('.yl-page')!.dispatchEvent(event))
+  }
+  const lit = () => shell.querySelector('.yl-chat')!.hasAttribute('data-drop')
+
+  it.each([
+    ['is attached when it is a file', false, ['three.js']],
+    ['is left to the window when it is a folder, even one named like a file', true, []],
+  ])('%s', async (_name, folder, attached) => {
+    await act(async () =>
+      root.render(
+        <div className="yl-page">
+          <Composer chat={chatOf({})} info={info} />
+        </div>,
+      ),
+    )
+    field = shell.querySelector<HTMLElement>('.yl-chat__field')!
+    bridge.yolren = { dropped: async () => [], pathForFile: () => '' }
+    try {
+      // What it is, is only known once it is dropped.
+      await fire('dragover', null)
+      expect(lit()).toBe(true)
+      await fire('drop', folder)
+    } finally {
+      delete bridge.yolren
+    }
+    expect(lit()).toBe(false)
+    expect(chips().map((chip) => chip.textContent)).toEqual(attached)
+  })
+})
+
 describe('a message handed back to a box out of sight', () => {
   it('leaves the caret where you type', async () => {
     await act(async () =>
