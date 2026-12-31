@@ -976,6 +976,9 @@ export type DesktopBridge = {
   trash(path: string): Promise<boolean>
   reveal(path: string): void
   pathForFile(file: File): string
+  /** A picture the page cannot open by itself (an iPhone's HEIC), as the system reads it: a data
+      URL of a JPEG, at most a large screen's size. Null where the system cannot read it either. */
+  pictureOf?(file: File): Promise<string | null>
   popOut(): void
   setPinned(pinned: boolean): void
   /** `silent`: without the sound the system plays with a notification. */
