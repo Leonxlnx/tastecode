@@ -38,6 +38,39 @@ export const BellIcon = () => (
   </Solid>
 )
 
+/** It rings for nobody: the bell with a stroke through it. */
+export const BellOffIcon = () => (
+  <Solid cut={<path d="M1.2 2.9 13.9 15.6" strokeWidth="1.7" />}>
+    <path d="M8 1.2a4.7 4.7 0 0 1 4.7 4.7c0 2.1.4 3.2 1.2 4.1.6.8.1 1.9-.9 1.9H3c-1 0-1.5-1.1-.9-1.9.8-.9 1.2-2 1.2-4.1A4.7 4.7 0 0 1 8 1.2Z" />
+    <path d="M5.8 13h4.4a2.3 2.3 0 0 1-4.4 0Z" />
+    <path
+      d="M2.3 1.8 14.2 13.7"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+    />
+  </Solid>
+)
+
+export const DoneIcon = () => (
+  <Solid cut={<path d="m5.2 8.3 2 2 3.7-4.4" />}>
+    <Disc />
+  </Solid>
+)
+
+export const AsksIcon = () => (
+  <Solid cut={<path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.1M8 11.3h.01" />}>
+    <Disc />
+  </Solid>
+)
+
+export const ErrorIcon = () => (
+  <Solid cut={<path d="M8 4.7v3.9M8 11.2h.01" />}>
+    <Disc />
+  </Solid>
+)
+
 /** A model: the solid the Models page has. */
 export const ModelIcon = () => (
   <Solid>
