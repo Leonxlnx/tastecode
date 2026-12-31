@@ -89,7 +89,7 @@ export function putAwayWords(done: number, of: number, until?: string) {
         : `${chatsWords(done)} snoozed until ${until}`
   const left = of - done
   if (left <= 0) return what
-  return `${what}. ${left} pinned or at work ${left === 1 ? 'stays' : 'stay'}`
+  return `${what}. ${left} ${left === 1 ? 'stays' : 'stay'}: pinned or at work`
 }
 
 /** What deleting them would lose beyond their messages. */

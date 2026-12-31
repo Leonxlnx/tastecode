@@ -297,7 +297,7 @@ describe('what is done with all of them', () => {
     for (const id of ['c1', 'c2', 'c3', 'c4', 'c5']) await click(main(id), { ctrlKey: true })
     await click(tool('Archive'))
     expect(sent('chat.archive').map((one) => one.chat)).toEqual(['c1', 'c5'])
-    expect(notice()).toBe('2 chats archived. 3 pinned or at work stay')
+    expect(notice()).toBe('2 chats archived. 3 stay: pinned or at work')
     expect(barOpen()).toBe(false)
     line.sent.length = 0
     await undo()
