@@ -51,7 +51,15 @@ describe('a subagent', () => {
     expect(helperTitle(helper({ name: 'general-purpose' }))).toBe('General purpose')
     expect(helperFacts(helper({ name: 'general-purpose' }))).toEqual([])
     expect(helperFacts(helper({ task: 'Look', name: 'Euclid' }))).toEqual(['Euclid'])
-    expect(helperTitle(helper())).toBe('Subagent')
+    expect(helperTitle(helper())).toBe('No title given')
+    expect(helperFacts(helper({ name: 'explore', type: 'explore' }))).toEqual([])
+    expect(helperFacts(helper({ task: 'explore', type: 'explore' }))).toEqual([])
+  })
+
+  it('says its sort without the plugin it comes from, and never so long that its model goes', () => {
+    const sort = (type: string) => helperFacts(helper({ task: 'Look', type }))[0]!
+    expect(sort('feature-dev:code-reviewer')).toBe('Code reviewer')
+    expect(sort('agent-creator-with-a-very-long-type-name')).toBe('Agent creator with a very long…')
   })
 
   it('says what it does by its own words, else by its tool', () => {
@@ -70,6 +78,22 @@ describe('a subagent', () => {
     })
     expect(failureOf(helper({ state: 'failed', report: ' \n ' }))).toBeUndefined()
     expect(failureOf(helper({ state: 'done', report }))).toBeUndefined()
+  })
+
+  it('says an error as a service sent it in plain words', () => {
+    const line = (report: string) => failureOf(helper({ state: 'failed', report }))?.line
+    const sent = (status: number, type: string, message: string) =>
+      `API Error: ${status} ${JSON.stringify({ type: 'error', error: { type, message } })}`
+    expect(line(sent(529, 'overloaded_error', 'Overloaded'))).toBe(
+      'The model is very busy right now.',
+    )
+    expect(line(sent(400, 'invalid_request_error', 'The image is "too" big'))).toBe(
+      'The image is "too" big',
+    )
+    // Words of its own stay as they are, whatever they name.
+    expect(line('The connection was closed twice, see a.ts')).toBe(
+      'The connection was closed twice, see a.ts',
+    )
   })
 })
 

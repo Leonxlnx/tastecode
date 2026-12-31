@@ -388,7 +388,8 @@ button.f-work__chatline:hover {
   text-align: right;
 }
 
-.f-flow__agent[data-state='failed'] .f-flow__when {
+.f-flow__agent[data-state='failed'] .f-flow__when,
+.f-flow__failed {
   color: var(--yl-error);
 }
 
@@ -426,6 +427,12 @@ button.f-work__chatline:hover {
 
 .f-flow__more .f-subagents-words {
   font-size: 12.5px;
+}
+
+/* An error as it was sent, under what it says. */
+.f-flow__own {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .f-flow__talk {

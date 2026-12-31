@@ -2,14 +2,17 @@
  * What a workflow did, on its page (Helper.tsx): what it is for, how far it is, and its agents by
  * phase, each with its state, its model and its time. An agent opens in place to what it was
  * asked, what it does now and its result, and leads to its conversation where that can be read.
- * The phase at work stands open, and one something failed in; the others are a line each.
+ * The phase at work stands open while it runs, and after that one something failed in; the others
+ * are a line each.
  */
 import type { ReactNode } from 'react'
 import type { ChatHelper, ChatWorkflow, ChatWorkflowAgent } from '@yolren/contracts'
 import { Markdown } from '../chat/Markdown'
 import { Clock } from '../features/subagents/parts'
 import { Progress } from '../features/work/parts'
+import { sortName } from '../features/work/names'
 import {
+  failureOf,
   HELPER_ENDS,
   lasted,
   modelOf,
@@ -41,18 +44,22 @@ export function phasesOf({ phases = [], agents = [] }: ChatWorkflow): Phase[] {
 
 const isOver = (agent: ChatWorkflowAgent) => agent.state !== 'queued' && agent.state !== 'running'
 
-/** "3 of 10 done", "8 agents", "2 failed". */
-function doneWords(agents: readonly ChatWorkflowAgent[], running: boolean): string {
-  if (agents.length === 0) return running ? 'Not started' : 'Not reached'
-  const over = agents.filter(isOver).length
-  const failed = agents.filter((one) => one.state === 'failed').length
-  const all = over === agents.length
-  return [
-    all ? plural(agents.length, 'agent') : `${over} of ${agents.length} done`,
-    failed && `${failed} failed`,
-  ]
-    .filter(Boolean)
-    .join(' · ')
+/** "3 of 10 done", "8 agents · 2 failed". */
+function Done({ of, running }: { of: readonly ChatWorkflowAgent[]; running: boolean }) {
+  if (of.length === 0) return running ? 'Not started' : 'Not reached'
+  const over = of.filter(isOver).length
+  const failed = of.filter((one) => one.state === 'failed').length
+  return (
+    <>
+      {over === of.length ? plural(of.length, 'agent') : `${over} of ${of.length} done`}
+      {failed > 0 && (
+        <>
+          {' · '}
+          <span className="f-flow__failed">{failed} failed</span>
+        </>
+      )}
+    </>
+  )
 }
 
 /** What of it was opened or closed by hand; the rest goes by what happens in it. */
@@ -80,7 +87,7 @@ export function WorkflowAgents({
     (agents.length > 0 &&
       ((workflow.agents?.length ?? 0) <= FEW ||
         key === `${now}` ||
-        agents.some((one) => one.state === 'running' || one.state === 'failed')))
+        agents.some((one) => one.state === (running ? 'running' : 'failed'))))
   const rows = (agents: readonly ChatWorkflowAgent[]) =>
     agents.map((agent) => (
       <AgentRow
@@ -122,7 +129,9 @@ export function WorkflowAgents({
                     )}
                   </span>
                   <span className="f-flow__name">{phase.name ?? 'Other agents'}</span>
-                  <span className="f-flow__when">{doneWords(phase.agents, running)}</span>
+                  <span className="f-flow__when">
+                    <Done of={phase.agents} running={running} />
+                  </span>
                 </button>
               </h3>
               {isOpen(phase) && <div role="list">{rows(phase.agents)}</div>}
@@ -164,14 +173,14 @@ function AgentRow({
           ? long || HELPER_ENDS.done
           : [HELPER_ENDS[state], long].filter(Boolean).join(' · ')
   const facts = [
-    agent.type,
+    agent.type && sortName(agent.type),
     modelOf(agent),
     agent.effort ? effortName(agent.effort) : '',
     stepsOf(agent),
     tokensOf(agent),
   ].filter(Boolean)
-  const line = state === 'running' ? agent.now : state === 'failed' ? agent.report : undefined
-  const title = agent.label ?? agent.type ?? 'Agent'
+  const line = state === 'running' ? agent.now : failureOf(agent)?.line
+  const title = agent.label ?? (agent.type ? sortName(agent.type) : 'Agent')
   return (
     <div className="f-flow__agent" role="listitem" data-state={state}>
       <button
@@ -232,13 +241,21 @@ export function Said({ label, text }: { label: string; text: string | undefined 
   ) : null
 }
 
-/** What came of it, or why it failed. */
-export function Report({ helper }: { helper: { state: string; report?: string | undefined } }) {
-  return helper.report ? (
-    <Section label={helper.state === 'failed' ? 'Why it failed' : 'Result'}>
-      <div className="yl-msg yl-msg--agent yl-side__say">
-        <Markdown text={helper.report} />
-      </div>
+/** What came of it, or why it failed: in plain words where those are known, and in its own. */
+export function Report({ helper }: { helper: Pick<ChatWorkflowAgent, 'state' | 'report'> }) {
+  const failure = failureOf(helper)
+  if (!helper.report) return null
+  const plain = failure && !failure.whole.startsWith(failure.line)
+  return (
+    <Section label={failure ? 'Why it failed' : 'Result'}>
+      {plain && <p className="f-subagents-words">{failure.line}</p>}
+      {plain ? (
+        <p className="f-subagents-note f-flow__own">{failure.whole}</p>
+      ) : (
+        <div className="yl-msg yl-msg--agent yl-side__say">
+          <Markdown text={helper.report} />
+        </div>
+      )}
     </Section>
-  ) : null
+  )
 }

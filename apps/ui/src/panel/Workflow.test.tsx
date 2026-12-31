@@ -51,7 +51,7 @@ function page(workflow: ChatWorkflow, state: ChatHelper['state'] = 'running') {
   return { all, texts, press }
 }
 
-it('has its agents by phase, with the one at work and what failed open', () => {
+it('has its agents by phase, with the one at work open', () => {
   const { texts, press } = page(FLOW)
   expect(texts('.f-flow__head')).toEqual([
     'Map4 agents',
@@ -63,6 +63,23 @@ it('has its agents by phase, with the one at work and what failed open', () => {
   expect(texts('.f-flow__title')).toHaveLength(18)
   press('.f-flow__head', 'Review')
   expect(texts('.f-flow__title')).toEqual(['map 0', 'map 1', 'map 2', 'map 3'])
+})
+
+it('keeps to what works while it runs, and opens what failed once it is over', () => {
+  // The first of the ones that mapped failed, long before the review began.
+  const agents = AGENTS.map((one, at) => (at === 0 ? { ...one, state: 'failed' as const } : one))
+  const open = (state: ChatHelper['state'], list: ChatWorkflowAgent[]) => {
+    const { all } = page({ ...FLOW, agents: list }, state)
+    const heads = all('.f-flow__head').filter((one) => one.getAttribute('aria-expanded') === 'true')
+    const names = heads.map((one) => one.querySelector('.f-flow__name')!.textContent)
+    act(() => root!.unmount())
+    return names
+  }
+  expect(open('running', agents)).toEqual(['Review'])
+  const over = agents.map((one) =>
+    one.state === 'failed' ? one : { ...one, state: 'done' as const },
+  )
+  expect(open('done', over)).toEqual(['Map', 'Review'])
 })
 
 it('says of a phase none of its agents ran in whether that comes yet', () => {
@@ -96,6 +113,17 @@ it('opens an agent to what it was asked, what it does and its result', () => {
   expect(talks).toEqual(['Check the menu'])
   press('.f-flow__row', 'Check the list')
   expect(texts('.f-flow__more')[1]).toBe('Why it failedNo such file.')
+})
+
+it('says why an agent failed in plain words, and what it was sent under them once opened', () => {
+  const sent = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+  const failed = agent('Check it', 'failed', { report: sent, type: 'dev:code-reviewer' })
+  const { texts, press } = page({ total: 1, ended: 1, failed: 1, agents: [failed] })
+  expect(texts('.f-work__line')).toEqual(['The model is very busy right now.'])
+  press('.f-flow__row', 'Check it')
+  expect(texts('.f-flow__more')).toEqual([
+    `Code reviewerWhy it failedThe model is very busy right now.${sent}`,
+  ])
 })
 
 it('keeps agents told of no phase, after those that were', () => {

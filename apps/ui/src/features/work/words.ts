@@ -7,7 +7,8 @@ import type { ChatHelper, ChatWorkflow, ChatWorkflowAgent } from '@yolren/contra
 import { count, took } from '../../chat/store'
 import { effortName } from '../../models'
 import type { Task } from '../../tasks'
-import { plainName } from './names'
+import { whyFailed } from '../../chat/whyFailed'
+import { plainName, sortName } from './names'
 
 export const plural = (n: number, one: string) => `${count(n)} ${one}${n === 1 ? '' : 's'}`
 
@@ -37,18 +38,22 @@ const firstLine = (text: string | undefined) =>
 export const isWorkflow = (helper: ChatHelper) =>
   helper.workflow !== undefined || helper.name === 'Workflow'
 
+const UNTITLED = 'No title given'
+
 /** What it is about: what it was asked to do, else its name. A workflow goes by its own. */
 export function helperTitle(helper: ChatHelper): string {
   if (helper.workflow?.name) return plainName(helper.workflow.name)
-  return helper.task || (helper.name ? plainName(helper.name) : 'Subagent')
+  return helper.task || (helper.name ? plainName(helper.name) : UNTITLED)
 }
 
 export const helperKind = (helper: ChatHelper) => (isWorkflow(helper) ? 'Workflow' : 'Subagent')
 
-/** What sort of agent it is; one without a sort goes by the name it was given. */
+/** What sort of agent it is; one without a sort goes by the name it was given. Not what its title
+    says already. */
 function sortOf(helper: ChatHelper): string {
   const sort = helper.type ?? (helper.task ? helper.name : undefined)
-  return sort ? plainName(sort) : ''
+  const same = sort && plainName(sort).toLowerCase() === helperTitle(helper).toLowerCase()
+  return sort && !same ? sortName(sort) : ''
 }
 
 /** Its model by its own name. */
@@ -101,12 +106,25 @@ export function doingOf(helper: ChatHelper): string {
   return firstLine(helper.report) ?? helper.now ?? ''
 }
 
-/** Why a failed one failed: its report (the error it ended on), its first line and all of it. */
-export function failureOf(helper: ChatHelper): { line: string; whole: string } | undefined {
-  if (helper.state !== 'failed') return undefined
-  const whole = helper.report?.trim()
+/** An error as a service sent it: `API Error: 529 {"type":"error","error":{…}}`. */
+const SENT = /^API Error\b|\{\s*"/
+const MESSAGE = /"message"\s*:\s*"((?:\\.|[^"\\])+)"/
+
+/** What an error says, for a person: known ones in plain words, else its own message. */
+function saidOf(line: string): string {
+  if (!SENT.test(line)) return line
+  const { said, own } = whyFailed(line)
+  return own ? said : (MESSAGE.exec(line)?.[1]?.replace(/\\(.)/g, '$1') ?? line)
+}
+
+/** Why a failed one failed: its report (the error it ended on), in one line and all of it. */
+export function failureOf(
+  one: Pick<ChatHelper, 'report'> & { state: ChatWorkflowAgent['state'] },
+): { line: string; whole: string } | undefined {
+  if (one.state !== 'failed') return undefined
+  const whole = one.report?.trim()
   const line = firstLine(whole)
-  return whole && line ? { line, whole } : undefined
+  return whole && line ? { line: saidOf(line), whole } : undefined
 }
 
 export const HELPER_ENDS: Record<Exclude<ChatHelper['state'], 'running'>, string> = {

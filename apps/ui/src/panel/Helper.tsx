@@ -18,7 +18,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react'
-import type { ChatHelper, ChatWorkflowAgent } from '@yolren/contracts'
+import type { ChatHelper, ChatItem, ChatWorkflowAgent } from '@yolren/contracts'
 import { Compacting } from '../chat/Compacting'
 import { followEnd, type Follower } from '../chat/follow'
 import { Notice, Question, Steps } from '../chat/items'
@@ -36,6 +36,7 @@ import { HelperMark } from '../features/work/parts'
 import { useWayBack } from '../features/work/wayBack'
 import {
   doingOf,
+  failureOf,
   HELPER_ENDS,
   helperFacts,
   helperKind,
@@ -248,6 +249,12 @@ export function HelperView({
   )
 }
 
+/** Whether a conversation's last words are these already. */
+function saidLast(items: readonly ChatItem[], words: string): boolean {
+  const last = items.findLast((one) => one.kind === 'text')
+  return last !== undefined && last.text.trim().startsWith(words)
+}
+
 /** A page with a conversation on it. `agent`: that of one agent of the workflow `helper` is. */
 function TalkPage({
   chat,
@@ -267,6 +274,7 @@ function TalkPage({
   const data = useChat(helper.transcript ? as : null)
   const running = helper.state === 'running'
   const talk = helper.transcript !== undefined && data.loaded && !data.missing
+  const failure = failureOf(helper)
   const body = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const follower = useRef<Follower | null>(null)
@@ -296,6 +304,10 @@ function TalkPage({
   return (
     <Page {...page} body={body} inner={inner}>
       {children}
+      {/* Its saved conversation ends where it broke off: what it broke on stands in no row. */}
+      {talk && helper.transcript === 'saved' && failure && !saidLast(data.items, failure.whole) && (
+        <Report helper={helper} />
+      )}
       {talk ? (
         <Talk as={as} items={data.items} running={running} helper={helper}>
           {active && helper.asking && (
