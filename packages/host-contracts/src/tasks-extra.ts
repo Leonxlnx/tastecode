@@ -14,6 +14,12 @@ export type BackgroundTaskRow = {
   /** The chat it belongs to, by its title. */
   chat: string
   startedAt: number
+  /** What it is, where its agent said. */
+  kind?: 'command' | 'monitor' | 'workflow' | 'agent' | 'tool'
+  /** The command line, where `description` is the agent's words for it. */
+  command?: string
+  /** The chat's row that started it. */
+  item?: string
 }
 
 /** A task that ended, with what its agent told of the end: what is absent, nobody said. */

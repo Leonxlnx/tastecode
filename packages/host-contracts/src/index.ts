@@ -642,6 +642,8 @@ export type ChatSummary = {
  */
 export type ChatBackground = {
   agents: number
+  /** How many of `agents` are workflows. */
+  workflows?: number
   commands: number
   /** When the oldest of it started. */
   since: number
