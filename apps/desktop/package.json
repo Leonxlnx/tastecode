@@ -139,6 +139,10 @@
         "to": "notification-state.ps1"
       },
       {
+        "from": "resources/notification-list.ps1",
+        "to": "notification-list.ps1"
+      },
+      {
         "from": "dist/feedback",
         "to": "feedback",
         "filter": [

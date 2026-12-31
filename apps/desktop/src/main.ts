@@ -47,6 +47,7 @@ import {
   type MacNotifications,
   type NotificationState,
 } from './notification-state.js'
+import { clearWindowsList, OldNotes } from './old-notes.js'
 import { noteId, SystemNotes, tagOfId, tagOfLaunch } from './system-notes.js'
 import { WindowFront } from './window-front.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
@@ -1573,15 +1574,21 @@ const systemNotes = new SystemNotes({
 /** What the system does with them now (notification-state.ts). */
 const notificationStates = new NotificationStates(() => {
   if (process.platform === 'win32')
-    return readWindows(notificationScript(), appUserModelId(app.isPackaged))
+    return readWindows(ownScript('notification-state.ps1'), appUserModelId(app.isPackaged))
   if (process.platform === 'darwin') return readMac(macNative())
   return Promise.resolve('unknown')
 })
 
-const notificationScript = () =>
-  app.isPackaged
-    ? path.join(process.resourcesPath, 'notification-state.ps1')
-    : path.join(here, '..', 'resources', 'notification-state.ps1')
+const ownScript = (file: string) =>
+  app.isPackaged ? path.join(process.resourcesPath, file) : path.join(here, '..', 'resources', file)
+
+/** What an earlier run left in Windows' list, taken out once its chat was seen (old-notes.ts). */
+const windowsOldNotes =
+  process.platform === 'win32'
+    ? new OldNotes((names) =>
+        clearWindowsList(ownScript('notification-list.ps1'), appUserModelId(app.isPackaged))(names),
+      )
+    : undefined
 
 let macPart: MacNotifications | undefined
 /** The same file as the setup window's glass: loaded when somebody asks. */
@@ -1602,6 +1609,7 @@ function showLuneriNotification(
   const playSound = () => {
     if (!sender.isDestroyed()) sender.send(LUNERI_CHANNELS.notificationSound)
   }
+  windowsOldNotes?.posted(noteId(note.tag, process.platform))
   systemNotes.post(note, {
     shown: () => {
       showOwnIcon()
@@ -1736,6 +1744,7 @@ registerLuneriIpc({
   notify: showLuneriNotification,
   notificationsSeen: (tags) => {
     systemNotes.seen(tags)
+    for (const tag of tags) windowsOldNotes?.seen(noteId(tag, process.platform))
     const old = tags.filter((tag) => oldNotes.delete(tag))
     if (old.length) Notification.remove(old.map((tag) => noteId(tag, process.platform)))
   },
