@@ -27,6 +27,8 @@
   left: 6px;
   width: calc(var(--nd-rail-now, var(--nd-rail-w)) - 12px);
   border-radius: calc(12px * var(--th-round, 1));
+  /* The rows are close together and would run into the words. */
+  background: color-mix(in srgb, var(--yl-ground) 78%, transparent);
 }
 
 .f-drop__words {
@@ -60,7 +62,7 @@
 }
 
 .f-drop[data-side] > .f-drop__words {
-  top: 10px;
+  top: calc(50% - 17px);
 }
 
 @media (prefers-reduced-motion: reduce) {
