@@ -105,7 +105,7 @@ html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-main > .yl-page {
   --yl-del: color-mix(in srgb, rgb(var(--yl-del-rgb)) 65%, var(--nd-text));
 }
 
-html[data-backdrop] .nd > .nd-rail .yl-crow[data-current] {
+html[data-backdrop] .nd > .nd-rail .yl-crow:is([data-current], [data-chosen]) {
   --nd-text-3: var(--nd-text);
 }
 
