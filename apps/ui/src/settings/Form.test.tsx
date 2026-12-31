@@ -124,6 +124,26 @@ describe('a form of Settings', () => {
     expect(away).toHaveBeenCalledOnce()
   })
 
+  it('lets what was opened after it close first', async () => {
+    const away = vi.fn()
+    const answered = vi.fn()
+    function Page({ asking }: { asking: boolean }) {
+      useEscapeCloses(true, away)
+      useEscapeCloses(asking, answered)
+      return <Sheet onCancel={away} />
+    }
+    act(() => root.render(<Page asking={false} />))
+    await folded()
+    await typeInto(field('Prompt'), 'A long one')
+    act(() => root.render(<Page asking />))
+    act(() => void closeInnermost())
+    expect(answered).toHaveBeenCalledOnce()
+    act(() => root.render(<Page asking={false} />))
+    act(() => void closeInnermost())
+    expect(away).not.toHaveBeenCalled()
+    expect(document.activeElement?.textContent).toBe('Cancel')
+  })
+
   it('is not sent twice while it is on its way', async () => {
     act(() => root.render(<Sheet />))
     await typeInto(field('Name'), 'One')

@@ -8,8 +8,8 @@ import { useEffect, useRef } from 'react'
 import { reachable } from '../pages/focusReturn'
 
 const open: Array<() => void> = []
-/** The forms that are asked before any of them closes. */
-const asks: Array<() => boolean> = []
+/** The forms that are asked before they close, and how many things were open as each came up. */
+const asks: Array<{ ask: () => boolean; under: number }> = []
 
 /** While `on`, Escape runs `close` (the latest one given) instead of closing Settings. */
 export function useEscapeCloses(on: boolean, close: () => void): void {
@@ -37,15 +37,15 @@ export function useEscapeCloses(on: boolean, close: () => void): void {
   }, [on])
 }
 
-/** For what words are written in: `ask` is called before Escape closes anything, wherever the keyboard
-    is, and says whether it took the key for itself (Form.tsx). */
+/** For what words are written in: `ask` is called before Escape closes it, wherever the keyboard is,
+    and says whether it took the key for itself (Form.tsx). */
 export function useAsksFirst(ask: () => boolean): void {
   const latest = useRef(ask)
   useEffect(() => {
     latest.current = ask
   })
   useEffect(() => {
-    const one = () => latest.current()
+    const one = { ask: () => latest.current(), under: open.length }
     asks.push(one)
     return () => void asks.splice(asks.indexOf(one), 1)
   }, [])
@@ -53,7 +53,8 @@ export function useAsksFirst(ask: () => boolean): void {
 
 /** Closes the innermost open thing; false when there is none. */
 export function closeInnermost(): boolean {
-  if (asks.some((ask) => ask())) return true
+  // Its page opens one thing for a form. What was opened after that lies over it, and closes first.
+  if (asks.some(({ ask, under }) => open.length <= under + 1 && ask())) return true
   const last = open.at(-1)
   if (!last) return false
   last()
