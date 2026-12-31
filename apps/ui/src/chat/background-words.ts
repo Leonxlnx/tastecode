@@ -47,9 +47,7 @@ export function finishedWords(
 }
 
 export const lostWords = (count: number) =>
-  count === 1
-    ? '1 background task stopped before it finished'
-    : `${count} background tasks stopped before they finished`
+  count === 1 ? '1 task stopped before it finished' : `${count} tasks stopped before they finished`
 
 /** What was lost, by the names the list carries: "pnpm test, Read the parser and 3 more". */
 export function lostNames({ count, names }: { count: number; names: readonly string[] }) {

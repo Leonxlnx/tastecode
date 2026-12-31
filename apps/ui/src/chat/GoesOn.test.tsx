@@ -124,7 +124,7 @@ describe('what a chat goes on with after its turn', () => {
         onSay={onSay}
       />,
     )
-    screen.getByText('2 background tasks stopped before they finished')
+    screen.getByText('2 tasks stopped before they finished')
     screen.getByText('pnpm test and Read the parser')
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(onSay).toHaveBeenCalledWith(CONTINUE)
@@ -157,7 +157,7 @@ describe('the words', () => {
     expect(finishedWords({ commands: 1 }, 'The login works.')).toBe(
       'The login works.\n1 command still running',
     )
-    expect(lostWords(1)).toBe('1 background task stopped before it finished')
+    expect(lostWords(1)).toBe('1 task stopped before it finished')
     expect(lostNames({ count: 1, names: ['pnpm test'] })).toBe('pnpm test')
     expect(lostNames({ count: 7, names: ['a', 'b'] })).toBe('a, b and 5 more')
   })
