@@ -64,7 +64,7 @@ export function SelectBar({
       onClick={() => onAct(id)}
     >
       {asking?.looking && id === 'remove' ? <RunningIcon kind="chase" /> : icon}
-      <Tip label={label} above />
+      <Tip label={label} />
     </button>
   )
 
@@ -152,7 +152,7 @@ export function SelectBar({
                       onClick={(e) => onMenu(e.currentTarget, e.detail === 0)}
                     >
                       <DotsIcon />
-                      <Tip label="More" above />
+                      <Tip label="More" />
                     </button>
                   </div>
                 </div>

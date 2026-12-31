@@ -30,8 +30,9 @@
   animation: yl-mark-in 160ms var(--nd-glide) backwards;
 }
 
+/* In the tick's colour: beside it a row under the pointer has the plain grey one. */
 .yl-crow[data-chosen] {
-  background-color: rgb(var(--yl-fg) / 5%);
+  background-color: color-mix(in srgb, var(--yl-accent) light-dark(9%, 17%), transparent);
 }
 
 .yl-crow[data-chosen] .yl-crow__main {

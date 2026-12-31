@@ -4,6 +4,7 @@
 .f-drop {
   --nd-rail-now: inherit;
   --nd-card-left: inherit;
+  --yl-said-h: inherit;
 
   position: absolute;
   z-index: 40;
@@ -39,8 +40,11 @@
 }
 
 .f-drop__words {
+  --yl-said-h: inherit;
+
   position: absolute;
-  top: 14px;
+  /* Below what is said at the page's top while the sidebar is closed. */
+  top: calc(14px + var(--yl-said-h));
   display: flex;
   align-items: center;
   gap: 8px;
