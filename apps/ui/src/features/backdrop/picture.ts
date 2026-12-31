@@ -16,7 +16,7 @@ const PIXELS_MAX = 220_000_000
 const AT_LEAST: Size = { width: 2560, height: 1600 }
 /** Its most pixels, and the longest edge every graphics card can draw. */
 const KEPT_PIXELS = 10_000_000
-const KEPT_EDGE = 8000
+export const KEPT_EDGE = 8000
 /** Shorter than this there is nothing to see in it. */
 const SHORTEST = 64
 /** The placeholder's longest edge: a few hundred bytes that are there before the picture is. */

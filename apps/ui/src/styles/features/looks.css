@@ -1,16 +1,62 @@
 /* ---------- Settings › Appearance: the app in small, and light and dark to press ---------- */
 .f-looks {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 152px;
-  gap: 14px;
+  grid-template-columns: minmax(0, 352fr) minmax(0, 304fr);
+  gap: 16px;
   align-items: stretch;
-  margin-bottom: 4px;
+  /* Clear of the page's top by the line around the chosen one. */
+  padding: 4px 0 12px;
+}
+
+/* It stays while the page goes on under it, so a choice further down is seen in it as well. In a low
+   window it would leave too little of the page. */
+@media (width >= 860px) and (height >= 620px) {
+  .f-looks {
+    position: sticky;
+    z-index: 4;
+    top: 0;
+    background: var(--f-set-ground);
+  }
+
+  .f-looks::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    right: 0;
+    left: 0;
+    height: 14px;
+    background: linear-gradient(
+      var(--f-set-ground),
+      color-mix(in srgb, var(--f-set-ground) 0%, transparent)
+    );
+    pointer-events: none;
+  }
+
+  /* The page's top is this one's then, and has no fade. */
+  .f-set__body:has(.f-looks) {
+    --f-set-over: 0px;
+  }
+}
+
+.f-looks__side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.f-looks__side > .f-set__choose {
+  margin: 0 0 0 -9px;
 }
 
 .f-looks button {
   display: block;
-  padding: 0;
   text-align: left;
+}
+
+.f-looks__one {
+  padding: 0;
 }
 
 .f-looks__pic {
@@ -30,25 +76,20 @@
   pointer-events: none;
 }
 
-.f-looks__big:focus-visible {
-  outline: 1.5px solid var(--nd-text);
-  outline-offset: 2px;
-  border-radius: 12px;
-}
-
 .f-looks__all {
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+  width: 100%;
 }
 
 .f-looks__one {
   position: relative;
+  flex: 1;
+  min-width: 0;
 }
 
 .f-looks__one > .f-looks__pic {
-  border-radius: 9px;
+  border-radius: 8px;
 }
 
 .f-looks__name {
@@ -76,7 +117,7 @@
   z-index: 1;
   inset: -3.5px;
   border: 1.5px solid var(--nd-text);
-  border-radius: 12.5px;
+  border-radius: 11px;
   opacity: 0;
   pointer-events: none;
 }
@@ -102,15 +143,6 @@
 @container settings (width < 520px) {
   .f-looks {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .f-looks__all {
-    flex-direction: row;
-  }
-
-  .f-looks__one {
-    flex: 1;
-    min-width: 0;
   }
 }
 

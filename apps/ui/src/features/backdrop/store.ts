@@ -13,7 +13,16 @@ import { host } from '../../host'
 import { isMainWindow } from '../../windowKind'
 import type { Look } from '../../theme'
 import { onThemes, themeColours } from '../themes/store'
-import { blobOf, blurred, dataUrlOf, preparePicture, PictureError, type Ready } from './picture'
+import {
+  blobOf,
+  blurPx,
+  blurred,
+  dataUrlOf,
+  KEPT_EDGE,
+  PictureError,
+  preparePicture,
+  type Ready,
+} from './picture'
 import { drawnOn, stageOf, type Point, type Size } from './place'
 import { laid, veilOf, type Paper, type Rgb, type Tone } from './veil'
 
@@ -182,15 +191,18 @@ const css = ([r, g, b]: Rgb, share?: number) =>
 export function veilTokens(look: Look, of: Pick<Backdrop, 'tone' | 'dim'>): Record<string, string> {
   const paper = paperOf(look)
   const veil = veilOf(look, of.tone, paper, of.dim)
+  const flat = laid(paper.ground, veil.ground, of.tone.mean)
   return {
     '--bd-ground': css(paper.ground, veil.ground),
+    '--bd-under': css(paper.ground),
     '--bd-home': css(paper.page, veil.home),
     '--bd-chat': css(paper.page, veil.chat),
     '--bd-home-share': `${veil.home}`,
     '--bd-chat-share': `${veil.chat}`,
     '--bd-soft': css(veil.soft),
     '--bd-faint': css(veil.faint),
-    '--bd-flat': css(laid(paper.ground, veil.ground, of.tone.mean)),
+    '--bd-flat': css(flat),
+    '--bd-flat-chat': css(laid(paper.page, veil.chat, flat)),
   }
 }
 
@@ -314,8 +326,12 @@ let rest = 0
 async function make(of: Backdrop, blur: number, fine: boolean) {
   const held = originalOf(of)
   if (blur === 0) return { blob: await held.blob, tone: of.sharp }
-  const { width } = drawnOn(stageOf(windowSize(), screenSize()), of.size)
-  return blurred(await held.bitmap!, blur, width, fine ? FINE_EDGE : LIVE_EDGE)
+  const { width, height } = drawnOn(stageOf(windowSize(), screenSize()), of.size)
+  // A little blur on a wide picture: as many pixels as are still told apart, or it would jump from
+  // sharp to soft with the first step of the slider.
+  const told = (Math.max(width, height) * devicePixelRatio) / Math.max(1, blurPx(blur) * 0.75)
+  const edge = fine ? Math.min(KEPT_EDGE, Math.max(FINE_EDGE, told)) : LIVE_EDGE
+  return blurred(await held.bitmap!, blur, width, Math.round(edge))
 }
 
 /** Draws the last blur asked for; one at a time, and what came meanwhile is left out. */

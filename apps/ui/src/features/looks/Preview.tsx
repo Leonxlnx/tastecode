@@ -1,11 +1,12 @@
 /**
- * The top of Settings › Appearance: the app in small with all that is chosen, and beside it the three
- * looks as pictures to press. The one in front shows the page that was changed last: another
- * headline brings New chat up, another size of text a chat; a press on it turns to the other.
+ * The top of Settings › Appearance: the app in small with all that is chosen, and beside it light and
+ * dark as pictures to press. It stays in sight while the page is scrolled, so that whatever is changed
+ * under it is seen in it; the page it shows is the one that was changed last, or the one asked for.
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { MAC, WINDOWS } from '../../system'
 import { setThemeChoice, useThemeChoice, type Look, type ThemeChoice } from '../../theme'
+import { Choose } from '../../settings/parts'
 import { useShownLook } from '../themes'
 import { Mini, ratioOf, useWindowShape, type MiniPage } from './Mini'
 
@@ -49,12 +50,16 @@ function LookPicture({ of, page }: { of: ThemeChoice; page: MiniPage }) {
   )
 }
 
+const PAGES: { id: MiniPage; label: string }[] = [
+  { id: 'chat', label: 'Chat' },
+  { id: 'home', label: 'New chat' },
+]
+
 export function Preview({ page, onPage }: { page: MiniPage; onPage: (page: MiniPage) => void }) {
   const [box, width] = useWidth()
   const shape = useWindowShape()
   const look = useShownLook()
   const choice = useThemeChoice()
-  const other = page === 'home' ? 'chat' : 'home'
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
     if (!step) return
@@ -66,38 +71,45 @@ export function Preview({ page, onPage }: { page: MiniPage; onPage: (page: MiniP
   }
   return (
     <div className="f-looks">
-      <button
-        type="button"
-        className="f-looks__big"
-        aria-label={other === 'home' ? 'Preview New chat' : 'Preview a chat'}
-        onClick={() => onPage(other)}
+      <span
+        ref={box}
+        className="f-looks__pic"
+        role="img"
+        aria-label={page === 'home' ? 'New chat as it looks now' : 'A chat as it looks now'}
+        style={{ aspectRatio: 1 / ratioOf(shape) }}
       >
-        <span ref={box} className="f-looks__pic" style={{ aspectRatio: 1 / ratioOf(shape) }}>
-          {width > 0 && <Mini look={look} page={page} width={width} />}
-        </span>
-      </button>
-      <div
-        className="f-looks__all"
-        role="radiogroup"
-        aria-label="Light or dark"
-        onKeyDown={onKeyDown}
-      >
-        {LOOKS.map((one) => (
-          <button
-            key={one.id}
-            type="button"
-            role="radio"
-            className="f-looks__one"
-            aria-checked={choice === one.id}
-            aria-label={one.about}
-            title={one.id === 'system' ? one.about : undefined}
-            tabIndex={choice === one.id ? 0 : -1}
-            onClick={() => setThemeChoice(one.id)}
-          >
-            <LookPicture of={one.id} page={page} />
-            <span className="f-looks__name">{one.label}</span>
-          </button>
-        ))}
+        {width > 0 && <Mini look={look} page={page} width={width} />}
+      </span>
+      <div className="f-looks__side">
+        <div
+          className="f-looks__all"
+          role="radiogroup"
+          aria-label="Light or dark"
+          onKeyDown={onKeyDown}
+        >
+          {LOOKS.map((one) => (
+            <button
+              key={one.id}
+              type="button"
+              role="radio"
+              className="f-looks__one"
+              aria-checked={choice === one.id}
+              aria-label={one.about}
+              title={one.id === 'system' ? one.about : undefined}
+              tabIndex={choice === one.id ? 0 : -1}
+              onClick={() => setThemeChoice(one.id)}
+            >
+              <LookPicture of={one.id} page={page} />
+              <span className="f-looks__name">{one.label}</span>
+            </button>
+          ))}
+        </div>
+        <Choose<MiniPage>
+          label="What the preview shows"
+          value={page}
+          options={PAGES}
+          onChange={onPage}
+        />
       </div>
     </div>
   )

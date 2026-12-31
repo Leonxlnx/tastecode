@@ -287,7 +287,7 @@
   /* Running out towards the box. */
   mask: linear-gradient(
     to top,
-    rgb(0 0 0 / calc(1 - 0.76 * var(--f-face-fade))) var(--f-home-under),
+    rgb(0 0 0 / calc(1 - var(--f-face-fades, 0.76) * var(--f-face-fade))) var(--f-home-under),
     #000 calc(var(--f-home-under) + var(--f-home-size) * 0.66)
   );
   transition:

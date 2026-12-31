@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest'
+import type { Look } from '../../theme'
+import { contrastOf, laid, MOST, READABLE, toneOf, veilOf, type Paper, type Rgb } from './veil'
+
+const PAPER: Record<Look, Paper> = {
+  dark: { ground: [9, 9, 9], page: [19, 19, 19], text: [230, 230, 231], soft: [162, 162, 166] },
+  light: { ground: [243, 244, 246], page: [255, 255, 255], text: [31, 31, 34], soft: [92, 92, 99] },
+}
+const LOOKS = ['dark', 'light'] as const
+
+const WIDE = 64
+/** A picture as its pixels, from what each place is. */
+const picture = (at: (x: number, y: number) => Rgb, share = 255) => {
+  const pixels = new Uint8ClampedArray(WIDE * WIDE * 4)
+  for (let i = 0; i < WIDE * WIDE; i++)
+    pixels.set([...at(i % WIDE, Math.floor(i / WIDE)), share], i * 4)
+  return pixels
+}
+/** The same numbers every time. */
+const noise = () => {
+  let seed = 7
+  return () => (seed = (seed * 16807) % 2147483647) / 2147483647
+}
+const next = noise()
+const any = () => Math.floor(next() * 256)
+const PICTURES: Record<string, Uint8ClampedArray> = {
+  white: picture(() => [255, 255, 255]),
+  black: picture(() => [0, 0, 0]),
+  print: picture((x, y) => ((x + y) % 2 ? [0, 0, 0] : [255, 255, 255])),
+  confetti: picture(() => [any(), any(), any()]),
+  red: picture(() => [255, 0, 0]),
+  blue: picture(() => [0, 0, 255]),
+  yellow: picture(() => [255, 255, 0]),
+  dusk: picture((x, y) => [40 + y * 3, 30 + y, 60 + x / 2]),
+}
+
+/** The contrast of `ink` in the worst place but one in 200, through what lies over the picture. */
+function worst(pixels: Uint8ClampedArray, ink: Rgb, through: (pixel: Rgb) => Rgb) {
+  const all: number[] = []
+  for (let i = 0; i < pixels.length; i += 4)
+    all.push(contrastOf(ink, through([pixels[i]!, pixels[i + 1]!, pixels[i + 2]!])))
+  return all.toSorted((a, b) => a - b)[Math.ceil(all.length * 0.005)]!
+}
+
+describe('the veil over a background picture', () => {
+  for (const look of LOOKS)
+    for (const [name, pixels] of Object.entries(PICTURES))
+      it(`keeps the quietest words readable on ${name}, ${look}`, () => {
+        const paper = PAPER[look]
+        const veil = veilOf(look, toneOf(pixels, WIDE), paper, 0)
+        const ground = (pixel: Rgb) => laid(paper.ground, veil.ground, pixel)
+        // A hair under the line is what rounding a colour to 8 bits costs.
+        const least = READABLE - 0.12
+        for (const ink of [veil.faint, veil.soft, paper.text]) {
+          expect(worst(pixels, ink, ground)).toBeGreaterThanOrEqual(least)
+          for (const page of [veil.home, veil.chat])
+            expect(
+              worst(pixels, ink, (pixel) => laid(paper.page, page, ground(pixel))),
+            ).toBeGreaterThanOrEqual(least)
+        }
+      })
+
+  it('lets more of a picture through that helps the words than of one that fights them', () => {
+    const of = (look: Look, name: string) =>
+      veilOf(look, toneOf(PICTURES[name]!, WIDE), PAPER[look], 0).ground
+    expect(of('dark', 'black')).toBeLessThan(0.4)
+    expect(of('dark', 'white')).toBeGreaterThan(0.6)
+    expect(of('light', 'white')).toBeLessThan(0.4)
+    expect(of('light', 'black')).toBeGreaterThan(0.6)
+    // Dark places of a mostly dark picture may be few: a lamp in the night still counts.
+    const lamp = picture((x, y) => (x < 8 && y < 8 ? [255, 255, 255] : [0, 0, 0]))
+    expect(veilOf('dark', toneOf(lamp, WIDE), PAPER.dark, 0).ground).toBeGreaterThan(0.6)
+  })
+
+  it('goes only further with the person’s own dim, and never closes', () => {
+    for (const look of LOOKS)
+      for (const pixels of Object.values(PICTURES)) {
+        const tone = toneOf(pixels, WIDE)
+        let before = veilOf(look, tone, PAPER[look], 0)
+        for (const dim of [20, 40, 60, 80, 100]) {
+          const veil = veilOf(look, tone, PAPER[look], dim)
+          for (const place of ['ground', 'home', 'chat'] as const) {
+            expect(veil[place]).toBeGreaterThanOrEqual(before[place])
+            expect(veil[place]).toBeLessThanOrEqual(MOST)
+          }
+          before = veil
+        }
+        expect(before.ground).toBe(MOST)
+      }
+  })
+
+  it('is quieter behind words than around them, and quieter over a restless picture', () => {
+    const calm = veilOf('dark', toneOf(PICTURES['dusk']!, WIDE), PAPER.dark, 0)
+    expect(calm.chat).toBeGreaterThan(calm.home)
+    const tone = toneOf(PICTURES['dusk']!, WIDE)
+    expect(veilOf('dark', { ...tone, busy: 1 }, PAPER.dark, 0).chat).toBeGreaterThan(calm.chat)
+  })
+
+  it('counts a see-through place as the page it lets through', () => {
+    const clear = toneOf(
+      picture(() => [255, 255, 255], 0),
+      WIDE,
+    )
+    expect(clear.bright).toBeLessThan(30)
+    expect(clear.dark).toBeGreaterThan(225)
+  })
+})

@@ -41,16 +41,22 @@ export const laid = (veil: Rgb, share: number, under: Rgb): Rgb => [
 
 /** The grounds the greys are worked out for; every theme's are close enough to one of them. */
 const REFERENCE: Record<Look, Rgb> = { dark: [15, 15, 15], light: [250, 250, 250] }
-/** About the share that lies over an ordinary picture. */
-const USUAL = 0.7
+/**
+ * The thinnest and the thickest veil there is, about. A colour counts as another grey under each: red
+ * is a mid grey to the eye, but the more black lies over it the darker a red it is next to that grey.
+ */
+const SHARES = [0.3, 0.9] as const
 /** One in 200 places may be brighter or darker than what is counted. */
 const LEFT_OUT = 0.005
 
-/** The grey that ends up as light as `pixel` once a usual veil of `look` lies over both. */
+/** The grey that is never easier on words than `pixel` is, whatever veil of `look` lies over both. */
 export function greyUnder(look: Look, pixel: Rgb): number {
   const veil = REFERENCE[look]
-  const seen = level(lightOf(laid(veil, USUAL, pixel)))
-  return Math.min(255, Math.max(0, (seen - veil[0] * USUAL) / (1 - USUAL)))
+  const greys = SHARES.map(
+    (share) => (level(lightOf(laid(veil, share, pixel))) - veil[0] * share) / (1 - share),
+  )
+  const worst = look === 'dark' ? Math.max(...greys) : Math.min(...greys)
+  return Math.min(255, Math.max(0, worst))
 }
 
 /** Measures a small copy of the picture (RGBA, row by row). See-through places show `REFERENCE`. */
@@ -68,7 +74,7 @@ export function toneOf(pixels: ArrayLike<number>, width: number): Tone {
     const own: Rgb = [pixels[at]!, pixels[at + 1]!, pixels[at + 2]!]
     bright[Math.round(greyUnder('dark', laid(own, share, REFERENCE.dark)))]!++
     dark[Math.round(greyUnder('light', laid(own, share, REFERENCE.light)))]!++
-    for (const c of [0, 1, 2] as const) sum[c]! += own[c]
+    for (const c of [0, 1, 2] as const) sum[c]! += own[c] * share + 128 * (1 - share)
     const grey = (own[0] + own[1] + own[2]) / 3
     if (i % width > 0) {
       steps += Math.abs(grey - before)
@@ -111,7 +117,8 @@ export interface Veil {
   /** The page's own colour on top of that, on New chat and in a chat. */
   home: number
   chat: number
-  /** Quiet words are a little stronger over a picture: the second and the third ink. */
+  /** Quiet words are stronger over a picture, so that less has to lie over it: the second and the
+      third ink. */
   soft: Rgb
   faint: Rgb
 }
@@ -130,8 +137,8 @@ function least(ink: Rgb, veil: Rgb, under: (share: number) => Rgb): number {
 
 /** What somebody sees of the picture at the very least: under this the page looks unfinished. */
 const FLOOR: Record<Look, { ground: number; home: number; chat: number }> = {
-  dark: { ground: 0.28, home: 0.1, chat: 0.5 },
-  light: { ground: 0.34, home: 0.18, chat: 0.55 },
+  dark: { ground: 0.28, home: 0.08, chat: 0.5 },
+  light: { ground: 0.34, home: 0.12, chat: 0.55 },
 }
 /** A restless picture is quieter behind words than its light alone asks for. */
 const QUIETER = 0.16
@@ -142,8 +149,8 @@ const up = (value: number) => Math.min(MOST, Math.ceil(value * 100) / 100)
 export function veilOf(look: Look, tone: Tone, paper: Paper, dim: number): Veil {
   const grey = look === 'dark' ? tone.bright : tone.dark
   const worst: Rgb = [grey, grey, grey]
-  const soft = laid(paper.text, 0.4, paper.soft)
-  const faint = laid(paper.text, 0.08, paper.soft)
+  const soft = laid(paper.text, 0.75, paper.soft)
+  const faint = laid(paper.text, 0.5, paper.soft)
   const further = Math.min(100, Math.max(0, dim)) / 100
   const more = (value: number) => value + (MOST - value) * further
 
