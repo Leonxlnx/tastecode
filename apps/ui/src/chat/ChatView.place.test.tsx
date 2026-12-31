@@ -174,6 +174,25 @@ describe('Find in chat', () => {
     expect(current()?.toString()).toBe('okapi')
   })
 
+  it('finds what a step failed with, which its closed row does not say', async () => {
+    const failed = { ...ran('r1', 'pnpm test'), state: 'failed', output: 'Error: a lost zebra' }
+    const passed = { ...ran('r2', 'pnpm build'), output: 'built an okapi' }
+    await history([
+      asked('u1', 'Go'),
+      failed as ChatItem,
+      passed as ChatItem,
+      said('m1', 'Done.'),
+      ended(1),
+    ])
+    await draw()
+    await find('zebra')
+    expect(count()).toBe('1/1')
+    expect([isOpen('work:turn:t1'), isOpen('r1'), isOpen('r2')]).toEqual([true, true, false])
+    // What other steps printed is read once they are opened.
+    await find('okapi')
+    expect(count()).toBe('None')
+  })
+
   it('opens a fold only when it stands on a match in it', async () => {
     await history([
       asked('u1', 'Look for the zebra'),

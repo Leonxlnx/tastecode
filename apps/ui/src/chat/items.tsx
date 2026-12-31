@@ -214,9 +214,9 @@ export { Folds }
 const FoldSeen = createContext(true)
 
 /** The long part of a fold that Find doesn't look through (a step's output, a file's changes,
-    what the agent thought). */
-function OnceOpened({ children }: { children: ReactNode }) {
-  return useContext(FoldSeen) ? children : null
+    what the agent thought). `found`: it does, as what a failed step said is looked for. */
+function OnceOpened({ children, found = false }: { children: ReactNode; found?: boolean }) {
+  return useContext(FoldSeen) || found ? children : null
 }
 
 /** A closed fold has a command only for Find: how its lines end matters once it is seen. */
@@ -538,7 +538,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
               {more}
             </p>
           )}
-          <OnceOpened>
+          <OnceOpened found={item.state === 'failed'}>
             {asking && item.hunks && item.hunks.length > 0 && (
               <p className="yl-tl__will">Will be written once you allow it</p>
             )}
