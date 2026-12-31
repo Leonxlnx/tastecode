@@ -1896,7 +1896,7 @@ export function NewDesign() {
       />
       <ZoomPill />
       {/* What happened in another chat meanwhile (features/notify). */}
-      <NotesInWindow onOpen={(id) => showChat.current(id)} />
+      <NotesInWindow low={settingsOpen} onOpen={(id) => showChat.current(id)} />
       {/* TasteCode's: what the window can do now, in the Mac's menu bar. */}
       <MenuBar
         settingsOpen={settingsOpen}

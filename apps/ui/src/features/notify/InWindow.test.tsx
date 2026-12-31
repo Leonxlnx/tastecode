@@ -83,6 +83,33 @@ describe('a note inside the window', () => {
     expect(cards()).toHaveLength(1)
   })
 
+  it('leaves the caret where you write, and hands the focus on as it is put away by keyboard', () => {
+    const box = document.createElement('textarea')
+    document.body.append(box)
+    box.focus()
+    show('a')
+    show('b')
+    // A press on a note doesn't take the focus.
+    const cross = page.querySelector<HTMLButtonElement>('.f-note__close')!
+    expect(
+      cross.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })),
+    ).toBe(false)
+    const opens = page.querySelectorAll<HTMLButtonElement>('.f-note__open')
+    const escape = () =>
+      act(() => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+        )
+      })
+    act(() => opens[0]!.focus())
+    escape()
+    expect(document.activeElement).toBe(opens[1])
+    escape()
+    expect(document.activeElement).toBe(box)
+    expect(cards()).toHaveLength(0)
+    box.remove()
+  })
+
   it('is one for each chat, a few at most, and those that need you outlive the others', () => {
     show('a', 'needs')
     show('a', 'needs')

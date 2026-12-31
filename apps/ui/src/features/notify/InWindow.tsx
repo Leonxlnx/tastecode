@@ -1,8 +1,9 @@
 /**
  * What happened in another chat while the window is in front of you (here.ts): a small card at the
  * window's top right with the chat's name and the words a notification would have. A press opens
- * the chat (or the page in Settings it is about: places.ts); the cross puts it away, and so does Escape while it has the focus. It goes by itself,
- * never while the pointer or the focus is on it, or while nobody is there to read it.
+ * the chat (or the page in Settings it is about: places.ts); the cross puts it away, and so does
+ * Escape while it has the focus. It goes by itself, never while the pointer or the focus is on it,
+ * or while nobody is there to read it.
  */
 import { useEffect, useRef } from 'react'
 import { FailedIcon, WaitingIcon } from '../../icons'
@@ -25,10 +26,13 @@ function Card({
   note,
   gone,
   onOpen,
+  onLeave,
 }: {
   note: HereNote
   gone: boolean
   onOpen: (tag: string) => void
+  /** It is put away: the focus on it goes on. */
+  onLeave: (card: HTMLElement | null) => void
 }) {
   const card = useRef<HTMLDivElement>(null)
   const { tag, n, kind } = note
@@ -44,6 +48,10 @@ function Card({
     return () => clearTimeout(timer)
   }, [gone, tag, n, kind])
   const away = () => dropHere(tag, n)
+  const dismiss = () => {
+    onLeave(card.current)
+    away()
+  }
   return (
     <div
       ref={card}
@@ -51,10 +59,12 @@ function Card({
       data-kind={kind}
       data-gone={gone || undefined}
       inert={gone}
+      // A press leaves the caret in the box you write in.
+      onMouseDown={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if (e.key !== 'Escape') return
         e.stopPropagation()
-        away()
+        dismiss()
       }}
     >
       <button
@@ -70,7 +80,7 @@ function Card({
         <span className="f-note__title">{note.title}</span>
         <span className="f-note__body">{note.body}</span>
       </button>
-      <button className="f-note__close" aria-label="Dismiss" onClick={away}>
+      <button className="f-note__close" aria-label="Dismiss" onClick={dismiss}>
         <CloseIcon size={14} />
         <Tip label="Dismiss" end />
       </button>
@@ -78,14 +88,41 @@ function Card({
   )
 }
 
-export function NotesInWindow({ onOpen }: { onOpen: (tag: string) => void }) {
+/** `low`: Settings is open, whose close button is where they come up otherwise. */
+export function NotesInWindow({
+  onOpen,
+  low = false,
+}: {
+  onOpen: (tag: string) => void
+  low?: boolean
+}) {
   const notes = useLinger(useNotesHere(), (note) => `${note.tag} ${note.n}`, OUT_MS)
+  const all = useRef<HTMLDivElement>(null)
+  const from = useRef<Element | null>(null)
+  // To the next note, and from the last one back to where it came from.
+  const leave = (card: HTMLElement | null) => {
+    if (!card?.contains(document.activeElement)) return
+    const next = [...(all.current?.querySelectorAll<HTMLElement>('.f-note:not([data-gone])') ?? [])]
+      .find((one) => one !== card)
+      ?.querySelector('button')
+    const to = next ?? from.current
+    if (to instanceof HTMLElement && to.isConnected) to.focus({ preventScroll: true })
+  }
   return (
     // Always there, so a reader hears what comes into it.
-    <div className="f-notes" role="status" aria-label="Notifications">
+    <div
+      ref={all}
+      className="f-notes"
+      data-low={low || undefined}
+      role="status"
+      aria-label="Notifications"
+      onFocus={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) from.current = e.relatedTarget
+      }}
+    >
       {notes.map(({ key, item, gone }) => (
         <div key={key} className="f-notes__slot" data-gone={gone || undefined}>
-          <Card note={item} gone={gone} onOpen={onOpen} />
+          <Card note={item} gone={gone} onOpen={onOpen} onLeave={leave} />
         </div>
       ))}
     </div>

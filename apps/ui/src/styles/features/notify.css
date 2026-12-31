@@ -1,6 +1,7 @@
 /* ---------- A note inside the window (features/notify/InWindow.tsx) ----------
    A menu's surface at the window's top right, under its head. It lies over the page and over
-   Settings (58), under the menus (60): what needs you is seen from wherever you are. */
+   Settings (58), under the menus (60): what needs you is seen from wherever you are. Settings has
+   its close button up there, so over Settings the notes stand at the bottom. */
 .f-notes {
   position: fixed;
   z-index: 59;
@@ -9,6 +10,11 @@
   display: grid;
   width: min(320px, calc(100vw - 32px));
   pointer-events: none;
+}
+
+.f-notes[data-low] {
+  top: auto;
+  bottom: 8px;
 }
 
 /* A slot folds as its note goes, and the ones below it come up with it. */
@@ -49,10 +55,32 @@
   pointer-events: none;
 }
 
+/* While it comes up a click is still meant for what lies under it. */
 @keyframes f-note-in {
   from {
     opacity: 0;
+    pointer-events: none;
     translate: 0 -6px;
+  }
+
+  99% {
+    pointer-events: none;
+  }
+}
+
+.f-notes[data-low] .f-note {
+  animation-name: f-note-in-low;
+}
+
+@keyframes f-note-in-low {
+  from {
+    opacity: 0;
+    pointer-events: none;
+    translate: 0 6px;
+  }
+
+  99% {
+    pointer-events: none;
   }
 }
 
