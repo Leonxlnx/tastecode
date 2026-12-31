@@ -17,12 +17,22 @@ export const asksWords = (count: number) =>
 export const canStop = (chat: Pick<ChatSummary, 'state' | 'background'> | null | undefined) =>
   chat?.state === 'running' || chat?.state === 'waiting' || (chat?.background?.agents ?? 0) > 0
 
-/** "2 subagents working", "1 background task running", "2 subagents and 1 background task running". */
-export function goesOnWords({ agents, commands }: Pick<ChatBackground, 'agents' | 'commands'>) {
-  const helpers = counted(agents, 'subagent')
-  const tasks = counted(commands, 'background task')
-  if (agents && commands) return `${helpers} and ${tasks} running`
-  return agents ? `${helpers} working` : `${tasks} running`
+/** "2 subagents working", "1 command running", "2 subagents, 1 workflow and 1 command running": the
+    kinds and the counts of the Tasks tab. A workflow is one of the `agents`. */
+export function goesOnWords({
+  agents,
+  workflows = 0,
+  commands,
+}: Pick<ChatBackground, 'agents' | 'workflows' | 'commands'>) {
+  const helpers = agents - workflows
+  const parts = [
+    helpers && counted(helpers, 'subagent'),
+    workflows && counted(workflows, 'workflow'),
+    commands && counted(commands, 'command'),
+  ].filter(Boolean)
+  const last = parts.pop()
+  const all = parts.length ? `${parts.join(', ')} and ${last}` : last
+  return `${all} ${agents && !commands && !workflows ? 'working' : 'running'}`
 }
 
 /** A finished chat's notification: the first sentence of its answer, where it has one, and on
@@ -32,7 +42,7 @@ export function finishedWords(
   said?: string,
 ) {
   if (!background?.commands) return said ?? 'Finished'
-  const goesOn = `${counted(background.commands, 'background task')} still running`
+  const goesOn = `${counted(background.commands, 'command')} still running`
   return said ? `${said}\n${goesOn}` : `Finished, ${goesOn}`
 }
 

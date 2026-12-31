@@ -15,7 +15,6 @@ import { RecoverPart } from './Recover'
 import { ChoiceMenu } from './ChoiceMenu'
 import { usePanelAsks } from './features/links/open'
 import { useKeys, type Press } from './features/shortcuts/keys'
-import { HelpersIcon } from './features/subagents/icons'
 import { readChanges } from './host'
 import { MoreTabs } from './MoreTabs'
 import { early } from './pages/ahead'
@@ -39,7 +38,7 @@ import { reducedMotion } from './pages/motion'
 import { CloseIcon } from './pages/NavIcons'
 import { useFolder } from './panel/parts'
 import { SideChatPane } from './panel/SideChat'
-import { runningCount, useTasks } from './tasks'
+import { useRunningWork } from './features/work/store'
 import { useTabDrag, useTabStrip } from './tabs'
 import { Tip } from './Tip'
 import './styles/panel.css'
@@ -56,7 +55,6 @@ const SimulatorPane = lazy(() =>
 )
 const DevicesPane = lazy(() => import('./panel/Devices').then((m) => ({ default: m.DevicesPane })))
 const TasksPane = early(() => import('./panel/Tasks').then((m) => ({ default: m.TasksPane })))
-const HelpersPane = early(() => import('./panel/Agents').then((m) => ({ default: m.HelpersPane })))
 const RunsPane = lazy(() => import('./panel/Runs').then((m) => ({ default: m.RunsPane })))
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -136,7 +134,7 @@ const PANES = [
   },
   {
     id: 'tasks',
-    label: 'Background tasks',
+    label: 'Agents and tasks',
     tab: 'Tasks',
     icon: TasksIcon,
     pane: TasksPane,
@@ -149,13 +147,6 @@ const PANES = [
     icon: ForkIcon,
     pane: RunsPane,
     keys: { key: 'u', shift: true },
-  },
-  {
-    id: 'helpers',
-    label: 'Subagents',
-    icon: HelpersIcon,
-    pane: HelpersPane,
-    keys: { key: 'h', shift: true },
   },
   {
     id: 'info',
@@ -323,16 +314,22 @@ const widthOf = (saved: unknown) =>
     ? Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, saved))
     : undefined
 
+/** Subagents had a tab of their own, which Tasks has taken in. */
+const tabNow = (tab: unknown) => (tab === 'helpers' ? 'tasks' : tab)
+
 export function loadPanel(): PanelState {
   try {
     const saved = JSON.parse(localStorage.getItem(PANEL_KEY) ?? 'null') as Partial<PanelState>
     if (saved && typeof saved === 'object') {
-      const tabs = Array.isArray(saved.tabs) ? [...new Set(saved.tabs.filter(isTab))] : []
+      const tabs = Array.isArray(saved.tabs)
+        ? [...new Set(saved.tabs.map(tabNow).filter(isTab))]
+        : []
+      const pane = tabNow(saved.pane)
       const browser = widthOf(saved.browser)
       return {
         open: saved.open === true,
         tabs,
-        pane: saved.pane && tabs.includes(saved.pane) ? saved.pane : (tabs[0] ?? null),
+        pane: isTab(pane) && tabs.includes(pane) ? pane : (tabs[0] ?? null),
         width: widthOf(saved.width) ?? PANEL_WIDTH.start,
         ...(browser === undefined ? {} : { browser }),
         wide: saved.open === true && saved.wide === true,
@@ -388,7 +385,7 @@ function NewsNote({ id, news }: { id: PaneId; news: News }) {
 }
 
 function RunningNote() {
-  const running = runningCount(useTasks())
+  const running = useRunningWork()
   return running > 0 ? <span className="yl-news">{running} running</span> : null
 }
 

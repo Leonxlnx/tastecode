@@ -32,6 +32,10 @@ export type Task = {
   step?: string
   /** Its step is the task itself, not just the one that left it running. */
   own?: boolean
+  /** What it is, where its agent said. */
+  kind?: NonNullable<BackgroundTaskRow['kind']>
+  /** The row of the chat its agent says started it: a workflow has one of its own there. */
+  item?: string
   command: string
   /** The command, where `command` is the agent's words for it. */
   runs?: string
@@ -68,6 +72,7 @@ const clock = () =>
 const EXAMPLES: Task[] = [
   {
     id: 'dev',
+    kind: 'command',
     command: 'pnpm dev',
     from: 'Wire agent sessions to the host',
     started: LOADED - 14 * M - 3 * S,
@@ -87,6 +92,7 @@ const EXAMPLES: Task[] = [
   },
   {
     id: 'vitest',
+    kind: 'command',
     command: 'pnpm vitest --watch host',
     from: 'Batch terminal output in the host',
     started: LOADED - 6 * M - 41 * S,
@@ -106,6 +112,7 @@ const EXAMPLES: Task[] = [
   },
   {
     id: 'build',
+    kind: 'command',
     command: 'pnpm build',
     from: 'Sign and notarize the macOS build',
     started: LOADED - 3 * M - 48 * S,
@@ -122,6 +129,7 @@ const EXAMPLES: Task[] = [
   },
   {
     id: 'xctest',
+    kind: 'command',
     command: 'xcodebuild test -scheme Mobile',
     from: 'Pair a phone with a QR code',
     started: LOADED - 53 * M - 12 * S,
@@ -278,6 +286,16 @@ function settleDoubted(): Task[] {
   return known
 }
 
+/** What the list says a task is. The command goes with it where the agent has words of its own. */
+function factsOf({ kind, item, command, description }: BackgroundTaskRow): Partial<Task> {
+  const runs = command && plain(command)
+  return {
+    ...(kind ? { kind } : {}),
+    ...(item ? { item } : {}),
+    ...(runs && runs !== plain(description) ? { runs } : {}),
+  }
+}
+
 /** The server's list now: new ones join running, gone ones end, as `ended` says they did. */
 export function heardTasks(
   live: readonly BackgroundTaskRow[],
@@ -306,12 +324,16 @@ export function heardTasks(
     if (row) {
       byKey.delete(task.id)
       const { threadId, id: taskId } = row
-      // The chat was renamed: its running tasks say so.
-      if (running(task) && task.live && task.from === row.chat) return task
+      const facts = factsOf(row)
+      // The chat was renamed: its running tasks say so. What one is can be told after its start.
+      const said =
+        task.kind === (facts.kind ?? task.kind) && task.item === (facts.item ?? task.item)
+      if (running(task) && task.live && task.from === row.chat && said) return task
       // One that was thought over runs after all (a command its turn left running).
       const { ended: _ended, unseen: _unseen, code: _code, why: _why, ...still } = task
       return {
         ...still,
+        ...facts,
         chat: threadId,
         live: { threadId, taskId },
         from: row.chat,
@@ -332,6 +354,7 @@ export function heardTasks(
     chat: row.threadId,
     live: { threadId: row.threadId, taskId: row.id },
     command: plain(row.description),
+    ...factsOf(row),
     from: row.chat,
     started: row.startedAt,
     status: 'running',
@@ -447,6 +470,7 @@ export function look(now = Date.now()) {
         id,
         chat: here,
         step: step.id,
+        kind: 'command',
         command: plain(commandOf(step)),
         from: summary?.title || 'A chat',
         started: step.at!,

@@ -58,10 +58,7 @@ export function GoesOn({
       )}
       {background && (
         <div className="yl-thread__now">
-          <button
-            className="yl-now yl-now--rest"
-            onClick={() => askPanel({ tool: background.agents > 0 ? 'helpers' : 'tasks' })}
-          >
+          <button className="yl-now yl-now--rest" onClick={() => askPanel({ tool: 'tasks' })}>
             <span className="yl-now__mark">
               {asking > 0 ? (
                 <WaitingIcon />

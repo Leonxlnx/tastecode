@@ -35,7 +35,6 @@ import {
   TerminalIcon,
   ThoughtIcon,
   ToolIcon,
-  WaitingIcon,
   WarningIcon,
 } from '../icons'
 import { CheckIcon, ChevronIcon, CloseIcon } from '../pages/NavIcons'
@@ -67,7 +66,7 @@ import {
   type ReadLine,
 } from './step-text'
 import { COMMIT_HINT, PULL_REQUEST_HINT } from '../features/commit/hints'
-import { HelperMeta } from '../features/subagents/parts'
+import { HelperMeta, HelperRowMark } from '../features/work/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
 import { Compacting } from './Compacting'
@@ -475,10 +474,10 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {...(named ? menuOn(named) : {})}
         >
           <span className="yl-tl__icon">
-            {item.state !== 'running' ? (
+            {item.helper ? (
+              <HelperRowMark chat={chat} helper={item.helper} />
+            ) : item.state !== 'running' ? (
               <Icon size={14} />
-            ) : item.helper?.needs || item.helper?.queued ? (
-              <WaitingIcon />
             ) : (
               <RunningIcon />
             )}
@@ -495,7 +494,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
               </span>
             )}
           </span>
-          {item.helper && <HelperMeta helper={item.helper} />}
+          {item.helper && <HelperMeta chat={chat} helper={item.helper} />}
           {item.file && !asking && <Counts file={item.file} />}
           {note && (
             <span
