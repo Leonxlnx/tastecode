@@ -48,7 +48,7 @@ import { ArrowIcon, ChatIcon, RunningIcon, StopIcon, WaitingIcon } from '../icon
 import { askTab } from '../tabAsk'
 import { clockWords } from '../when'
 import { PaneHead, Tool } from './parts'
-import { WorkflowAgents } from './Workflow'
+import { Report, Said, WorkflowAgents } from './Workflow'
 
 /** Its state and its time, then what it is and its work; one that ended says when it began and
     ended. */
@@ -342,34 +342,11 @@ function Known({ helper, missing }: { helper: ChatHelper; missing: boolean }) {
         : 'This agent doesn’t save subagent conversations.'
   return (
     <>
-      {helper.task && (
-        <Section label="Asked">
-          <p className="f-subagents-words">{helper.task}</p>
-        </Section>
-      )}
-      {running && helper.now && (
-        <Section label="Now">
-          <p className="f-subagents-words">{helper.now}</p>
-        </Section>
-      )}
-      {helper.report && (
-        <Section label={helper.state === 'failed' ? 'Why it failed' : 'Result'}>
-          <div className="yl-msg yl-msg--agent yl-side__say">
-            <Markdown text={helper.report} />
-          </div>
-        </Section>
-      )}
+      <Said label="Asked" text={helper.task} />
+      {running && <Said label="Now" text={helper.now} />}
+      <Report helper={helper} />
       {note && <p className="f-subagents-note">{note}</p>}
     </>
-  )
-}
-
-function Section({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <section className="f-subagents-section">
-      <h4 className="f-subagents-label">{label}</h4>
-      {children}
-    </section>
   )
 }
 

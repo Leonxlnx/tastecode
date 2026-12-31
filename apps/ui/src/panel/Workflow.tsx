@@ -4,8 +4,9 @@
  * asked, what it does now and its result, and leads to its conversation where that can be read.
  * The phase at work stands open, and one something failed in; the others are a line each.
  */
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ChatHelper, ChatWorkflow, ChatWorkflowAgent } from '@yolren/contracts'
+import { Markdown } from '../chat/Markdown'
 import { Clock } from '../features/subagents/parts'
 import { Progress } from '../features/work/parts'
 import {
@@ -88,7 +89,8 @@ export function WorkflowAgents({
   return (
     <>
       {helper.task && <p className="f-subagents-words">{helper.task}</p>}
-      <Progress of={workflow} />
+      {running && <Progress of={workflow} />}
+      {!running && <Report helper={helper} />}
       {phases.length === 0 && (
         <p className="f-subagents-note">
           {running ? 'No agent has started yet.' : 'Nothing is known of its agents.'}
@@ -190,7 +192,7 @@ function AgentRow({
           {facts.length > 0 && <p className="f-subagents-note">{facts.join(' · ')}</p>}
           <Said label="Asked" text={agent.task} />
           {state === 'running' && <Said label="Now" text={agent.now} />}
-          <Said label={state === 'failed' ? 'Why it failed' : 'Result'} text={agent.report} />
+          <Report helper={agent} />
           {!agent.task && !agent.now && !agent.report && !agent.transcript && (
             <p className="f-subagents-note">Its agent told no more of it.</p>
           )}
@@ -205,12 +207,30 @@ function AgentRow({
   )
 }
 
-function Said({ label, text }: { label: string; text: string | undefined }) {
-  if (!text) return null
+export function Section({ label, children }: { label: string; children: ReactNode }) {
   return (
     <section className="f-subagents-section">
       <h4 className="f-subagents-label">{label}</h4>
-      <p className="f-subagents-words">{text}</p>
+      {children}
     </section>
   )
+}
+
+export function Said({ label, text }: { label: string; text: string | undefined }) {
+  return text ? (
+    <Section label={label}>
+      <p className="f-subagents-words">{text}</p>
+    </Section>
+  ) : null
+}
+
+/** What came of it, or why it failed. */
+export function Report({ helper }: { helper: { state: string; report?: string | undefined } }) {
+  return helper.report ? (
+    <Section label={helper.state === 'failed' ? 'Why it failed' : 'Result'}>
+      <div className="yl-msg yl-msg--agent yl-side__say">
+        <Markdown text={helper.report} />
+      </div>
+    </Section>
+  ) : null
 }

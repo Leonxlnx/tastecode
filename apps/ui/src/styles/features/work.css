@@ -204,6 +204,11 @@
   }
 }
 
+/* The subagents of one row stand under its words. */
+.f-work > .yl-acc .f-work .yl-task__main {
+  padding-left: 36px;
+}
+
 /* ---------- A chat over what runs beside it ---------- */
 
 .f-work__chat {
