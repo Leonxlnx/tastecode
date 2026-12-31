@@ -31,6 +31,8 @@
 
 .f-work .yl-task__main {
   align-items: flex-start;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
 }
 
 .f-work .yl-task__command {
