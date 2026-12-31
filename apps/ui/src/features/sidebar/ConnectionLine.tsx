@@ -49,8 +49,8 @@ export const OTHER_APP = `${PRODUCT} is already open. Close the other one, then 
 export const GONE = `${PRODUCT} has stopped. Close this window and open it again to carry on.`
 
 function takeBack({ n, undo }: Notice, byKeys: boolean) {
-  doneNotice(n)
   undo?.(byKeys)
+  doneNotice(n)
 }
 
 type Line = {
@@ -121,7 +121,7 @@ export function ConnectionLine({ float = false }: { float?: boolean }) {
     setFocused(null)
   }
   const held = noticed !== null && (over === noticed || focused === noticed)
-  const stays = undoable ? UNDO_MS : NOTICE_MS
+  const stays = notice?.stays ?? (undoable ? UNDO_MS : NOTICE_MS)
   useEffect(() => {
     if (noticed === null || held) return
     const timer = setTimeout(() => doneNotice(noticed), stays)

@@ -321,14 +321,49 @@ function keepSame(was: ChatSummary[], next: ChatSummary[]): ChatSummary[] {
   return changed ? kept : was
 }
 
+/** Chats deleted here whose Undo is up or whose deletion is on its way (features/sidebar/deleting.ts):
+    in no list of the window until it is known what became of them. */
+let leaving: ReadonlySet<string> = new Set()
+/** The chats as they were told last, those included. */
+let told: ChatSummary[] = []
+const staying = () => (leaving.size ? told.filter((chat) => !leaving.has(chat.id)) : told)
+
+/** Which chats are leaving from now on; one that no longer is comes back as it was told last. */
+export function setLeaving(chats: ReadonlySet<string>) {
+  leaving = chats
+  if (!state.known) return
+  const mine = state.chats.filter((chat) => pending.has(chat.id) && !leaving.has(chat.id))
+  const here = keepSame(state.chats, [...mine, ...staying()])
+  if (here !== state.chats) set({ chats: here })
+}
+
+/** A chat as it was told last, also one that is leaving. */
+export const toldChat = (id: string) => told.find((chat) => chat.id === id)
+
+type Told = Extract<HostMessage, { type: 'chat.list' | 'chat.deleted' }>
+const tellings = new Set<(message: Told) => void>()
+/** Hears each list of the chats and what came of each deletion, once the store has them. */
+export function onChatsTold(listener: (message: Told) => void) {
+  tellings.add(listener)
+  return () => void tellings.delete(listener)
+}
+
 function hear(message: HostMessage) {
+  take(message)
+  if (message.type === 'chat.list' || message.type === 'chat.deleted')
+    for (const listener of tellings) listener(message)
+}
+
+function take(message: HostMessage) {
   if (message.type === 'chat.list') {
-    notify(state.chats, message.chats)
-    const theirs = new Set(message.chats.map((chat) => chat.id))
+    told = message.chats
+    const here = staying()
+    notify(state.chats, here)
+    const theirs = new Set(told.map((chat) => chat.id))
     if (!state.known) settleDrafts(theirs)
     for (const id of pending) if (theirs.has(id)) pending.delete(id)
     const mine = state.chats.filter((chat) => pending.has(chat.id))
-    const chats = keepSame(state.chats, mine.length ? [...mine, ...message.chats] : message.chats)
+    const chats = keepSame(state.chats, mine.length ? [...mine, ...here] : here)
     if (state.known && chats === state.chats) return seen()
     set({ known: true, chats })
     seen()
@@ -1009,13 +1044,23 @@ export function markChat(chat: string, unread: boolean) {
   change(chat, { unread })
   send({ type: 'chat.read', chat, unread })
 }
-export function deleteChat(chat: string) {
+/** The same mark for several, in one step. */
+export function markChats(chats: readonly string[], unread: boolean) {
+  const them = new Set(chats)
+  set({ chats: state.chats.map((one) => (them.has(one.id) ? { ...one, unread } : one)) })
+  for (const chat of chats) send({ type: 'chat.read', chat, unread })
+}
+/** Deletes a chat for good, at once. What a person deletes in the lists goes through
+    features/sidebar/deleting.ts, which offers Undo first. `quiet`: that says itself what was
+    turned down, for all of them together. */
+export function deleteChat(chat: string, quiet = false) {
   disarmResume(chat)
   setMuted(chat, false)
   draftGoes(chat)
-  const { [chat]: _gone, ...open } = state.open
-  set({ chats: state.chats.filter((one) => one.id !== chat), open })
-  send({ type: 'chat.delete', chat })
+  const { [chat]: gone, ...open } = state.open
+  const chats = state.chats.filter((one) => one.id !== chat)
+  if (gone || chats.length < state.chats.length) set({ chats, open })
+  send({ type: 'chat.delete', chat, ...(quiet ? { quiet } : {}) })
 }
 
 /** Opens a link from a chat in your browser (https only). */
