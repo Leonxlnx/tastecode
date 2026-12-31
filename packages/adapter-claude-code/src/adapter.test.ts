@@ -4982,7 +4982,7 @@ describe('Claude scheduled wake-ups', () => {
     } as unknown as SDKMessage)
     await tick()
     expect(adapter.backgroundTaskList()).toEqual([
-      { id: 'b1', description: 'python -m http.server 8765' },
+      { id: 'b1', description: 'python -m http.server 8765', kind: 'command' },
     ])
     expect(adapter.backgroundAgentList()).toEqual([{ id: 'a1', description: 'Explore' }])
     await adapter.stopBackgroundTask('b1')
@@ -4997,7 +4997,10 @@ describe('Claude scheduled wake-ups', () => {
       session_id: 'session-1',
     } as unknown as SDKMessage)
     await tick()
-    expect(told).toEqual([[{ id: 'b1', description: 'python -m http.server 8765' }], []])
+    expect(told).toEqual([
+      [{ id: 'b1', description: 'python -m http.server 8765', kind: 'command' }],
+      [],
+    ])
   })
 
   it('tells how a background command ended, and what it printed last', async () => {
@@ -5147,6 +5150,59 @@ describe('Claude scheduled wake-ups', () => {
     expect(told).toBe(3)
   })
 
+  it('says what a background task is, what it runs and which call started it', async () => {
+    const { adapter, query } = await looping()
+    const send = async (message: object) => {
+      query.emitMessage({
+        ...message,
+        uuid: crypto.randomUUID(),
+        session_id: 'session-1',
+      } as unknown as SDKMessage)
+      await tick()
+    }
+    await send({
+      type: 'assistant',
+      message: {
+        id: 'msg_dev',
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'toolu_dev',
+            name: 'Bash',
+            input: {
+              command: 'pnpm dev',
+              description: 'Start the server',
+              run_in_background: true,
+            },
+          },
+        ],
+      },
+      parent_tool_use_id: null,
+    })
+    await send({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'Start the server' }],
+    })
+    const listed = { id: 'b1', description: 'Start the server', kind: 'command' }
+    expect(adapter.backgroundTaskList()).toEqual([listed])
+    let told = 0
+    adapter.on('backgroundTasksChanged', () => void (told += 1))
+    await send({
+      type: 'system',
+      subtype: 'task_started',
+      task_id: 'b1',
+      tool_use_id: 'toolu_dev',
+      task_type: 'local_bash',
+      description: 'Start the server',
+    })
+    expect(told).toBe(1)
+    expect(adapter.backgroundTaskList()).toEqual([
+      { ...listed, command: 'pnpm dev', itemId: 'toolu_dev-call' },
+    ])
+  })
+
   it('tells when it stops waiting for the report of a helper that never came', async () => {
     const { adapter, query } = await looping()
     let told = 0
@@ -5185,7 +5241,7 @@ describe('Claude scheduled wake-ups', () => {
     await tick()
     const [cut, plain, ...rest] = adapter.backgroundTaskList()
     expect(rest).toEqual([])
-    expect(plain).toEqual({ id: 'b2', description: 'npm run dev' })
+    expect(plain).toEqual({ id: 'b2', description: 'npm run dev', kind: 'command' })
     expect(cut!.description).toHaveLength(2000)
     expect(cut!.description).toBe(`${long.slice(0, 1999)}…`)
     // The list is one the contract accepts whole.

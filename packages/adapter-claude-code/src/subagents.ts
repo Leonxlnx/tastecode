@@ -1,5 +1,6 @@
 import type { DomainEvent, Item, Subagent, SubagentState } from '@harness/contracts'
 import { z } from 'zod'
+import { WorkflowRun, workflowMeta } from './workflow.js'
 
 /** Claude Code's subagent launcher; releases before 2.1 named it Task. */
 const AGENT_TOOLS = new Set(['Agent', 'Task'])
@@ -14,6 +15,8 @@ export const SYNTHETIC_MODEL = '<synthetic>'
 const CALL_SUFFIX = '-call'
 /** Progress repeats the whole item, so a chatty subagent re-renders its row at most once a second. */
 const MIN_UPDATE_MS = 1_000
+/** A workflow's row carries all its agents, and one of many moves on all the time. */
+const MIN_WORKFLOW_UPDATE_MS = 2_000
 /** A finished agent's report can run to pages; the row needs only its start. */
 const SUMMARY_LIMIT = 1_000
 
@@ -47,6 +50,7 @@ const TaskMessageSchema = z.discriminatedUnion('subtype', [
     task_id: z.string(),
     tool_use_id: z.string().optional(),
     subagent_type: z.string().optional(),
+    workflow_name: z.string().optional(),
     is_backgrounded: z.boolean().optional(),
   }),
   z.object({
@@ -56,6 +60,8 @@ const TaskMessageSchema = z.discriminatedUnion('subtype', [
     usage: TaskUsageSchema.optional(),
     last_tool_name: z.string().optional(),
     summary: z.string().optional(),
+    // Not in the SDK's types: see workflow.ts.
+    workflow_progress: z.array(z.unknown()).optional().catch(undefined),
   }),
   z.object({
     subtype: z.literal('task_updated'),
@@ -86,7 +92,7 @@ type Run = {
   sentAt: number
   timer: ReturnType<typeof setTimeout> | undefined
   /** A workflow: its call is a plain one until Claude says that it runs. */
-  workflow?: true
+  workflow?: WorkflowRun
 }
 
 /**
@@ -108,19 +114,26 @@ export class ClaudeSubagents {
   spawn(toolUseId: string, tool: string, input: Record<string, unknown>): void {
     const workflow = tool === WORKFLOW_TOOL
     if (!workflow && !AGENT_TOOLS.has(tool)) return
-    const run = this.#runs.get(toolUseId) ?? {
+    const run: Run = this.#runs.get(toolUseId) ?? {
       subagent: { id: toolUseId, state: 'running' as const },
       item: undefined,
       taskId: undefined,
       reported: false,
       sentAt: 0,
       timer: undefined,
-      ...(workflow ? { workflow } : {}),
     }
     if (workflow) {
-      run.subagent = { ...run.subagent, name: WORKFLOW_TOOL, background: true }
-      const description = workflowWords(input)
-      if (description) run.subagent.description = description
+      // Its script comes with a later send of the call; by the time it runs, it is whole.
+      const meta = workflowMeta(input)
+      if (run.taskId === undefined) run.workflow = new WorkflowRun(meta)
+      const description = meta.description || meta.name
+      run.subagent = {
+        ...run.subagent,
+        name: WORKFLOW_TOOL,
+        background: true,
+        ...(description ? { description } : {}),
+        workflow: run.workflow!.snapshot(),
+      }
       this.#runs.set(toolUseId, run)
       return
     }
@@ -128,7 +141,7 @@ export class ClaudeSubagents {
     const fields = parsed.success ? parsed.data : {}
     run.subagent = {
       ...run.subagent,
-      ...(fields.subagent_type ? { name: fields.subagent_type } : {}),
+      ...(fields.subagent_type ? { name: fields.subagent_type, type: fields.subagent_type } : {}),
       ...(fields.model && !run.subagent.model ? { model: fields.model } : {}),
       ...(fields.description ? { description: fields.description } : {}),
       ...(fields.run_in_background ? { background: true } : {}),
@@ -250,8 +263,10 @@ export class ClaudeSubagents {
           ...run.subagent,
           transcriptId: task.task_id,
           ...(!run.subagent.name && task.subagent_type ? { name: task.subagent_type } : {}),
+          ...(task.subagent_type ? { type: task.subagent_type } : {}),
           ...(task.is_backgrounded ? { background: true } : {}),
         }
+        run.workflow?.named(task.workflow_name)
         break
       case 'task_progress': {
         const summary = task.summary ?? task.description
@@ -261,6 +276,7 @@ export class ClaudeSubagents {
           ...(task.last_tool_name ? { lastTool: task.last_tool_name } : {}),
           ...(summary ? { summary: shortSummary(summary) } : {}),
         }
+        run.workflow?.progress(task.workflow_progress ?? [])
         break
       }
       case 'task_updated': {
@@ -282,6 +298,7 @@ export class ClaudeSubagents {
         }
         break
     }
+    if (run.workflow) this.#drawWorkflow(run)
     if (!sameSubagent(before, run.subagent)) {
       // The final report is worth a render at once; everything else waits for the throttle.
       if (run.reported) this.#flush(run)
@@ -293,6 +310,15 @@ export class ClaudeSubagents {
   #settle(run: Run, state: SubagentState): void {
     run.subagent = { ...run.subagent, state }
     run.reported = true
+    if (run.workflow) this.#drawWorkflow(run)
+  }
+
+  /** What stands on a workflow's row now, the same object while it says the same. */
+  #drawWorkflow(run: Run): void {
+    run.workflow!.end(run.subagent.state)
+    const workflow = run.workflow!.snapshot()
+    if (JSON.stringify(workflow) !== JSON.stringify(run.subagent.workflow))
+      run.subagent = { ...run.subagent, workflow }
   }
 
   #finished(run: Run): boolean {
@@ -307,7 +333,8 @@ export class ClaudeSubagents {
 
   #schedule(run: Run): void {
     if (run.timer) return
-    const wait = run.sentAt + MIN_UPDATE_MS - Date.now()
+    const least = run.workflow ? MIN_WORKFLOW_UPDATE_MS : MIN_UPDATE_MS
+    const wait = run.sentAt + least - Date.now()
     if (wait <= 0) {
       this.#send(run)
       return
@@ -335,18 +362,6 @@ export class ClaudeSubagents {
     run.sentAt = Date.now()
     this.#emit({ type: 'item.completed', item: { ...run.item, subagent: run.subagent } })
   }
-}
-
-/** What a workflow is for: what its script says of itself, else its name. */
-function workflowWords(input: Record<string, unknown>): string | undefined {
-  const script = typeof input['script'] === 'string' ? input['script'].slice(0, 4_000) : ''
-  const said = (key: string) =>
-    new RegExp(`\\b${key}:\\s*(['"\`])((?:\\\\.|(?!\\1)[^\\\\\\n])+)\\1`)
-      .exec(script)?.[2]
-      ?.replace(/\\(.)/g, '$1')
-      .trim()
-  const name = typeof input['name'] === 'string' ? input['name'].trim() : ''
-  return said('description') || said('name') || name || undefined
 }
 
 function usageFields(usage: z.infer<typeof TaskUsageSchema> | undefined) {

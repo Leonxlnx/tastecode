@@ -65,6 +65,7 @@ import type { SavedRecord } from './history-items.js'
 import { PartialPath } from './partial-path.js'
 import { carryClaudeSession } from './session-copy.js'
 import { taskEnd, taskOutput, type ClaudeTaskEnd } from './task-end.js'
+import { TaskCalls, type TaskFacts } from './task-kind.js'
 import {
   claudeSdkSpawner,
   createClaudeQuery,
@@ -710,11 +711,18 @@ const CLAUDE_MCP_CONTROL_UNSUPPORTED = `This Claude Code version cannot manage M
 const BACKGROUND_TASK_ID_MAX = 200
 const BACKGROUND_TASK_DESCRIPTION_MAX = 2000
 
-type BackgroundRow = { id: string; description: string }
+type BackgroundRow = { id: string; description: string } & TaskFacts
 
 const sameRows = (a: readonly BackgroundRow[], b: readonly BackgroundRow[]): boolean =>
   a.length === b.length &&
-  a.every((row, i) => row.id === b[i]!.id && row.description === b[i]!.description)
+  a.every(
+    (row, i) =>
+      row.id === b[i]!.id &&
+      row.description === b[i]!.description &&
+      row.kind === b[i]!.kind &&
+      row.command === b[i]!.command &&
+      row.itemId === b[i]!.itemId,
+  )
 
 /**
  * A task's description within the contract's bound. Claude Code reports a shell task by its
@@ -1127,6 +1135,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #backgroundTasks: Array<string | undefined> = []
   /** The live background tasks a user can see and stop: no helper, nothing ambient. */
   #stoppableTasks: BackgroundRow[] = []
+  /** What the calls that start tasks run, and which call started which task (task-kind.ts). */
+  readonly #taskCalls = new TaskCalls()
   /** Every task that was in that list and whose last report has not come, and its kind. */
   readonly #listedTasks = new Map<string, unknown>()
   /** The live background helpers and workflows. */
@@ -1969,7 +1979,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * The background shell commands and monitors of this process that still run, as Claude
    * last reported them. A background helper is not listed: it shows as its call's helper.
    */
-  backgroundTaskList(): ReadonlyArray<{ id: string; description: string }> {
+  backgroundTaskList(): ReadonlyArray<BackgroundRow> {
     return this.#stoppableTasks
   }
 
@@ -2023,6 +2033,15 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#pendingAgentFollowUpTimer = undefined
   }
 
+  /** What is known of a task by the call that started it. */
+  #taskFacts(id: string, type?: unknown): TaskFacts {
+    const { command, ...facts } = this.#taskCalls.facts(id, type ?? this.#listedTasks.get(id))
+    return {
+      ...facts,
+      ...(command ? { command: boundedTaskDescription(this.#redactor.redact(command)) } : {}),
+    }
+  }
+
   #setBackgroundLists(tasks: BackgroundRow[], agents: BackgroundRow[]): void {
     if (sameRows(tasks, this.#stoppableTasks) && sameRows(agents, this.#backgroundAgents)) return
     const nextIds = new Set(agents.map((row) => row.id))
@@ -2057,6 +2076,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const lost = this.#backgroundTasks.filter((label) => label !== undefined)
     this.#setBackgroundLists([], [])
     this.#listedTasks.clear()
+    this.#taskCalls.clear()
     this.#clearPendingAgentFollowUp()
     this.#changeBackgroundWork(() => {
       this.#backgroundTasks = []
@@ -2725,6 +2745,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       for (const block of event.message?.content ?? []) {
         if (block.type === 'tool_use' && block.id && block.name)
           this.#subagents.spawn(block.id, block.name, block.input ?? {})
+        if (block.type === 'tool_use' && block.id && block.name)
+          this.#taskCalls.called(block.id, block.name, block.input ?? {})
       }
       if (event.message?.model !== SYNTHETIC_MODEL) this.#reportedModel = event.message?.model
       const used = contextTokens(event.message?.usage)
@@ -2976,7 +2998,15 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       return
     }
 
-    if (message.type === 'system') this.#onTaskEnd(message)
+    if (message.type === 'system') {
+      this.#onTaskEnd(message)
+      // The list of tasks can come before it is told which call started one.
+      if (this.#taskCalls.started(message))
+        this.#setBackgroundLists(
+          this.#stoppableTasks.map((row) => ({ ...row, ...this.#taskFacts(row.id) })),
+          this.#backgroundAgents,
+        )
+    }
     if (message.type === 'system' && this.#subagents.onTaskMessage(message)) {
       if (
         message.subtype === 'task_notification' &&
@@ -3058,7 +3088,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.#setBackgroundLists(
         // What a user can see and stop: a shell command, a monitor, a workflow. A helper
         // (local_agent) already shows as its call's helper.
-        rows.filter((one) => one.type !== 'local_agent').map((one) => one.row),
+        rows
+          .filter((one) => one.type !== 'local_agent')
+          .map(({ row, type }) => ({ ...row, ...this.#taskFacts(row.id, type) })),
         // What works like a helper, however long it takes: a workflow runs helpers of its own.
         rows
           .filter((one) => one.type === 'local_agent' || one.type === 'local_workflow')
