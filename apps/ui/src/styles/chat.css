@@ -690,6 +690,12 @@ html[data-render='soft'] .yl-thread__scroll {
   margin-top: 2px;
 }
 
+/* A turn the agent began by itself (a command it waited for has ended) has no message to stand
+   apart with: its line keeps clear of the time and Copy that come up under the answer before it. */
+.yl-thread__col > * + * > .yl-work:first-child {
+  margin-top: 10px;
+}
+
 /* A prompt's controls read as controls when they come up: the second text colour, the full one
    under the pointer. */
 .yl-msg__acts .yl-act {
