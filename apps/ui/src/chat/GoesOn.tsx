@@ -32,7 +32,7 @@ export function GoesOn({
   items: ChatItem[]
   onSay: (text: string) => void
 }) {
-  if (chat.state === 'running' || chat.state === 'waiting') return null
+  if (chat.state === 'running' || chat.state === 'waiting' || chat.goesOnSoon) return null
   const { background, lost } = chat
   const asking = helpersAsking(chat)
   // A turn cut off with the app has a card with Continue of its own, and the agent is told of

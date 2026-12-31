@@ -215,9 +215,6 @@ export function stepsIn(rows: ChatRowOf[], start = 0) {
   return steps
 }
 
-/** How many steps the turn that begins at the row `start` took: those after its message. */
-export const stepsOfTurn = (rows: ChatRowOf[], start: number) => stepsIn(rows, opening(rows, start))
-
 /**
  * Where the newest stretch of a turn begins (`start`: its first row), as the item there; none: all
  * of it is new. A stretch is what the agent says and the steps it takes after that: while it goes

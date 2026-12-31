@@ -1,6 +1,6 @@
 import type { ChatFile, ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { asOneTurn, partsBefore } from './one-turn'
+import { asOneTurn, changedBefore, partsBefore } from './one-turn'
 import { chatRowsOf } from './rows'
 import { CONTINUE } from './resume'
 import { chatMarkdown } from './copy-markdown'
@@ -102,6 +102,26 @@ describe('a turn that went on after a restart', () => {
   it('keeps the cut end, for its card, where it did not go on', () => {
     const list = [user('ask'), ran('one'), cut('t1', 3 * M), went('x'), ran('two'), cut('t2', M)]
     expect(asOneTurn(list).items.at(-1)).toMatchObject({ kind: 'turn', cut: true, ms: 4 * M })
+  })
+
+  it('is one under way again before anything says that it goes on', () => {
+    const list = [user('ask'), ran('one'), cut('t1', 3 * M)]
+    expect(asOneTurn(list, true)).toMatchObject({ worked: 3 * M })
+    expect(asOneTurn(list, true).items.map((item) => item.id)).toEqual(['ask', 'one'])
+    // Something else that was said is a turn of its own.
+    const said = [...list, user('new')]
+    expect(asOneTurn(said, true).items).toBe(said)
+    const over = [user('ask'), says('ok'), end('t1', M)]
+    expect(asOneTurn(over, true)).toEqual({ items: over, worked: 0 })
+  })
+
+  it('knows whether an earlier part changed files, which the last part alone cannot take back', () => {
+    const files = [file('a.ts', 1)]
+    const last = (list: ChatItem[]) =>
+      changedBefore(asOneTurn(list).items.at(-1) as Extract<ChatItem, { kind: 'turn' }>)
+    expect(last([user('ask'), cut('t1', M, { files }), went('x'), end('t2', M)])).toBe(true)
+    expect(last([user('ask'), cut('t1', M), went('x'), end('t2', M, { files })])).toBe(false)
+    expect(last([user('ask'), end('t1', M, { files })])).toBe(false)
   })
 
   it('is the same where Continue was pressed: that is no message', () => {

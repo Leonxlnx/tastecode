@@ -9,6 +9,7 @@ import type { ReactNode } from 'react'
 import type { ChatItem } from '@yolren/contracts'
 import { host } from '../host'
 import { CheckAct, CheckCards } from './Check'
+import { changedBefore, partsBefore } from './one-turn'
 import { QueuedActs, waitNote, waitsForYou, type Queue } from './Queued'
 import { RestoreAct, RestoreCard, UndoChanges, type Points } from './Restore'
 
@@ -27,12 +28,12 @@ export function chatflow({
   points: Points
 }) {
   /** Restore beside a message of yours (`what: 'message'`) or a turn's line. */
-  const more = (row: string, what: 'message' | 'turn') => {
+  const more = (row: string, what: 'message' | 'turn', turn = row) => {
     const point = working
       ? undefined
       : what === 'message'
         ? points.byItem.get(row)
-        : points.byTurn.get(row)
+        : points.byTurn.get(turn)
     if (!point) return undefined
     return (hints: boolean) => (
       <RestoreAct chat={chat} row={row} point={point} what={what} hints={hints} />
@@ -42,8 +43,9 @@ export function chatflow({
     more,
     /** On a turn's line: having its changes checked, then Restore. */
     turn(item: Ended, agent: string | undefined) {
-      const restore = more(item.id, 'turn')
-      const checkable = host.engine && !working && item.files.length > 0
+      // One that went on after a restart goes back to where its first part began (one-turn.ts).
+      const restore = more(item.id, 'turn', partsBefore(item)[0])
+      const checkable = host.engine && !working && item.files.length > 0 && !changedBefore(item)
       if (!checkable) return restore
       return (hints: boolean) => (
         <>
@@ -76,9 +78,12 @@ export function chatflow({
     },
     /** Undo on the files card of the turn whose changes can be undone. Not while a restore
         can be undone: two Undos of different reach, one over the other, read as one. */
-    undo(turn: string): ReactNode {
+    undo(item: Ended): ReactNode {
+      const turn = item.id
       if (working || points.restored || (points.undo !== turn && points.undone !== turn))
         return undefined
+      // It takes back what the last part did, and the card lists what all of it did.
+      if (changedBefore(item)) return undefined
       return (
         <UndoChanges
           chat={chat}
