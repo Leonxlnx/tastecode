@@ -303,13 +303,14 @@ describe('reading a saved session again', () => {
     )
   })
 
-  it('leaves a chat alone whose ended commands only have another time limit now', () => {
+  it('leaves a chat alone whose ended commands only have another time limit or purpose now', () => {
     const store = newStore()
-    const read = (timeoutMs?: number, answer = 'ok') => {
+    const read = (timeoutMs?: number, answer = 'ok', purpose?: string) => {
       const steps = [step('ask', 'turn', 'Test it', 'user'), step('test', 'turn', answer)]
       const ran = steps[1]!
       if (timeoutMs && ran.type === 'item.completed') ran.item.timeoutMs = timeoutMs
-      const revision = `${timeoutMs}${answer}`
+      if (purpose && ran.type === 'item.completed') ran.item.purpose = purpose
+      const revision = `${timeoutMs}${answer}${purpose}`
       return store.mergeProviderHistory(
         THREAD,
         revision,
@@ -325,6 +326,8 @@ describe('reading a saved session again', () => {
     const last = store.lastSeq(THREAD)
     // This reader no longer assumes a limit nobody named.
     expect(read()).toBe(false)
+    // This one reads what each command was for.
+    expect(read(undefined, 'ok', 'Run the tests')).toBe(false)
     expect(store.lastSeq(THREAD)).toBe(last)
     expect(store.latestTurnState(THREAD)).toMatchObject({ turnId: 'own', status: 'completed' })
     // What it printed still counts.

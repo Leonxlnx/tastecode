@@ -553,6 +553,22 @@ describe('the time a command gets', () => {
   })
 })
 
+describe('what a command is for', () => {
+  it('is said as Claude says it with the call', () => {
+    const command = 'cd web && pnpm vitest run tasks 2>&1 | tail -20'
+    const description = 'Run the tests of the task list'
+    expect(toolUseItemFields('Bash', { command, description })).toMatchObject({
+      command,
+      purpose: description,
+    })
+    expect(
+      toolUseItemFields('PowerShell', { command, description, run_in_background: true }),
+    ).toMatchObject({ purpose: description, background: true })
+    expect(toolUseItemFields('Bash', { command })).not.toHaveProperty('purpose')
+    expect(toolUseItemFields('Bash', { command, description: ' ' })).not.toHaveProperty('purpose')
+  })
+})
+
 describe('a command in the background', () => {
   const run = (input: Record<string, unknown>, toolUseResult: unknown) => {
     const tools = new Map<string, Item>()
