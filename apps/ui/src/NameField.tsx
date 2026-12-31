@@ -24,12 +24,15 @@ export function NameField({
   onEnd: (name: string | null, by: { keys: boolean; scrolled: number }) => void
 }) {
   const over = useRef(false)
+  // As it was when it was opened: a name an agent finds meanwhile isn't undone by a field that
+  // nobody wrote in.
+  const was = useRef(name)
   const opened = useRef(0)
   const end = (field: HTMLInputElement, keeps: boolean, keys: boolean) => {
     if (over.current) return
     over.current = true
     const next = cleanName(field.value)
-    onEnd(keeps && next && next !== cleanName(name) ? next : null, {
+    onEnd(keeps && next && next !== cleanName(was.current) ? next : null, {
       keys,
       scrolled: field.scrollLeft,
     })

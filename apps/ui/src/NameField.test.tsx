@@ -52,6 +52,15 @@ const write = async (name: string, key: string) => {
 describe('the chat’s own title', () => {
   const title = () => host.querySelector<HTMLButtonElement>('.yl-thread__named')!
 
+  it('keeps a name the agent found while the field was open and nothing was written', async () => {
+    await show(<ChatTitle chat="c1" title="First" />)
+    await fire(title(), new MouseEvent('click', { bubbles: true }))
+    await show(<ChatTitle chat="c1" title="Fix the login" />)
+    await press(field()!, 'Enter')
+    expect(renamed).not.toHaveBeenCalled()
+    expect(title().textContent).toContain('Fix the login')
+  })
+
   it('is renamed where it stands, by a press or F2', async () => {
     await show(<ChatTitle chat="c1" title="First" />)
     await fire(title(), new MouseEvent('click', { bubbles: true }))
