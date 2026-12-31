@@ -1,0 +1,83 @@
+/* ---------- The person's own picture behind the page (features/backdrop) ----------
+   One layer under everything, as large as the screen, that nothing in the window moves or sizes.
+   What the page's own colours cover of it is worked out from the picture (veil.ts) and comes as
+   `--bd-*`, one set per look. Without a picture none of this applies. */
+.yl-backdrop {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+}
+
+.yl-backdrop__picture {
+  position: absolute;
+  top: 0;
+  left: 0;
+  /* Its own layer: the page over it is drawn without it, and it without the page. */
+  will-change: transform;
+  background: var(--bd-small) 0 0 / 100% 100% no-repeat;
+}
+
+.yl-backdrop__img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+
+.yl-backdrop__img:not([data-first]) {
+  animation: yl-backdrop-in 260ms ease both;
+}
+
+@keyframes yl-backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.yl-backdrop__veil {
+  position: absolute;
+  inset: 0;
+  background: var(--bd-ground);
+}
+
+/* The page itself has no ground of its own then; what lies behind it before the picture is there has
+   the picture's colour from far away. */
+html[data-backdrop='app'] {
+  background: var(--bd-flat);
+}
+
+html[data-backdrop] body {
+  background: transparent;
+}
+
+html[data-backdrop] .nd {
+  --nd-text-2: var(--bd-soft);
+  --nd-text-3: var(--bd-faint);
+}
+
+html[data-backdrop] .nd,
+html[data-backdrop] .nd > .nd-main {
+  transition: background-color 220ms ease;
+}
+
+html[data-backdrop] .nd > .nd-rail {
+  background: none;
+}
+
+html[data-backdrop='app'] .nd,
+html[data-backdrop='start'] .nd[data-shows='home'] {
+  background-color: transparent;
+}
+
+html[data-backdrop] .nd[data-shows='home'] > .nd-main {
+  background-color: var(--bd-home);
+}
+
+html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-main {
+  background-color: var(--bd-chat);
+}

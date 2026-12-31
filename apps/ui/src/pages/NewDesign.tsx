@@ -1612,6 +1612,8 @@ export function NewDesign() {
       className="nd"
       ref={shell}
       data-rail={railOpen ? 'open' : 'closed'}
+      // What the person's own picture may be seen through (styles/features/backdrop.css).
+      data-shows={active === 'new-chat' ? 'home' : chat ? 'chat' : undefined}
       data-peek={peek || undefined}
       data-panel={panel.open ? 'open' : 'closed'}
       data-wide={wideShown || undefined}

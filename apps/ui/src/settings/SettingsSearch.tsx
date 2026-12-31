@@ -86,6 +86,11 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       label: 'Color',
       words: 'colour models picker effort slider ultracode tint violet accent send',
     },
+    { label: 'Code font', words: 'monospace typeface letters diff files' },
+    {
+      label: 'Your own picture',
+      words: 'background wallpaper image photo backdrop picture dim blur position start page',
+    },
     { label: 'Headline', words: 'clock dots braces time greeting new chat home drawing' },
     {
       label: 'Edit the headline',

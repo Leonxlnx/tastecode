@@ -1,0 +1,415 @@
+/* ---------- Settings › Appearance: the app in small, and light and dark to press ---------- */
+.f-looks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 152px;
+  gap: 14px;
+  align-items: stretch;
+  margin-bottom: 4px;
+}
+
+.f-looks button {
+  display: block;
+  padding: 0;
+  text-align: left;
+}
+
+.f-looks__pic {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  width: 100%;
+  border-radius: 12px;
+}
+
+.f-looks__pic::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(var(--yl-fg) / 9%);
+  pointer-events: none;
+}
+
+.f-looks__big:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+
+.f-looks__all {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.f-looks__one {
+  position: relative;
+}
+
+.f-looks__one > .f-looks__pic {
+  border-radius: 9px;
+}
+
+.f-looks__name {
+  display: block;
+  margin-top: 5px;
+  color: var(--nd-text-2);
+  font: 500 12px / 14px var(--font-ui);
+  text-align: center;
+  transition: color 110ms ease;
+}
+
+.f-looks__one:is(:hover, [aria-checked='true']) > .f-looks__name {
+  color: var(--nd-text);
+}
+
+/* The one that is chosen has a line around it, clear of its picture. */
+.f-looks__one[aria-checked='true'] > .f-looks__pic,
+.f-looks__one:focus-visible > .f-looks__pic {
+  overflow: visible;
+}
+
+.f-looks__one > .f-looks__pic::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: -3.5px;
+  border: 1.5px solid var(--nd-text);
+  border-radius: 12.5px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.f-looks__one[aria-checked='true'] > .f-looks__pic::before {
+  opacity: 1;
+}
+
+.f-looks__one:focus-visible {
+  outline: none;
+}
+
+.f-looks__one:focus-visible > .f-looks__name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* System is both: light on the left, dark on the right. */
+.f-looks__pic[data-both] > .f-mini:last-child {
+  clip-path: inset(0 0 0 50%);
+}
+
+@container settings (width < 520px) {
+  .f-looks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .f-looks__all {
+    flex-direction: row;
+  }
+
+  .f-looks__one {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+/* ---------- The app in small (features/looks/Mini.tsx) ---------- */
+.f-mini {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  overflow: hidden;
+  border-radius: inherit;
+  user-select: none;
+  pointer-events: none;
+}
+
+.f-mini__window {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--m-ground);
+  color: var(--m-text);
+  font: 400 13px / 18px var(--font-ui);
+  transform-origin: 0 0;
+}
+
+.f-mini__ground {
+  position: absolute;
+  inset: 0;
+}
+
+.f-mini__ground > img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  max-width: none;
+}
+
+.f-mini__ground::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--bd-ground);
+}
+
+[data-pictured] > .f-mini__window {
+  --m-soft: var(--bd-soft);
+  --m-faint: var(--bd-faint);
+}
+
+.f-mini__side {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 1px;
+  width: 168px;
+  padding: 11px 8px;
+}
+
+.f-mini__name {
+  padding: 0 9px 14px;
+  font-weight: 600;
+}
+
+.f-mini__side > small {
+  padding: 12px 9px 5px;
+  color: var(--m-faint);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.f-mini__row {
+  overflow: hidden;
+  padding: 4px 9px;
+  border-radius: 7px;
+  color: var(--m-soft);
+  white-space: nowrap;
+}
+
+.f-mini__row[data-on] {
+  background: var(--m-chosen);
+  color: var(--m-text);
+}
+
+[data-pictured] .f-mini__row[data-on] {
+  background: color-mix(in srgb, var(--m-text) 12%, transparent);
+}
+
+.f-mini__page {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  margin: 32px 7px 7px 0;
+  padding: 14px 18px;
+  border-radius: 18px;
+  background: var(--m-page);
+}
+
+[data-pictured][data-page='home'] .f-mini__page {
+  background: var(--bd-home);
+}
+
+[data-pictured][data-page='chat'] .f-mini__page {
+  background: var(--bd-chat);
+}
+
+.f-mini[data-page='home'] .f-mini__page {
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding-bottom: 60px;
+}
+
+.f-mini__title {
+  font: 600 13px / 18px var(--font-ui);
+}
+
+.f-mini__headline {
+  overflow: hidden;
+  max-width: 100%;
+  background: linear-gradient(90deg, var(--f-home-ink), var(--f-home-ink-to));
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font:
+    var(--f-face-weight) var(--f-mini-letters) / 1.1 'Mona Sans Variable',
+    var(--font-ui);
+  font-stretch: var(--f-face-width);
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+
+.f-mini__headline:not([data-face='clock']) {
+  font-size: calc(var(--f-mini-letters) * 0.6);
+}
+
+.f-mini__window {
+  --m-read: 14px;
+  --m-read-line: 22px;
+  --m-code: 12.5px;
+  --m-code-line: 20px;
+}
+
+.f-mini__window[data-read-of='small'] {
+  --m-read: 13px;
+  --m-read-line: 20px;
+  --m-code: 12px;
+  --m-code-line: 19px;
+}
+
+.f-mini__window[data-read-of='large'] {
+  --m-read: 16px;
+  --m-read-line: 26px;
+  --m-code: 14.5px;
+  --m-code-line: 22px;
+}
+
+.f-mini__asked {
+  align-self: flex-end;
+  margin: 12px 0 14px;
+  padding: 7px 14px;
+  border-radius: 16px;
+  background: var(--m-bubble);
+  font-size: var(--m-read);
+  line-height: var(--m-read-line);
+}
+
+[data-pictured] .f-mini__asked {
+  background: color-mix(in srgb, var(--m-text) 10%, transparent);
+}
+
+.f-mini__answer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: hidden;
+  font-size: var(--m-read);
+  line-height: var(--m-read-line);
+}
+
+.f-mini__answer > small {
+  color: var(--m-faint);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.f-mini__answer > code {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--m-well);
+  color: var(--m-text);
+  font: 400 var(--m-code) / var(--m-code-line) var(--font-mono);
+  white-space: pre;
+}
+
+.f-mini__box {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 430px;
+  height: 70px;
+  margin: 0 auto;
+  padding: 11px 9px 9px 14px;
+  border: 1px solid var(--m-edge);
+  border-radius: 16px;
+  background: var(--m-box);
+  color: var(--m-faint);
+}
+
+.f-mini__send {
+  display: grid;
+  align-self: flex-end;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 9px;
+  /* The tints' own custom properties (features/models.css), in the look this one has. */
+  background: var(--f-tint-fill, var(--m-text));
+}
+
+.f-mini__send > svg {
+  width: 12px;
+  fill: none;
+  stroke: var(--f-tint-on, var(--m-page));
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- Its own picture ---------- */
+.f-ground[data-over] {
+  --f-set-line: var(--yl-accent-text);
+  background: color-mix(in srgb, var(--yl-accent-text) 8%, var(--f-set-box));
+}
+
+.f-set__body .f-ground__picture {
+  align-items: flex-start;
+}
+
+.f-ground__picture .yl-set__words {
+  align-self: stretch;
+}
+
+.f-ground__acts {
+  display: flex;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 12px;
+}
+
+/* All of the picture in small; what the window shows of it is lit. */
+.f-focus {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  width: min(190px, calc(108px * var(--ratio)));
+  aspect-ratio: var(--ratio);
+  max-height: 150px;
+  margin-left: auto;
+  border-radius: 8px;
+  touch-action: none;
+}
+
+.f-focus[data-free] {
+  cursor: grab;
+}
+
+.f-focus[data-dragging] {
+  cursor: grabbing;
+}
+
+.f-focus > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.f-focus__part {
+  position: absolute;
+  border-radius: 5px;
+  box-shadow:
+    inset 0 0 0 1.5px #fff,
+    0 0 0 400px rgb(0 0 0 / 52%);
+  pointer-events: none;
+}
+
+.f-focus:not([data-free]) > .f-focus__part {
+  display: none;
+}
+
+.f-focus:has(:focus-visible) {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 2px;
+}

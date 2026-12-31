@@ -215,3 +215,51 @@ export const ThemeIcon = () => (
     <Plate />
   </Solid>
 )
+
+/** Code: its two brackets. */
+export const CodeIcon = () => (
+  <Solid cut={<path d="M6.2 5.4 3.9 8l2.3 2.6M9.8 5.4 12.1 8l-2.3 2.6" strokeWidth="1.4" />}>
+    <Plate />
+  </Solid>
+)
+
+/** A picture: a hill and the sun over it. */
+export const PictureRowIcon = () => (
+  <Solid
+    cut={
+      <>
+        <path d="M3.4 11.6 6.6 7.8l2.3 2.6 1.4-1.5 2.3 2.7" strokeWidth="1.4" />
+        <circle cx="10.6" cy="5.3" r="1.2" fill="#000" stroke="none" />
+      </>
+    }
+  >
+    <Plate />
+  </Solid>
+)
+
+/** Where a picture lies: the window, its sidebar and its page. */
+export const WhereIcon = () => (
+  <Solid cut={<path d="M6.2 4.4v7.2" strokeWidth="1.4" />}>
+    <rect x="1.2" y="2.4" width="13.6" height="11.2" rx="3" />
+  </Solid>
+)
+
+/** Something laid over something, half of it. */
+export const DimIcon = () => (
+  <Solid cut={<path d="M4.6 11.4 11.4 4.6M7.8 12 12 7.8M4 8.2 8.2 4" strokeWidth="1.2" />}>
+    <Disc />
+  </Solid>
+)
+
+/** Edges that run out. */
+export const BlurIcon = () => (
+  <Solid>
+    <circle cx="8" cy="8" r="2.6" />
+    {[0, 60, 120, 180, 240, 300].map((angle) => (
+      <circle key={angle} cx="8" cy="3" r="1.15" transform={`rotate(${angle} 8 8)`} />
+    ))}
+    {[30, 90, 150, 210, 270, 330].map((angle) => (
+      <circle key={angle} cx="8" cy="1.4" r=".7" transform={`rotate(${angle} 8 8)`} />
+    ))}
+  </Solid>
+)
