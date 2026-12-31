@@ -840,6 +840,9 @@ export type DetectedAccountHome = z.infer<typeof DetectedAccountHomeSchema>
 export const ProviderSetupSchema = z.object({
   installUrl: z.url(),
   installCommand: z.string().optional(),
+  /** A program `installCommand` runs through that is not on this computer, by its own name: the
+      command can't work until that is there. Absent: nothing is missing, or nobody looked. */
+  installNeeds: z.string().optional(),
   /** `app` can authenticate in Harness; `provider` finishes setup in the provider's CLI. */
   login: z.enum(['app', 'provider']),
   /** Whether the provider CLI opens its own OAuth page during terminal sign-in. */

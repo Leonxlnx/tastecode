@@ -23,8 +23,14 @@ export type AgentChoice = {
   through?: string
   /** Its tool can be installed from here (`agents.install`); else only by its page. */
   canInstall?: boolean
+  /** The line `agents.install` runs, as its maker gives it: read before it is pressed. */
+  install?: string
+  /** A program that line runs through and that isn't here ("Node.js"): it has to come first. */
+  needs?: string
   /** That page: how its maker says to install it. */
   guide?: string
+  /** Who makes it, as the maker names itself; absent: the backend can't say. */
+  maker?: string
   /** What it is and what it is for, in half a line; absent: the backend can't say. */
   about?: string
   /** It is listed because you put it there; absent for one that is listed from the start. */
