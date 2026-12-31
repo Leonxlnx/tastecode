@@ -2479,9 +2479,9 @@ export function ChatList({
                     },
                     onSelect: () => {
                       const id = menuOf.id
-                      discard.guard(() => {
+                      discard.guard((lost) => {
                         setMenu(null)
-                        remove([id])
+                        remove([id], lost ? [id] : [])
                       })
                     },
                   },
@@ -2513,7 +2513,7 @@ export function ChatList({
               onNewChat(project)
             },
           }}
-          onDelete={(id) => remove([id])}
+          onDelete={(id, lost) => remove([id], lost ? [id] : [])}
         />
         <ChoiceMenu
           open={menu === 'chosen'}

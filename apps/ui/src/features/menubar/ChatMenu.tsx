@@ -2,13 +2,12 @@
     which knows what each chat's row can do. It draws nothing itself. */
 import type { Chat } from '../../chats'
 import { marked } from '../../chats'
-import { checkoutOf, discardCheckout, real } from '../git/where'
+import { checkoutOf, real } from '../git/where'
 import { DISCARD_WORDS } from '../../chat/Discard'
 import { stopChat, useChatReady } from '../../chat/store'
 import { PRODUCT_NAME } from '../../product'
 import { useMuted } from '../sidebar/muted'
 import { snoozeTimes } from '../sidebar/snooze'
-import { sayNotice } from '../sidebar/store'
 import { askOnSheet, hasMenuBar, short, useMenuBar } from './bar'
 import { chatRows, type ChatActs } from './chatRows'
 
@@ -17,8 +16,8 @@ type Props = {
   pinned: boolean
   places: { id: string; name: string }[]
   act: Omit<ChatActs, 'stop' | 'remove'>
-  /** Deletes it, once the person has said yes. */
-  onDelete: (id: string) => void
+  /** Deletes it, once the person has said yes. `lost`: also to losing work in its own checkout. */
+  onDelete: (id: string, lost: boolean) => void
 }
 
 /** Asked on the window's own sheet: the row's menu, with its own question, isn't open. */
@@ -35,12 +34,7 @@ async function remove(chat: Chat, onDelete: Props['onDelete']) {
       : `Its messages go from ${PRODUCT_NAME}. The files it changed stay as they are.`,
     verb: DISCARD_WORDS.verb,
   })
-  if (!yes) return
-  if (loses) {
-    const done = await discardCheckout(chat.id)
-    if (!done.ok) return sayNotice(done.error ?? 'The chat’s own checkout couldn’t be removed.')
-  }
-  onDelete(chat.id)
+  if (yes) onDelete(chat.id, loses)
 }
 
 export function ChatMenu(props: Props) {

@@ -391,6 +391,34 @@ describe('deleting several chats', () => {
     expect(notice()).toBe('The disk is full.')
   })
 
+  it('one chat’s own work goes only once its Undo is over', async () => {
+    list([chat('c1'), chat('c2', { checkout: 'E:/trees/c2', branch: 'fix' })])
+    line.unsaved.add('c2')
+    await show()
+    const discarded = () =>
+      (line.sent as { type: string }[]).filter((one) => one.type === 'checkout.discard')
+    const press = async (words: string, among = '.nd-menu [role="button"]') => {
+      const all = [...document.querySelectorAll<HTMLElement>(among)]
+      await click(all.find((one) => one.textContent === words)!)
+    }
+    for (const taken of [true, false]) {
+      await click(row('c2').querySelector('[aria-haspopup]')!)
+      await press('Delete chat')
+      expect(document.body.textContent).toContain('changes nobody committed')
+      await press('Delete', '.yl-cm__btn--ink')
+      expect(titles()).toEqual(['c1'])
+      expect(discarded()).toEqual([])
+      if (!taken) break
+      await undo()
+      await pass(DELETE_UNDO_MS * 2)
+      expect(titles()).toEqual(['c1', 'c2'])
+      expect(discarded()).toEqual([])
+    }
+    await pass(DELETE_UNDO_MS + 100)
+    expect(discarded()).toEqual([{ type: 'checkout.discard', chat: 'c2' }])
+    expect(sent('chat.delete').map((one) => one.chat)).toEqual(['c2'])
+  })
+
   it('asks once when a chat is at work or has unsaved work in its own folder', async () => {
     list([
       chat('c1'),
