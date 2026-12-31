@@ -4588,6 +4588,16 @@ html[data-away] .yl-working {
   text-wrap: pretty;
 }
 
+/* The line a yes runs: whole, however long it is, and to be taken from here. */
+.yl-cm__code {
+  display: block;
+  margin-top: 8px;
+  color: var(--nd-text);
+  font: 400 12px / 18px var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .yl-cm[data-prompt] .yl-cm__btn {
   flex: 1;
   justify-content: center;

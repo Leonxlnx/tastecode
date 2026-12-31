@@ -246,6 +246,8 @@ describe('agents setup', () => {
       installed: true,
     })
     expect(roster.find((one) => one.id === 'claude-code')?.canInstall).toBe(true)
+    // What an install would run is said with it, to be read before it does.
+    expect(roster.find((one) => one.id === 'claude-code')?.install).toMatch(/\S/)
     expect(roster.find((one) => one.id === 'codex')?.canInstall).toBeUndefined()
   })
 
@@ -255,7 +257,7 @@ describe('agents setup', () => {
     await settle()
     const one = (id: string) => last().roster.find((choice) => choice.id === id)
     expect(one('claude-code')?.about).toBe('Claude models, with your Claude plan')
-    expect(one('acp:copilot')?.about).toBe('Models from many makers, with your Copilot plan')
+    expect(one('acp:copilot')?.about).toBe('GitHub’s agent, with your Copilot plan')
     // None of the library is asked for until somebody does; the app's own never are.
     expect(last().roster.some((choice) => choice.asked)).toBe(false)
     setup.handle({ type: 'agents.list', agent: 'acp:copilot', on: true })

@@ -66,6 +66,87 @@ function open(value: string) {
   )
 }
 
+describe('a menu in groups, with a question before one of its choices', () => {
+  const onClose = vi.fn()
+  const draw = (asking?: string) => {
+    const anchor = createRef<HTMLButtonElement>()
+    onClose.mockClear()
+    act(() =>
+      root.render(
+        <>
+          <button ref={anchor}>agents</button>
+          <ChoiceMenu
+            open
+            fromKeys
+            anchor={anchor}
+            label="Agents"
+            width={240}
+            search="Search agents"
+            choices={[
+              { id: 'a', label: 'Alpha', group: 'Here', on: true },
+              { id: 'b', label: 'Beta', group: 'Here', on: false },
+              {
+                id: 'c',
+                label: 'Gamma',
+                group: 'To install',
+                ask: {
+                  title: 'Install Gamma?',
+                  detail: 'This runs:',
+                  code: 'npm i -g gamma',
+                  verb: 'Install',
+                },
+              },
+            ]}
+            {...(asking ? { asking } : {})}
+            value=""
+            onPick={onPick}
+            onClose={onClose}
+          />
+        </>,
+      ),
+    )
+  }
+  const button = (text: string) =>
+    [...host.querySelectorAll('button')].find((one) => one.textContent === text)!
+
+  it('says each group once, over its first row, and none while something is searched', () => {
+    draw()
+    const said = [...host.querySelectorAll('.yl-cm__heading')].map((one) => one.textContent)
+    expect(said).toEqual(['Here', 'To install'])
+    const field = host.querySelector('input')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'gam')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(host.querySelector('.yl-cm__heading')).toBeNull()
+    expect(host.querySelectorAll('[role="option"]')).toHaveLength(1)
+  })
+
+  it('shows the whole line first and chooses only on a yes', () => {
+    draw()
+    act(() => host.querySelector<HTMLElement>('[data-row="choice:c"]')!.click())
+    expect(host.querySelector('.yl-cm__question')?.textContent).toBe('Install Gamma?')
+    expect(host.querySelector('.yl-cm__code')?.textContent).toBe('npm i -g gamma')
+    expect(onPick).not.toHaveBeenCalled()
+    act(() => button('Cancel').click())
+    expect(onPick).not.toHaveBeenCalled()
+    expect(host.querySelectorAll('[role="option"]')).toHaveLength(3)
+    act(() => host.querySelector<HTMLElement>('[data-row="choice:c"]')!.click())
+    act(() => button('Install').click())
+    expect(onPick).toHaveBeenCalledExactlyOnceWith('c')
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('can open with the question, and a no closes it', () => {
+    draw('c')
+    expect(host.querySelector('.yl-cm__question')?.textContent).toBe('Install Gamma?')
+    expect(host.querySelector('[role="option"]')).toBeNull()
+    act(() => button('Cancel').click())
+    expect(onClose).toHaveBeenCalledWith(true)
+    expect(onPick).not.toHaveBeenCalled()
+  })
+})
+
 const press = (init: KeyboardEventInit) =>
   act(() => {
     host

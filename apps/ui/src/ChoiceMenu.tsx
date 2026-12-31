@@ -39,9 +39,15 @@ export type Choice = {
   note?: ReactNode
   end?: ReactNode
   on?: boolean
+  /** Over the first row of a group, as long as nothing is searched: rows of one stand together. */
+  group?: string
+  /** Asked in the whole menu before the choice is made. */
+  ask?: Confirmation & { title: string }
 }
 type Confirmation = {
   detail: string
+  /** The very line a yes runs, under the detail: all of it, however long. */
+  code?: string | undefined
   verb: string
   busy?: string | undefined
   /** A title gives the question the whole menu instead of unfolding it under a row. */
@@ -81,6 +87,18 @@ export type Action =
       onChange: (id: string) => void
     }
 type Select = Extract<Action, { options: unknown }>
+
+/** The question of a choice that has one, as the menu's actions ask theirs. */
+const askOf = (choice: Choice | undefined, onSelect: () => void): Action | null =>
+  choice?.ask
+    ? {
+        id: `ask:${choice.id}`,
+        label: choice.label,
+        icon: choice.icon,
+        confirm: choice.ask,
+        onSelect,
+      }
+    : null
 
 const EXIT_MS = 100
 /** The least from a menu's side to what it opens out of. */
@@ -142,6 +160,7 @@ export function ChoiceMenu({
   point: pointIn,
   heading,
   numbered: numberedIn,
+  asking: askingIn,
   onPoint,
   onPick,
   onCreate,
@@ -170,6 +189,8 @@ export function ChoiceMenu({
   heading?: string
   /** The keys 1 to 9 pick a row; each says its own where the chosen one has its check. */
   numbered?: boolean
+  /** It opens with the question of this choice, and closes with it. */
+  asking?: string
   /** The choice pointed at or reached with the keys, or none; `null` again once it closes. */
   onPoint?: (id: string | null) => void
   onPick: (id: string) => void
@@ -214,7 +235,14 @@ export function ChoiceMenu({
 
   const unfolded = opened?.id
   // Follow live changes, but keep the question on screen if its action disappears on close.
-  const expanded = open && opened ? actions.find((action) => action.id === unfolded) : opened
+  const expanded =
+    open && opened
+      ? (actions.find((action) => action.id === unfolded) ??
+        askOf(
+          choices.find((choice) => `ask:${choice.id}` === unfolded),
+          'onSelect' in opened ? opened.onSelect : () => {},
+        ))
+      : opened
   const prompt = expanded && 'confirm' in expanded && expanded.confirm?.title ? expanded : undefined
   const showingPrompt = !!prompt
   /** The row whose question is unfolded under it. */
@@ -249,6 +277,13 @@ export function ChoiceMenu({
     return best ? `choice:${best.id}` : create?.name(text) ? 'create' : null
   }
 
+  /** A yes makes the choice. */
+  const question = (choice: Choice | undefined) =>
+    askOf(choice, () => {
+      onPick(choice!.id)
+      onClose(true, true)
+    })
+
   useEffect(() => {
     if (open) {
       setShown(true)
@@ -257,7 +292,7 @@ export function ChoiceMenu({
       setFit(null)
       setMoves(false)
       setQuery('')
-      setOpened(null)
+      setOpened(question(choices.find((choice) => choice.id === askingIn)))
       setActive(fromKeys ? `choice:${value}` : null)
       return
     }
@@ -419,6 +454,9 @@ export function ChoiceMenu({
     } else if (row.kind === 'action' && !('options' in row.action) && row.action.on !== undefined) {
       row.action.onSelect()
       setActive(row.key)
+    } else if (row.kind === 'choice' && row.choice.ask) {
+      setOpened(question(row.choice))
+      setActive(row.key)
     } else if (row.kind === 'choice' && row.choice.on !== undefined) {
       onPick(row.choice.id)
       setActive(row.key)
@@ -445,9 +483,10 @@ export function ChoiceMenu({
   const focusRows = () => (input.current ?? sheet.current)?.focus({ preventScroll: true })
 
   const cancel = (action: Action) => {
+    if (askingIn !== undefined) return onClose(true)
     focusRows()
     setOpened(null)
-    setActive(`action:${action.id}`)
+    setActive(action.id.startsWith('ask:') ? `choice:${action.id.slice(4)}` : `action:${action.id}`)
   }
 
   const acceptPrompt = () => {
@@ -610,6 +649,7 @@ export function ChoiceMenu({
       </div>
       <p id={`${id}-detail`} className="yl-cm__confirm-text">
         {prompt.confirm.detail}
+        {prompt.confirm.code && <code className="yl-cm__code">{prompt.confirm.code}</code>}
       </p>
       {confirmButtons(prompt, prompt.confirm)}
     </>
@@ -667,7 +707,7 @@ export function ChoiceMenu({
             )}
             {kept.map((choice, index) => {
               const key = `choice:${choice.id}`
-              return (
+              const row = (
                 <div
                   key={choice.id}
                   {...rowProps(key)}
@@ -722,6 +762,15 @@ export function ChoiceMenu({
                     </span>
                   )}
                 </div>
+              )
+              if (query || !choice.group || choice.group === kept[index - 1]?.group) return row
+              return (
+                <Fragment key={choice.id}>
+                  <div className="yl-dd__heading yl-cm__heading" role="presentation">
+                    {choice.group}
+                  </div>
+                  {row}
+                </Fragment>
               )
             })}
             {rows.length === actions.length && (

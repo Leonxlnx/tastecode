@@ -34,7 +34,7 @@ import type {
   HostMessage,
   OwnAgent,
 } from '@yolren/contracts'
-import type { ProviderId, ResultOf } from '../core/dev'
+import type { ProviderId, ProviderStatus, ResultOf } from '../core/dev'
 import { agentMark, providerMark, sourceAbout } from '../core/dev-agents'
 import {
   beginInstall,
@@ -254,6 +254,15 @@ export function createSetupService(deps: {
   const reaches = () => statuses.find((status) => status.id === 'acp')
 
   const described = (about: string | undefined) => (about ? { about } : {})
+  /** What `agents.install` would run, to be read before it does, and what has to be here first. */
+  const installOf = (setup: ProviderStatus['setup']) =>
+    setup?.installCommand
+      ? {
+          canInstall: true,
+          install: setup.installLine ?? setup.installCommand,
+          ...(setup.installNeeds ? { needs: setup.installNeeds } : {}),
+        }
+      : {}
 
   function choices(): AgentChoice[] {
     const out: AgentChoice[] = []
@@ -264,7 +273,7 @@ export function createSetupService(deps: {
         logo: markOf(status.id),
         added: rosterKeys === null || rosterKeys.includes(status.id),
         installed: status.installed,
-        ...(status.setup?.installCommand ? { canInstall: true } : {}),
+        ...installOf(status.setup),
         ...(status.setup?.installUrl ? { guide: status.setup.installUrl } : {}),
         ...described(sourceAbout(status.id)),
       })
@@ -281,8 +290,9 @@ export function createSetupService(deps: {
           added,
           installed: agent.installed,
           through: acp.displayName,
-          ...(agent.setup.installCommand ? { canInstall: true } : {}),
+          ...installOf(agent.setup),
           guide: agent.setup.installUrl,
+          ...(agent.maker ? { maker: agent.maker } : {}),
           ...described(
             sourceAbout(acp.id, agent.id) ?? (agent.maker ? `By ${agent.maker}` : undefined),
           ),

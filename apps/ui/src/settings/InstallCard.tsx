@@ -12,6 +12,7 @@ import type { Agent, AgentRun } from '@yolren/contracts'
 import { Fold } from '../Fold'
 import { FailedIcon, RunningIcon } from '../icons'
 import { canSetUp, installAgent, stopRun, updateAgent, useSetup } from '../features/agentset/store'
+import { SetUpButton } from './InstallAsk'
 import { Sign } from './parts'
 import { NewerIcon } from './RowIcons'
 import '../styles/features/agentset.css'
@@ -37,19 +38,9 @@ export function AgentRunRows({ agent, brief = false }: { agent: Agent; brief?: b
 export function InstallAct({ agent, onStart }: { agent: Agent; onStart?: () => void }) {
   const setup = useSetup()
   if (setup.runs.some((one) => one.agent === agent.id)) return null
-  if (canSetUp() && setup.roster.find((one) => one.id === agent.id)?.canInstall)
-    return (
-      <button
-        className="yl-set__btn"
-        aria-label={`Set up ${agent.name}: install it, then sign in`}
-        onClick={() => {
-          onStart?.()
-          installAgent(agent.id)
-        }}
-      >
-        Set up
-      </button>
-    )
+  const choice = setup.roster.find((one) => one.id === agent.id)
+  if (canSetUp() && choice?.canInstall)
+    return <SetUpButton agent={agent} choice={choice} onStart={onStart} />
   const { command, url } = agent.install ?? {}
   if (command) return <code className="f-agentset-command">{command}</code>
   return url ? (

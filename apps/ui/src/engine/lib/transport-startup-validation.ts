@@ -145,6 +145,8 @@ const isCapabilities = objectValidator<Capabilities>({
 const isSetup = objectValidator<ProviderSetup>({
   installUrl: isUrl,
   installCommand: optional(isString),
+  installLine: optional(isString),
+  installNeeds: optional(isString),
   login: enumValidator<ProviderSetup['login']>({ app: true, provider: true }),
   loginOpensBrowser: optional(isBoolean),
 })
