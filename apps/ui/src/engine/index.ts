@@ -250,7 +250,7 @@ export function startEngine(
     places,
     onTurnFailed: (source, account) => agents.check(source, account),
   })
-  const setup = createSetupService({ connection, roster, emit, projects })
+  const setup = createSetupService({ connection, roster, emit, chats: chat })
   const agents = createAgentsService({ connection, roster, emit: setup.decorate(emit) })
   // What a new chat started on last, for a window that has chosen nothing yet (an upgrade).
   void readComposerDefaults(connection)

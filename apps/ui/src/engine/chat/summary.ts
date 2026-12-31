@@ -6,7 +6,7 @@ import type { ChatEnding, ChatKind, ChatState, ChatSummary, ChatWaiting } from '
 import type { DomainEvent } from '../core/dev'
 import { sourceId } from '../core/sources'
 import { activityField } from '../shell/activity'
-import { backgroundField } from '../shell/background'
+import { backgroundField, holds } from '../shell/background'
 import type { ServerProject, ServerSession } from '../core/types'
 
 /** What a chat's events have said since the list was last read. */
@@ -193,6 +193,20 @@ export function stateOf(session: ServerSession, live: Live | undefined): ChatSta
     default:
       return session.running || session.runningElsewhere ? 'running' : 'idle'
   }
+}
+
+/**
+ * Whether a chat's agent has its program in use now, so that its files must stay as they are: a turn
+ * is under way (also one that waits for you, or that Stop has yet to end), or work goes on after it.
+ */
+export function atWork(session: ServerSession, live: Live | undefined, now = Date.now()): boolean {
+  const state = stateOf(session, live)
+  return (
+    state === 'running' ||
+    state === 'waiting' ||
+    live?.stopping === true ||
+    holds(session.background, now)
+  )
 }
 
 export function summaryOf(

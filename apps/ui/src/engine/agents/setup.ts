@@ -52,7 +52,7 @@ import {
 } from '../core/dev-agentset'
 import type { Roster } from '../core/roster'
 import { parseSourceId, sourceId } from '../core/sources'
-import type { Connection, Emit, ProjectsStore, RosterStore } from '../core/types'
+import type { Connection, Emit, RosterStore } from '../core/types'
 import { splitCommand } from '../mcp/service'
 import { connectionOf, upsertOf } from './connections'
 import { blankLabel } from './words'
@@ -209,7 +209,7 @@ export function createSetupService(deps: {
   roster: RosterStore
   emit: Emit
   /** The chats, to begin no update that would take their agent's files away. */
-  projects?: Pick<ProjectsStore, 'projects' | 'subscribe'>
+  chats?: { working(provider: ProviderId): number; onWork(listener: () => void): () => void }
   /** For tests: how long a finished update still says so. */
   doneMs?: number
 }): SetupService {
@@ -490,9 +490,7 @@ export function createSetupService(deps: {
   function heldBy(agent: string): number {
     const provider = parseSourceId(agent)?.provider
     if (updates.find((update) => update.provider === provider)?.besideRunning) return 0
-    return (deps.projects?.projects() ?? [])
-      .flatMap((project) => project.sessions)
-      .filter((chat) => chat.provider === provider && (chat.running || chat.background)).length
+    return provider ? (deps.chats?.working(provider) ?? 0) : 0
   }
 
   /** Begins the first update that waits and may: they run one after another, since two would
@@ -936,7 +934,7 @@ export function createSetupService(deps: {
   })
   subscribeInstalls(follow)
   // A chat ended its turn: what waited for it may begin, and a row says how many still work.
-  deps.projects?.subscribe(() => {
+  deps.chats?.onWork(() => {
     if (![...runs.values()].some((run) => run.before?.phase === 'waiting')) return
     next()
     say()

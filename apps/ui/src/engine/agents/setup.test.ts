@@ -213,22 +213,22 @@ function start(change: Partial<Extra> = {}) {
   const connection = createConnection(transport)
   const roster = createRosterStore(connection)
   const heard: HostMessage[] = []
-  /** The chats there are, and which of them work (`work`). */
-  let sessions: { provider: string; running: boolean }[] = []
+  /** The agents of the chats that work (`work`). */
+  let working: string[] = []
   const chatsHeard = new Set<() => void>()
   const chats = {
-    projects: () => [{ sessions }] as never,
-    subscribe: (listener: () => void) => {
+    working: (provider: string) => working.filter((one) => one === provider).length,
+    onWork: (listener: () => void) => {
       chatsHeard.add(listener)
-      return () => chatsHeard.delete(listener)
+      return () => void chatsHeard.delete(listener)
     },
   }
   const work = (...at: string[]) => {
-    sessions = at.map((provider) => ({ provider, running: true }))
+    working = at
     for (const listener of chatsHeard) listener()
   }
   const emit = (one: HostMessage) => heard.push(one)
-  const setup = createSetupService({ connection, roster, emit, projects: chats, doneMs: 400 })
+  const setup = createSetupService({ connection, roster, emit, chats, doneMs: 400 })
   const agents = createAgentsService({ connection, roster, emit: setup.decorate(emit) })
   const last = (): AgentsSetup => {
     const one = heard.filter((message) => message.type === 'agents.setup').at(-1)
