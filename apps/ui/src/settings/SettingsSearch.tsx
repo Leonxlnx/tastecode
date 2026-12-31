@@ -93,13 +93,22 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       behind: 'Headline',
     },
   ],
-  agents: [
-    { label: 'Agents', words: 'accounts providers claude codex grok plan' },
-    {
-      label: 'Sign in, or add an account',
-      words: 'login log in sign out switch rename new second account',
-    },
+  accounts: [
+    { label: 'Accounts', words: 'plan email address limits claude codex grok which new chats use' },
+    { label: 'Sign in', words: 'login log in sign out switch account' },
+    { label: 'Add another account', words: 'login new second account work private' },
+    { label: 'Rename', words: 'name label account work private' },
     { label: 'Read limits again', words: 'usage plan refresh quota' },
+    {
+      label: 'Hand work to your other accounts',
+      words: 'subagents sub-agents helpers delegate',
+      behind: 'Add another account',
+    },
+    { label: 'API connections', words: 'api key address endpoint service' },
+  ],
+  agents: [
+    { label: 'Agents', words: 'providers claude codex grok turn on off switch' },
+    { label: 'Update all', words: 'updates newer version upgrade claude codex' },
     { label: 'Add agents', words: 'install provider new agent' },
     {
       label: 'Say what they’ll do first',
@@ -107,15 +116,9 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     },
     { label: 'Hand work to your other agents', words: 'subagents sub-agents helpers delegate' },
     {
-      label: 'Hand work to your other accounts',
-      words: 'subagents sub-agents helpers delegate',
-      behind: 'Hand work to your other agents',
-    },
-    {
       label: 'Continue after a restart',
       words: 'chats subagents sub-agents helpers hand work finish resume closed crash update go on',
     },
-    { label: 'API connections', words: 'api key address endpoint service' },
     { label: 'Let agents use this computer', words: 'computer use screen mouse keyboard control' },
   ],
   import: [

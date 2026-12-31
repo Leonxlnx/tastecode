@@ -1710,8 +1710,7 @@ export function NewDesign() {
           {/* Once, on a first start: the chats other agents saved here (features/imports). */}
           <ImportOffer />
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
-          {/* Its Accounts button: the agents' accounts (Settings › Agents). */}
-          <AgentsCard onOpen={() => openSettings('agents')} />
+          <AgentsCard onOpen={(page) => openSettings(page)} />
           {/* TasteCode's: Settings at the sidebar's foot, with the update over it while there's
               news (features/sidebar/SettingsRow.tsx, UpdateRow.tsx). */}
           <SettingsRow
@@ -1932,7 +1931,11 @@ export function NewDesign() {
           if (returnFocus) switcher.current?.focus({ preventScroll: true })
         }}
         onSettings={(section) =>
-          openSettings(section === 'shortcuts' || section === 'agents' ? section : undefined)
+          openSettings(
+            section === 'shortcuts' || section === 'accounts' || section === 'agents'
+              ? section
+              : undefined,
+          )
         }
         onProfile={openProfile}
       />

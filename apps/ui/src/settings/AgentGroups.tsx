@@ -1,19 +1,23 @@
 /**
- * Settings › Agents, under the agents' sheets: what else sets the agents up, each group shown
- * only where TasteCode's server can do it.
+ * What else sets the agents up, under the sheets of two pages; each group is shown only where
+ * TasteCode's server can do it.
  *
- * - Found on this computer: folders an agent's tool has signed in from that aren't accounts
- *   here yet (`accounts.detect`, the classic client's "Found on this computer"); Add makes one
- *   an account of its agent, used as it is (`accounts.create` with the folder).
+ * Settings › Agents (`AgentGroups`):
  * - How they work: whether an agent may start a sub-agent on another agent you use when its
  *   model fits a task better (`subagents.updateSettings`); off, they run on the chat's own
  *   agent unless your message names another (the classic client's Settings › Models). Whether
- *   they may move between an agent's accounts (off until turned on: some agents' terms forbid
- *   it), and whether they go on after the app was closed.
+ *   they go on after the app was closed.
  * - Replies: whether agents first answer in a sentence or two what they understood and will
  *   do, then work (`agentNotes.updateSettings`; sessions started after the change).
- * - API connections (ApiConnection.tsx), where the server keeps them.
  * - Computer use (ComputerUse.tsx), where the server can do it.
+ *
+ * Settings › Accounts (`AccountGroups`):
+ * - Found on this computer: folders an agent's tool has signed in from that aren't accounts
+ *   here yet (`accounts.detect`, the classic client's "Found on this computer"); Add makes one
+ *   an account of its agent, used as it is (`accounts.create` with the folder).
+ * - API connections (ApiConnection.tsx): what is signed in to with a key.
+ * - Whether sub-agents may move between an agent's accounts (off until turned on: some agents'
+ *   terms forbid it).
  */
 import { Fold } from '../Fold'
 import { useState } from 'react'
@@ -112,12 +116,10 @@ function Found({ found }: { found: FoundAccount[] }) {
 function HowTheyWork({
   replyFirst,
   helpers,
-  accounts,
   goOn,
 }: {
   replyFirst: boolean | undefined
   helpers: boolean | undefined
-  accounts: boolean | undefined
   goOn: boolean | undefined
 }) {
   if (replyFirst === undefined && helpers === undefined) return null
@@ -143,15 +145,6 @@ function HowTheyWork({
               on={helpers}
               onChange={allowHelpers}
             />
-            {accounts !== undefined && (
-              <Toggle
-                icon={<ProfileIcon />}
-                label="Hand work to your other accounts"
-                info="Check first that the agent’s terms allow it"
-                on={accounts}
-                onChange={allowHelperAccounts}
-              />
-            )}
             {goOn !== undefined && (
               <Toggle
                 icon={<AgainIcon />}
@@ -170,21 +163,44 @@ function HowTheyWork({
 
 export function AgentGroups() {
   const setup = useSetup()
+  return (
+    <>
+      {canSetUp() && setup.known && (
+        <HowTheyWork
+          replyFirst={setup.replyFirst}
+          helpers={setup.helpers}
+          goOn={setup.helpersGoOn}
+        />
+      )}
+      <ComputerUse />
+    </>
+  )
+}
+
+export function AccountGroups() {
+  const setup = useSetup()
   const { agents } = useAgents()
-  if (!canSetUp() || !setup.known) return <ComputerUse />
+  if (!canSetUp() || !setup.known) return null
   // Which account a sub-agent runs as matters only where an agent has more than one.
   const several = agents.some((agent) => agent.accounts.length > 1)
   return (
     <>
       {setup.found.length > 0 && <Found found={setup.found} />}
-      <HowTheyWork
-        replyFirst={setup.replyFirst}
-        helpers={setup.helpers}
-        accounts={several ? setup.helperAccounts : undefined}
-        goOn={setup.helpersGoOn}
-      />
       {setup.connections !== null && <ApiConnections connections={setup.connections} />}
-      <ComputerUse />
+      {several && setup.helpers !== undefined && setup.helperAccounts !== undefined && (
+        <>
+          <Heading title="Subagents" />
+          <div className="yl-set__sheet">
+            <Toggle
+              icon={<ProfileIcon />}
+              label="Hand work to your other accounts"
+              info="Check first that the agent’s terms allow it"
+              on={setup.helperAccounts}
+              onChange={allowHelperAccounts}
+            />
+          </div>
+        </>
+      )}
     </>
   )
 }

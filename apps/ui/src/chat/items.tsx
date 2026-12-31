@@ -1786,7 +1786,7 @@ export function Turn({
     last && !busy && item.state === 'failed' && !item.cut,
   )
   // A turn that failed while its account is signed out (by the agents' readings) also offers
-  // the way to Settings › Agents, as the limit card does: the agent's own hint (/login) has no
+  // the way to Settings › Accounts, as the limit card does: the agent's own hint (/login) has no
   // place here. The engine reads that account's sign-in again when a turn of it fails.
   const signedOut = useAccountSignedOut(
     agent,
@@ -1924,7 +1924,7 @@ export function Turn({
                 {why.own && <span className="yl-turn__own">{why.own}</span>}
               </span>
               {signedOut && (
-                <button className="yl-set__btn" onClick={() => askSettings('agents')}>
+                <button className="yl-set__btn" onClick={() => askSettings('accounts')}>
                   Accounts
                 </button>
               )}
