@@ -77,7 +77,7 @@ import { UtilityPipes } from './utility-pipes.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
 import { noticesFile, openNotices } from './licence-notices.js'
 import { badgeBitmap, badgeDescription } from './attention-badge.js'
-import { parseChatAttentionReport } from './chat-attention.js'
+import { worksToTell } from './chat-attention.js'
 import {
   ChatNotifier,
   flashUntilFocus,
@@ -1967,10 +1967,7 @@ ipcMain.on('harness:chatAttention', (event, report: unknown) => {
   // would each announce themselves as finished or failed.
   if (appIsQuitting) return
   chatNotifier.report(report)
-  if (process.platform === 'darwin' && !askedMac) {
-    const chats = parseChatAttentionReport(report)?.chats
-    if (chats?.some((chat) => chat.state === 'working')) askOnce()
-  }
+  if (process.platform === 'darwin' && !askedMac && worksToTell(report)) askOnce()
   if (chatToOpen) {
     event.sender.send('harness:openChat', chatToOpen)
     chatToOpen = undefined
