@@ -52,11 +52,11 @@ describe('what a chat goes on with after its turn', () => {
       <GoesOn chat={chat({ background: helpers })} items={[]} onSay={() => {}} />,
     )
     const line = screen.getByRole('button')
-    expect(line.textContent).toContain('2 subagents and 1 background task running')
+    expect(line.textContent).toContain('2 subagents and 1 command running')
     expect(line.textContent).toContain('1m')
     expect(container.querySelector('[data-running]')).not.toBeNull()
     fireEvent.click(line)
-    expect(askPanel).toHaveBeenLastCalledWith({ tool: 'helpers' })
+    expect(askPanel).toHaveBeenLastCalledWith({ tool: 'tasks' })
 
     // A command that grew old still runs: said, without the mark of work.
     rerender(
@@ -90,7 +90,7 @@ describe('what a chat goes on with after its turn', () => {
     expect(container.querySelector('[data-waiting]')).not.toBeNull()
     expect(container.querySelector('[data-running]')).toBeNull()
     fireEvent.click(screen.getByRole('button'))
-    expect(askPanel).toHaveBeenLastCalledWith({ tool: 'helpers' })
+    expect(askPanel).toHaveBeenLastCalledWith({ tool: 'tasks' })
     rerender(
       <GoesOn
         chat={chat({ background: helpers, waiting: [asks('c1'), asks('c2')] })}
@@ -145,12 +145,17 @@ describe('what a chat goes on with after its turn', () => {
 describe('the words', () => {
   it('count one and many', () => {
     expect(goesOnWords({ agents: 1, commands: 0 })).toBe('1 subagent working')
-    expect(goesOnWords({ agents: 0, commands: 3 })).toBe('3 background tasks running')
+    expect(goesOnWords({ agents: 0, commands: 3 })).toBe('3 commands running')
+    // A workflow is one of the agents, and says so.
+    expect(goesOnWords({ agents: 1, workflows: 1, commands: 0 })).toBe('1 workflow running')
+    expect(goesOnWords({ agents: 3, workflows: 1, commands: 1 })).toBe(
+      '2 subagents, 1 workflow and 1 command running',
+    )
     expect(finishedWords(undefined)).toBe('Finished')
-    expect(finishedWords({ commands: 2 })).toBe('Finished, 2 background tasks still running')
+    expect(finishedWords({ commands: 2 })).toBe('Finished, 2 commands still running')
     expect(finishedWords(undefined, 'The login works.')).toBe('The login works.')
     expect(finishedWords({ commands: 1 }, 'The login works.')).toBe(
-      'The login works.\n1 background task still running',
+      'The login works.\n1 command still running',
     )
     expect(lostWords(1)).toBe('1 background task stopped before it finished')
     expect(lostNames({ count: 1, names: ['pnpm test'] })).toBe('pnpm test')

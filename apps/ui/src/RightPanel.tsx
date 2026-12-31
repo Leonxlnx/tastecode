@@ -317,19 +317,26 @@ const widthOf = (saved: unknown) =>
 /** Subagents had a tab of their own, which Tasks has taken in. */
 const tabNow = (tab: unknown) => (tab === 'helpers' ? 'tasks' : tab)
 
+/** The tabs something was saved with, as far as there are such tabs, and the one that was up. */
+export function savedTabs(saved: { tabs?: unknown; pane?: unknown }): {
+  tabs: TabId[]
+  pane: TabId | null
+} {
+  const tabs = Array.isArray(saved.tabs) ? [...new Set(saved.tabs.map(tabNow).filter(isTab))] : []
+  const pane = tabNow(saved.pane)
+  return { tabs, pane: isTab(pane) && tabs.includes(pane) ? pane : (tabs[0] ?? null) }
+}
+
 export function loadPanel(): PanelState {
   try {
     const saved = JSON.parse(localStorage.getItem(PANEL_KEY) ?? 'null') as Partial<PanelState>
     if (saved && typeof saved === 'object') {
-      const tabs = Array.isArray(saved.tabs)
-        ? [...new Set(saved.tabs.map(tabNow).filter(isTab))]
-        : []
-      const pane = tabNow(saved.pane)
+      const { tabs, pane } = savedTabs(saved)
       const browser = widthOf(saved.browser)
       return {
         open: saved.open === true,
         tabs,
-        pane: isTab(pane) && tabs.includes(pane) ? pane : (tabs[0] ?? null),
+        pane,
         width: widthOf(saved.width) ?? PANEL_WIDTH.start,
         ...(browser === undefined ? {} : { browser }),
         wide: saved.open === true && saved.wide === true,

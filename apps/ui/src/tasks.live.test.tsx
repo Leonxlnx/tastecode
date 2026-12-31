@@ -36,6 +36,7 @@ const chats = {
   asked: [] as string[],
 }
 let looked = 0
+const NO_CHATS: never[] = []
 const listed = (id: string | null) =>
   id === 'th1' || (id !== null && chats.held[id])
     ? { id, title: id === 'th1' ? 'Small game' : 'Other', state: chats.held[id!]?.state ?? 'idle' }
@@ -54,6 +55,11 @@ vi.mock('./chat/store', () => ({
   },
   openChat: (id: string) => void chats.asked.push(`open ${id}`),
   readAhead: (id: string) => void chats.asked.push(`ahead ${id}`),
+  useChats: () => NO_CHATS,
+  useSideChats: () => NO_CHATS,
+  chatData: () => ({ items: [] }),
+  useChat: () => ({ items: [], loaded: true }),
+  wordsOf: () => '',
   took: (ms: number) => `${Math.round(ms / 1000)}s`,
   count: String,
 }))
@@ -123,17 +129,22 @@ describe('the Background tasks tool in the app', () => {
     tell({ type: 'tasks.list', tasks: [row] })
     expect(box.textContent).toContain('python -m http.server 8765')
     expect(box.textContent).toContain('Small game')
-    expect(read(box)).toEqual(['Running now 1', 'python -m http.server 8765'])
+    expect(read(box)).toEqual(['Running now 1', 'Local server'])
+    // It says what it is, and beside no open chat whose it is.
+    expect(box.querySelector('.f-work__facts')!.textContent).toBe(
+      'Background task · python -m http.server 8765',
+    )
+    expect(box.querySelector('.f-work__chatname')!.textContent).toBe('Small game')
 
-    const stop = box.querySelector<HTMLButtonElement>('.yl-task__stop')!
-    expect(stop.getAttribute('aria-label')).toBe('Stop python -m http.server 8765')
+    const stop = box.querySelector<HTMLButtonElement>('.f-work__tool')!
+    expect(stop.getAttribute('aria-label')).toBe('Stop Local server')
     act(() => stop.click())
     expect(sent.at(-1)).toEqual({ type: 'tasks.stop', threadId: 'th1', taskId: 'b1' })
 
     // The server's next list no longer has it: it ended by the Stop.
     tell({ type: 'tasks.list', tasks: [] })
     expect(box.textContent).toContain('Stopped')
-    expect(box.querySelector('.yl-task__stop')).toBeNull()
+    expect(box.querySelector('.f-work__tool')).toBeNull()
   })
 
   it('opens a row to its facts, which lead to the chat while that is still in the list', () => {
@@ -154,7 +165,7 @@ describe('the Background tasks tool in the app', () => {
     expect(press('left behind').querySelector('.yl-task__show')).toBeNull()
   })
 
-  it('has what runs now on top, newest first, and what ended under it, newest first', () => {
+  it('has what runs now on top, the open chat’s first, and what ended under it, newest first', () => {
     const at = Date.now()
     const ran = (id: string, threadId: string, started: number) => ({
       ...row,
@@ -177,11 +188,17 @@ describe('the Background tasks tool in the app', () => {
     expect(read(box)).toEqual([
       'Running now 5',
       'second server',
-      'first server',
       'new here',
-      'old there',
       'old here',
+      'first server',
+      'old there',
     ])
+    expect([...box.querySelectorAll('.f-work__chat')].map((one) => one.textContent)).toEqual([
+      'This chat3',
+      'Other2',
+    ])
+    act(() => box.querySelector<HTMLButtonElement>('button.f-work__chatline')!.click())
+    expect(tabs.at(-1)).toEqual({ page: 'chat:th2' })
     // They end one after the other: each goes under what runs, over what ended before it.
     vi.useFakeTimers({ now: at + 1_000 })
     for (const left of [all.slice(1), all.slice(2), all.slice(3)]) {
@@ -207,7 +224,7 @@ describe('the Background tasks tool in the app', () => {
     ])
     // A row of another chat says which.
     const there = [...box.querySelectorAll('.yl-task')].at(-1)!
-    expect(there.querySelector('.yl-task__meta')!.textContent).toContain('Other')
+    expect(there.querySelector('.f-work__facts')!.textContent).toContain('Other')
   })
 
   it('shows a long command of the open chat as it runs, with what it prints and how it ended', () => {
@@ -226,10 +243,11 @@ describe('the Background tasks tool in the app', () => {
     }
     const box = pane()
     tell({ type: 'tasks.list', tasks: [] })
-    expect(read(box)).toEqual(['Running now 1', 'pnpm test'])
-    expect(box.querySelector('[data-doing]')!.textContent).toBe('✓ host/flush.test.ts (6 tests)')
+    expect(read(box)).toEqual(['Running now 1', 'Tests'])
+    expect(box.querySelector('.f-work__facts')!.textContent).toBe('Command · pnpm test')
+    expect(box.querySelector('.f-work__line')!.textContent).toBe('✓ host/flush.test.ts (6 tests)')
     // It ends with the turn, not by itself: no Stop of its own.
-    expect(box.querySelector('.yl-task__stop')).toBeNull()
+    expect(box.querySelector('.f-work__tool')).toBeNull()
 
     act(() => box.querySelector<HTMLButtonElement>('.yl-task__main')!.click())
     // All of what ran, without the shell it went through.
@@ -248,10 +266,9 @@ describe('the Background tasks tool in the app', () => {
       } as ChatItem,
     ]
     act(() => look())
-    expect(read(box)).toEqual(['This chat Today', 'pnpm test'])
-    const end = box.querySelector('.yl-task__meta')!
-    expect(end.querySelector('[data-end="failed"]')!.textContent).toBe('Failed after 61s')
-    expect(end.textContent).toContain('AssertionError: 2 is not 1')
+    expect(read(box)).toEqual(['This chat Today', 'Tests'])
+    expect(box.querySelector('[data-end="failed"]')!.textContent).toMatch(/^Failed · \d+s$/)
+    expect(box.querySelector('.f-work__line')!.textContent).toBe('AssertionError: 2 is not 1')
     expect(box.querySelector('.yl-task__facts')!.textContent).toContain('Exit code 1')
   })
 
@@ -284,16 +301,16 @@ describe('the Background tasks tool in the app', () => {
     // The turn ended; the server's word that it runs on comes a moment after.
     chats.held = { th1: { state: 'idle', items: [item] } }
     act(() => look())
-    expect(read(box)).toEqual(['Running now 1', 'pnpm dev'])
+    expect(read(box)).toEqual(['Running now 1', 'Dev server'])
     const left = { ...row, id: 'step2', description: 'pnpm dev', startedAt: at }
     tell({ type: 'tasks.list', tasks: [left] })
-    expect(read(box)).toEqual(['Running now 1', 'pnpm dev'])
-    expect(box.querySelector('.yl-task__stop')).not.toBeNull()
+    expect(read(box)).toEqual(['Running now 1', 'Dev server'])
+    expect(box.querySelector('.f-work__tool')).not.toBeNull()
     tell({ type: 'tasks.list', tasks: [] })
-    expect(box.querySelector('.yl-task__meta')!.textContent).toBe('Ended after 60s')
+    expect(box.querySelector('.yl-task__when')!.textContent).toMatch(/^Ended · \d+s$/)
     // Listed again after all: it runs.
     tell({ type: 'tasks.list', tasks: [left] })
-    expect(read(box)).toEqual(['Running now 1', 'pnpm dev'])
+    expect(read(box)).toEqual(['Running now 1', 'Dev server'])
   })
 
   it('reads what an ended task printed from its chat once its row is opened', () => {
@@ -339,9 +356,9 @@ describe('the Background tasks tool in the app', () => {
     body.scrollTop = 170
     const seen = [...body.querySelectorAll<HTMLElement>('[data-past]')][4]!
     const before = seen.getBoundingClientRect().top
-    // One begins: its row and its group's line come in above.
+    // One begins: its row, its chat's line and its group's come in above.
     tell({ type: 'tasks.list', tasks: [{ ...row, id: 'fresh', description: 'fresh' }] })
-    expect(body.scrollTop).toBe(250)
+    expect(body.scrollTop).toBe(290)
     expect(seen.getBoundingClientRect().top).toBe(before)
     // It ends and goes under the line of the day.
     tell({ type: 'tasks.list', tasks: [] })
@@ -363,7 +380,7 @@ describe('the Background tasks tool in the app', () => {
     chats.held = { th1: { state: 'running', items: [], tasks: items } }
     tell({ type: 'tasks.list', tasks: [row] })
     const box = pane()
-    expect(read(box)).toEqual(['Running now 1', 'python -m http.server 8765', 'To do 1 of 3'])
+    expect(read(box)).toEqual(['Running now 1', 'Local server', 'To do 1 of 3'])
     expect(box.querySelector('[aria-current="step"]')!.textContent).toBe('Fix it')
     // The bar draws what the line says: read out too, its number would stand in the line's name.
     expect(box.querySelector<HTMLElement>('.yl-limit__fill')!.style.width).toMatch(/^33/)
@@ -378,7 +395,7 @@ describe('the Background tasks tool in the app', () => {
     root = createRoot(box)
     act(() => root!.render(<TasksPane active={false} />))
     const press = () =>
-      act(() => box.querySelector<HTMLButtonElement>('[aria-label="Stop npm start"]')!.click())
+      act(() => box.querySelector<HTMLButtonElement>('[aria-label="Stop Dev server"]')!.click())
     press()
     expect(box.textContent).toContain('Stopping…')
     tell({ type: 'tasks.stopFailed', threadId: 'th1', taskId: 'b3', error: 'It did not stop.' })
@@ -388,7 +405,7 @@ describe('the Background tasks tool in the app', () => {
     press()
     expect(box.querySelector('[role="alert"]')).toBeNull()
     tell({ type: 'tasks.list', tasks: [] })
-    expect(box.querySelector('.yl-task__meta')!.textContent).toMatch(/^Stopped after \d+s/)
+    expect(box.querySelector('.yl-task__when')!.textContent).toMatch(/^Stopped · \d+s/)
   })
 
   it('leaves one that was stopped where it is, while its step still says it runs', () => {
@@ -399,11 +416,11 @@ describe('the Background tasks tool in the app', () => {
     }
     tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b5', description: 'npm start' }] })
     const box = pane()
-    act(() => box.querySelector<HTMLButtonElement>('.yl-task__stop')!.click())
+    act(() => box.querySelector<HTMLButtonElement>('.f-work__tool')!.click())
     tell({ type: 'tasks.list', tasks: [] })
     act(() => look())
-    expect(read(box)).toEqual(['This chat Today', 'npm start'])
-    expect(box.querySelector('.yl-task__meta')!.textContent).toMatch(/^Stopped after/)
+    expect(read(box)).toEqual(['This chat Today', 'Dev server'])
+    expect(box.querySelector('.yl-task__when')!.textContent).toMatch(/^Stopped/)
   })
 
   it('says that a command ended well also where the turn before was stopped', () => {
@@ -418,7 +435,7 @@ describe('the Background tasks tool in the app', () => {
     // Not every agent says how long a command took.
     chats.held['th1']!.items = [turn('t1'), { ...item, state: 'done' } as ChatItem]
     act(() => look())
-    expect(box.querySelector('.yl-task__meta')!.textContent).toMatch(/^Took/)
+    expect(box.querySelector('.yl-task__when')!.textContent).toMatch(/^Done/)
   })
 
   it('has a command that was moved to the background while it ran once, from its start', () => {
@@ -428,7 +445,7 @@ describe('the Background tasks tool in the app', () => {
     chats.held = { th1: { state: 'running', items: [item] } }
     const box = pane()
     tell({ type: 'tasks.list', tasks: [] })
-    expect(read(box)).toEqual(['Running now 1', 'pnpm dev'])
+    expect(read(box)).toEqual(['Running now 1', 'Dev server'])
     chats.held['th1']!.items = [
       { ...item, state: 'done', output: 'Command running in background with ID: b9.' } as ChatItem,
     ]
@@ -438,7 +455,7 @@ describe('the Background tasks tool in the app', () => {
     })
     act(() => look())
     expect(read(box)).toEqual(['Running now 1', 'The dev server'])
-    expect(box.querySelector('.yl-task__stop')).not.toBeNull()
+    expect(box.querySelector('.f-work__tool')).not.toBeNull()
   })
 
   it('reads a script of several lines for what it runs', () => {
@@ -459,7 +476,7 @@ describe('the Background tasks tool in the app', () => {
     const description = 'cd "/srv/other site" && npm start'
     tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b6', description }] })
     const box = pane()
-    expect(read(box)).toEqual(['Running now 1', 'npm start'])
+    expect(read(box)).toEqual(['Running now 1', 'Dev server'])
     expect(box.querySelector('.yl-task__command')!.getAttribute('title')).toBe(description)
   })
 
@@ -471,15 +488,15 @@ describe('the Background tasks tool in the app', () => {
     tell({ type: 'tasks.list', tasks: [{ ...runs!, description: 'pnpm dev' }] })
     // One that was kept after all keeps its tasks.
     tell({ type: 'chat.deleted', chat: 'gone1', gone: false })
-    expect(read(box)).toContain(row.description)
+    expect(read(box)).toContain('Local server')
     // What still runs can be stopped until the server says that it ended.
     tell({ type: 'chat.deleted', chat: 'gone1', gone: true })
-    expect(read(box)).toEqual(['Running now 1', 'pnpm dev', 'Today', 'pnpm build'])
+    expect(read(box)).toEqual(['Running now 1', 'Dev server', 'Today', 'Build'])
     tell({ type: 'tasks.list', tasks: [] })
-    expect(read(box)).toEqual(['Today', 'pnpm build'])
+    expect(read(box)).toEqual(['Today', 'Build'])
   })
 
-  it('says how a task of any chat ended, and shows no mark where nobody said', () => {
+  it('says how a task of any chat ended, and only that it did where nobody said how', () => {
     const at = Date.now()
     const other = { threadId: 'th9', chat: 'Other', startedAt: at - 48_000 }
     const run = (id: string) => ({ ...other, id, description: `run ${id}` })
@@ -498,17 +515,12 @@ describe('the Background tasks tool in the app', () => {
       [...box.querySelectorAll<HTMLElement>('.yl-task')].find(
         (one) => one.querySelector('.yl-task__command')!.textContent === `run ${name}`,
       )!
-    const marks = (name: string) =>
-      rowOf(name).querySelectorAll('.yl-task__mark svg:not(.yl-row__chevron)').length
-    const says = (name: string) => rowOf(name).querySelector('[data-end]')!.textContent
-    expect(says('good')).toBe('Took 48s')
-    expect(says('bad')).toBe('Failed after 48s')
+    const says = (name: string) => rowOf(name).querySelector('.yl-task__when')!.textContent
+    expect(says('good')).toMatch(/^Done · \d+s$/)
+    expect(says('bad')).toMatch(/^Failed · \d+s$/)
     expect(rowOf('bad').querySelector('[title="2 failed"]')).not.toBeNull()
-    expect(says('cut')).toBe('Stopped after 48s')
-    expect(says('open')).toBe('Ended after 48s')
-    expect(['good', 'bad', 'cut', 'open'].map(marks)).toEqual([1, 1, 1, 0])
-    // Pointed at, a row's first mark goes and the arrow comes (panel.css): it is never the first.
-    expect(rowOf('open').querySelector('.yl-task__mark > .yl-row__chevron:first-child')).toBeNull()
+    expect(says('cut')).toMatch(/^Stopped · \d+s$/)
+    expect(says('open')).toMatch(/^Ended · \d+s$/)
     // Its last lines are there without its chat.
     act(() => rowOf('bad').querySelector<HTMLElement>('.yl-task__main')!.click())
     expect(rowOf('bad').querySelector('.yl-task__out')!.textContent).toContain('FAIL a.test.ts')
@@ -516,12 +528,12 @@ describe('the Background tasks tool in the app', () => {
 
     // The agent said it a moment late, and then took it back.
     tell({ type: 'tasks.list', tasks: [], ended: [end('open', { how: 'done' })] })
-    expect([says('open'), marks('open')]).toEqual(['Took 48s', 1])
+    expect(says('open')).toMatch(/^Done · \d+s$/)
     tell({ type: 'tasks.list', tasks: [], ended: [end('open', {})] })
-    expect([says('open'), marks('open')]).toEqual(['Ended after 48s', 0])
+    expect(says('open')).toMatch(/^Ended · \d+s$/)
     // An end from before this one started, under the same name, says nothing of it.
     tell({ type: 'tasks.list', tasks: [], ended: [{ ...bad, id: 'good', endedAt: at - 90_000 }] })
-    expect(says('good')).toBe('Took 48s')
+    expect(says('good')).toMatch(/^Done · \d+s$/)
   })
 
   it('has what a task printed and how it failed from a row that began as another step’s', () => {
@@ -539,7 +551,7 @@ describe('the Background tasks tool in the app', () => {
     ]
     tell({ type: 'tasks.list', tasks: [] })
     act(() => look())
-    expect(box.querySelector('[data-end]')!.textContent).toMatch(/^Failed after/)
+    expect(box.querySelector('.yl-task__when')!.textContent).toMatch(/^Failed/)
     expect(box.querySelector('.yl-task__facts')!.textContent).toContain('Exit code 1')
   })
 
@@ -559,7 +571,7 @@ describe('the Background tasks tool in the app', () => {
     const clock = vi.spyOn(performance, 'now').mockReturnValue(10_000)
     const box = pane()
     tell({ type: 'tasks.list', tasks: [row] })
-    act(() => box.querySelector<HTMLButtonElement>('.yl-task__stop')!.click())
+    act(() => box.querySelector<HTMLButtonElement>('.f-work__tool')!.click())
     tell({ type: 'tasks.list', tasks: [] })
     const press = (detail: number) =>
       act(
@@ -619,8 +631,10 @@ describe('the Background tasks tool in the app', () => {
     )
     const [first, second] = lines
     // One line, single spaces, nothing that steers the eye; as text, never as markup.
-    expect(first!.textContent).toBe('npm run dev rm -rf ./build [31m gnp.exe')
-    expect(first!.children).toHaveLength(0)
+    const command = box.querySelector<HTMLElement>('.f-work__facts > code')!
+    expect(first!.textContent).toBe('Dev server')
+    expect(command.textContent).toBe('npm run dev rm -rf ./build [31m gnp.exe')
+    expect(command.children).toHaveLength(0)
     expect(first!.getAttribute('title')).toBe('npm run dev rm -rf ./build [31m gnp.exe')
     // A long one is drawn up to its bound; the hint carries all of it.
     const whole = oneLine(long)
@@ -629,7 +643,7 @@ describe('the Background tasks tool in the app', () => {
     expect(second!.textContent).toBe(shownLine(whole))
     expect(second!.textContent!.endsWith('…')).toBe(true)
     expect(second!.getAttribute('title')).toBe(whole)
-    const stops = [...box.querySelectorAll<HTMLElement>('.yl-task__stop')]
+    const stops = [...box.querySelectorAll<HTMLElement>('.f-work__tool')]
     expect(stops[1]!.getAttribute('aria-label')).toBe(`Stop ${shownLine(whole)}`)
     tell({ type: 'tasks.list', tasks: [] })
   })

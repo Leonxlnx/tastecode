@@ -7,7 +7,6 @@ import { expect, it, vi } from 'vitest'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const at = vi.hoisted(() => ({
-  helpers: [] as ChatHelper[],
   /** The conversations of helpers, by their ids in the window. */
   talks: {} as Record<string, ChatItem[]>,
 }))
@@ -28,14 +27,13 @@ vi.mock('../Tip', () => ({ Tip: () => null }))
 vi.mock('../features/subagents/store', async () => {
   const { talkId } = await import('../features/subagents/talk')
   return {
-    useHelpers: () => at.helpers,
     stopHelpers: () => {},
     useHelperTalk: (chat: string, item: string, _open: boolean, _kept: string, asking?: string) =>
       talkId(chat, item, asking),
   }
 })
 
-const { HelpersPane } = await import('./Agents')
+const { HelperView } = await import('./Helper')
 
 it('answers in a helper’s conversation what a helper of its own asks', async () => {
   const helper: ChatHelper = {
@@ -46,7 +44,7 @@ it('answers in a helper’s conversation what a helper of its own asks', async (
     needs: 'approval',
     transcript: 'live',
   }
-  at.helpers = [{ ...helper, asking: 'child-9' }]
+  let shown: ChatHelper = { ...helper, asking: 'child-9' }
   at.talks = {
     'helper:c1:h1:child-9': [
       { id: 'read', kind: 'tool', tool: 'read', title: 'Read', state: 'done' },
@@ -55,9 +53,9 @@ it('answers in a helper’s conversation what a helper of its own asks', async (
   }
   const page = document.body.appendChild(document.createElement('div'))
   const root = createRoot(page)
-  const draw = () => act(async () => root.render(<HelpersPane active />))
+  const draw = () =>
+    act(async () => root.render(<HelperView chat="c1" helper={shown} active onBack={() => {}} />))
   await draw()
-  await act(async () => page.querySelector<HTMLElement>('.f-subagents-row')!.click())
   const steps = () =>
     [...page.querySelectorAll<HTMLElement>('[data-steps]')].map((one) => [
       one.dataset['steps'],
@@ -65,7 +63,7 @@ it('answers in a helper’s conversation what a helper of its own asks', async (
     ])
   // Only what is asked, through the conversation it is asked in.
   expect(steps()).toEqual([['helper:c1:h1:child-9', 'ask:x']])
-  at.helpers = [helper]
+  shown = helper
   await draw()
   expect(steps()).toEqual([])
   await act(async () => root.unmount())

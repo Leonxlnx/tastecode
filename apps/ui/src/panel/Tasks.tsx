@@ -146,14 +146,14 @@ export function TasksPane({ active, chat }: PaneProps) {
     flip(task.id)
   }
   const open = (id: string) => setPage({ beside: here, id })
-  /** `named`: its chat stands over it, or is the open one. */
-  const row = (one: Work, named = one.chat === here) =>
+  /** `own`: its chat stands over it, or is the open one. */
+  const row = (one: Work, own: boolean) =>
     one.task ? (
       <TaskRow
         key={one.id}
         task={one.task}
         here={here}
-        from={named ? '' : one.from}
+        from={own ? '' : one.from}
         open={openIds.has(one.id)}
         onToggle={toggle}
       />
@@ -162,7 +162,7 @@ export function TasksPane({ active, chat }: PaneProps) {
         key={one.id}
         id={one.id}
         chat={one.chat!}
-        from={named ? '' : one.from}
+        from={own ? '' : one.from}
         helper={one.helper}
         onOpen={open}
       />
@@ -264,10 +264,10 @@ export function TasksPane({ active, chat }: PaneProps) {
             ...group.rows.map((one) =>
               'helpers' in one ? (
                 <BatchRow key={one.id} batch={one} open={openIds.has(one.id)} onFlip={flip}>
-                  {(each) => row(each)}
+                  {(each) => row(each, true)}
                 </BatchRow>
               ) : (
-                row(one)
+                row(one, one.chat === here)
               ),
             ),
             group.more > 0 && (

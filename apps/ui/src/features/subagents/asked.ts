@@ -37,9 +37,6 @@ export function asksOf(items: readonly ChatItem[]): Asks {
 }
 
 export const endOf = (helper: ChatHelper) => helper.ended ?? helper.at + (helper.ms ?? 0)
-/** Else `endOf` is only when it began: nobody said how long one worked that its app's end cut off. */
-export const endKnown = (helper: ChatHelper) =>
-  helper.ended !== undefined || helper.ms !== undefined
 
 /** As much of a message as a row or its hint can show: a pasted log is one line of thousands. */
 const LONGEST = 240

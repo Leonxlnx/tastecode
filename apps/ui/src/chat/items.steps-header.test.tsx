@@ -73,9 +73,13 @@ it('shows a subagent that needs you or waits its turn as waiting, not as at work
   const items = [agent({}), agent({ needs: 'approval' }), agent({ queued: true })]
   act(() => root.render(<Steps chat="c" items={items} live />))
   const marks = [...host.querySelectorAll('.yl-tl .yl-tl__icon')].map((one) =>
-    one.querySelector('.yl-run') ? 'at work' : one.querySelector('.yl-mark-waiting') && 'waiting',
+    one.querySelector('.f-work__mark')!.hasAttribute('data-works'),
   )
-  expect(marks).toEqual(['at work', 'waiting', 'waiting'])
+  expect(marks).toEqual([true, false, false])
+  const states = [...host.querySelectorAll('.yl-tl .f-subagents-meta')].map(
+    (one) => one.textContent,
+  )
+  expect(states.slice(1)).toEqual(['Needs you', 'Waiting its turn'])
 })
 
 describe("a group of steps' header counts only steps that have ended", () => {

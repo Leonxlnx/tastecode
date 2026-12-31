@@ -1,0 +1,172 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ChatHelper, ChatItem, ChatSummary } from '@yolren/contracts'
+import type { Task } from '../tasks'
+
+vi.mock('../running', () => ({ drawRunning: () => {} }))
+vi.mock('../flip', () => ({ play: () => {}, snapshot: () => new Map() }))
+const went: unknown[] = []
+vi.mock('../tabAsk', () => ({ askTab: (tab: { page: string }) => void went.push(tab.page) }))
+vi.mock('../chat/navigator', () => ({
+  askJump: (chat: string, item: string) => void went.push([chat, item]),
+}))
+
+const state = {
+  open: 'x' as string | null,
+  chats: [] as ChatSummary[],
+  items: [] as ChatItem[],
+  tasks: [] as Task[],
+  helpers: new Map<string, ChatHelper[]>(),
+}
+vi.mock('../chat/store', async (original) => ({
+  ...(await original<typeof import('../chat/store')>()),
+  useCurrentChat: () => state.open,
+  useSummary: (id: string | null) => state.chats.find((one) => one.id === id) ?? null,
+  useChatInfo: () => null,
+  useChats: () => state.chats,
+  useSideChats: () => [],
+  chatData: () => ({ items: state.items }),
+  useChat: () => ({ items: state.items, loaded: true }),
+}))
+vi.mock('../tasks', async (original) => ({
+  ...(await original<typeof import('../tasks')>()),
+  useTasks: () => state.tasks,
+  useTasksHeard: () => true,
+}))
+const stopped: unknown[] = []
+const watched: string[][] = []
+vi.mock('../features/subagents/store', async (original) => ({
+  ...(await original<typeof import('../features/subagents/store')>()),
+  useHelpersOf: (chats: string[]) => {
+    watched.push(chats)
+    return new Map([...state.helpers].filter(([chat]) => chats.includes(chat)))
+  },
+  stopHelpers: (chat: string, list: ChatHelper[]) =>
+    void stopped.push([chat, list.map((one) => one.item)]),
+}))
+const { TasksPane } = await import('./Tasks')
+
+const chat = (id: string, more: Partial<ChatSummary> = {}) =>
+  ({
+    id,
+    title: `Chat ${id}`,
+    agent: 'claude-code',
+    state: 'running',
+    at: 1,
+    ...more,
+  }) as ChatSummary
+const helper = (item: string, more: Partial<ChatHelper> = {}): ChatHelper => ({
+  item,
+  task: `Task ${item}`,
+  at: Date.now() - 5_000,
+  state: 'running',
+  ...more,
+})
+
+let root: ReturnType<typeof createRoot> | undefined
+afterEach(() => {
+  act(() => root?.unmount())
+  document.body.innerHTML = ''
+  Object.assign(state, { open: 'x', chats: [], items: [], tasks: [], helpers: new Map() })
+  for (const list of [went, stopped, watched]) list.length = 0
+})
+function pane() {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  const box = document.createElement('div')
+  document.body.append(box)
+  root = createRoot(box)
+  act(() => root!.render(<TasksPane active={false} />))
+  const all = (what: string) => [...box.querySelectorAll<HTMLElement>(what)]
+  const texts = (what: string) => all(what).map((one) => one.textContent)
+  const row = (words: string) => all('.yl-task').find((one) => one.textContent!.includes(words))!
+  return { box, all, texts, row }
+}
+const press = (el: Element | null | undefined) => act(() => (el as HTMLElement).click())
+const part = (row: HTMLElement, what: string) => row.querySelector(what)?.textContent
+
+describe('subagents in the list of what works beside the chats', () => {
+  it('says of each what it is, what it does and how it stands, in the same words', () => {
+    state.chats = [chat('x')]
+    const known = { type: 'Explore', model: 'm', modelName: 'Opus 5.6', effort: 'high', tools: 3 }
+    state.helpers.set('x', [
+      helper('works', { ...known, report: 'Reading rows.ts' }),
+      helper('asks', { needs: 'approval', now: 'Running a command' }),
+      helper('waits', { queued: true }),
+      helper('broke', { state: 'failed', ms: 180_000, report: 'Rate limit reached.\nLater.' }),
+      helper('went', { state: 'done', ms: 720_000, report: 'All fine.' }),
+    ])
+    const { row, texts } = pane()
+    expect(part(row('works'), '.f-work__facts')).toBe(
+      'Subagent · Explore · Opus 5.6 · High · 3 steps',
+    )
+    expect(part(row('works'), '.f-work__line')).toBe('Reading rows.ts')
+    expect(row('works').querySelector('[data-works]')).not.toBeNull()
+    expect(part(row('asks'), '.yl-task__when')).toBe('Needs you')
+    expect(part(row('waits'), '.yl-task__when')).toBe('Waiting its turn')
+    for (const still of ['asks', 'waits', 'broke', 'went']) {
+      expect(row(still).querySelector('[data-works]')).toBeNull()
+    }
+    expect(part(row('broke'), '.yl-task__when')).toBe('Failed · 3m')
+    expect(part(row('broke'), '.f-work__line')).toBe('Rate limit reached.')
+    expect(part(row('went'), '.yl-task__when')).toBe('Done · 12m')
+    expect(row('went').querySelector('.f-work__line')).toBeNull()
+    expect(texts('.yl-tasks__name')[0]).toBe('Running now 3')
+  })
+
+  it('has a workflow as one entry, with its agents counted and the phase it is in', () => {
+    state.chats = [chat('x')]
+    const agents = [{ id: 'a', state: 'running' as const, phase: 1 }]
+    const workflow = { name: 'review-all', total: 22, ended: 7, failed: 1, phases: ['Map', 'Look'] }
+    state.helpers.set('x', [helper('w', { workflow: { ...workflow, agents } })])
+    const { row, texts } = pane()
+    expect(texts('.yl-task')).toHaveLength(1)
+    expect(part(row('Review all'), '.f-work__facts')).toBe(
+      'Workflow · 7 of 22 agents done · 1 failed',
+    )
+    expect(part(row('Review all'), '.f-work__line')).toBe('Look')
+  })
+
+  it('stops one, or all of a chat’s at once, and shows one in its chat', () => {
+    state.chats = [chat('x'), chat('y', { state: 'idle', background: { agents: 2 } as never })]
+    state.helpers.set('x', [helper('a', { stops: true }), helper('b')])
+    state.helpers.set('y', [helper('c', { stops: true }), helper('d', { stops: true })])
+    const { box, row, texts } = pane()
+    // The chats at work are those whose subagents are asked for, the open one first.
+    expect(watched.at(-1)).toEqual(['x', 'y'])
+    expect(texts('.f-work__chatline')).toEqual(['This chat2', 'Chat y2'])
+    // One that can be stopped is stopped at its own row.
+    expect(box.textContent!.match(/Stop subagents/g)).toHaveLength(1)
+    press([...box.querySelectorAll('button')].find((one) => one.textContent === 'Stop subagents'))
+    press(row('Task a').querySelector('[aria-label="Stop Task a"]'))
+    expect(row('Task b').querySelector('[aria-label^="Stop"]')).toBeNull()
+    expect(stopped).toEqual([
+      ['y', ['c', 'd']],
+      ['x', ['a']],
+    ])
+    press(row('Task d').querySelector('[title="Show in chat"]'))
+    press(box.querySelector('button.f-work__chatline'))
+    expect(went).toEqual(['chat:y', ['y', 'd'], 'chat:y'])
+  })
+
+  it('has twelve of one message in one row once they ended, which opens to each', () => {
+    state.chats = [chat('x', { state: 'idle' })]
+    const list = Array.from({ length: 12 }, (_, n) =>
+      helper(`h${n}`, { state: n < 2 ? 'failed' : 'done', ms: 1000 }),
+    )
+    state.helpers.set('x', list)
+    state.items = [
+      { id: 'm', kind: 'user', at: 1, text: 'Look at every page', parts: [] },
+      ...list.map((one) => ({ id: one.item, kind: 'tool', tool: 'agent', helper: one })),
+    ] as never
+    const { all, row } = pane()
+    expect(all('.yl-task')).toHaveLength(1)
+    const batch = row('12 subagents')
+    expect(part(batch, '.yl-task__when')).toBe('2 failed')
+    press(batch.querySelector('.yl-task__main'))
+    expect(all('.yl-task .yl-task')).toHaveLength(12)
+    press([...all('button')].find((one) => one.textContent === 'Clear finished'))
+    expect(all('.yl-task')).toHaveLength(0)
+  })
+})
