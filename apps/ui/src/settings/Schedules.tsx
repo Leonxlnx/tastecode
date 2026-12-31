@@ -396,7 +396,9 @@ function ScheduleRow({
           <span className="yl-set__name" {...whenCut(schedule.name)}>
             {schedule.name}
           </span>
-          <span className="yl-set__state">{state}</span>
+          <span className="yl-set__state" data-high={state === 'Needs you' || undefined}>
+            {state}
+          </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
       </div>

@@ -467,6 +467,9 @@ describe('Settings › Schedules', () => {
     await draw()
     expect(text()).toContain('Needs you')
     expect(text()).toContain('Waits for you before step 3 of 3')
+    // In the colour of what waits for you, as in every other list.
+    const high = () => document.querySelector('.yl-set__state')!.hasAttribute('data-high')
+    expect(high()).toBe(true)
     await act(async () => button('Go on').click())
     fake.schedules = state([
       schedule({ progress: { ...progress, state: 'stopped', detail: 'step 3 of 3 failed: no' } }),
@@ -483,6 +486,7 @@ describe('Settings › Schedules', () => {
     fake.schedules = state([schedule({ progress: { ...progress, state: 'running' } })])
     await draw()
     expect(text()).toContain('Working on step 3 of 3')
+    expect(high()).toBe(false)
     expect(button('Go on')).toBeUndefined()
   })
 

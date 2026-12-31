@@ -31,6 +31,15 @@ describe('a chat over a picture of its person', () => {
     expect(hover).toBeLessThan(chosen)
   })
 
+  it('lights the open tab on New chat as a shape of its own, not as a tab with nothing under it', () => {
+    const tab = "html[data-backdrop] .nd[data-shows='home'] > .nd-views .yl-on"
+    const rule = (name: string) => css('backdrop.css').split(`${name} {`)[1]?.split('}')[0]
+    expect(rule(tab)).toContain('bottom: var(--nd-tab-top);')
+    expect(rule(`${tab} > ::after`)).toContain('content: none;')
+    expect(rule(`${tab}__l`)).toContain('var(--yl-r-control) 0 0 var(--yl-r-control);')
+    expect(rule(`${tab}__r`)).toContain('0 var(--yl-r-control) var(--yl-r-control) 0;')
+  })
+
   it('has the same plate in the preview in Settings', () => {
     const mini = share(
       css('looks.css').match(

@@ -2564,6 +2564,18 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font: 450 13px / 1 var(--font-ui);
 }
 
+/* In the box's row of a chat it stands between that row's buttons: as high, its word as theirs. */
+.yl-chat__row > .yl-chat__group > .yl-chat__chip {
+  height: 32px;
+  font: 500 13.5px / 1 var(--font-ui);
+}
+
+/* As large as the icons beside it: 1 px less, and its word stood higher than theirs. */
+.yl-chat__tray .yl-chat__chip > .yl-logo {
+  width: 16px;
+  height: 16px;
+}
+
 /* In a narrow box the tray's chips never run into each other or out of the box: the folder's
    name gives way first (cut with an ellipsis, whole in its tooltip), then the branch's, then
    the account's and the place's words; every chip keeps its icon. As wide as they fit,

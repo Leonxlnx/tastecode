@@ -11,9 +11,11 @@
    the words says that it opens, and only the line that says what happens now has the moving mark,
    hung into the margin. Told apart by ink, not by boxes. */
 
-/* What happens now: its mark in the margin, its words on the edge. */
+/* What happens now: its mark in the margin, its words on the edge, and room for them to the other
+   edge: as wide as the column alone, they were cut 24 px before it. */
 .yl-thread__now > .yl-now {
   margin-left: -24px;
+  max-width: calc(100% + 24px);
 }
 
 /* A line that opens lights up its words under the pointer; there is nothing behind it. */

@@ -504,19 +504,20 @@
   visibility: hidden;
 }
 
-/* The chat's name being changed on its tab: where the name stood, letter over letter. */
+/* The chat's name being changed on its tab: where the name stood, letter over letter, and clear of
+   the tab's round corner. */
 .yl-ptab__field {
   position: absolute;
   z-index: 3;
-  top: 3px;
-  right: 3px;
+  top: 4px;
+  right: 5px;
   left: 28px;
   box-sizing: border-box;
-  height: 22px;
+  height: 20px;
   margin: 0;
   padding: 0 5px;
   border: 0;
-  border-radius: calc(5px * var(--th-round, 1));
+  border-radius: calc(7px * var(--th-round, 1));
   corner-shape: squircle;
   outline: none;
   background: var(--nd-main-bg);

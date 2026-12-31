@@ -125,10 +125,27 @@ html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-main {
 }
 
 /* The tab in front is one with the page under it in a chat; on New chat, which is more open than the
-   tabs, it is lit as the row in the sidebar is. */
+   tabs, it is lit as the row in the sidebar is, and round on all sides as that one: with the feet of
+   a tab it ended on a hard edge over nothing. */
 html[data-backdrop] .nd[data-shows='home'] > .nd-views .yl-on {
   --nd-main-bg: var(--bd-lit);
+  bottom: var(--nd-tab-top);
   opacity: var(--bd-lit-share);
+}
+
+html[data-backdrop] .nd[data-shows='home'] > .nd-views .yl-on > ::before,
+html[data-backdrop] .nd[data-shows='home'] > .nd-views .yl-on > ::after {
+  content: none;
+}
+
+html[data-backdrop] .nd[data-shows='home'] > .nd-views .yl-on__l {
+  border-radius: var(--yl-r-control) 0 0 var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+html[data-backdrop] .nd[data-shows='home'] > .nd-views .yl-on__r {
+  border-radius: 0 var(--yl-r-control) var(--yl-r-control) 0;
+  corner-shape: squircle;
 }
 
 html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-views .yl-on {
