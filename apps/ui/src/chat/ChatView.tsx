@@ -823,8 +823,10 @@ export function ChatView({
   // Whether a turn has begun since the last one that ended: stops at the first sign of one.
   let begun = false
   for (let at = lastEnd ? items.lastIndexOf(lastEnd) + 1 : items.length; at < items.length; at++) {
-    const { kind } = items[at]!
-    if (kind === 'notice' || kind === 'wrap') continue
+    const item = items[at]!
+    if (item.kind === 'notice' || item.kind === 'wrap') continue
+    // One that still waits has begun nothing yet.
+    if (item.kind === 'user' && item.queued) continue
     begun = true
     break
   }
