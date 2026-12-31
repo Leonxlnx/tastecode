@@ -126,7 +126,10 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   agents: [
     { label: 'Agents', words: 'providers claude codex grok turn on off switch' },
     { label: 'Update all', words: 'updates newer version upgrade claude codex' },
-    { label: 'Add agents', words: 'install provider new agent' },
+    {
+      label: 'Add agents',
+      words: 'install provider new agent acp protocol devin gemini copilot kimi qwen goose cline',
+    },
     {
       label: 'Say what they’ll do first',
       words: 'replies reply before working short answer tools',
