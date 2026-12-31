@@ -62,6 +62,11 @@ html[data-backdrop] body {
 :root[data-theme][data-backdrop='start'] .nd.nd[data-shows='home'] {
   --bd-lit: var(--nd-main-bg);
   --bd-lit-share: 0.55;
+}
+
+/* The sidebar that is put out over the page has a ground of its own, and its plain colours. */
+:root[data-theme][data-backdrop='app'] .nd.nd:where(:not([data-peek])),
+:root[data-theme][data-backdrop='start'] .nd.nd[data-shows='home']:where(:not([data-peek])) {
   --nd-active-bg: rgb(from var(--bd-lit) r g b / var(--bd-lit-share));
 }
 
@@ -69,6 +74,13 @@ html[data-backdrop] body {
 :root[data-theme='dark'][data-backdrop='start'] .nd.nd[data-shows='home'] {
   --bd-lit: var(--nd-text);
   --bd-lit-share: 0.09;
+}
+
+/* In the light the breath of black under the pointer is lost on a picture: there the row is lit as
+   the chosen one is, only less. */
+html[data-theme='light'][data-backdrop='app'] .nd:not([data-peek]) > .nd-rail,
+html[data-theme='light'][data-backdrop='start'] .nd[data-shows='home']:not([data-peek]) > .nd-rail {
+  --nd-row-hover: rgb(from var(--bd-lit) r g b / 0.3);
 }
 
 /* Quiet words are stronger where they stand on the picture itself; what lies over it with a ground of

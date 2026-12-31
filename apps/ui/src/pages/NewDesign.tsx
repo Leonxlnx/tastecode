@@ -1763,8 +1763,6 @@ export function NewDesign() {
                   }}
                 />
               )}
-              {/* TasteCode's: the quiet wallpaper behind a chat (Settings › Appearance › Behind chats too,
-                  off by default), mounted only when on: off, nothing of it runs. */}
               {id && (
                 <ChatView
                   key={id}
