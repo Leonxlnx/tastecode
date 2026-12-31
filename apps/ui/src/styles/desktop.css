@@ -965,8 +965,19 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background-image: url('../assets/providers/brand/opencode-on-dark.svg');
 }
 
-.yl-logo[data-tone='devin'] {
-  --yl-tone: #3fb68b;
+/* The marks of assets/brands (brands.ts), drawn as pictures too: in their colours, with the one
+   made for a dark ground where there is one, or in one ink that turns with the ground. */
+.yl-logo[data-tone='brand'],
+.yl-logo[data-tone='ink'] {
+  background: var(--mark) center / contain no-repeat;
+}
+
+:root[data-theme='dark'] .yl-logo[data-tone='brand'] {
+  background-image: var(--mark-dark, var(--mark));
+}
+
+:root[data-theme='dark'] .yl-logo[data-tone='ink'] {
+  filter: invert(1);
 }
 
 .yl-dd__end {
@@ -2957,6 +2968,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin: 0 -4px;
   padding: 0 0 0 4px;
   overflow-y: auto;
+  /* A row the keys come to stops clear of the soft ends below, not half under them. */
+  scroll-padding-block: 16px;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
@@ -4574,6 +4587,16 @@ html[data-away] .yl-working {
   font: 400 13px / 18px var(--font-ui);
   white-space: pre-line;
   text-wrap: pretty;
+}
+
+/* The line a yes runs: whole, however long it is, and to be taken from here. */
+.yl-cm__code {
+  display: block;
+  margin-top: 8px;
+  color: var(--nd-text);
+  font: 400 12px / 18px var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .yl-cm[data-prompt] .yl-cm__btn {

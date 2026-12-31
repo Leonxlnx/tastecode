@@ -6,20 +6,21 @@
  */
 import { useState } from 'react'
 import type { OwnBrowserWay } from '@harness/contracts'
+import { markOf } from '../brands'
 import { openLink } from '../chat/store'
 import { copyText } from '../clipboard'
 import { Fold } from '../Fold'
 import { setOwnBrowser, useOwnBrowser } from '../features/ownbrowser/store'
-import { GlobeIcon, ToolIcon } from '../icons'
 import { PRODUCT_NAME } from '../product'
+import { ProviderLogo } from '../ProviderLogo'
 import { Heading } from './parts'
 
 type Todo = { state: string; text: string; page?: { label: string; url: string }; copy?: string }
 type Words = {
   name: string
   about: string
-  /** It is a part you add to your browser, not the browser itself. */
-  extension?: true
+  /** Whose mark it wears (brands.ts). */
+  mark: string
   /** What connected means here, before the browser asks you something of its own. */
   asks?: string
   todo?: Partial<Record<NonNullable<OwnBrowserWay['needs']>, Todo>>
@@ -38,6 +39,7 @@ const ACCESS: Todo = {
 const WAYS: Record<string, Words> = {
   chrome: {
     name: 'Google Chrome',
+    mark: 'chrome',
     about: 'Google’s own connection, with nothing to add to Chrome',
     asks: 'Chrome asks you first.',
     todo: {
@@ -57,8 +59,8 @@ const WAYS: Record<string, Words> = {
   },
   playwright: {
     name: 'Playwright',
+    mark: 'playwright',
     about: 'An extension for Chrome and Edge, by Microsoft',
-    extension: true,
     asks: 'Your browser asks you first.',
     todo: {
       node: NODE,
@@ -75,8 +77,8 @@ const WAYS: Record<string, Words> = {
   },
   browse: {
     name: 'OpenCode Browse',
+    mark: 'opencode',
     about: 'An extension for Chrome, Edge, Brave, Arc and more',
-    extension: true,
     todo: {
       program: {
         state: 'Not installed',
@@ -87,6 +89,7 @@ const WAYS: Record<string, Words> = {
   },
   aside: {
     name: 'Aside',
+    mark: 'aside',
     about: 'If Aside is the browser you use',
     todo: {
       program: {
@@ -120,7 +123,9 @@ function WayRow({ way, words, failed }: { way: OwnBrowserWay; words: Words; fail
     <div className="yl-set__account f-own">
       <div className="yl-set__line" data-big="">
         <span className="yl-set__row yl-set__row--two">
-          <span className="yl-set__icon">{words.extension ? <ToolIcon /> : <GlobeIcon />}</span>
+          <span className="yl-set__icon">
+            <ProviderLogo src={markOf(words.mark)!} />
+          </span>
           <span className="yl-set__words">
             <span className="yl-set__name">{words.name}</span>
             <span

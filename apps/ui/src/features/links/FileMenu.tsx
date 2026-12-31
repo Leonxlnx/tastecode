@@ -56,7 +56,11 @@ export function fileChoices(file: OpenFile, clickOpens = true, editor?: EditorIn
     return [target === 'files' && !clickOpens ? row : { ...row, end: TARGET_KEYS[target] }]
   })
   if (editor && inEditor(file))
-    ways.splice(1, 0, { id: 'editor', label: `Open in ${editor.name}`, icon: <EditorIcon /> })
+    ways.splice(1, 0, {
+      id: 'editor',
+      label: `Open in ${editor.name}`,
+      icon: <EditorIcon editor={editor} />,
+    })
   return [...ways, { id: 'copy-path', label: 'Copy path', icon: <PathIcon /> }]
 }
 

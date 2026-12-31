@@ -651,8 +651,14 @@ lifecycle. Adapters translate _into_ this. Nothing engine-specific leaks past th
 | Tier       | Mechanism                        | Engines                                                                                 | Fidelity                              |
 | ---------- | -------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------- |
 | 1 — Native | Vendor protocol or supported SDK | Codex (`app-server` JSON-RPC), Claude Code (Agent SDK), OpenCode (HTTP), Pi (RPC JSONL) | Full where the protocol exposes it    |
-| 2 — ACP    | Agent Client Protocol over stdio | Antigravity (`agy acp`), Grok (MCP/agent-tools mode), Gemini CLI + ~25 others           | Good. One adapter, long tail for free |
+| 2 — ACP    | Agent Client Protocol over stdio | Antigravity (`agy acp`), Grok (MCP/agent-tools mode), Gemini CLI + 34 others            | Good. One adapter, long tail for free |
 | 3 — CLI    | Headless NDJSON                  | Cursor, Grok                                                                            | Adequate. Version-pinned, fragile     |
+
+The ACP agents are a list in the code (`packages/adapter-acp/src/agents.ts`), not a download.
+The public registry gives a command for each agent and changes daily; an entry taken from the
+network would be a command on somebody's computer that nobody here has read. So the app never
+loads it: Settings opens the registry's page, and an agent that isn't listed is added by the
+command the person types. The line that installs a listed one is shown before it runs.
 
 Engines can appear in more than one tier. We default to the highest fidelity available, with
 a user override. Claude Code now runs through Anthropic's Agent SDK while keeping the user's

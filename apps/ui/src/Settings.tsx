@@ -1,4 +1,3 @@
-import { Fold } from './Fold'
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from 'react'
 import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'

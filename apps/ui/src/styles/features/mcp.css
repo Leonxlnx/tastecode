@@ -17,6 +17,20 @@
   font: 500 12.5px / 1 var(--font-ui);
 }
 
+/* Whose server it is. One that is off here steps back with its words. */
+.f-mcp-mark[data-off] .yl-logo {
+  opacity: 0.45;
+}
+
+/* Where it answers. A long one gives way before the name does, and never pushes the row's end out. */
+.f-mcp-at {
+  overflow: hidden;
+  flex: 0 3 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A server's tools, once its row is open: each on a line, its name then what it does. */
 .f-mcp-tools {
   display: flex;

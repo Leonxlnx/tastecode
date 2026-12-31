@@ -85,6 +85,36 @@ export function vendorInstallCommand(
   return `/bin/sh -c 'installer=$(curl -fsSL --connect-timeout 15 --max-time 60 "${url}") && printf "%s" "$installer" | bash'`
 }
 
+/**
+ * An install command as its vendor's page writes it, for a person to read before running it.
+ * Taken from the command itself and not from a second table, so it always says what runs: a
+ * script that `vendorInstallCommand` wraps (and encodes, on Windows) reads as the one line of
+ * the docs, and anything else is short already.
+ */
+export function readableInstall(command: string): string {
+  const encoded = /^powershell\.exe .*-EncodedCommand (\S+)$/.exec(command)?.[1]
+  if (encoded) {
+    const script = Buffer.from(encoded, 'base64').toString('utf16le')
+    const url = /Invoke-RestMethod -Uri '([^']+)'/.exec(script)?.[1]
+    return url ? `irm ${url} | iex` : script
+  }
+  const url = /^\/bin\/sh -c 'installer=\$\(curl [^"]*"([^"]+)"\)/.exec(command)?.[1]
+  return url ? `curl -fsSL ${url} | bash` : command
+}
+
+/** What the program an install command runs through is called by somebody who has to get it. */
+const RUNS_THROUGH = new Map([['npm', 'Node.js']])
+
+/** What has to be on this computer before an install command can work and isn't; mostly nothing. */
+export async function missingForInstall(
+  command: string | undefined,
+  has: (command: string) => Promise<boolean>,
+): Promise<string | undefined> {
+  const through = command?.split(' ')[0] ?? ''
+  const name = RUNS_THROUGH.get(through)
+  return name && !(await has(through)) ? name : undefined
+}
+
 export async function latestNpmVersion(packageName: string, tag = 'latest'): Promise<string> {
   return releaseVersion(
     `https://registry.npmjs.org/${encodeURIComponent(packageName)}/${encodeURIComponent(tag)}`,

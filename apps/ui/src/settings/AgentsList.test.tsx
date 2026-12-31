@@ -151,21 +151,27 @@ describe('Settings › Agents: what stands on the page', () => {
     expect(page.textContent).not.toContain('Not installed')
     openMenu()
     expect(menuRow('OpenCode')?.textContent).toBe(
-      'OpenCodeModels from many makers, some of them freeSet up',
+      'OpenCodeModels from many makers, some of them free',
     )
     // Nothing to switch on in one that isn't here.
     expect(menuRow('OpenCode')?.querySelector('.yl-switch')).toBeNull()
     expect(menuRow('Claude Code')?.querySelector('.yl-switch')).not.toBeNull()
   })
 
-  it('sets one up from the menu in one press, listing it first where it was not', () => {
+  it('sets one up from the menu once asked, listing it first where it was not', () => {
+    const yes = () =>
+      press([...page.querySelectorAll('button')].find((one) => one.textContent === 'Install'))
     show()
     openMenu()
     press(menuRow('OpenCode'))
+    // Nothing runs before the person has seen what.
+    expect(done).toEqual([])
+    yes()
     expect(done).toEqual(['install opencode'])
     done.length = 0
     openMenu()
     press(menuRow('Kiro'))
+    yes()
     expect(done).toEqual(['list acp:kiro', 'install acp:kiro'])
   })
 

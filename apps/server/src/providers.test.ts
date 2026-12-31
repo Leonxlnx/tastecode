@@ -72,7 +72,8 @@ describe('detectProviders', () => {
     const prewarmed = prewarmProviders(sharedSystem)
     expect(detectProviders(sharedSystem)).toBe(prewarmed)
     await prewarmed
-    expect(installedChecks).toBe(7)
+    // One look for each CLI, and one for the npm that OpenCode is installed with.
+    expect(installedChecks).toBe(8)
   })
 
   it('re-reads the PATH before looking for binaries after the launch listing', async () => {
@@ -427,6 +428,10 @@ describe('install command resolution', () => {
   it('installs Claude Code with the native installer, not npm', async () => {
     const claude = find(await detectProviders(system()), 'claude-code')
     expect(claude.setup?.installCommand).toBe(claudeInstallCommand())
+    // What a person reads before it runs is the line of Anthropic's own page.
+    expect(claude.setup?.installLine).toMatch(
+      /^(irm https:\/\/\S+ \| iex|curl -fsSL https:\/\/\S+ \| bash)$/,
+    )
     await expect(installCommandFor('claude-code')).resolves.toBe(claudeInstallCommand())
     expect(claudeInstallCommand()).not.toMatch(/npm/)
   })
@@ -481,6 +486,8 @@ describe('sign-in launch command resolution', () => {
     // An agent with a login command of its own signs in through it.
     await expect(launchCommandFor('acp', 'devin')).resolves.toBe('devin auth login')
     await expect(launchCommandFor('acp', 'vibe')).resolves.toBe('vibe-acp --setup')
+    // Amp's adapter shares the sign-in of Amp's own program.
+    await expect(launchCommandFor('acp', 'amp')).resolves.toBe('amp login')
     await expect(launchCommandFor('acp', 'droid')).resolves.toBe('droid')
   })
 

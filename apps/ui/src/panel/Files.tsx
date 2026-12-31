@@ -860,7 +860,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
         (top || inEditor({ path, dir })) && {
           id: 'editor',
           label: `Open in ${editor.name}`,
-          icon: <EditorIcon />,
+          icon: <EditorIcon editor={editor} />,
         },
       opensInBrowser({ path, dir }) && {
         id: 'browser',

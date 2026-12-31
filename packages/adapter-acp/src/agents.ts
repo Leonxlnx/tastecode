@@ -1,7 +1,7 @@
 import type { Model, ProviderSetup } from '@harness/contracts'
 import { isInstalled, spawnCli } from '@harness/proc/cli'
 import { killTree } from '@harness/proc/kill'
-import { vendorInstallCommand } from '@harness/proc/updates'
+import { missingForInstall, vendorInstallCommand } from '@harness/proc/updates'
 import { z } from 'zod'
 import { kimiCredentialFile } from './kimi-auth.js'
 
@@ -73,8 +73,6 @@ export type AcpAgentSpec = {
   setup: ProviderSetup
   /** Why sign-in or use is impaired right now, in words shown to the user. */
   problem?: string
-  /** CLI flag used to select a model before the ACP handshake. */
-  modelArg?: string
   /** ACP config option used to select a model after creating a session. */
   modelConfigId?: string
   /**
@@ -92,12 +90,16 @@ export type AcpAgentSpec = {
    * state stays unknown.
    */
   credentialProbe?: string | ((home: string, env: NodeJS.ProcessEnv) => string)
+  /** The systems its maker has it for; absent: Windows, macOS and Linux. */
+  platforms?: readonly NodeJS.Platform[]
   /** Set for the agent alone, for one that speaks ACP only when asked this way too. */
   env?: Readonly<Record<string, string>>
   /** Who makes the agent, as the vendor names itself. Shown in the library. */
   maker?: string
   /** The CLI's own sign-in command; without one, its first interactive run signs in. */
   loginArgs?: string[]
+  /** The program those are given to, for an agent whose sign-in is another program's than `command`. */
+  loginCommand?: string
   /** The CLI's own sign-out command. */
   logoutArgs?: string[]
   /**
@@ -114,33 +116,15 @@ export type AcpAgentSpec = {
 }
 
 export const ACP_AGENTS: AcpAgentSpec[] = [
-  {
-    id: 'gemini',
-    name: 'Gemini CLI',
-    command: 'gemini',
-    args: ['--experimental-acp'],
-    verified: true,
-    modelArg: '--model',
-    install: 'npm i -g @google/gemini-cli',
-    setup: {
-      installUrl: 'https://github.com/google-gemini/gemini-cli/blob/main/docs/get-started/index.md',
-      installCommand: 'npm install -g @google/gemini-cli',
-      login: 'provider',
-    },
-    // Google discontinued Gemini Code Assist for individuals on 2026-06-18
-    // and Antigravity is the direct provider that replaced it, so the row is
-    // retired from every listing (decided 2026-08-07). Existing gemini
-    // threads still resume through this spec.
-    retired: true,
-    problem:
-      'Google ended individual sign-in (June 2026) — use an organization account or set GEMINI_API_KEY.',
-  },
   // The library: popular agents from the ACP registry
   // (agentclientprotocol.com/get-started/agents) whose own CLI speaks ACP.
   // Agents that are already providers of their own (Claude Code, Codex, Grok,
   // Cursor, OpenCode, Antigravity, Pi) are not repeated here, and neither are
-  // registry entries that wrap another vendor's CLI. Launch arguments follow
-  // the registry; install and sign-in follow each vendor's own docs.
+  // registry entries that wrap one of those. Launch arguments follow the
+  // registry; install and sign-in follow each vendor's own docs. One without an
+  // `installCommand` takes steps a single command does not cover, so it gets
+  // its guide. Read again against the registry and the vendors' pages on
+  // 2026-12-31.
   {
     id: 'devin',
     name: 'Devin',
@@ -482,28 +466,254 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
     ),
   },
   {
+    id: 'gemini',
+    name: 'Gemini CLI',
+    maker: 'Google',
+    command: 'gemini',
+    // `--experimental-acp` before 0.33; the CLI still takes that name, and warns.
+    args: ['--acp'],
+    verified: true,
+    // No login command: the first interactive run asks for a key or an account.
+    sessionModels: true,
+    setup: cliSetup('https://geminicli.com/docs/get-started/', 'npm install -g @google/gemini-cli'),
+    // Free accounts and the Google AI plans moved to Antigravity, a provider of its own.
+    problem:
+      'Google ended sign-in with a personal account in June 2026. It takes a paid API key or a company account.',
+  },
+  {
     id: 'qwen',
     name: 'Qwen Code',
+    maker: 'Alibaba',
     command: 'qwen',
-    args: ['--experimental-acp'],
-    // A Gemini CLI fork, so the same flag and very likely the same frames.
-    // Not claimed as verified until someone has actually run it.
+    args: ['--acp'],
     verified: false,
-    modelArg: '--model',
-    install: 'npm i -g @qwen-code/qwen-code',
-    setup: {
-      installUrl: 'https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/',
-      installCommand: 'npm install -g @qwen-code/qwen-code@latest',
-      login: 'provider',
+    // No login command: `/auth` in the interactive CLI.
+    sessionModels: true,
+    setup: cliSetup(
+      'https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/',
+      'npm install -g @qwen-code/qwen-code@latest',
+    ),
+  },
+  {
+    id: 'amp',
+    name: 'Amp',
+    maker: 'Amp',
+    // Amp's own CLI speaks no ACP: amp-acp, a project of its community, runs it.
+    command: 'amp-acp',
+    args: [],
+    verified: false,
+    loginCommand: 'amp',
+    loginArgs: ['login'],
+    sessionModels: true,
+    // Two programs, Amp's CLI and then the adapter: that is the guide's job.
+    setup: cliSetup('https://github.com/tao12345666333/amp-acp#installation', undefined, true),
+  },
+  {
+    id: 'crush',
+    name: 'Crush',
+    maker: 'Charm',
+    command: 'crush',
+    args: ['acp'],
+    verified: false,
+    loginArgs: ['login'],
+    sessionModels: true,
+    setup: cliSetup(
+      'https://github.com/charmbracelet/crush#installation',
+      'npm install -g @charmland/crush',
+      true,
+    ),
+  },
+  {
+    id: 'hermes',
+    name: 'Hermes',
+    maker: 'Nous Research',
+    command: 'hermes',
+    args: ['acp'],
+    verified: false,
+    // Hermes has no account; this picks the model provider and its key.
+    loginArgs: ['model'],
+    sessionModels: true,
+    // Its installer leaves the ACP part out, which is a second step in the guide.
+    setup: cliSetup('https://hermesagent.com/docs/user-guide/features/acp', undefined),
+  },
+  {
+    id: 'openhands',
+    name: 'OpenHands',
+    maker: 'OpenHands',
+    command: 'openhands',
+    args: ['acp'],
+    verified: false,
+    // Its CLI runs on Windows only inside WSL, where this app cannot start it.
+    platforms: ['darwin', 'linux'],
+    // No login command: `/settings` in the interactive CLI.
+    sessionModels: true,
+    setup: cliSetup(
+      'https://docs.openhands.dev/openhands/usage/cli/installation',
+      scriptInstall({ posix: 'https://install.openhands.dev/install.sh' }),
+    ),
+  },
+  {
+    id: 'cortex',
+    name: 'Cortex Code',
+    maker: 'Snowflake',
+    command: 'cortex',
+    args: ['acp', 'serve'],
+    verified: false,
+    loginArgs: ['auth', 'login'],
+    sessionModels: true,
+    setup: cliSetup(
+      'https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code-cli',
+      scriptInstall({
+        posix: 'https://ai.snowflake.com/static/cc-scripts/install.sh',
+        windows: 'https://ai.snowflake.com/static/cc-scripts/install.ps1',
+      }),
+      true,
+    ),
+  },
+  {
+    id: 'command-code',
+    name: 'Command Code',
+    maker: 'Command Code',
+    // Its short name is `cmd`, which is the shell on Windows.
+    command: 'command-code',
+    args: ['acp'],
+    verified: false,
+    loginArgs: ['login'],
+    sessionModels: true,
+    setup: cliSetup(
+      'https://commandcode.ai/docs/quickstart',
+      'npm install -g command-code@latest',
+      true,
+    ),
+  },
+  {
+    id: 'autohand',
+    name: 'Autohand Code',
+    maker: 'Autohand AI',
+    command: 'autohand',
+    args: ['--acp'],
+    verified: false,
+    loginArgs: ['--login'],
+    sessionModels: true,
+    // Every one of its installers replaces any `agent` command on the PATH, which is Cursor's,
+    // and asks macOS for control of the screen: read about that first, so no single press here.
+    setup: cliSetup('https://github.com/autohandai/code-cli#installation', undefined, true),
+  },
+  {
+    id: 'kimchi',
+    name: 'Kimchi',
+    maker: 'CAST AI',
+    command: 'kimchi',
+    args: ['--mode', 'acp'],
+    verified: false,
+    loginArgs: ['login'],
+    sessionModels: true,
+    setup: cliSetup(
+      'https://github.com/getkimchi/kimchi#installation',
+      scriptInstall({
+        posix: 'https://github.com/getkimchi/kimchi/releases/latest/download/install.sh',
+        windows: 'https://github.com/getkimchi/kimchi/releases/latest/download/install.ps1',
+      }),
+      true,
+    ),
+  },
+  {
+    id: 'dirac',
+    name: 'Dirac',
+    maker: 'Dirac Delta Labs',
+    command: 'dirac',
+    args: ['--acp'],
+    verified: false,
+    loginArgs: ['auth'],
+    sessionModels: true,
+    setup: cliSetup(
+      'https://github.com/dirac-run/dirac/blob/master/cli/README.md',
+      'npm install -g dirac-cli',
+    ),
+  },
+  {
+    id: 'nova',
+    name: 'Nova',
+    maker: 'Compass AI',
+    command: 'nova',
+    args: ['acp'],
+    verified: false,
+    loginArgs: ['setup'],
+    sessionModels: true,
+    setup: cliSetup(
+      'https://github.com/Compass-Agentic-Platform/nova',
+      'npm install -g @compass-ai/nova',
+    ),
+  },
+  {
+    id: 'sigit',
+    name: 'siGit Code',
+    maker: 'smbCloud',
+    command: 'sigit',
+    args: ['--acp'],
+    verified: false,
+    // Models run on this computer, so there is nothing to sign in to.
+    sessionModels: true,
+    setup: cliSetup(
+      'https://github.com/getsigit/sigit/blob/main/docs/install.md',
+      'npm install -g @getsigit/sigit',
+    ),
+  },
+  {
+    id: 'vtcode',
+    name: 'VT Code',
+    maker: 'vinhnx',
+    command: 'vtcode',
+    args: ['acp'],
+    // As the registry starts it: ACP is off without these. The last one makes it ask before it
+    // acts, where it would trust every folder by itself.
+    env: {
+      VT_ACP_ENABLED: '1',
+      VT_ACP_ZED_ENABLED: '1',
+      VT_ACP_ZED_WORKSPACE_TRUST: 'tools_policy',
     },
-    // Dropped from the roster on Leon's call (2026-08-08); existing qwen
-    // threads still resume through this spec, same as gemini.
-    retired: true,
+    verified: false,
+    // No login command without a provider's name: the first interactive run asks.
+    sessionModels: true,
+    setup: cliSetup(
+      'https://github.com/vinhnx/VTCode/blob/main/docs/installation/README.md',
+      scriptInstall({
+        posix: 'https://raw.githubusercontent.com/vinhnx/vtcode/main/scripts/install.sh',
+        windows: 'https://raw.githubusercontent.com/vinhnx/vtcode/main/scripts/install.ps1',
+      }),
+    ),
+  },
+  {
+    id: 'fast-agent',
+    name: 'fast-agent',
+    maker: 'fast-agent',
+    command: 'fast-agent-acp',
+    // `-x` lets it run commands, as the registry starts it.
+    args: ['-x'],
+    verified: false,
+    sessionModels: true,
+    // Through uv, with a key of your own to put in place: the guide's job.
+    setup: cliSetup('https://fast-agent.ai/acp/', undefined),
+  },
+  {
+    id: 'deepagents',
+    name: 'Deep Agents',
+    maker: 'LangChain',
+    command: 'deepagents-acp',
+    args: [],
+    verified: false,
+    sessionModels: true,
+    // Its key comes from the environment alone, so a press would leave it unable to answer.
+    setup: cliSetup('https://www.npmjs.com/package/deepagents-acp', undefined),
   },
 ]
 
-/** The agents offered in listings — retirement hides an agent everywhere new. */
-export const LISTED_AGENTS: AcpAgentSpec[] = ACP_AGENTS.filter((agent) => !agent.retired)
+/** The agents offered in listings on a system — retirement hides an agent everywhere new. */
+export const listedAgents = (platform: NodeJS.Platform = process.platform): AcpAgentSpec[] =>
+  ACP_AGENTS.filter(
+    (agent) => !agent.retired && (!agent.platforms || agent.platforms.includes(platform)),
+  )
+export const LISTED_AGENTS: AcpAgentSpec[] = listedAgents()
 
 /** Resolves retired agents too: resume must outlive the listing. */
 export function findAgentSpec(id: string): AcpAgentSpec | undefined {
@@ -515,31 +725,36 @@ export function acpCanSignOut(spec: AcpAgentSpec): boolean {
   return Boolean(spec.logoutArgs ?? spec.credentialProbe)
 }
 
-export async function detectAgents(): Promise<Array<AcpAgentSpec & { installed: boolean }>> {
+/**
+ * The listed agents and whether each is here. One that installs through a program this
+ * computer has not got says so, since its command could only fail.
+ */
+export async function detectAgents(
+  has: (command: string) => Promise<boolean> = isInstalled,
+): Promise<Array<AcpAgentSpec & { installed: boolean }>> {
+  const looked = new Map<string, Promise<boolean>>()
+  const here = (command: string) => {
+    const found = looked.get(command) ?? has(command)
+    looked.set(command, found)
+    return found
+  }
   return Promise.all(
-    LISTED_AGENTS.map(async (agent) => ({ ...agent, installed: await isInstalled(agent.command) })),
+    LISTED_AGENTS.map(async (agent) => {
+      const installed = await here(agent.command)
+      const needs = installed
+        ? undefined
+        : await missingForInstall(agent.setup.installCommand, here)
+      return {
+        ...agent,
+        ...(needs ? { setup: { ...agent.setup, installNeeds: needs } } : {}),
+        installed,
+      }
+    }),
   )
 }
 
-/**
- * Model choices exposed by the agent's own stable surface.
- *
- * The Gemini ids are the concrete names `--model` accepts, taken from
- * gemini-cli-core's VALID_GEMINI_MODELS (verified against gemini-cli 0.21.x),
- * plus the `auto` routing alias. Concrete names are what people recognise from
- * Google's own docs; `auto` stays the default because routing is the CLI's
- * recommended mode.
- */
+/** The models of an agent that names none on a session, from what its CLI prints. */
 export async function discoverAgentModels(agentId: string): Promise<Model[]> {
-  if (agentId === 'gemini') {
-    return [
-      model('gemini-3-pro-preview', 'Gemini 3 Pro (Preview)', 'Most capable Gemini model', true),
-      model('gemini-3-flash-preview', 'Gemini 3 Flash (Preview)', 'Fast Gemini 3 model'),
-      model('gemini-2.5-pro', 'Gemini 2.5 Pro', 'Stable Pro model'),
-      model('gemini-2.5-flash', 'Gemini 2.5 Flash', 'Stable fast model'),
-      model('gemini-2.5-flash-lite', 'Gemini 2.5 Flash Lite', 'Lightest and cheapest model'),
-    ]
-  }
   if (agentId !== 'kimi') return []
   let models: Model[]
   try {
@@ -569,10 +784,6 @@ export async function discoverAgentModels(agentId: string): Promise<Model[]> {
     delete selectable.defaultReasoningEffort
     return selectable
   })
-}
-
-function model(id: string, displayName: string, description: string, isDefault = false): Model {
-  return { id, displayName, description, isDefault, reasoningEfforts: [], serviceTiers: [] }
 }
 
 /** The K version in a Kimi model name: `K2.8 Preview`, `K2.7 Code Highspeed`, `K3-256k`. */

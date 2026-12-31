@@ -108,6 +108,47 @@ describe('Settings › Connections: an agent without MCP', () => {
     expect(page.textContent).not.toContain('can’t be shown here')
   })
 
+  it('shows whose a connection is, by its address, and what goes on with it in its place', () => {
+    const one = (name: string, more: object) => ({
+      id: name,
+      name,
+      from: 'agent',
+      on: true,
+      state: 'ready',
+      tools: [],
+      resources: 0,
+      templates: 0,
+      can: {},
+      ...more,
+    })
+    shown.state = {
+      ...state('claude-code', 'Claude Code', { listed: true, add: true, hide: false }),
+      servers: [
+        one('notes', { kind: 'http', detail: 'mcp.notion.com' }),
+        one('playwright', { kind: 'stdio', detail: 'npx' }),
+        one('github', { kind: 'http', detail: 'mcp.example.org' }),
+        one('figma', { kind: 'http', detail: 'mcp.figma.com', state: 'failed' }),
+        one('linear', { kind: 'http', detail: 'mcp.linear.app', on: false }),
+      ],
+    } as unknown as AgentMcpState
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    const icons = [...page.querySelectorAll('.f-mcp-mark')]
+    const looks = icons.map((icon) => {
+      const mark = icon.querySelector<HTMLElement>('.yl-logo')
+      if (!mark) return 'none'
+      return /brands\/([a-z]+)/.exec(mark.getAttribute('style') ?? '')?.[1] ?? 'letter'
+    })
+    // One that calls itself GitHub and answers elsewhere wears a letter, not GitHub's mark.
+    expect(looks).toEqual(['notion', 'playwright', 'letter', 'none', 'linear'])
+    expect(icons.map((icon) => icon.hasAttribute('data-off'))).toEqual([
+      false,
+      false,
+      false,
+      false,
+      true,
+    ])
+  })
+
   it('says once where a connection is from, and nothing that isn’t so of one added here', () => {
     const one = (id: string, from: 'agent' | 'tastecode') => ({
       id,

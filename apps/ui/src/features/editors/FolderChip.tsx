@@ -24,10 +24,10 @@ export function FolderChip({ name, folder }: { name: string; folder: string }) {
   const editors = useEditors()
   const keys = useKeys()('editor', EDITOR_KEYS)
   const choices: Choice[] = [
-    ...editors.map(({ id, name: label }, at) => ({
-      id: EDITOR + id,
-      label,
-      icon: <EditorIcon />,
+    ...editors.map((editor, at) => ({
+      id: EDITOR + editor.id,
+      label: editor.name,
+      icon: <EditorIcon editor={editor} />,
       ...(at === 0 && keys ? { end: keys } : {}),
     })),
     { id: 'reveal', label: REVEAL, icon: <FolderOpenIcon /> },
