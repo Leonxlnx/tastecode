@@ -3,6 +3,7 @@ import type { ChatSummary, ClientMessage, HostMessage } from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { freeEscape } from './chat/escape'
 
 // Several chats chosen in the sidebar, and what is done with all of them, over an engine that
 // hears what the window asks for.
@@ -274,6 +275,26 @@ describe('choosing several chats', () => {
     expect(picked()).toEqual(['c1'])
     await key(beside.querySelector('button')!, 'Escape')
     expect(picked()).toEqual([])
+  })
+
+  it('takes an Escape pressed nowhere before the chat stops its agent, and after a menu', async () => {
+    // The chat at work was there first and listens on the window, as Find does (ChatView, FindBar).
+    let stopped = 0
+    const stop = (e: KeyboardEvent) => void (freeEscape(e) && stopped++)
+    window.addEventListener('keydown', stop)
+    const menu = document.createElement('div')
+    menu.className = 'yl-dd'
+    await click(main('c1'), { ctrlKey: true })
+    document.body.append(menu)
+    await key(document.body, 'Escape')
+    expect(picked()).toEqual(['c1'])
+    menu.remove()
+    await key(document.body, 'Escape')
+    expect(picked()).toEqual([])
+    expect(stopped).toBe(0)
+    await key(document.body, 'Escape')
+    expect(stopped).toBe(1)
+    window.removeEventListener('keydown', stop)
   })
 
   it('a folded project says how many of its chats are chosen', async () => {

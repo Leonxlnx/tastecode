@@ -713,7 +713,7 @@ export function NewDesign() {
   useEffect(() => {
     if (!peek) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || peekBusy()) return
+      if (e.key !== 'Escape' || e.defaultPrevented || peekBusy()) return
       // Spent on the sidebar: it stops no agent (ChatView).
       e.preventDefault()
       // The focus doesn't go with it.

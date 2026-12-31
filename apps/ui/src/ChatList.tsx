@@ -23,6 +23,7 @@ import { grouped } from './chat/words'
 import { useAgents } from './agents'
 import { sameSource } from './engine/core/sources'
 import { useDiscard } from './chat/Discard'
+import { freeEscape } from './chat/escape'
 import { ChoiceMenu, type Choice } from './ChoiceMenu'
 import {
   FIRST,
@@ -977,18 +978,19 @@ export function ChatList({
   }
 
   // A press beside everything leaves no control with the focus, and a look at Settings leaves it on
-  // the sidebar's own row: Escape ends it from there too.
+  // the sidebar's own row: Escape ends it from there too. A menu has the key first; the chat's own
+  // use of it (Find, then stopping the agent) is heard on the window, after this.
   useEffect(() => {
     if (!choosing) return
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (!freeEscape(e)) return
       const at = e.target as Element
       if (at !== document.body && !at.closest?.('.nd-rail')) return
       e.preventDefault()
       endChoosing()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
   }, [choosing])
 
   const openOrganize = (fromKeys: boolean) => {
