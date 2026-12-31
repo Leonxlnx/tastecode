@@ -53,7 +53,7 @@ function tellLimits(was: Agent[], now: Agent[]) {
       const before = was
         .find((one) => one.id === agent.id)
         ?.accounts.find((one) => one.id === account.id)
-      const tag = placeTag('agents', `${agent.id}/${account.id}`)
+      const tag = placeTag('accounts', `${agent.id}/${account.id}`)
       if (account.standing === 'ready' && out(before)) untell(tag)
       if (!out(account) || before?.standing !== 'ready') continue
       const full = tightest(account)
@@ -62,7 +62,7 @@ function tellLimits(was: Agent[], now: Agent[]) {
         tag,
         kind: 'failed',
         title: `${agent.name} reached its limit`,
-        body: `${nameOf(agent, account)} has reached its ${limitName(full?.label)}.${back ? ` Back ${when(back)}.` : ''}`,
+        body: `${shortNameOf(agent, account)} has reached its ${limitName(full?.label)}.${back ? ` Back ${when(back)}.` : ''}`,
       })
     }
 }

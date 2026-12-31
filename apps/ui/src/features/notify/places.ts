@@ -6,7 +6,12 @@
 import type { SettingsSection } from '../../Settings'
 import { askSettings } from '../../settingsAsk'
 
-const PLACES = ['agents', 'phone', 'general'] as const satisfies readonly SettingsSection[]
+const PLACES = [
+  'accounts',
+  'agents',
+  'phone',
+  'general',
+] as const satisfies readonly SettingsSection[]
 type Place = (typeof PLACES)[number]
 
 /** The page of everything that waits for you. */

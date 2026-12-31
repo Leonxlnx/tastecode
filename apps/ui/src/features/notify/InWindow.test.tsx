@@ -49,12 +49,14 @@ describe('a note inside the window', () => {
   it('leads to Settings where it is about no chat', () => {
     const asked: string[] = []
     const stop = onSettingsAsk((section) => asked.push(section))
+    // A limit stands with its account; a note of an earlier version still says "agents".
+    expect(openPlace(placeTag('accounts', 'codex/work'))).toBe(true)
     expect(openPlace(placeTag('agents', 'codex/work'))).toBe(true)
     // One of a later version, met in the system's list: it is no chat either.
     expect(openPlace('at:somewhere')).toBe(true)
     expect(openPlace('0b9f')).toBe(false)
     stop()
-    expect(asked).toEqual(['agents'])
+    expect(asked).toEqual(['accounts', 'agents'])
   })
 
   it('goes by itself, one that needs you later than one that is done', () => {
