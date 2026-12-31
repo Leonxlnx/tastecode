@@ -3020,6 +3020,7 @@ export function startServer(
       case 'acp.agents': {
         if (!providerOffered('acp')) return { agents: [] }
         const { acpCanSignOut, detectAgents } = await import('@harness/adapter-acp/agents')
+        const { listedSetup } = await import('./providers.js')
         const agents = await detectAgents()
         return {
           agents: agents.map((agent) => {
@@ -3029,7 +3030,7 @@ export function startServer(
               name,
               installed,
               verified,
-              setup,
+              setup: listedSetup(setup),
               signOut: acpCanSignOut(agent),
               ...(!(install === undefined) ? { install } : {}),
               ...(!(problem === undefined) ? { problem } : {}),

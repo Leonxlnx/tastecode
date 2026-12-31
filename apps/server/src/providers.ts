@@ -12,7 +12,7 @@ import { GROK_CAPABILITIES } from '@harness/adapter-grok/capabilities'
 import { CODEX_UPDATES, codexInstallCommand } from '@harness/adapter-codex/updates'
 import { CLAUDE_UPDATES, claudeInstallCommand } from '@harness/adapter-claude-code/updates'
 import { GROK_UPDATES, grokInstallCommand } from '@harness/adapter-grok/updates'
-import type { CliUpdateSource } from '@harness/proc/updates'
+import { missingForInstall, readableInstall, type CliUpdateSource } from '@harness/proc/updates'
 import type {
   Capabilities,
   ProviderId,
@@ -462,7 +462,7 @@ export async function launchCommandFor(
     if (spec.setup.login !== 'provider') {
       throw new Error(`${spec.name} signs in through the app, not its own CLI`)
     }
-    return [spec.command, ...(spec.loginArgs ?? [])].join(' ')
+    return [spec.loginCommand ?? spec.command, ...(spec.loginArgs ?? [])].join(' ')
   }
   const entry = PROBES.find((candidate) => candidate.id === provider)
   if (!entry) throw new Error(`unknown launch target: ${provider}`)
@@ -536,6 +536,10 @@ function scanProviders(system: SystemProbe, refreshPath: boolean): Promise<Provi
   return detection
 }
 
+/** A setup as it is listed: its install command also in the words of its maker's page. */
+export const listedSetup = (setup: ProviderSetup): ProviderSetup =>
+  setup.installCommand ? { ...setup, installLine: readableInstall(setup.installCommand) } : setup
+
 async function probe(entry: Probe, system: SystemProbe): Promise<ProviderStatus> {
   const source = entry.source ?? DIRECT_SOURCE
   if (!entry.command) {
@@ -544,7 +548,7 @@ async function probe(entry: Probe, system: SystemProbe): Promise<ProviderStatus>
       displayName: entry.displayName,
       installed: false,
       auth: 'unknown',
-      setup: entry.setup,
+      setup: listedSetup(entry.setup),
       source,
       ...(entry.unbuilt ? { problem: entry.unbuilt } : {}),
     }
@@ -552,12 +556,13 @@ async function probe(entry: Probe, system: SystemProbe): Promise<ProviderStatus>
 
   const installed = await system.isInstalled(entry.command)
   if (!installed) {
+    const needs = await missingForInstall(entry.setup.installCommand, system.isInstalled)
     return {
       id: entry.id,
       displayName: entry.displayName,
       installed: false,
       auth: 'unknown',
-      setup: entry.setup,
+      setup: { ...listedSetup(entry.setup), ...(needs ? { installNeeds: needs } : {}) },
       source,
       problem: `${entry.command} is not on PATH`,
     }
@@ -572,7 +577,7 @@ async function probe(entry: Probe, system: SystemProbe): Promise<ProviderStatus>
     displayName: entry.displayName,
     installed: true,
     auth,
-    setup: entry.setup,
+    setup: listedSetup(entry.setup),
     source,
     ...(version ? { version } : {}),
     ...(entry.capabilities ? { capabilities: entry.capabilities } : {}),

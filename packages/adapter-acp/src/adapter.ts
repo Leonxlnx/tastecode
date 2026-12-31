@@ -206,9 +206,9 @@ type AcpLaunchSpec = Pick<
   | 'args'
   | 'env'
   | 'supportedVersion'
-  | 'modelArg'
   | 'modelConfigId'
   | 'loginArgs'
+  | 'loginCommand'
   | 'sessionModels'
 >
 
@@ -539,7 +539,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   async startThread(workspacePath: string, options: AcpStartOptions = {}): Promise<Thread> {
     this.#prepareSession(options, Boolean(options.instructions))
-    const rpc = await this.#connect(workspacePath, options.model)
+    const rpc = await this.#connect(workspacePath)
 
     const session = await this.#answered(
       rpc.request(
@@ -568,7 +568,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   ): Promise<Thread> {
     this.#prepareSession(options, false)
     const sessionId = parseAcpThreadId(threadId, this.#spec.id)
-    const rpc = await this.#connect(workspacePath, options.model)
+    const rpc = await this.#connect(workspacePath)
     if (!this.#loadSession) {
       await this.dispose()
       // To the chat this is a session that is gone: a new one takes the conversation over.
@@ -753,11 +753,11 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   /** What the user can do when the agent says it has no login. */
   #notSignedIn(): string {
-    const { name, command, loginArgs = [] } = this.#spec
+    const { name, command, loginCommand = command, loginArgs = [] } = this.#spec
     // One the user added by its command signs in however it does: nothing here knows how.
     if (this.#provider === 'acp' && !findAgentSpec(this.#spec.id))
       return `${name} is not signed in. Sign in with it in a terminal, then try again.`
-    const login = [command, ...loginArgs].join(' ')
+    const login = [loginCommand, ...loginArgs].join(' ')
     return `${name} is not signed in. Sign in under Settings › Agents, or run \`${login}\` in a terminal.`
   }
 
@@ -942,7 +942,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       )
     })
     const probe = async (): Promise<AcpSessionProbe> => {
-      const rpc = await this.#connect(folder, undefined)
+      const rpc = await this.#connect(folder)
       try {
         const session = await rpc.request(
           'session/new',
@@ -995,7 +995,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     agentName?: string
     agentVersion?: string
   }> {
-    await this.#connect(workspacePath, undefined)
+    await this.#connect(workspacePath)
     const initialize = this.#initialize
     const protocolVersion = initialize?.protocolVersion
     const agentName = initialize?.agentInfo?.name
@@ -1079,7 +1079,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     try {
       await previous?.dispose()
       this.#settings = next
-      const rpc = await this.#connect(this.#workspacePath, next.model, generation)
+      const rpc = await this.#connect(this.#workspacePath, generation)
       if (!this.#loadSession)
         throw new Error(`${this.#spec.name} no longer supports session resume`)
       await this.#loadAcpSession(rpc, sessionId, this.#workspacePath)
@@ -1094,17 +1094,9 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
   }
 
-  async #connect(
-    workspacePath: string,
-    model: string | undefined,
-    generation = this.#generation,
-  ): Promise<AcpRpc> {
+  async #connect(workspacePath: string, generation = this.#generation): Promise<AcpRpc> {
     this.#workspacePath = workspacePath
-    const args = this.#argsFor
-      ? this.#argsFor(this.#settings)
-      : model && this.#spec.modelArg
-        ? [...this.#spec.args, this.#spec.modelArg, model]
-        : this.#spec.args
+    const args = this.#argsFor ? this.#argsFor(this.#settings) : this.#spec.args
     // A second connect (retry after a failed resume, say) must not orphan the
     // agent process the first one spawned.
     await this.#rpc?.dispose()
@@ -1278,7 +1270,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   async #selectStartSettings(options: AcpStartOptions): Promise<void> {
     // One that takes its model at launch runs on it already, whatever it lists.
-    const launched = this.#listedModel && (this.#argsFor || this.#spec.modelArg)
+    const launched = this.#listedModel && this.#argsFor
     if (!launched) await this.#selectSessionModel(options.model)
     await this.#selectEffort(options.effort)
     await this.#selectSessionMode(this.#approval)
