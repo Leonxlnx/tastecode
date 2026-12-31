@@ -65,8 +65,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.yl-chats__ghost[data-several] {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+}
+
 .yl-chats__ghost > .f-choose__n {
-  margin-left: auto;
   padding: 0 6px;
   border-radius: 8px;
   background: var(--yl-accent);
