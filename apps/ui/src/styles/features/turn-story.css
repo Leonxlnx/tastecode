@@ -9,7 +9,10 @@
 
    All of the words stand on the column's one edge. No line has a sign of its own: a chevron after
    the words says that it opens, and only the line that says what happens now has the moving mark,
-   hung into the margin. Told apart by ink, not by boxes. */
+   hung into the margin. Told apart by ink, not by boxes.
+
+   In the panel (StepMarks) it is the other way round: the texts keep the edge, and each line of steps
+   has the sign of what it did there, its words in a column of their own beside it. */
 
 /* What happens now: its mark in the margin, its words on the edge, and room for them to the other
    edge: as wide as the column alone, they were cut 24 px before it. */
@@ -80,8 +83,19 @@
   padding-left: 16px;
 }
 
+/* With signs, theirs stand under the words of the line they belong to. */
+.yl-steps[data-marks] > .yl-acc[data-within] > .yl-acc__inner > .yl-tl,
+.yl-steps[data-marks] > .yl-long .yl-acc[data-within] > .yl-acc__inner > .yl-tl {
+  padding-left: 24px;
+}
+
 /* And closer together than the lines and texts around them, so that they read as one group. */
-.yl-acc[data-within] > .yl-acc__inner > .yl-tl:not([data-mark]) > .yl-tl__paper > .yl-tl__row {
+:is(
+    .yl-acc[data-within] > .yl-acc__inner > .yl-tl:not([data-mark]),
+    .yl-steps[data-marks] .yl-acc[data-within] > .yl-acc__inner > .yl-tl
+  )
+  > .yl-tl__paper
+  > .yl-tl__row {
   height: 24px;
 }
 

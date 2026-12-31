@@ -15,9 +15,10 @@ vi.mock('../chat/store', async (original) => ({
   useCurrentChat: () => 'c1',
   useChat: (id: string | null) => ({ items: at.talks[id ?? ''] ?? [], info: null, loaded: true }),
 }))
-vi.mock('../chat/items', () => ({
+vi.mock('../chat/items', async () => ({
   Notice: () => null,
   Question: () => null,
+  StepMarks: (await import('react')).createContext(false),
   Steps: ({ chat, items }: { chat: string; items: ChatItem[] }) => (
     <div data-steps={chat}>{items.map((item) => item.id).join()}</div>
   ),
