@@ -1,0 +1,150 @@
+/* ---------- What goes on after a turn (chat/GoesOn.tsx) ----------
+   A card as wide as the column, of the family of the changed files' one: folded, one line that
+   counts what runs, each kind by its sign, and says for how long; opened, a line for each of them by
+   its name. Only the mark at its start moves, and the clocks. */
+.f-goeson {
+  flex: none;
+  border: 1px solid var(--yl-th-edge);
+  border-radius: var(--yl-r-panel) / min(var(--yl-r-panel), 49%);
+  corner-shape: squircle;
+  overflow: clip;
+  background: var(--yl-paper);
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+  animation: yl-th-in 280ms var(--nd-glide) backwards;
+  container: f-goeson / inline-size;
+}
+
+.f-goeson__head,
+.f-goeson__row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  transition: background-color var(--dur-hover) ease;
+}
+
+.f-goeson__head {
+  gap: 10px;
+  height: 42px;
+  padding: 0 12px 0 14px;
+}
+
+.f-goeson__mark,
+.f-goeson__sign {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--nd-text);
+}
+
+.f-goeson__sign {
+  color: var(--nd-text-3);
+}
+
+.f-goeson__sign > .yl-logo {
+  width: 14px;
+  height: 14px;
+}
+
+.f-goeson__parts {
+  display: flex;
+  flex: 1;
+  gap: 16px;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.f-goeson__part {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  color: var(--nd-text);
+}
+
+.f-goeson__name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.f-goeson__parts > .f-goeson__name + .f-goeson__about {
+  margin-left: -8px;
+}
+
+.f-goeson__about,
+.f-goeson__time {
+  flex: none;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.f-goeson__chev {
+  flex: none;
+  color: var(--nd-text-3);
+  rotate: -90deg;
+  transition: rotate 220ms var(--nd-glide);
+}
+
+.f-goeson__head[aria-expanded='true'] > .f-goeson__chev {
+  rotate: 0deg;
+}
+
+.f-goeson__list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 6px 6px;
+  border-top: 0.5px solid var(--yl-seam);
+}
+
+.f-goeson__row {
+  gap: 10px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.f-goeson__row > .f-goeson__name {
+  flex: 1;
+}
+
+.f-goeson__row > .f-goeson__time {
+  min-width: 52px;
+  text-align: right;
+}
+
+.f-goeson__head:hover,
+.f-goeson__row:hover {
+  background: var(--yl-menu-hover);
+}
+
+.f-goeson__head:focus-visible,
+.f-goeson__row:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -2px;
+}
+
+/* A narrow chat keeps the counts and the names; what is beside them stands in the panel. */
+@container f-goeson (width < 420px) {
+  .f-goeson__parts {
+    gap: 12px;
+  }
+
+  .f-goeson__about,
+  .f-goeson__row > .f-work__bar {
+    display: none;
+  }
+}
+
+@container f-goeson (width < 340px) {
+  .f-goeson__head > .f-goeson__time {
+    display: none;
+  }
+}

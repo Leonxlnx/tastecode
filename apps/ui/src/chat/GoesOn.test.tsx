@@ -1,9 +1,14 @@
 // @vitest-environment happy-dom
-import type { ChatItem, ChatSummary } from '@yolren/contracts'
+import type { ChatHelper, ChatItem, ChatSummary } from '@yolren/contracts'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const askPanel = vi.hoisted(() => vi.fn())
+const heard = vi.hoisted(() => ({ work: [] as unknown[] }))
+vi.mock('../features/work/store', async (actual) => ({
+  ...(await actual<typeof import('../features/work/store')>()),
+  useWork: () => heard.work,
+}))
 vi.mock('../features/links/open', async (actual) => ({
   ...(await actual<typeof import('../features/links/open')>()),
   askPanel,
@@ -29,6 +34,18 @@ const chat = (over: Partial<ChatSummary> = {}): ChatSummary => ({
   unread: false,
   ...over,
 })
+const since = Date.now() - 65_000
+const base = { chat: 'a', from: 'A', running: true, at: since, end: 0 }
+const helper = (id: string, name: string) => ({
+  ...base,
+  id,
+  helper: { item: id, name, state: 'running', at: since } as ChatHelper,
+})
+const command = (id: string, line: string) => ({
+  ...base,
+  id,
+  task: { id, command: line, state: 'running', startedAt: since, chat: 'A' },
+})
 const turn = (cut?: boolean) =>
   ({
     id: 't',
@@ -41,20 +58,59 @@ const turn = (cut?: boolean) =>
 
 afterEach(() => {
   cleanup()
+  heard.work = []
   vi.clearAllMocks()
 })
 
 describe('what a chat goes on with after its turn', () => {
   const helpers = { agents: 2, commands: 1, since: Date.now() - 65_000, busy: true }
 
-  it('is one line while the chat rests, and opens the panel’s list of it', () => {
+  it('counts what runs while the chat rests, and opens to it by name', () => {
+    heard.work = [
+      helper('h1', 'Read the parser'),
+      helper('h2', 'Check the tests'),
+      command('c1', 'pnpm dev --filter web'),
+      { ...helper('h3', 'Of another chat'), chat: 'b', from: 'B' },
+      { ...helper('h4', 'Has ended'), running: false },
+    ]
+    const { container } = render(
+      <GoesOn chat={chat({ background: helpers })} items={[]} onSay={() => {}} />,
+    )
+    const line = screen.getByRole('button', { name: '2 subagents and 1 command running' })
+    expect(line.textContent).toBe('2 subagents1 command1m 5s')
+    expect(container.querySelector('[data-running]')).not.toBeNull()
+    expect(line.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(line)
+    expect(line.getAttribute('aria-expanded')).toBe('true')
+    expect(askPanel).not.toHaveBeenCalled()
+    const rows = [...container.querySelectorAll<HTMLElement>('.f-goeson__row')]
+    const named = rows.map((row) => row.querySelector('.f-goeson__name')!.textContent)
+    expect(named).toHaveLength(3)
+    // A command by what it does, never as it is written.
+    expect(named).toEqual(
+      expect.arrayContaining(['Read the parser', 'Check the tests', 'Dev server']),
+    )
+    fireEvent.click(rows[0]!)
+    expect(askPanel).toHaveBeenLastCalledWith({ tool: 'tasks' })
+  })
+
+  it('names one that runs alone, and leads to it', () => {
+    heard.work = [command('c1', 'pnpm dev --filter web')]
+    const alone = { agents: 0, commands: 1, since, busy: true }
+    render(<GoesOn chat={chat({ background: alone })} items={[]} onSay={() => {}} />)
+    const line = screen.getByRole('button', { name: '1 command running' })
+    expect(line.textContent).toContain('Dev server')
+    fireEvent.click(line)
+    expect(askPanel).toHaveBeenLastCalledWith({ tool: 'tasks' })
+  })
+
+  it('leads to the panel’s list until the window has heard what runs', () => {
     const { container, rerender } = render(
       <GoesOn chat={chat({ background: helpers })} items={[]} onSay={() => {}} />,
     )
     const line = screen.getByRole('button')
-    expect(line.textContent).toContain('2 subagents and 1 command running')
-    expect(line.textContent).toContain('1m')
-    expect(container.querySelector('[data-running]')).not.toBeNull()
+    expect(line.textContent).toBe('2 subagents1 command1m 5s')
+    expect(line.hasAttribute('aria-expanded')).toBe(false)
     fireEvent.click(line)
     expect(askPanel).toHaveBeenLastCalledWith({ tool: 'tasks' })
 
