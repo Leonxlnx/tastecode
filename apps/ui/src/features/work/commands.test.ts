@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { commandName } from './commands'
+import { commandLabel, commandName } from './commands'
 
 it.each([
   ['pnpm dev', 'Dev server'],
@@ -41,3 +41,20 @@ it.each([
   'next one please',
   '',
 ])('leaves %j as it is written', (line) => expect(commandName(line)).toBeUndefined())
+
+it.each([
+  ['pnpm vitest --watch src/panel', 'Tests, watching'],
+  ['node scripts/shoot.mjs --scene settings', 'shoot.mjs'],
+  ['node "E:/a folder/run all.mjs" --really', 'run all.mjs'],
+  ['python -I tools/report.py --out x', 'report.py'],
+  ['pwsh -NoProfile -File tools/build.ps1', 'build.ps1'],
+  ['node -e "console.log(1)"', 'Script'],
+  ['pnpm build && pnpm test', 'Build and tests'],
+  ['cd apps/ui && pnpm typecheck 2>&1 | tail -5', 'Type check'],
+  ['sleep 5 && node server.js', 'server.js'],
+  ['until node check.mjs; do sleep 5; done', 'Waiting'],
+  ['git push origin main', 'git push'],
+  ['C:/tools/ffmpeg.exe -i a.mp4 b.webm', 'ffmpeg'],
+  ['$x = Get-Item .; $x.Name', 'Script'],
+  ['Start the dev server', 'Start the dev server'],
+])('calls %j %s', (line, name) => expect(commandLabel(line)).toBe(name))

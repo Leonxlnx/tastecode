@@ -64,8 +64,7 @@ vi.mock('./chat/store', () => ({
   count: String,
 }))
 
-const { clearFinished, keyOf, look, oneLine, shownLine, SHOWN_MAX, stopTask, useTasks } =
-  await import('./tasks')
+const { clearFinished, keyOf, look, oneLine, stopTask, useTasks } = await import('./tasks')
 const { TasksPane } = await import('./panel/Tasks')
 
 const tell = (message: HostMessage) => act(() => listeners.forEach((listener) => listener(message)))
@@ -127,13 +126,11 @@ describe('the Background tasks tool in the app', () => {
     expect(box.textContent).toContain('Nothing running')
 
     tell({ type: 'tasks.list', tasks: [row] })
-    expect(box.textContent).toContain('python -m http.server 8765')
     expect(box.textContent).toContain('Small game')
     expect(read(box)).toEqual(['Running now 1', 'Local server'])
-    // It says what it is, and beside no open chat whose it is.
-    expect(box.querySelector('.f-work__facts')!.textContent).toBe(
-      'Background task · python -m http.server 8765',
-    )
+    // It says what it is, and beside no open chat whose it is; its command only on hover.
+    expect(box.querySelector('.f-work__facts')!.textContent).toBe('Background task')
+    expect(box.querySelector('.yl-task__command')!.getAttribute('title')).toBe(row.description)
     expect(box.querySelector('.f-work__chatname')!.textContent).toBe('Small game')
 
     const stop = box.querySelector<HTMLButtonElement>('.f-work__tool')!
@@ -151,14 +148,14 @@ describe('the Background tasks tool in the app', () => {
     const gone = { ...row, threadId: 'gone', id: 'b5', description: 'left behind' }
     tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b4', description: 'pnpm dev' }, gone] })
     const box = pane()
-    const press = (command: string) => {
+    const press = (name: string) => {
       const main = [...box.querySelectorAll<HTMLButtonElement>('.yl-task__main')].find((one) =>
-        one.textContent!.includes(command),
+        one.textContent!.includes(name),
       )!
       act(() => main.click())
       return main.closest('.yl-task')!
     }
-    const opened = press('pnpm dev')
+    const opened = press('Dev server')
     expect(opened.querySelector('.yl-task__detail')!.textContent).toContain('isn’t kept here')
     act(() => opened.querySelector<HTMLButtonElement>('.yl-task__show')!.click())
     expect(tabs).toEqual([{ page: 'chat:th1' }])
@@ -244,7 +241,7 @@ describe('the Background tasks tool in the app', () => {
     const box = pane()
     tell({ type: 'tasks.list', tasks: [] })
     expect(read(box)).toEqual(['Running now 1', 'Tests'])
-    expect(box.querySelector('.f-work__facts')!.textContent).toBe('Command · pnpm test')
+    expect(box.querySelector('.f-work__facts')!.textContent).toBe('Command')
     expect(box.querySelector('.f-work__line')!.textContent).toBe('✓ host/flush.test.ts (6 tests)')
     // It ends with the turn, not by itself: no Stop of its own.
     expect(box.querySelector('.f-work__tool')).toBeNull()
@@ -465,7 +462,7 @@ describe('the Background tasks tool in the app', () => {
     chats.held = { th1: { state: 'running', items: [item] } }
     const box = pane()
     tell({ type: 'tasks.list', tasks: [] })
-    expect(read(box)).toEqual(['Running now 1', 'node scripts/browsers.mjs'])
+    expect(read(box)).toEqual(['Running now 1', 'browsers.mjs'])
     act(() => box.querySelector<HTMLButtonElement>('.yl-task__main')!.click())
     expect(box.querySelector('.yl-task__all')!.textContent).toBe(script)
     chats.held['th1']!.items = [{ ...item, state: 'done' } as ChatItem]
@@ -559,7 +556,7 @@ describe('the Background tasks tool in the app', () => {
     const box = pane()
     tell({ type: 'tasks.list', tasks: [row, { ...row, id: 'b9', description: 'pnpm dev' }] })
     const main = [...box.querySelectorAll<HTMLButtonElement>('.yl-task__main')].find((one) =>
-      one.textContent!.includes('pnpm dev'),
+      one.textContent!.includes('Dev server'),
     )!
     main.focus()
     tell({ type: 'tasks.list', tasks: [row] })
@@ -609,7 +606,7 @@ describe('the Background tasks tool in the app', () => {
     expect(sent).toHaveLength(before)
   })
 
-  it('draws the agent’s text as one bounded plain line, with all of it on hover', () => {
+  it('names a command by what it does or runs, with all of it on hover', () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     // A command padded by 300 spaces and a newline, so a second command would stand apart;
     // a tab, an escape and a right-to-left override ride along.
@@ -630,21 +627,17 @@ describe('the Background tasks tool in the app', () => {
       (task) => task.querySelector<HTMLElement>('.yl-task__command')!,
     )
     const [first, second] = lines
-    // One line, single spaces, nothing that steers the eye; as text, never as markup.
-    const command = box.querySelector<HTMLElement>('.f-work__facts code')!
+    // No command as it is written stands in the list.
     expect(first!.textContent).toBe('Dev server')
-    expect(command.textContent).toBe('npm run dev rm -rf ./build [31m gnp.exe')
-    expect(command.children).toHaveLength(0)
+    expect(box.querySelector('.f-work code')).toBeNull()
+    expect(box.querySelector('.f-work__facts')!.textContent).toBe('Background task')
+    // One line, single spaces, nothing that steers the eye; as text, never as markup.
     expect(first!.getAttribute('title')).toBe('npm run dev rm -rf ./build [31m gnp.exe')
-    // A long one is drawn up to its bound; the hint carries all of it.
-    const whole = oneLine(long)
-    expect(whole.length).toBeGreaterThan(SHOWN_MAX)
-    expect(second!.textContent).toHaveLength(SHOWN_MAX)
-    expect(second!.textContent).toBe(shownLine(whole))
-    expect(second!.textContent!.endsWith('…')).toBe(true)
-    expect(second!.getAttribute('title')).toBe(whole)
+    // However long it is, the hint carries all of it.
+    expect(second!.textContent).toBe('serve.js')
+    expect(second!.getAttribute('title')).toBe(oneLine(long))
     const stops = [...box.querySelectorAll<HTMLElement>('.f-work__tool')]
-    expect(stops[1]!.getAttribute('aria-label')).toBe(`Stop ${shownLine(whole)}`)
+    expect(stops[1]!.getAttribute('aria-label')).toBe('Stop serve.js')
     tell({ type: 'tasks.list', tasks: [] })
   })
 

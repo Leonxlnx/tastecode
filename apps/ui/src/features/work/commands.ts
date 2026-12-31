@@ -1,7 +1,7 @@
 /**
  * What a command does, in the words a person has for it: "Dev server" for `pnpm dev`, "Tests" for
- * `npx vitest run src/a.test.ts`. Only what its own words say beyond doubt has a name here; any
- * other keeps its line, and so does a line of several commands.
+ * `npx vitest run src/a.test.ts` (`commandName`: only what its own words say beyond doubt). Any other
+ * goes by the file or the program it runs (`commandLabel`), so that no list has to show a whole line.
  */
 
 /** Programs that only run the one named after them, with their options. */
@@ -95,4 +95,71 @@ export function commandName(line: string): string | undefined {
     PROGRAMS.find(([test]) => test.test(words))?.[1] ??
     PROGRAMS.find(([test]) => test.test(program))?.[1]
   return name === 'Tests' && /(?:^|\s)(?:--watch|-w|watch)\b/.test(words) ? 'Tests, watching' : name
+}
+
+/** Programs that run a file: that file is what a person knows it by. */
+const RUNS_FILE =
+  /^(?:node|tsx|ts-node|deno|bun|python[\d.]*|py|ruby|php|perl|bash|sh|zsh|pwsh|powershell)$/i
+/** Programs that are nothing without their first word: `git push`, `docker compose`. */
+const HAS_VERB =
+  /^(?:git|gh|docker|podman|kubectl|helm|cargo|npm|pnpm|yarn|bun|go|dotnet|brew|gcloud|aws|az|terraform|make|vercel|supabase|flutter|swift)$/i
+/** What comes before the work of a line, or shapes a loop around it. */
+const AROUND = /^(?:cd|pushd|popd|export|set|source|echo|true|mkdir|do|done|then|fi|sleep)\b/i
+const LABEL_MOST = 40
+
+const baseOf = (path: string) =>
+  path
+    .replace(/^["']|["']$/g, '')
+    .split(/[\\/]/)
+    .pop() ?? ''
+
+/** Words and not a command: what an agent wrote of it itself. */
+const isProse = (line: string) => {
+  const words = line.split(/\s+/)
+  return (
+    words.length > 1 &&
+    /^[\p{L}\d ,.'\u2019:()-]+$/u.test(line) &&
+    !/\s-/.test(line) &&
+    !HAS_VERB.test(words[0]!) &&
+    !RUNS_FILE.test(words[0]!)
+  )
+}
+
+/** The file or the program one command runs: "shoot.mjs" for `node scripts/shoot.mjs --all`. */
+function programOf(command: string): string {
+  const words = command
+    .replace(/^(?:\w+=\S+\s+)+/, '')
+    .replace(RUNNERS, '')
+    .match(/"[^"]*"|'[^']*'|\S+/g)
+  if (!words) return ''
+  const program = baseOf(words[0]!).replace(/\.(?:exe|cmd|bat)$/i, '')
+  if (!/^[\w][\w.+-]*$/.test(program)) return ''
+  const rest = words.slice(1)
+  if (RUNS_FILE.test(program)) {
+    const file = rest.find((word) => /^["']?[^-"'][^"']*\.\w{1,5}["']?$/.test(word))
+    return file ? baseOf(file) : ''
+  }
+  const verb = rest.find((word) => !word.startsWith('-'))
+  return HAS_VERB.test(program) && verb && /^[a-z][\w:-]*$/i.test(verb)
+    ? `${program} ${verb}`
+    : program
+}
+
+/** What a command goes by in a list, in a few words and never as its whole line. */
+export function commandLabel(line: string): string {
+  const all = line.trim()
+  const named = commandName(all)
+  if (named) return named
+  if (isProse(all)) return all
+  const parts = all
+    .split(/\s*(?:&&|\|\||[;\n|])\s*/)
+    .map((part) => part.replace(/^(?:do|then)\s+/, '').trim())
+    .filter((part) => part && !AROUND.test(part))
+  // A line of several: what of it has a name, else the last of them, which the others lead to.
+  const names = [...new Set(parts.map(commandName).filter((name): name is string => !!name))]
+  if (names.length > 1) return `${names[0]} and ${names[1]!.toLowerCase()}`
+  if (names[0]) return names[0]
+  if (/^(?:until|while|for)\b/i.test(all)) return 'Waiting'
+  const label = parts.map(programOf).findLast(Boolean)
+  return label && label.length <= LABEL_MOST ? label : 'Script'
 }
