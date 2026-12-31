@@ -84,3 +84,44 @@ it('takes a still picture of the row that left, and of no row that stays', () =>
   expect(animate).toHaveBeenCalledOnce()
   list.remove()
 })
+
+it('moves nothing that nobody can see: rows above and below the window', () => {
+  const list = document.createElement('div')
+  const under = window.innerHeight + 200
+  const at = (name: string, top: number) => {
+    const row = document.createElement('div')
+    row.dataset['flip'] = name
+    row.textContent = name
+    row.getClientRects = () => [new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList
+    row.getBoundingClientRect = () => new DOMRect(0, top, 10, 10)
+    return row
+  }
+  const was = [
+    at('left', 20),
+    at('left below', under),
+    at('left above', -200),
+    at('comes up', under),
+    at('stays below', under + 60),
+  ]
+  list.append(...was)
+  list.getAnimations = () => []
+  document.body.append(list)
+  const from = snapshot(list)
+  list.replaceChildren(
+    at('comes up', 30),
+    at('stays below', under),
+    at('new', 40),
+    at('new below', under),
+  )
+  const had = HTMLElement.prototype.animate
+  const moves: string[] = []
+  HTMLElement.prototype.animate = function (this: HTMLElement) {
+    moves.push(this.textContent)
+    return { finished: new Promise(() => {}) } as unknown as Animation
+  }
+  play(list, from)
+  HTMLElement.prototype.animate = had
+  expect(moves).toEqual(['comes up', 'new', 'left'])
+  expect([...list.querySelectorAll('.yl-still')].map((copy) => copy.textContent)).toEqual(['left'])
+  list.remove()
+})
