@@ -202,3 +202,21 @@ it('puts the projects of one moment by name, the pinned first', () => {
   ] as Place[]
   expect(ids(projectsOf([], false, places))).toEqual(['/z', '/a', '/b'])
 })
+
+it('puts folders just opened first, in the order given, until they have chats', () => {
+  const places = [
+    { path: '/pinned', name: 'pinned', pinned: true },
+    { path: '/a', name: 'a' },
+    { path: '/new-b', name: 'new-b' },
+    { path: '/new-a', name: 'new-a' },
+  ] as Place[]
+  const fresh = ['/new-b', '/new-a']
+  const listed = (chats: Chat[], order: string[] = []) =>
+    ids(projectsOf(chats, false, places, order, 'updated', null, fresh))
+  expect(listed([])).toEqual(['/pinned', '/new-b', '/new-a', '/a'])
+  // With a chat in it a folder stands where its chats put it, as any other.
+  const chat = { id: 'c', title: 'c', project: '/new-a', updated: NOW } as Chat
+  expect(listed([chat])).toEqual(['/pinned', '/new-b', '/new-a', '/a'])
+  expect(listed([{ ...chat, project: '/a' }])).toEqual(['/pinned', '/new-b', '/new-a', '/a'])
+  expect(listed([{ ...chat, project: '/new-b' }])).toEqual(['/pinned', '/new-a', '/new-b', '/a'])
+})

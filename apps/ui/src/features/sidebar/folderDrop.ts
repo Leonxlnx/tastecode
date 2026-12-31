@@ -1,77 +1,176 @@
 import { useRef, useState, type DragEvent } from 'react'
-import { addDroppedFolders } from '../../workspace'
+import type { DroppedThing } from '@yolren/contracts'
+import { openFolders } from '../../workspace'
+import { sayNotice } from './store'
 
 /**
- * Folders dropped from the system's file manager on the sidebar become projects.
+ * Folders dropped from the system's file manager anywhere on the window become projects. What has
+ * a use of its own for a drop (the chat box attaches it, a picture is replaced by it) takes it
+ * first and prevents its default, and nothing here answers there.
  *
- * Which dropped items are folders is the desktop shell's to say (its preload's
- * `droppedFolderPaths` checks the disk in the trusted process). While the drag is still
- * over the sidebar nothing on the disk can be read, so the drop is offered whenever an item
- * might be a folder: one with no type. A drag of only typed files (a picture, a text file)
- * is refused there and then, with the system's no-drop cursor, rather than taken and lost.
+ * What a dropped thing is, is the desktop shell's to say (`dropped` checks the disk in the trusted
+ * process). While the drag is still over the window nothing on the disk can be read, so a thing
+ * counts as a folder when it might be one: the system gives it no type. A drag of only typed
+ * files (a picture, a text file) goes where files go. One that turns out to be a file after all
+ * goes to the chat box too, as it would have there.
  */
 
-type Bridge = { droppedFolderPaths?: (files: File[]) => Promise<string[]> }
-
-const bridge = (): Bridge | undefined => {
-  const found: unknown = (globalThis as { harness?: unknown }).harness
-  return typeof found === 'object' && found !== null ? (found as Bridge) : undefined
-}
-
-/** Whether this drag may carry a folder: files from the system, at least one without a type. */
-export function mayCarryFolder(transfer: DataTransfer | null): boolean {
-  if (!transfer || !Array.from(transfer.types).includes('Files')) return false
-  if (typeof bridge()?.droppedFolderPaths !== 'function') return false
+/** How many things of this drag may be folders; 0: none, or no shell that could open them. */
+export function foldersIn(transfer: DataTransfer | null): number {
+  if (!transfer || !Array.from(transfer.types).includes('Files')) return 0
+  if (typeof shell()?.dropped !== 'function') return 0
   const items = Array.from(transfer.items ?? [])
   // No list of items to read (an older engine): offered, and the shell sorts it out.
-  if (items.length === 0) return true
-  return items.some((item) => item.kind === 'file' && item.type === '')
+  if (items.length === 0) return 1
+  return items.filter((item) => item.kind === 'file' && item.type === '').length
 }
 
-/** The dropped folders' paths. Read in the drop event itself: the files go with it. */
-export function droppedFolders(transfer: DataTransfer): Promise<string[]> {
-  const read = bridge()?.droppedFolderPaths
-  if (typeof read !== 'function') return Promise.resolve([])
-  return read(Array.from(transfer.files)).catch(() => [])
+const shell = () => (typeof window === 'undefined' ? undefined : window.yolren)
+
+export const openWords = (folders: number) =>
+  folders === 1 ? 'Open folder' : `Open ${folders} folders`
+
+const called = (name: string) => {
+  const letters = [...name]
+  return `“${letters.length > 40 ? `${letters.slice(0, 39).join('').trimEnd()}…` : name}”`
 }
+
+const ONE: Record<NonNullable<DroppedThing['why']>, string> = {
+  file: 'is a file, not a folder.',
+  missing: 'isn’t there any more.',
+  unreadable:
+    'couldn’t be opened. Check that its drive or network is connected and that you may read it.',
+}
+const MANY: Record<NonNullable<DroppedThing['why']>, string> = {
+  file: 'are files, not folders.',
+  missing: 'aren’t there any more.',
+  unreadable:
+    'couldn’t be opened. Check that their drive or network is connected and that you may read them.',
+}
+
+/** What is said about the things that were not opened; nothing when all of them were. */
+export function notOpenedWords(things: readonly DroppedThing[]): string {
+  const left = things.filter((thing) => thing.why !== undefined)
+  if (!left.length) return ''
+  if (left.length === 1) return `${called(left[0]!.name || 'That')} ${ONE[left[0]!.why!]}`
+  const whys = new Set(left.map((thing) => thing.why!))
+  if (whys.size === 1) return `${left.length} of them ${MANY[left[0]!.why!]}`
+  return `${left.length} of them couldn’t be opened: they are files, gone or can’t be read.`
+}
+
+export type FolderDrag = {
+  /** How many of what is dragged may be folders. */
+  folders: number
+  /** Over the sidebar rather than the page beside it. */
+  side: boolean
+  /** There is a chat box on the page, which would attach them. */
+  box: boolean
+}
+
+/** What has the whole window for as long as it is up, with no place behind it to drop on. */
+const COVERED = '.yl-np:not([data-closing]), dialog[open]'
 
 /**
- * The sidebar's handlers for a dropped folder, and whether one is over it now. `onAdded`
- * gets the project the first folder became (or already was), once they are all added.
+ * The window's handlers for dragged folders, and what is over it now. `onDropped` gets the project
+ * that is shown (the first folder's; none when none was one) and the files among what was
+ * dropped, and says whether a chat box took those.
  */
-export function useFolderDrop(onAdded: (project: string) => void) {
-  const [over, setOver] = useState(false)
-  const added = useRef(onAdded)
-  added.current = onAdded
+export function useFolderDrop(onDropped: (project: string | undefined, files: File[]) => boolean) {
+  const [over, setOver] = useState<FolderDrag | null>(null)
+  const dropped = useRef(onDropped)
+  dropped.current = onDropped
 
-  const take = (e: DragEvent) => {
-    if (!mayCarryFolder(e.dataTransfer)) return false
-    e.preventDefault()
-    e.dataTransfer.dropEffect = 'copy'
-    return true
+  const on = (e: DragEvent) => {
+    const folders = e.defaultPrevented ? 0 : foldersIn(e.dataTransfer)
+    if (!folders || document.querySelector(COVERED)) return null
+    const target = e.target instanceof Element ? e.target : null
+    return {
+      folders,
+      side: !!target?.closest('.nd-rail'),
+      box: !!document.querySelector('.yl-page[data-on] .yl-chat__field'),
+    }
+  }
+  const show = (e: DragEvent) => {
+    const now = on(e)
+    if (now) {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'copy'
+    }
+    // Many times a second while the pointer moves: the same thing said again draws nothing.
+    setOver((was) =>
+      was && now && was.folders === now.folders && was.side === now.side && was.box === now.box
+        ? was
+        : now,
+    )
   }
 
   return {
     over,
     handlers: {
-      onDragEnter: (e: DragEvent) => {
-        if (take(e)) setOver(true)
-      },
-      onDragOver: (e: DragEvent) => {
-        if (take(e) && !over) setOver(true)
-      },
+      onDragEnter: show,
+      onDragOver: show,
       onDragLeave: (e: DragEvent) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false)
+        // Out of the window, or onto a web page in it, which hears of the drag itself.
+        const to = e.relatedTarget as Element | null
+        if (!to || to.matches?.('webview, iframe')) setOver(null)
       },
       onDrop: (e: DragEvent) => {
-        setOver(false)
-        if (!mayCarryFolder(e.dataTransfer)) return
+        const now = on(e)
+        setOver(null)
+        if (!now) return
         e.preventDefault()
-        void droppedFolders(e.dataTransfer).then(async (folders) => {
-          const project = await addDroppedFolders(folders)
-          if (project !== undefined) added.current(project)
-        })
+        // Read in the drop event itself: the files go with it.
+        void open(Array.from(e.dataTransfer.files), now.side, dropped.current)
       },
     },
   }
+}
+
+/** The folders among dropped files, for a place that takes only those. */
+export async function foldersOf(files: File[]): Promise<string[]> {
+  const things =
+    (await shell()
+      ?.dropped?.(files)
+      .catch(() => undefined)) ?? []
+  return things.flatMap((one) => (one.folder ? [one.folder] : []))
+}
+
+async function open(
+  files: File[],
+  side: boolean,
+  onDropped: (project: string | undefined, files: File[]) => boolean,
+) {
+  const looked = await shell()!.dropped!(files).catch(() => null)
+  const things = files.map((file, i): DroppedThing => {
+    const thing = looked?.[i]
+    return thing ? { ...thing, name: thing.name || file.name } : { name: file.name, why: 'file' }
+  })
+  const project = await openFolders(things.flatMap((one) => (one.folder ? [one.folder] : [])))
+  // On the sidebar only folders have a meaning.
+  const plain = side ? [] : files.filter((_, i) => things[i]!.why === 'file')
+  const taken = onDropped(project, plain)
+  const words = notOpenedWords(
+    taken && plain.length ? things.filter((one) => one.why !== 'file') : things,
+  )
+  if (words) sayNotice(words)
+}
+
+/* ---------- Files among them ---------- */
+
+const boxes = new Map<Element, (files: File[]) => void>()
+
+/** A chat box that takes files dropped beside it. Returns how it stops. */
+export function takesFiles(box: Element, take: (files: File[]) => void): () => void {
+  boxes.set(box, take)
+  return () => {
+    if (boxes.get(box) === take) boxes.delete(box)
+  }
+}
+
+/** Gives files to the chat box this is in; false when it takes none. */
+export function giveFiles(within: Element | null | undefined, files: File[]): boolean {
+  const box = within?.closest('form')
+  const take = box ? boxes.get(box) : undefined
+  take?.(files)
+  return !!take
 }

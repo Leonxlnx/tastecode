@@ -405,6 +405,53 @@ describe('Open folder in the palette', () => {
   })
 })
 
+describe('folders dropped on the window', () => {
+  const bridge = window as unknown as { yolren?: unknown }
+  const FILES = [new File([''], 'site'), new File(['words'], 'notes.txt', { type: 'text/plain' })]
+  const drop = async (on: Element, files = FILES) => {
+    bridge.yolren = {
+      dropped: async (all: File[]) =>
+        all.map(({ name }) =>
+          name === 'site' ? { name, folder: '/work/site' } : { name, why: 'file' },
+        ),
+    }
+    const event = new Event('drop', { bubbles: true, cancelable: true })
+    Object.assign(event, {
+      dataTransfer: {
+        types: ['Files'],
+        items: files.map((file) => ({ kind: 'file', type: file.type })),
+        files,
+      },
+    })
+    await act(async () => {
+      on.dispatchEvent(event)
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    })
+    delete bridge.yolren
+  }
+  const projects = () =>
+    (JSON.parse(localStorage.getItem('yolren.projects') ?? '[]') as { id: string }[]).map(
+      (one) => one.id,
+    )
+  const box = () => host.querySelector('.yl-page[data-on] .yl-chat__field')!
+
+  it('shows a new chat in the project from any page, with the files among them in its box', async () => {
+    await start()
+    await fromPalette('Fix the login loop')
+    expect(onLabel()).toBe('Fix the login loop')
+    await drop(host.querySelector('.nd-main')!)
+    expect(onLabel()).toBe('New chat')
+    expect(projects()).toContain('/work/site')
+    expect(box().textContent).toContain('notes.txt')
+  })
+
+  it('makes no project of one dropped on the chat box', async () => {
+    await start()
+    await drop(box().querySelector('[contenteditable]')!)
+    expect(projects()).not.toContain('/work/site')
+  })
+})
+
 describe('closing the tab in front with its key', () => {
   it('puts the caret in the chat box of the tab that comes to the front', async () => {
     await start()

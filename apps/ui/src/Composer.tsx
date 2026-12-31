@@ -115,6 +115,7 @@ import {
 } from './chat/composerNote'
 import { whileWorkingWords } from './chat/whileWorking'
 import { backToBox } from './chat/backToBox'
+import { foldersIn, takesFiles } from './features/sidebar/folderDrop'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, startBranch, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
@@ -767,7 +768,10 @@ export function Composer({
     const elsewhere = (e: DragEvent) =>
       !!e.dataTransfer &&
       carriesFiles([...e.dataTransfer.types]) &&
-      !form.current?.contains(e.target as Node | null)
+      !form.current?.contains(e.target as Node | null) &&
+      // Beside the box folders become projects (features/sidebar/folderDrop), which gives the
+      // files among them back to this box.
+      !foldersIn(e.dataTransfer)
     const over = (e: DragEvent) => {
       if (!elsewhere(e)) return
       e.preventDefault()
@@ -786,7 +790,10 @@ export function Composer({
     page.addEventListener('dragover', over)
     page.addEventListener('dragleave', leave)
     page.addEventListener('drop', drop)
+    const box = form.current!
+    const stop = takesFiles(box, (files) => attachDropped.current(files))
     return () => {
+      stop()
       page.removeEventListener('dragover', over)
       page.removeEventListener('dragleave', leave)
       page.removeEventListener('drop', drop)

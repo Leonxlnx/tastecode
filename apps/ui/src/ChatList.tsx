@@ -321,7 +321,6 @@ export function ChatList({
   onNewChat,
   onGone,
   onReveal,
-  folderOver = false,
 }: {
   selected: string | null
   onSelect: (id: string, another?: boolean) => void
@@ -329,13 +328,11 @@ export function ChatList({
   onGone: (id: string) => void
   /** The sidebar has to be open for what comes: a name is about to be typed in it. */
   onReveal?: () => void
-  /** A folder from the system is dragged over the sidebar: dropped, it becomes a project. */
-  folderOver?: boolean
 }) {
   const [{ chats: examples, pinned: kept }, setData] = useState(() => loadChats(EXAMPLES))
   const real = useChats()
   const known = useChatsKnown()
-  const { opened } = useWorkspace()
+  const { opened, fresh, show: toShow } = useWorkspace()
   const glyphOf = (id: string) => opened.find((one) => one.id === id)?.icon
   const hueOf = (id: string) => opened.find((one) => one.id === id)?.color
   const [lookFor, setLookFor] = useState<string | null>(null)
@@ -418,7 +415,7 @@ export function ChatList({
     view,
     now,
     hold,
-    projectsOf(chats, EXAMPLES, places, projectOrder, view.sort, held),
+    projectsOf(chats, EXAMPLES, places, projectOrder, view.sort, held, fresh),
     order,
     held,
   )
@@ -1864,6 +1861,22 @@ export function ChatList({
     revealing.current = bringIntoView(area, rowNow, atOnce)
   }, [known, selected, !shownChat])
 
+  // A folder just opened, or dropped again: its project comes into sight, wherever it stands.
+  const shownProject = useRef(toShow.n)
+  const listedProject = sections.some((one) => one.key === `project:${toShow.id}`)
+  useEffect(() => {
+    if (shownProject.current === toShow.n || !listedProject) return
+    shownProject.current = toShow.n
+    revealing.current?.()
+    const area = scroller.current
+    if (!area) return
+    revealing.current = bringIntoView(
+      area,
+      () => area.querySelector<HTMLElement>(`[data-flip="${CSS.escape(`project:${toShow.id}`)}"]`),
+      reducedMotion() || !!area.closest('[inert]'),
+    )
+  }, [toShow, listedProject])
+
   // The row the keys went to is made by now (WindowedRows keeps it): focus it, then bring it
   // into view.
   useLayoutEffect(() => {
@@ -2094,28 +2107,18 @@ export function ChatList({
         >
           <div
             className="yl-acc yl-chats__dropwrap"
-            data-open={
-              folderOver || (drag && !drag.returning && pins.length === 0) ? '' : undefined
-            }
+            data-open={drag && !drag.returning && pins.length === 0 ? '' : undefined}
             inert
           >
             <div className="yl-acc__inner">
-              {folderOver ? (
-                // The same place and look as Drop to pin: what a drop here will do.
-                <div className="yl-chats__drop" data-over="">
-                  <FolderIcon />
-                  Drop to add a project
-                </div>
-              ) : (
-                <div
-                  ref={dropField}
-                  className="yl-chats__drop"
-                  data-over={drag?.over != null && pins.length === 0 ? '' : undefined}
-                >
-                  <PinIcon pinned={drag?.over != null} />
-                  Drop to pin
-                </div>
-              )}
+              <div
+                ref={dropField}
+                className="yl-chats__drop"
+                data-over={drag?.over != null && pins.length === 0 ? '' : undefined}
+              >
+                <PinIcon pinned={drag?.over != null} />
+                Drop to pin
+              </div>
             </div>
           </div>
 

@@ -1,17 +1,22 @@
 // @vitest-environment happy-dom
+import type { DroppedThing } from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const added = vi.hoisted(() => ({ paths: [] as string[][] }))
+const opened = vi.hoisted(() => ({ paths: [] as string[][] }))
 vi.mock('../../workspace', () => ({
-  addDroppedFolders: async (paths: string[]) => {
-    added.paths.push(paths)
+  openFolders: async (paths: string[]) => {
+    if (paths.length) opened.paths.push(paths)
     return paths[0]
   },
 }))
+const notices = vi.hoisted(() => [] as string[])
+vi.mock('./store', () => ({ sayNotice: (words: string) => notices.push(words) }))
 
-const { mayCarryFolder, useFolderDrop } = await import('./folderDrop')
+const { foldersIn, foldersOf, giveFiles, notOpenedWords, openWords, takesFiles, useFolderDrop } =
+  await import('./folderDrop')
+const { FolderDropArea } = await import('./FolderDropArea')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -28,94 +33,215 @@ const transfer = (items: Item[], types = ['Files']) =>
 const FOLDER = { kind: 'file', type: '' }
 const PICTURE = { kind: 'file', type: 'image/png' }
 
-let shell: { droppedFolderPaths?: (files: File[]) => Promise<string[]> } | undefined
+let look: (files: File[]) => Promise<DroppedThing[]>
+const bridge = () => (window as unknown as { yolren?: { dropped?: unknown } }).yolren
 beforeEach(() => {
-  added.paths = []
-  shell = { droppedFolderPaths: async (files) => files.map((file) => `E:\\drop\\${file.name}`) }
-  ;(globalThis as { harness?: unknown }).harness = shell
+  opened.paths = []
+  notices.length = 0
+  look = async (files) =>
+    files.map((file) =>
+      file.type
+        ? { name: file.name, why: 'file' }
+        : { name: file.name, folder: `E:\\drop\\${file.name}` },
+    )
+  ;(window as unknown as { yolren?: unknown }).yolren = { dropped: (files: File[]) => look(files) }
 })
 afterEach(() => {
-  delete (globalThis as { harness?: unknown }).harness
+  delete (window as unknown as { yolren?: unknown }).yolren
+  document.body.replaceChildren()
 })
 
-describe('a drag over the sidebar', () => {
-  it('is offered when an item may be a folder', () => {
-    expect(mayCarryFolder(transfer([FOLDER]))).toBe(true)
-    expect(mayCarryFolder(transfer([PICTURE, FOLDER]))).toBe(true)
+describe('what a drag may carry', () => {
+  it('counts the things that may be folders', () => {
+    expect(foldersIn(transfer([FOLDER]))).toBe(1)
+    expect(foldersIn(transfer([PICTURE, FOLDER, FOLDER]))).toBe(2)
   })
 
-  it('is refused for typed files only, a drag of text, and outside the desktop app', () => {
-    expect(mayCarryFolder(transfer([PICTURE]))).toBe(false)
-    expect(mayCarryFolder(transfer([], ['text/plain']))).toBe(false)
-    expect(mayCarryFolder(null)).toBe(false)
-    delete (globalThis as { harness?: unknown }).harness
-    expect(mayCarryFolder(transfer([FOLDER]))).toBe(false)
+  it('is nothing for typed files only, a drag of text, and outside the desktop app', () => {
+    expect(foldersIn(transfer([PICTURE]))).toBe(0)
+    expect(foldersIn(transfer([], ['text/plain']))).toBe(0)
+    expect(foldersIn(null)).toBe(0)
+    delete bridge()!.dropped
+    expect(foldersIn(transfer([FOLDER]))).toBe(0)
   })
 })
 
-describe('a drop on the sidebar', () => {
+describe('folders dropped on the window', () => {
   let root: Root
-  let box: HTMLElement
-  let seen: { over: boolean; handlers: ReturnType<typeof useFolderDrop>['handlers'] }
-  const onAdded = vi.fn()
-  function Rail() {
-    seen = useFolderDrop(onAdded)
-    return null
+  let page: HTMLElement
+  const onDropped = vi.fn<(project: string | undefined, files: File[]) => boolean>()
+  function Page() {
+    const drop = useFolderDrop(onDropped)
+    return (
+      <div {...drop.handlers}>
+        <aside className="nd-rail">
+          <button id="side" />
+        </aside>
+        <main className="yl-page" data-on="">
+          <p id="words" />
+          <form className="yl-chat__field" onDrop={(e) => e.preventDefault()}>
+            <textarea onDragOver={(e) => e.preventDefault()} />
+          </form>
+        </main>
+        <FolderDropArea over={drop.over} />
+      </div>
+    )
   }
   beforeEach(() => {
-    onAdded.mockReset()
-    box = document.createElement('div')
-    root = createRoot(box)
-    act(() => root.render(<Rail />))
+    onDropped.mockReset().mockReturnValue(true)
+    page = document.createElement('div')
+    document.body.append(page)
+    root = createRoot(page)
+    act(() => root.render(<Page />))
   })
   afterEach(() => act(() => root.unmount()))
 
-  const event = (dataTransfer: DataTransfer) => {
-    const e = {
-      dataTransfer,
-      preventDefault: vi.fn(),
-      currentTarget: box,
-      relatedTarget: null,
-    }
-    return e as unknown as React.DragEvent & { preventDefault: ReturnType<typeof vi.fn> }
+  const at = (selector: string) => page.querySelector<HTMLElement>(selector)!
+  const fire = (
+    type: string,
+    on: Element,
+    dataTransfer: DataTransfer,
+    to: Element | null = null,
+  ) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.assign(event, { dataTransfer })
+    Object.defineProperty(event, 'relatedTarget', { value: to })
+    act(() => void on.dispatchEvent(event))
+    return event
   }
+  const drop = async (on: Element, dataTransfer: DataTransfer) => {
+    const event = fire('drop', on, dataTransfer)
+    await act(async () => {
+      for (let i = 0; i < 6; i++) await Promise.resolve()
+    })
+    return event
+  }
+  const area = () => page.querySelector<HTMLElement>('.f-drop[data-on]')
 
-  it('shows the place to drop while a folder is over it, and takes the drop', async () => {
-    const over = event(transfer([FOLDER]))
-    act(() => seen.handlers.onDragOver(over))
-    expect(over.preventDefault).toHaveBeenCalled()
-    expect(seen.over).toBe(true)
-
-    const dropped = event(transfer([FOLDER, FOLDER]))
-    await act(async () => seen.handlers.onDrop(dropped))
-    await act(async () => {})
-    expect(dropped.preventDefault).toHaveBeenCalled()
-    expect(seen.over).toBe(false)
-    expect(added.paths).toEqual([['E:\\drop\\f0', 'E:\\drop\\f1']])
-    expect(onAdded).toHaveBeenCalledWith('E:\\drop\\f0')
+  it('says what a drop does, over the page and over the sidebar', () => {
+    expect(area()).toBeNull()
+    const two = transfer([FOLDER, FOLDER, PICTURE])
+    expect(fire('dragover', at('#words'), two).defaultPrevented).toBe(true)
+    expect(two.dropEffect).toBe('copy')
+    expect(area()!.textContent).toBe('Open 2 foldersor attach on the chat box')
+    expect(area()!.hasAttribute('data-side')).toBe(false)
+    fire('dragover', at('#side'), two)
+    expect(area()!.textContent).toBe('Open 2 folders')
+    expect(area()!.hasAttribute('data-side')).toBe(true)
+    fire('dragover', at('#side'), transfer([FOLDER]))
+    expect(area()!.textContent).toBe('Open folder')
   })
 
-  it('leaves the place when the drag leaves', () => {
-    act(() => seen.handlers.onDragEnter(event(transfer([FOLDER]))))
-    expect(seen.over).toBe(true)
-    act(() => seen.handlers.onDragLeave(event(transfer([FOLDER]))))
-    expect(seen.over).toBe(false)
+  it('opens all of them, in their order, and shows the first', async () => {
+    fire('dragover', at('#words'), transfer([FOLDER, FOLDER, FOLDER]))
+    const event = await drop(at('#words'), transfer([FOLDER, FOLDER, FOLDER]))
+    expect(event.defaultPrevented).toBe(true)
+    expect(opened.paths).toEqual([['E:\\drop\\f0', 'E:\\drop\\f1', 'E:\\drop\\f2']])
+    expect(onDropped).toHaveBeenCalledExactlyOnceWith('E:\\drop\\f0', [])
+    expect(notices).toEqual([])
+    expect(area()).toBeNull()
   })
 
-  it('refuses a drag of typed files: the no-drop cursor, nothing added', async () => {
-    const over = event(transfer([PICTURE]))
-    act(() => seen.handlers.onDragOver(over))
-    expect(over.preventDefault).not.toHaveBeenCalled()
-    expect(seen.over).toBe(false)
-    await act(async () => seen.handlers.onDrop(event(transfer([PICTURE]))))
-    expect(added.paths).toEqual([])
-    expect(onAdded).not.toHaveBeenCalled()
+  it('leaves the chat box its drops: neither shown nor opened there', async () => {
+    fire('dragover', at('#words'), transfer([FOLDER]))
+    fire('dragover', at('textarea'), transfer([FOLDER]))
+    expect(area()).toBeNull()
+    await drop(at('textarea'), transfer([FOLDER]))
+    expect(opened.paths).toEqual([])
+    expect(onDropped).not.toHaveBeenCalled()
   })
 
-  it('opens nothing when the shell finds no folder in the drop', async () => {
-    shell!.droppedFolderPaths = async () => []
-    await act(async () => seen.handlers.onDrop(event(transfer([FOLDER]))))
-    await act(async () => {})
-    expect(onAdded).not.toHaveBeenCalled()
+  it('gives the files among them to the chat box, and says so of none', async () => {
+    await drop(at('#words'), transfer([PICTURE, FOLDER]))
+    expect(opened.paths).toEqual([['E:\\drop\\f1']])
+    expect(onDropped.mock.calls[0]![0]).toBe('E:\\drop\\f1')
+    expect(onDropped.mock.calls[0]![1].map((file) => file.name)).toEqual(['f0'])
+    expect(notices).toEqual([])
   })
+
+  it('has no use for a file on the sidebar, and says which it left', async () => {
+    await drop(at('#side'), transfer([PICTURE, FOLDER]))
+    expect(opened.paths).toEqual([['E:\\drop\\f1']])
+    expect(onDropped).toHaveBeenCalledExactlyOnceWith('E:\\drop\\f1', [])
+    expect(notices).toEqual(['“f0” is a file, not a folder.'])
+  })
+
+  it('says in words what could not be opened, and opens the rest', async () => {
+    look = async () => [
+      { name: 'Z:', why: 'unreadable' },
+      { name: 'site', folder: 'E:\\site' },
+    ]
+    await drop(at('#words'), transfer([FOLDER, FOLDER]))
+    expect(opened.paths).toEqual([['E:\\site']])
+    expect(notices).toEqual([
+      '“Z:” couldn’t be opened. Check that its drive or network is connected and that you may read it.',
+    ])
+  })
+
+  it('does not fail when the shell cannot look at them', async () => {
+    look = async () => Promise.reject(new Error('gone'))
+    onDropped.mockReturnValue(false)
+    await drop(at('#words'), transfer([FOLDER]))
+    expect(opened.paths).toEqual([])
+    expect(onDropped.mock.calls[0]![1].map((file) => file.name)).toEqual(['f0'])
+    expect(notices).toEqual(['“f0” is a file, not a folder.'])
+  })
+
+  it('stops saying so when the drag leaves the window, not when it moves within it', () => {
+    fire('dragenter', at('#words'), transfer([FOLDER]))
+    fire('dragleave', at('#words'), transfer([FOLDER]), at('#side'))
+    expect(area()).not.toBeNull()
+    fire('dragleave', at('#words'), transfer([FOLDER]))
+    expect(area()).toBeNull()
+  })
+
+  it('refuses a drag of typed files and one while a sheet covers the window', async () => {
+    expect(fire('dragover', at('#words'), transfer([PICTURE])).defaultPrevented).toBe(false)
+    expect(area()).toBeNull()
+    const sheet = document.createElement('div')
+    sheet.className = 'yl-np'
+    document.body.append(sheet)
+    expect(fire('dragover', at('#words'), transfer([FOLDER])).defaultPrevented).toBe(false)
+    await drop(at('#words'), transfer([FOLDER]))
+    expect(area()).toBeNull()
+    expect(opened.paths).toEqual([])
+  })
+})
+
+it('finds the folders among dropped files for a place that takes only those', async () => {
+  const files = [new File([''], 'a'), new File([''], 'b.png', { type: 'image/png' })]
+  expect(await foldersOf(files)).toEqual(['E:\\drop\\a'])
+  look = async () => Promise.reject(new Error('gone'))
+  expect(await foldersOf(files)).toEqual([])
+})
+
+it('gives files to the chat box a drop beside it belongs to, for as long as it takes them', () => {
+  const box = document.createElement('form')
+  const field = document.createElement('textarea')
+  box.append(field)
+  const take = vi.fn()
+  expect(giveFiles(field, [])).toBe(false)
+  const stop = takesFiles(box, take)
+  const files = [new File([''], 'a')]
+  expect(giveFiles(field, files)).toBe(true)
+  expect(take).toHaveBeenCalledExactlyOnceWith(files)
+  stop()
+  expect(giveFiles(field, files)).toBe(false)
+})
+
+it('has plain words for every count and reason', () => {
+  expect([openWords(1), openWords(3)]).toEqual(['Open folder', 'Open 3 folders'])
+  expect(notOpenedWords([{ name: 'a', folder: '/a' }])).toBe('')
+  expect(notOpenedWords([{ name: 'a', why: 'missing' }])).toBe('“a” isn’t there any more.')
+  expect(notOpenedWords([{ name: 'x'.repeat(60), why: 'file' }])).toBe(
+    `“${'x'.repeat(39)}…” is a file, not a folder.`,
+  )
+  const two = (why: DroppedThing['why'], other = why): DroppedThing[] => [
+    { name: 'a', why: why! },
+    { name: 'b', why: other! },
+  ]
+  expect(notOpenedWords(two('file'))).toBe('2 of them are files, not folders.')
+  expect(notOpenedWords(two('file', 'missing'))).toBe(
+    '2 of them couldn’t be opened: they are files, gone or can’t be read.',
+  )
 })
