@@ -72,9 +72,6 @@ export function HeadlessHost({
         data-headless={peer.id}
       >
         <div className="yl-set__card">
-          <Fold>
-            {targets.length === 0 && <p className="yl-set__loading">Nothing to run there yet.</p>}
-          </Fold>
           <FoldEach items={targets} keyOf={(target) => target.id}>
             {(target) => (
               <HeadlessRow
@@ -91,7 +88,7 @@ export function HeadlessHost({
         </div>
         <AddRow
           label="New check or agent"
-          end={why}
+          end={why || (targets.length === 0 && 'Nothing yet')}
           open={open}
           disabled={why !== ''}
           onOpen={() => setOpen(true)}

@@ -89,9 +89,8 @@ describe('the runs', () => {
       return page.textContent
     }
     expect(await drawn({ ...alone, peers: [{ ...mac, direction: 'incoming' }] })).toBe('')
-    expect(await drawn({ ...alone, peers: [{ ...mac, direction: 'outgoing' }] })).toBe(
-      'Nothing has run yet.',
-    )
+    // The row that adds a workflow says already that there is none.
+    expect(await drawn({ ...alone, peers: [{ ...mac, direction: 'outgoing' }] })).toBe('')
     const workflow = { id: 'w1', name: 'Nightly', steps: [] } as unknown as FleetWorkflow
     expect(await drawn({ ...alone, workflows: [workflow] })).toBe('Nothing has run yet.')
   })

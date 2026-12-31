@@ -5,6 +5,7 @@ import path from 'node:path'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chosenIn, choiceIn, fieldIn, pickIn, takeIn, typeInto } from './Form.test-support'
 
 const fake = vi.hoisted(() => ({
   fleet: null as unknown,
@@ -68,7 +69,7 @@ vi.mock('../agents', async (original) => ({
 }))
 
 const { Devices } = await import('./Devices')
-const { agentRecipe, argumentsOf } = await import('./DevicesShare')
+const { agentRecipe } = await import('./DevicesShare')
 const { closeInnermost } = await import('./escape')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -118,31 +119,11 @@ const button = (label: string) => {
   return found[0]
 }
 const press = (label: string) => act(async () => button(label).click())
-/** Opens the row that says which kind it is, and picks the other. */
-const choose = async (kind: string) => {
-  await act(async () => el.querySelector<HTMLElement>('form [aria-label^="Kind: "]')!.click())
-  await act(async () =>
-    [...el.querySelectorAll<HTMLElement>('[role="option"]')]
-      .find((one) => one.textContent === kind)!
-      .click(),
-  )
-}
-const field = <T extends HTMLElement = HTMLInputElement>(label: string, within = el) => {
-  const found = [...within.querySelectorAll('label')].find((one) =>
-    one.querySelector('.yl-np__label')?.textContent?.startsWith(label),
-  )
-  const input = found?.querySelector<T>('input, textarea, select')
-  if (!input) throw new Error(`No field "${label}"`)
-  return input
-}
-const type = (label: string, value: string, within = el) =>
-  act(async () => {
-    const input = field(label, within)
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value)
-    input.dispatchEvent(
-      new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }),
-    )
-  })
+const field = (label: string, within = el) => fieldIn(within, label)
+const type = (label: string, value: string, within = el) => typeInto(field(label, within), value)
+const pick = (label: string, option: string, within = el) => pickIn(within, label, option)
+const chosen = (label: string) => chosenIn(el, label)
+const choose = (kind: string) => takeIn(el, kind)
 /** Until what closed has folded away (Fold.tsx), and a form is brought into view. */
 const folded = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 280)))
 
@@ -207,7 +188,7 @@ describe('Settings › Devices: hosting', () => {
     await press('Host on this device')
     expect(field('Port').value).toBe('4319')
     expect(text()).toContain('Keep this computer awake')
-    await type('Address', '100.80.1.2')
+    await pick('Address', '100.80.1.2')
     await press('Start hosting')
     expect(fake.sent).toEqual([{ op: 'listen', address: '100.80.1.2', port: 4319 }])
   })
@@ -216,7 +197,7 @@ describe('Settings › Devices: hosting', () => {
     await draw(fleet({ address: '127.0.0.1', addresses: ['127.0.0.1', '192.168.1.4'] }))
     await press('Host on this device')
     expect(text()).toContain('Only this computer can use this address.')
-    await type('Address', '192.168.1.4')
+    await pick('Address', '192.168.1.4')
     expect(text()).not.toContain('Only this computer can use this address.')
   })
 
@@ -405,10 +386,9 @@ describe('Settings › Devices: sharing', () => {
     await draw(hosting())
     await press('Share with it')
     expect(text()).toContain('can execute any code')
-    expect(text()).toContain('Each run waits for your OK here.')
+    expect(chosen('Its runs')).toBe('Ask me here first')
     await type('Name', 'Unit tests')
-    await type('Program', 'pnpm')
-    await type('Arguments', 'test\n--filter\na b; rm -rf\n')
+    await type('Command', 'pnpm test --filter "a b; rm -rf"')
     expect([...el.querySelectorAll('.f-dev-cmd code')].map((one) => one.textContent)).toEqual([
       'pnpm',
       'test',
@@ -456,38 +436,37 @@ describe('Settings › Devices: sharing', () => {
     )
     await press('Share a check')
     await type('Name', 'Tests')
-    await type('Program', 'pnpm')
-    expect(field('Device').value).toBe('')
+    await type('Command', 'pnpm')
+    expect(chosen('Device')).toBe('Choose a device')
+    expect(chosen('Project')).toBe('Choose a project')
     expect(ready()).toBe(false)
-    await type('Device', 'mini')
-    await type('Project', '/w/api')
+    await pick('Device', 'Mini')
+    expect(ready()).toBe(false)
+    await pick('Project', 'api')
     expect(ready()).toBe(true)
-    await type('Time limit', '181')
-    expect(ready()).toBe(false)
   })
 
   it('asks for a device again when the chosen one was forgotten meanwhile', async () => {
     const mini = peer({ id: 'mini', name: 'Mini' })
     await draw(hosting({ peers: [peer(), mini] }))
     await press('Share a check')
-    await type('Device', 'laptop')
+    await pick('Device', 'Laptop')
     await type('Name', 'Tests')
-    await type('Program', 'pnpm')
+    await type('Command', 'pnpm')
     expect(ready()).toBe(true)
     await draw(hosting({ peers: [mini] }))
-    expect(field('Device').value).toBe('')
+    expect(chosen('Device')).toBe('Choose a device')
     expect(ready()).toBe(false)
   })
 
   it('warns about starting without asking, and turns it off for another recipe', async () => {
     await draw(hosting())
     await press('Share a check')
-    const box = () => el.querySelector<HTMLElement>('form [role="switch"]')!
-    expect(box().getAttribute('aria-checked')).toBe('false')
-    await act(async () => box().click())
+    expect(chosen('Its runs')).toBe('Ask me here first')
+    await pick('Its runs', 'Start by themselves')
     expect(text()).toContain('Laptop can then run this at any time')
     await choose('Agent')
-    expect(box().getAttribute('aria-checked')).toBe('false')
+    expect(chosen('Its runs')).toBe('Ask me here first')
   })
 
   it('shares an agent on this device’s own sign-in, or an API connection', async () => {
@@ -498,7 +477,7 @@ describe('Settings › Devices: sharing', () => {
     expect(text()).toContain('GPT-5.5 · Codex')
     expect(text()).toContain('They stay here.')
     fake.pick = 'api:conn1:anthropic%2Fopus'
-    await press('GPT-5.5')
+    await press('Model: GPT-5.5')
     await press('[pick]')
     await share()
     expect(fake.sent).toMatchObject([
@@ -577,13 +556,12 @@ describe('Settings › Devices: on this device alone', () => {
     await draw(fleet())
     await press('Add a check or an agent')
     expect(form()!.textContent).not.toMatch(/shar/i)
-    expect(form()!.querySelector('[role="switch"]')).toBeNull()
-    expect(() => field('Device')).toThrow()
+    expect(() => choiceIn(el, 'Its runs')).toThrow()
+    expect(() => choiceIn(el, 'Device')).toThrow()
     expect(submit().textContent).toBe('Add')
     expect(submit().disabled).toBe(true)
     await type('Name', 'Lint')
-    await type('Program', 'pnpm')
-    await type('Arguments', 'lint')
+    await type('Command', 'pnpm lint')
     await act(async () => submit().click())
     expect(fake.sent).toEqual([
       {
@@ -626,7 +604,7 @@ describe('Settings › Devices: on this device alone', () => {
     expect(() => button('Share')).toThrow()
     expect(() => button('Stop sharing')).toThrow()
     expect(() => button('This computer')).toThrow()
-    expect(text()).toContain('No device yet.')
+    expect(button('Link to a device').textContent).toContain('None yet')
     expect(text()).not.toContain('Linked to this device')
     expect(text()).not.toContain('Shared from this device')
     expect(text()).not.toContain('Not linked')
@@ -645,12 +623,13 @@ describe('Settings › Devices: on this device alone', () => {
     ).toHaveLength(1)
     await draw(hosting({ shares: [localShare()], peers: [peer(), thisComputer()] }))
     expect(text()).toContain('No permissions')
-    expect(text()).toContain('Nothing is shared.')
+    expect(button('Share a check').textContent).toContain('Nothing shared')
     await press('Share a check')
-    expect([...field<HTMLSelectElement>('Device').options].map((one) => one.value)).toEqual([
-      'laptop',
+    await act(async () => choiceIn(el, 'Device').click())
+    expect([...el.querySelectorAll('[role="option"]')].map((one) => one.textContent)).toEqual([
+      'Laptop',
     ])
-    expect(el.querySelector('form [role="switch"]')!.getAttribute('aria-checked')).toBe('false')
+    expect(chosen('Its runs')).toBe('Ask me here first')
   })
 
   it('removes one only when asked again, and says when a workflow uses it', async () => {
@@ -689,9 +668,9 @@ describe('Settings › Devices: on this device alone', () => {
     await draw(fleet({ shares: [localShare()], peers: [thisComputer(), mini] }))
     await press('New workflow')
     await type('Name', 'Everywhere')
-    await press('New step')
+    await press('Add a step')
     const second = el.querySelector<HTMLElement>('[role="group"][aria-label="Step 2"]')!
-    await type('Runs', JSON.stringify(['mini', 't9']), second)
+    await pick('Runs', 'Windows tests', second)
     // Only the other device has somebody of its own to ask.
     expect(text()).toContain('Mini approves each run')
     expect(text()).not.toContain('This computer approves each run')
@@ -717,9 +696,6 @@ describe('Settings › Devices: on this device alone', () => {
 })
 
 describe('recipes', () => {
-  it('reads arguments a line each, never as a shell would', () => {
-    expect(argumentsOf('a\r\nb c\n\n"d"')).toEqual(['a', 'b c', '"d"'])
-  })
   it('takes a picker’s key apart', () => {
     expect(agentRecipe('acp:kimi:automatic')).toEqual({
       kind: 'agent',

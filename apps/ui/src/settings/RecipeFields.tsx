@@ -1,49 +1,14 @@
 /** What the forms for a check or an agent have in common (DevicesShare.tsx, HeadlessForm.tsx): which of
     the two it is, the command of a check, and how long a run may take. */
 import type { FleetRecipe } from '@harness/contracts'
+import { MOST_ARGS, wordsOf } from './commandWords'
 import { Command, KIND_NAME } from './DevicesParts'
 import { Line } from './Form'
 import { Choose, Pick } from './parts'
 
-/** What the server's contract takes (FleetShareSchema). */
-const MOST_ARGS = 64
-const LONGEST_ARG = 2048
-
-/**
- * The program and its arguments, as they are typed into one line. Spaces part them, and quotes keep
- * together what has some in it. Nothing else has a meaning: no shell ever sees the line, so a pipe or
- * a variable is a word like any other. `open`: a quote was begun and not ended.
- */
-export function wordsOf(line: string): { words: string[]; open: boolean } {
-  const words: string[] = []
-  let word: string | null = null
-  let quote = ''
-  for (const sign of line) {
-    if (quote) {
-      if (sign === quote) quote = ''
-      else word += sign
-    } else if (sign === '"' || sign === "'") {
-      quote = sign
-      word ??= ''
-    } else if (/\s/.test(sign)) {
-      if (word !== null) words.push(word)
-      word = null
-    } else word = (word ?? '') + sign
-  }
-  if (word !== null) words.push(word)
-  return { words, open: quote !== '' }
-}
-
-/** What a check runs, once its line is whole. */
-export function checkRecipe(line: string): Extract<FleetRecipe, { kind: 'check' }> | null {
-  const { words, open } = wordsOf(line)
-  const [executable, ...args] = words
-  if (open || !executable || args.length > MOST_ARGS) return null
-  return args.every((one) => one.length <= LONGEST_ARG) ? { kind: 'check', executable, args } : null
-}
-
-/** What means something to a shell, and nothing here. */
+/** What means something to a shell, and nothing here. In quotes it was meant as a word. */
 const FOR_A_SHELL = /[|<>;`]|&&|\$[\w({]|%\w+%/
+const QUOTED = /"[^"]*"|'[^']*'/g
 
 export function CommandLine({
   value,
@@ -66,7 +31,7 @@ export function CommandLine({
           'A quote is still open.'
         ) : args.length > MOST_ARGS ? (
           `At most ${MOST_ARGS} arguments.`
-        ) : FOR_A_SHELL.test(value) ? (
+        ) : FOR_A_SHELL.test(value.replace(QUOTED, '')) ? (
           'No shell reads it: pipes, && and variables are passed on as plain words.'
         ) : /["']/.test(value) && executable ? (
           <Command executable={executable} args={args} />

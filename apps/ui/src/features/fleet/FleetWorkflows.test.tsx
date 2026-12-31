@@ -4,6 +4,7 @@ import { FleetActionSchema } from '@harness/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { choiceIn, chosenIn, pickIn } from '../../settings/Form.test-support'
 import { BASE, fleet, laptop, studio } from './Workflow.test-support'
 
 const fake = vi.hoisted(() => ({
@@ -88,15 +89,6 @@ const box = (label: string) => {
   return row.querySelector<HTMLInputElement>('input[type=checkbox]')!
 }
 const tick = (label: string) => act(async () => box(label).click())
-/** Presses a form's switch, found by its words. */
-const flick = (label: string, within: ParentNode = el) =>
-  act(async () => {
-    const found = [...within.querySelectorAll<HTMLElement>('[role=switch]')].find(
-      (one) => one.textContent === label,
-    )
-    if (!found) throw new Error(`no switch ${label} in ${el.textContent}`)
-    found.click()
-  })
 const type = (field: HTMLElement, value: string) =>
   act(async () => {
     const proto = Object.getPrototypeOf(field) as object
@@ -146,18 +138,18 @@ describe('the workflows', () => {
     await press('New workflow')
     await type(el.querySelector('[aria-label="Name"]')!, 'Nightly')
     // The project the app is on, and the first target its devices offer.
-    expect(el.querySelector<HTMLSelectElement>('form > label select')!.value).toBe('/w/shop')
-    await press('New step')
-    await press('New step')
-    await flick('Run at the same time as step 1')
-    expect(step(2).textContent).not.toContain('Ask me first')
-    await type(step(3).querySelector('select')!, JSON.stringify(['p1', 't2']))
+    expect(chosenIn(el, 'Project')).toBe('shop')
+    await press('Add a step')
+    await press('Add a step')
+    await pickIn(step(2), 'When', 'Together with step 1')
+    expect(() => choiceIn(step(2), 'Before it')).toThrow()
+    await pickIn(step(3), 'Runs', 'Review')
     expect(button('Add').disabled).toBe(true)
     await type(step(3).querySelector('textarea')!, 'Review it')
-    await flick('Ask me first', step(3))
+    await pickIn(step(3), 'Before it', 'Asks me first')
     expect(step(3).textContent).toContain('Studio approves each run')
-    await flick('Run every day')
-    await type(el.querySelector('[aria-label="Time"]')!, '7:30')
+    await pickIn(el, 'Starts', 'Every day')
+    await type(el.querySelector('[aria-label="Time"]')!, '')
     expect(button('Add').disabled).toBe(true)
     await type(el.querySelector('[aria-label="Time"]')!, '07:30')
     await press('Add')
@@ -185,9 +177,9 @@ describe('the workflows', () => {
   it('have at most twelve steps', async () => {
     await draw(fleet())
     await press('New workflow')
-    for (let i = 1; i < 12; i += 1) await press('New step')
+    for (let i = 1; i < 12; i += 1) await press('Add a step')
     expect(step(12)).not.toBeNull()
-    expect(() => button('New step')).toThrow()
+    expect(() => button('Add a step')).toThrow()
   })
 
   it('keep the form and the reason when a save is refused', async () => {

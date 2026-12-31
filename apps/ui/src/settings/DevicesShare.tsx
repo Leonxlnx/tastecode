@@ -19,12 +19,13 @@ import { parseModelKey, usable } from '../models'
 import { ChevronIcon } from '../pages/NavIcons'
 import { folderName } from '../places'
 import { Heading } from '../Settings'
+import { checkRecipe, wordsOf } from './commandWords'
 import { Command, Issue, KIND_NAME, LOCAL, useFleetDo } from './DevicesParts'
 import { useEscapeCloses } from './escape'
 import { AddRow, Choice, Form, Title } from './Form'
 import { ModelChoice } from './ModelChoice'
 import { Pick } from './parts'
-import { checkRecipe, CommandLine, KindChoice, MinutesPick, wordsOf } from './RecipeFields'
+import { CommandLine, KindChoice, MinutesPick } from './RecipeFields'
 
 type AgentRecipe = Extract<FleetRecipe, { kind: 'agent' }>
 
@@ -93,9 +94,6 @@ export function Shares({
       <p className="yl-set__hint">A linked device can run only what is listed here for it.</p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          <Fold>
-            {shares.length === 0 && <p className="yl-set__loading">Nothing is shared.</p>}
-          </Fold>
           <FoldEach items={shares} keyOf={(share) => share.id}>
             {(share) => (
               <ShareRow
@@ -108,7 +106,9 @@ export function Shares({
         </div>
         <AddRow
           label="Share a check or an agent"
-          end={incoming.length === 0 && 'Link a device first'}
+          end={
+            incoming.length === 0 ? 'Link a device first' : shares.length === 0 && 'Nothing shared'
+          }
           open={open}
           disabled={incoming.length === 0}
           onOpen={() => onAsk({})}

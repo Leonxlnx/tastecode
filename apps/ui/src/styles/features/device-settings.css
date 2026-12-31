@@ -132,18 +132,9 @@
   user-select: text;
 }
 
-/* A list and a field side by side are as tall as each other. */
-.f-dev-fields {
-  align-items: stretch;
-}
-
-/* In a form, lines of words start where its fields' words do. */
 .f-dev-line,
-.yl-set__form > .f-dev-cmd,
-.yl-set__form > .f-dev-issue,
 .f-dev-warn {
   margin: 0;
-  padding: 2px 10px;
 }
 
 /* What sharing allows, said before it is done. */
@@ -228,18 +219,6 @@
 
 .f-dev-projects > code + code {
   margin-left: 4px;
-}
-
-/* What an agent is asked to do, in its own open row. */
-.f-dev-task {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-}
-
-.f-dev-task > .yl-set__submit {
-  align-self: flex-end;
 }
 
 /* Settings' small buttons have no look of their own for this. */

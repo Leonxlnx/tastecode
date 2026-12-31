@@ -6,10 +6,11 @@
 import { useState } from 'react'
 import type { FleetAction, FleetHost, FleetRecipe } from '@harness/contracts'
 import { WarningIcon } from '../icons'
+import { checkRecipe, wordsOf } from './commandWords'
 import { useFleetDo, type FleetPeer } from './DevicesParts'
 import { Choice, Form, Line, Title } from './Form'
 import { Pick } from './parts'
-import { checkRecipe, CommandLine, KindChoice, MinutesPick, wordsOf } from './RecipeFields'
+import { CommandLine, KindChoice, MinutesPick } from './RecipeFields'
 
 /** The longest name the server's contract takes (FleetConfigureSchema). */
 const LONGEST_NAME = 90

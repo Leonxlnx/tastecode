@@ -72,7 +72,7 @@ export function Form({
   const onKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
     if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.shiftKey || e.altKey) return
     // Menus are drawn elsewhere, but their keys come by here too.
-    if (!e.currentTarget.contains(e.target as Node)) return
+    if (!(e.target as Element).closest('.f-form')) return
     if (!(e.ctrlKey || e.metaKey) && !(e.target instanceof HTMLInputElement)) return
     e.preventDefault()
     send()

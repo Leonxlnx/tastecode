@@ -1,9 +1,8 @@
 /** What Settings › Devices' parts share: one request at a time with its error, and small pieces. */
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import type { FleetAction, FleetAnswer, FleetState } from '@harness/contracts'
 import { fleetAction } from '../features/fleet/store'
 import { Fold } from '../Fold'
-import { Arrows } from './parts'
 
 export type FleetPeer = FleetState['peers'][number]
 
@@ -46,28 +45,6 @@ export function Issue({ text, alone }: { text: string | undefined; alone?: boole
         </p>
       )}
     </Fold>
-  )
-}
-
-export function SelectField({
-  label,
-  value,
-  onChange,
-  children,
-}: {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  children: ReactNode
-}) {
-  return (
-    <label className="yl-np__field">
-      <span className="yl-np__label">{label}</span>
-      <select className="yl-np__input" value={value} onChange={(e) => onChange(e.target.value)}>
-        {children}
-      </select>
-      <Arrows />
-    </label>
   )
 }
 

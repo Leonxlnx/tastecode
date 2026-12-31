@@ -84,32 +84,41 @@ it('opens an empty form while the last one is still closing', () => {
   show({})
   act(() => button('New prompt').click())
   fill('input', 'Review')
-  act(() => button('New prompt').click())
+  act(() => button('Cancel').click())
   expect(host.querySelector('form')!.closest('[inert]')).not.toBeNull()
   act(() => button('New prompt').click())
   expect(host.querySelector('form')!.closest('[inert]')).toBeNull()
   expect(host.querySelector('input')?.value).toBe('')
 })
 
-it('names both fields where they are typed into, with an example in each', () => {
-  show({})
+it('puts the form in the place of the row it was opened from', () => {
+  show({ list: [REVIEW, { ...REVIEW, id: 'p2', name: 'Explain' }] })
+  const add = () => button('New prompt').closest('[inert]')
   act(() => button('New prompt').click())
-  const fields = [...host.querySelectorAll('form label')].map((label) => [
-    label.querySelector('.yl-np__label')?.textContent,
-    label.querySelector<HTMLInputElement>('input, textarea')?.placeholder,
-  ])
-  expect(fields).toEqual([
-    ['Name', 'For example: Review'],
-    ['Prompt', 'For example: Review the changes and list what needs a fix.'],
-  ])
+  expect(add()).not.toBeNull()
+  expect(host.querySelector('form')?.getAttribute('aria-label')).toBe('New prompt')
+  act(() => button('Cancel').click())
+  expect(add()).toBeNull()
+  act(() => button('Edit').click())
+  const [first, second] = [...host.querySelectorAll('.yl-set__card > *')]
+  expect(first!.querySelector('form')?.getAttribute('aria-label')).toBe('Change Review')
+  expect(second!.querySelector('form')).toBeNull()
+  expect(add()).toBeNull()
 })
 
-it('says over the form that it changes a prompt, not that it adds one', () => {
-  show({ list: [REVIEW] })
-  act(() => button('Edit').click())
-  expect(host.querySelector('.yl-set__add')?.textContent).toBe('Edit prompt')
-  act(() => button('Edit prompt').click())
-  expect(host.querySelector('.yl-set__add')?.textContent).toBe('New prompt')
+// Add stayed gray for want of a name, though its own words name a prompt well enough.
+it('takes the first words for its name where none is given, and says how it is typed', () => {
+  show({})
+  act(() => button('New prompt').click())
+  expect(button('Add').disabled).toBe(true)
+  fill('textarea', 'Review the diff. Say what needs a fix.')
+  expect(button('Add').disabled).toBe(false)
+  expect(host.querySelector('form')!.textContent).toContain('Type /Review-the-diff to use it')
+  act(() => button('Add').click())
+  expect(fake.saved).toHaveBeenCalledWith({
+    name: 'Review the diff',
+    text: 'Review the diff. Say what needs a fix.',
+  })
 })
 
 it('removes one only after asking, and shows nothing where none can be kept', () => {

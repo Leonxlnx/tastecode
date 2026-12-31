@@ -40,7 +40,7 @@ export const devicesOf = (state: FleetState): Peer[] =>
 export const offersOf = (state: FleetState): Offer[] =>
   devicesOf(state).flatMap((peer) => peer.targets.map((target) => ({ peer, target })))
 
-export const offerKey = (peerId: string, targetId: string) => JSON.stringify([peerId, targetId])
+export const offerKey = (peerId: string, targetId: string) => `${peerId}/${targetId}`
 
 export type Found = {
   /** `changed`: offered, but not as it was when it was chosen. `gone`: no longer offered. */

@@ -44,11 +44,9 @@ function Workflows({ state }: { state: FleetState }) {
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           <Fold>
-            {state.workflows.length === 0 && (
+            {state.workflows.length === 0 && none && (
               <p className="yl-set__loading">
-                {none
-                  ? 'Your devices offer nothing to run yet. Share a check or an agent on one of them.'
-                  : 'No workflow yet.'}
+                Your devices offer nothing to run yet. Share a check or an agent on one of them.
               </p>
             )}
           </Fold>
@@ -75,6 +73,7 @@ function Workflows({ state }: { state: FleetState }) {
         </div>
         <AddRow
           label="New workflow"
+          end={state.workflows.length === 0 && !none && 'None yet'}
           open={form === 'new'}
           disabled={none}
           onOpen={() => setForm('new')}
@@ -235,7 +234,7 @@ function WorkflowRow({
                   <input
                     readOnly
                     aria-label="Private webhook address"
-                    className="yl-np__input"
+                    className="f-flow-address"
                     value={url}
                     onFocus={(event) => event.target.select()}
                   />

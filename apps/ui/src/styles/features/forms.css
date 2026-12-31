@@ -172,11 +172,6 @@
   font: 400 13px / 18px var(--font-ui);
 }
 
-/* What it allows, said before it is done. */
-.f-form > .f-dev-warn {
-  padding: 2px var(--f-form-pad) 8px;
-}
-
 /* ---------- What is chosen, and the end ---------- */
 
 .f-form__bar {

@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fieldIn, typeInto } from './Form.test-support'
 import type { AgentMcpState } from '@yolren/contracts'
 
 vi.mock('../host', () => ({
@@ -210,28 +211,21 @@ describe('Settings › Connections: an agent without MCP', () => {
 })
 
 describe('Settings › Connections: adding one', () => {
-  const type = (label: string, words: string) =>
-    act(() => {
-      const input = [...page.querySelectorAll('label')]
-        .find((one) => one.textContent?.startsWith(label))!
-        .querySelector('input')!
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, words)
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+  const type = (label: string, words: string) => typeInto(fieldIn(page, label), words)
   const open = () => {
     shown.state = state('codex', 'Codex', { listed: true, add: true, hide: false })
     act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
     act(() => page.querySelector<HTMLElement>('.yl-set__add')!.click())
   }
 
-  it('says why a name can’t be used, not only a gray Add', () => {
+  it('says why a name can’t be used, not only a gray Add', async () => {
     open()
-    type('Name', 'My tools')
-    type('Address or command', 'https://mcp.example.com/mcp')
+    await type('Name', 'My tools')
+    await type('Address or command', 'https://mcp.example.com/mcp')
     const add = page.querySelector<HTMLButtonElement>('form [type="submit"]')!
     expect(add.disabled).toBe(true)
     expect(page.querySelector('[role="alert"]')!.textContent).toContain('can’t have spaces')
-    type('Name', 'my-tools')
+    await type('Name', 'my-tools')
     expect(add.disabled).toBe(false)
   })
 

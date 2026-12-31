@@ -29,9 +29,6 @@ export function LocalActions({ fleet }: { fleet: FleetState }) {
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          <Fold>
-            {actions.length === 0 && <p className="yl-set__loading">Nothing to run here yet.</p>}
-          </Fold>
           <FoldEach items={actions} keyOf={(action) => action.id}>
             {(action) => (
               <LocalRow
@@ -46,7 +43,12 @@ export function LocalActions({ fleet }: { fleet: FleetState }) {
             )}
           </FoldEach>
         </div>
-        <AddRow label="Add a check or an agent" open={open} onOpen={() => setOpen(true)}>
+        <AddRow
+          label="Add a check or an agent"
+          end={actions.length === 0 && 'Nothing yet'}
+          open={open}
+          onOpen={() => setOpen(true)}
+        >
           <ShareForm fleet={fleet} peerId={LOCAL} onDone={close} />
         </AddRow>
       </div>

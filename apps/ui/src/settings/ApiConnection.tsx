@@ -257,7 +257,7 @@ function ConnectionForm({ onDone }: { onDone: () => void }) {
     >
       <Title
         value={form.name}
-        placeholder={known ? service.label : 'Name, like My models'}
+        placeholder={known ? 'Name (optional)' : 'Name, like My models'}
         need={!known}
         end={
           <Pick

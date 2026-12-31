@@ -48,18 +48,6 @@
   white-space: nowrap;
 }
 
-/* Who a form's change is for, where the Segments sit in his forms' foot. */
-.f-mcp-for {
-  padding-left: 6px;
-  color: var(--nd-text-3);
-  font: 400 12px / 16px var(--font-ui);
-}
-
-/* A second tray row sits right under the first: no gap of its own above it. */
-.yl-set__add + .yl-acc + .f-mcp-add2 {
-  margin-top: 0;
-}
-
 /* Errors that belong to the group, not a row: in his error colour, on the hint's line. */
 .f-mcp-error {
   color: var(--yl-error);

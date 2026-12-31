@@ -140,14 +140,11 @@ export function Devices() {
           </p>
           <div className="yl-set__sheet f-dev-tray">
             <div className="yl-set__card">
-              <Fold>
-                {outgoing.length === 0 && <p className="yl-set__loading">No device yet.</p>}
-              </Fold>
               <FoldEach items={outgoing} keyOf={(peer) => peer.id}>
                 {(peer) => <PeerRow peer={peer} />}
               </FoldEach>
             </div>
-            <LinkForm />
+            <LinkForm none={outgoing.length === 0} />
             <HeadlessSetup />
           </div>
           {outgoing.map(
@@ -557,16 +554,19 @@ function PeerRow({
   )
 }
 
-function LinkForm() {
+function LinkForm({ none }: { none: boolean }) {
   const [open, setOpen] = useState(false)
   const close = () => setOpen(false)
   useEscapeCloses(open, close)
   return (
-    <>
-      <AddRow label="Link to a device" open={open} onOpen={() => setOpen(true)}>
-        <LinkFields onDone={close} />
-      </AddRow>
-    </>
+    <AddRow
+      label="Link to a device"
+      end={none && 'None yet'}
+      open={open}
+      onOpen={() => setOpen(true)}
+    >
+      <LinkFields onDone={close} />
+    </AddRow>
   )
 }
 
