@@ -58,7 +58,6 @@ import { WorkflowButton } from './features/fleet/WorkflowButton'
 import { useServerStartFailure } from './features/sidebar/server-start'
 import { useEngineState } from './features/sidebar/store'
 import { WAITS_FOR_LINE } from './engine/chat/words'
-import { useLimitDisplay } from './features/usage/limitDisplay'
 import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
@@ -68,7 +67,7 @@ import { useSlowFiles } from './features/composer/slowFiles'
 import { filesFor, readFiles, useFiles, useFilesCut } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { usePromptCommands } from './features/prompts/prompts'
-import { accountChoices } from './accountChoices'
+import { AccountMenu } from './features/accounts/AccountMenu'
 import { logoFor, shortNameOf, useAgents } from './agents'
 import { toneOf } from './logo-tones'
 import {
@@ -124,15 +123,7 @@ import { boxes, isForgotten, useKeptDraft } from './features/drafts/kept'
 import { firstRunUp } from './pages/focusReturn'
 import { host } from './host'
 import { joinPath } from './paths'
-import {
-  BranchIcon,
-  LaptopIcon,
-  NoFolderIcon,
-  PlusIcon,
-  QuestionIcon,
-  SendIcon,
-  StopIcon,
-} from './icons'
+import { BranchIcon, NoFolderIcon, PlusIcon, QuestionIcon, SendIcon, StopIcon } from './icons'
 import {
   attachmentOf,
   mentionFor,
@@ -181,6 +172,7 @@ import {
   versionOf,
   type Entry,
 } from './models'
+import { signInPage } from './settings/signInPage'
 import { askSettings } from './settingsAsk'
 import {
   cantAsk,
@@ -426,7 +418,6 @@ export function Composer({
   const modelButton = useRef<HTMLButtonElement>(null)
   // The agents' models arrive from the agents service: read again when they change.
   const roster = useAgents()
-  const limitDisplay = useLimitDisplay()
   const { agents } = roster
   const chatRead = !chat || info !== null
   const starting = useMemo(() => startOn(roster, fixed), [roster, fixed])
@@ -462,6 +453,7 @@ export function Composer({
     const one = accounts.find((each) => each.id === id)
     return one && runner ? shortNameOf(runner, one) : 'Account'
   }
+  const accountSaid = onAccount ? accountName(onAccount.id) + later : 'Account'
   // The modes the model's agent can run (all of them where it doesn't say), and the level
   // of effort as the model names it (its own default for one it doesn't have).
   const modes = PERMISSIONS.filter((one) => !runner?.modes || runner.modes.includes(one.id))
@@ -1524,8 +1516,8 @@ export function Composer({
       ref={accountChip}
       type="button"
       className="yl-chat__chip yl-chat__chip--account"
-      aria-label={`Account: ${onAccount ? accountName(onAccount.id) + later : 'in use'}`}
-      title={shownAccount ? accountName(shownAccount) + later : 'Account in use'}
+      aria-label={`Account: ${accountSaid}`}
+      title={accountSaid}
       aria-haspopup="dialog"
       aria-expanded={tray?.which === 'account' || undefined}
       onClick={openTray('account')}
@@ -1538,7 +1530,7 @@ export function Composer({
           WebkitMaskImage: `url("${logoFor(runner)}")`,
         }}
       />
-      <SwapText text={shownAccount ? accountName(shownAccount) + later : 'Account in use'} />
+      <SwapText text={accountSaid} />
     </button>
   )
   const workspaceButton = (
@@ -1561,8 +1553,12 @@ export function Composer({
   )
 
   const openAgents = (
-    <button type="button" className="yl-set__btn" onClick={() => askSettings('agents')}>
-      Set up an agent
+    <button
+      type="button"
+      className="yl-set__btn"
+      onClick={() => askSettings(signInPage(roster.agents))}
+    >
+      {signInPage(roster.agents) === 'accounts' ? 'Sign in' : 'Set up an agent'}
     </button>
   )
   // Why Worktree is not on offer, where it isn't: said on the one choice there is.
@@ -2169,49 +2165,30 @@ export function Composer({
         }}
         onClose={(returnFocus, picked) => closeTray(branchChip, returnFocus, picked)}
       />
-      <ChoiceMenu
-        open={tray?.which === 'account'}
-        fromKeys={tray?.fromKeys ?? false}
-        anchor={accountChip}
-        label={chat ? 'Account for this chat' : 'Account for the new chat'}
-        width={272}
-        twoLine
-        choices={[
-          ...(chat
-            ? []
-            : [
-                {
-                  id: '',
-                  icon: <LaptopIcon />,
-                  label: 'Account in use',
-                  detail: runner?.active
-                    ? `Follows Settings: ${accountName(runner.active)}`
-                    : 'Follows Settings',
-                },
-              ]),
-          ...(runner ? accountChoices(runner, accounts, limitDisplay) : []),
-        ]}
-        value={shownAccount}
-        {...(chat && switchesLater
-          ? {
-              actions: [
-                {
-                  id: 'now',
-                  label: 'Stop this turn and switch now',
-                  icon: <StopIcon />,
-                  onSelect: () =>
-                    setChatSetup(chat.id, { account: nextAccount, accountWhen: 'now' }),
-                },
-              ],
-            }
-          : {})}
-        onPick={(id) => {
-          if (id === shownAccount) return
-          if (!chat) return setOwnAccount(id)
-          setChatSetup(chat.id, { account: id })
-        }}
-        onClose={(returnFocus, picked) => closeTray(accountChip, returnFocus, picked)}
-      />
+      {runner && (
+        <AccountMenu
+          open={tray?.which === 'account'}
+          fromKeys={tray?.fromKeys ?? false}
+          anchor={accountChip}
+          label={chat ? 'Account for this chat' : 'Account for the new chat'}
+          agent={runner}
+          accounts={accounts}
+          value={onAccount?.id ?? ''}
+          working={working}
+          onNow={
+            chat && switchesLater
+              ? () => setChatSetup(chat.id, { account: nextAccount, accountWhen: 'now' })
+              : undefined
+          }
+          onPick={(id) => {
+            if (id === onAccount?.id) return
+            // The one new chats use anyway is no choice of its own: it goes along when that changes.
+            if (!chat) return setOwnAccount(id === runner.active ? '' : id)
+            setChatSetup(chat.id, { account: id })
+          }}
+          onClose={(returnFocus, picked) => closeTray(accountChip, returnFocus, picked)}
+        />
+      )}
       <ChoiceMenu
         open={tray?.which === 'workspace'}
         fromKeys={tray?.fromKeys ?? false}
