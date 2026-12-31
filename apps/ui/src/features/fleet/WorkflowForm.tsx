@@ -79,7 +79,7 @@ export function WorkflowForm({
       ok={ok}
       busy={busy}
       error={failed ?? undefined}
-      note={problem ?? 'Every step gets the same copy of the project.'}
+      note={problem ?? 'Every step starts from the same state of the project.'}
       choices={
         <>
           <Pick
