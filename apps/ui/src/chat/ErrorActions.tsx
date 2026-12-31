@@ -6,11 +6,11 @@
  * carries this one's conversation (`thread.start` with `continueFrom`) and sends your last
  * message again, and shows it in a tab of its own. This chat stays as it was. Where the
  * readings say the chat's account is full and another account of its agent has room
- * (accountRoom.ts), the menu first offers that: this chat itself moves there and carries on.
+ * (accountRoom.ts), one press goes on there instead: this chat itself moves and carries on.
  */
 import { useRef, useState } from 'react'
 import type { ChatInfo, ChatItem, ChatSummary } from '@yolren/contracts'
-import { logoFor, nameOf, useAgents } from '../agents'
+import { accountOf, nameOf, shortNameOf, useAgents } from '../agents'
 import { ChoiceMenu, type Choice } from '../ChoiceMenu'
 import { ForkIcon } from '../icons'
 import { carryEffort, modelById, modelKey, usable } from '../models'
@@ -36,9 +36,6 @@ export function failedAsk(items: ChatItem[]): Said | null {
   return user.parts.some((part) => !('text' in part) || part.text.trim()) ? user : null
 }
 
-/** The menu's choice for the same agent on another account (agent ids never start so). */
-const ACCOUNT_CHOICE = ':account'
-
 export function ContinueRow({
   chat,
   info,
@@ -61,6 +58,7 @@ export function ContinueRow({
   const others = chat ? usable(agents, known).filter((one) => !sameSource(one.id, chat.agent)) : []
   // The same agent on another of your accounts, where the readings say this one is full.
   const room = chat && info ? roomElsewhere(agents, chat.agent, info.account) : undefined
+  const full = room && accountOf(room.agent, info?.account || room.agent.active)
   // After a restart, a failed chat with a held queue reports status 'queued', which maps to
   // 'idle' in the sidebar summary even though its last turn failed.
   const heldFailed =
@@ -68,29 +66,15 @@ export function ContinueRow({
   const shown =
     !!chat && (chat.state === 'failed' || heldFailed) && !!said && (others.length > 0 || !!room)
 
-  // The model it carries on with: the chat's own, by the name its agent gives it.
-  const ownModel = room?.agent.models?.find((one) => one.id === info?.setup.model)?.name
-  const own: Choice[] = room
-    ? [
-        {
-          id: ACCOUNT_CHOICE,
-          label: `Continue on ${nameOf(room.agent, room.account)}`,
-          ...(ownModel ? { detail: ownModel } : {}),
-          icon: <ProviderLogo src={logoFor(room.agent)} />,
-        },
-      ]
-    : []
-  const choices: Choice[] = own.concat(
-    others.map((provider) => {
-      const model = provider.models.find((one) => one.default) ?? provider.models[0]!
-      return {
-        id: provider.id,
-        label: provider.name,
-        detail: model.name,
-        icon: <ProviderLogo src={provider.logo} />,
-      }
-    }),
-  )
+  const choices: Choice[] = others.map((provider) => {
+    const model = provider.models.find((one) => one.default) ?? provider.models[0]!
+    return {
+      id: provider.id,
+      label: provider.name,
+      detail: model.name,
+      icon: <ProviderLogo src={provider.logo} />,
+    }
+  })
 
   /** Where the new chat starts: an isolated worktree from this chat's branch when it has one,
       its shared checkout when running beside one, or its project/chat work folder otherwise. */
@@ -101,12 +85,14 @@ export function ContinueRow({
     where: source.branch ? { isolate: true as const, base: source.branch } : undefined,
   })
 
+  /** This chat itself goes on, in the account with room. */
+  const goOn = () => {
+    if (!chat || !room) return
+    setChatSetup(chat.id, { account: room.account.id })
+    onSay(CONTINUE)
+  }
+
   const go = async (agent: string) => {
-    if (agent === ACCOUNT_CHOICE) {
-      if (!chat || !room) return
-      setChatSetup(chat.id, { account: room.account.id })
-      return onSay(CONTINUE)
-    }
     const provider = others.find((one) => one.id === agent)
     const model = provider?.models.find((one) => one.default) ?? provider?.models[0]
     if (!chat || !said || !provider || !model) return
@@ -147,21 +133,32 @@ export function ContinueRow({
             <ForkIcon />
           </span>
           <span className="yl-now__doing">
-            {others.length > 0
-              ? 'Carry this chat on in another agent'
-              : 'Carry this chat on in another account'}
+            {room && full
+              ? `${shortNameOf(room.agent, full)} is at its limit`
+              : 'Carry this chat on in another agent'}
           </span>
           <span className="f-agentset-cont__gap" />
-          <button
-            ref={button}
-            className="f-agentset-cont__go yl-hov"
-            aria-label="Continue in another agent"
-            aria-haspopup="menu"
-            aria-expanded={open !== null}
-            onClick={(e) => setOpen(open ? null : { fromKeys: e.detail === 0 })}
-          >
-            Choose…
-          </button>
+          {others.length > 0 && (
+            <button
+              ref={button}
+              className="f-agentset-cont__go yl-hov"
+              aria-label="Continue in another agent"
+              aria-haspopup="menu"
+              aria-expanded={open !== null}
+              onClick={(e) => setOpen(open ? null : { fromKeys: e.detail === 0 })}
+            >
+              {room ? 'Other agent…' : 'Choose…'}
+            </button>
+          )}
+          {room && (
+            <button
+              className="f-agentset-cont__go yl-hov"
+              title={nameOf(room.agent, room.account)}
+              onClick={goOn}
+            >
+              Continue in {shortNameOf(room.agent, room.account)}
+            </button>
+          )}
         </div>
       </div>
       <ChoiceMenu

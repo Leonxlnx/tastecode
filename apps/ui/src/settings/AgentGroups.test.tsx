@@ -22,7 +22,7 @@ vi.mock('../features/agentset/store', async (original) => ({
     helpersGoOn: true,
   }),
 }))
-const { AgentGroups } = await import('./AgentGroups')
+const { AccountGroups, AgentGroups } = await import('./AgentGroups')
 const { SEARCH_INDEX } = await import('./SettingsSearch')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -32,7 +32,14 @@ beforeEach(() => {
   page = document.createElement('div')
   document.body.append(page)
   root = createRoot(page)
-  act(() => root.render(<AgentGroups />))
+  act(() =>
+    root.render(
+      <>
+        <AgentGroups />
+        <AccountGroups />
+      </>,
+    ),
+  )
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -45,7 +52,7 @@ it('says under every row what it does, in words that need no other row, and Sear
     row.querySelector('.yl-set__about')?.textContent ?? '',
   ])
   expect(rows).toHaveLength(4)
-  const known = SEARCH_INDEX.agents.map((entry) => entry.label)
+  const known = [...SEARCH_INDEX.agents, ...SEARCH_INDEX.accounts].map((entry) => entry.label)
   for (const [label, about] of rows) {
     expect(known).toContain(label)
     expect(about, label!).not.toBe('')

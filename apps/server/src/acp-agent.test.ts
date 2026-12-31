@@ -302,7 +302,7 @@ describe('an agent of the library in the developer edition', { timeout: 60_000 }
     await turnOver('failed')
     expect(events.find((event) => event.type === 'thread.error')).toMatchObject({
       message:
-        'Kiro is not signed in. Sign in under Settings › Agents, or run `kiro-cli login` in a terminal.',
+        'Kiro is not signed in. Sign in under Settings › Accounts, or run `kiro-cli login` in a terminal.',
     })
     writeFileSync(path.join(root, 'signed-out'), '')
     await expect(open()).rejects.toThrow('Kiro is not signed in.')

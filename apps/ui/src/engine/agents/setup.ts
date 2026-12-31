@@ -9,6 +9,8 @@
  * - Installing or updating an agent's tool (`providers.install`, `providers.update`): a
  *   terminal on the server, followed to its end by the classic client's install store; the
  *   roster is read again once it ends well. Newer releases come from `providers.updates`.
+ *   Updates run one after another, and one that replaces files a running chat reads
+ *   (`besideRunning` absent) begins only once no chat of that agent works.
  * - Whether an agent may start sub-agents on other agents (`subagents.*`).
  * - Which models the picker leaves out (`models.hidden`, `models.setHidden`): every
  *   `agents.state` the agents service sends passes through `decorate`, which marks those
@@ -130,8 +132,12 @@ function updateOf(update: ProviderUpdate): AgentUpdate {
     ...(update.latestVersion ? { latest: update.latestVersion } : {}),
     canUpdate: update.canUpdate,
     url: update.updateUrl,
+    ...(update.notesUrl ? { notes: update.notesUrl } : {}),
   }
 }
+
+/** How long a finished update still says so in its row. */
+const DONE_MS = 8_000
 
 function foundOf(found: DetectedAccountHome): FoundAccount {
   return {
@@ -202,6 +208,10 @@ export function createSetupService(deps: {
   connection: Connection
   roster: RosterStore
   emit: Emit
+  /** The chats, to begin no update that would take their agent's files away. */
+  chats?: { working(provider: ProviderId): number; onWork(listener: () => void): () => void }
+  /** For tests: how long a finished update still says so. */
+  doneMs?: number
 }): SetupService {
   const { connection, emit } = deps
   const roster = deps.roster as Partial<Roster> & RosterStore
@@ -229,11 +239,16 @@ export function createSetupService(deps: {
   let found: readonly DetectedAccountHome[] = []
   let harnesses: readonly Harness[] = []
   /** Installs and updates started here, by agent. The install store knows a run from its terminal
-      on; `before` is how one without a terminal stands: asked for, or refused and why. */
-  const runs = new Map<
-    string,
-    { kind: AgentRun['kind']; key: string; before?: Pick<AgentRun, 'phase' | 'line'> }
-  >()
+      on; `before` is how one without a terminal stands: asked for, waiting, refused and why, or
+      an update that is over. */
+  type Run = {
+    kind: AgentRun['kind']
+    key: string
+    /** The version an update brings. */
+    version?: string | undefined
+    before?: Pick<AgentRun, 'phase' | 'line'>
+  }
+  const runs = new Map<string, Run>()
   /** The last `agents.state` the agents service sent, to send again when hidden models
       change. */
   let lastState: Extract<HostMessage, { type: 'agents.state' }> | undefined
@@ -296,9 +311,19 @@ export function createSetupService(deps: {
   function snapshot(): AgentsSetup {
     const listed: AgentRun[] = []
     for (const [agent, run] of runs) {
+      const version = run.version ? { version: run.version } : {}
       const shown = runOf(agent, run.kind, run.key)
-      if (shown) listed.push(shown)
-      else if (run.before) listed.push({ agent, kind: run.kind, ...run.before })
+      if (shown) listed.push({ ...shown, ...version })
+      else if (run.before) {
+        const chats = run.before.phase === 'waiting' ? heldBy(agent) : 0
+        listed.push({
+          agent,
+          kind: run.kind,
+          ...run.before,
+          ...version,
+          ...(chats > 0 ? { chats } : {}),
+        })
+      }
     }
     return {
       known,
@@ -439,11 +464,45 @@ export function createSetupService(deps: {
         run.kind === 'update'
           ? !updates.some((update) => update.provider === agent && update.updateAvailable)
           : installed === true
-      if (current) {
+      if (!current) continue
+      if (run.kind === 'update') over(agent, run)
+      else {
         clearInstall(run.key)
         runs.delete(agent)
       }
     }
+  }
+
+  /** An update that ended well says so in its place for a moment, then its row is as any other. */
+  function over(agent: string, run: Run) {
+    clearInstall(run.key)
+    const said: Run = { ...run, before: { phase: 'done' } }
+    runs.set(agent, said)
+    setTimeout(() => {
+      if (runs.get(agent) !== said) return
+      runs.delete(agent)
+      say()
+    }, deps.doneMs ?? DONE_MS)
+  }
+
+  /** How many chats of an agent work now, whose files its update would take away; none where the
+      new version is put beside the one they run. */
+  function heldBy(agent: string): number {
+    const provider = parseSourceId(agent)?.provider
+    if (updates.find((update) => update.provider === provider)?.besideRunning) return 0
+    return provider ? (deps.chats?.working(provider) ?? 0) : 0
+  }
+
+  /** Begins the first update that waits and may: they run one after another, since two would
+      fight over the same package manager. */
+  function next() {
+    const waits = [...runs].filter(([, run]) => run.before?.phase === 'waiting')
+    if (waits.length === 0) return
+    const under = [...runs.values()].some(
+      (run) => run.kind === 'update' && (installState(run.key) ?? run.before)?.phase === 'running',
+    )
+    const ready = under ? undefined : waits.find(([agent]) => heldBy(agent) === 0)
+    if (ready) void begin(ready[0], ready[1])
   }
 
   /** A run that just ended: read what it changed. */
@@ -457,8 +516,18 @@ export function createSetupService(deps: {
         void Promise.all([
           run.kind === 'update' ? readUpdates(true) : undefined,
           roster.refresh?.(),
-        ]).then(() => readStatuses())
-      }
+        ])
+          .then(() => readStatuses())
+          .finally(() => {
+            // Its new version may not read as new here (another copy of the tool is the one in
+            // use): it is over all the same.
+            for (const [agent, one] of runs)
+              if (one === run && run.kind === 'update') over(agent, run)
+            next()
+            say()
+          })
+          .catch(() => undefined)
+      } else next()
     }
     say()
   }
@@ -468,20 +537,44 @@ export function createSetupService(deps: {
     if (!ref || ref.connectionId) return
     const target = { provider: ref.provider, ...(ref.agent ? { agent: ref.agent } : {}) }
     const key = kind === 'install' ? installKey(target) : updateKey(ref.provider)
-    if (installState(key)?.phase === 'running' || runs.get(agent)?.before?.phase === 'running')
-      return
+    const under = runs.get(agent)?.before?.phase
+    if (installState(key)?.phase === 'running' || under === 'running' || under === 'waiting') return
     clearInstall(key)
-    ended.delete(key)
-    runs.set(agent, { kind, key, before: { phase: 'running' } })
+    const version = updates.find((update) => update.provider === ref.provider)?.latestVersion
+    const run: Run = {
+      kind,
+      key,
+      ...(kind === 'update' && version ? { version } : {}),
+      before: { phase: 'waiting' },
+    }
+    // At the end again, also where an earlier run of it stood.
+    runs.delete(agent)
+    runs.set(agent, run)
+    if (kind === 'install') await begin(agent, run)
+    else next()
+    say()
+  }
+
+  async function begin(agent: string, asked: Run) {
+    const ref = parseSourceId(agent)
+    if (!ref) return
+    const { before: _asked, ...run } = asked
+    ended.delete(run.key)
+    runs.set(agent, { ...run, before: { phase: 'running' } })
     say()
     try {
-      if (kind === 'install') await beginInstall(connection.transport, target)
+      if (run.kind === 'install')
+        await beginInstall(connection.transport, {
+          provider: ref.provider,
+          ...(ref.agent ? { agent: ref.agent } : {}),
+        })
       else await beginUpdate(connection.transport, ref.provider)
-      if (runs.get(agent)?.key === key) runs.set(agent, { kind, key })
+      if (runs.get(agent)?.key === run.key) runs.set(agent, run)
     } catch (error) {
       // No terminal was opened, so the store knows of no run: said here, or the press did nothing.
-      if (runs.get(agent)?.key === key)
-        runs.set(agent, { kind, key, before: { phase: 'failed', line: message(error) } })
+      if (runs.get(agent)?.key === run.key)
+        runs.set(agent, { ...run, before: { phase: 'failed', line: message(error) } })
+      next()
     }
     follow()
   }
@@ -489,6 +582,12 @@ export function createSetupService(deps: {
   async function stop(agent: string, forget: boolean) {
     const run = runs.get(agent)
     if (!run) return
+    // Nothing of it began yet.
+    if (run.before?.phase === 'waiting') {
+      runs.delete(agent)
+      say()
+      return
+    }
     // One still on its way to its terminal is stopped as soon as that opens.
     if ((installState(run.key) ?? run.before)?.phase === 'running')
       await cancelInstall(connection.transport, run.key).catch(() => undefined)
@@ -834,6 +933,12 @@ export function createSetupService(deps: {
     }
   })
   subscribeInstalls(follow)
+  // A chat ended its turn: what waited for it may begin, and a row says how many still work.
+  deps.chats?.onWork(() => {
+    if (![...runs.values()].some((run) => run.before?.phase === 'waiting')) return
+    next()
+    say()
+  })
   void readHidden()
 
   const refresh = () => {

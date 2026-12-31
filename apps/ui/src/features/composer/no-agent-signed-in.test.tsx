@@ -42,6 +42,7 @@ const agent = (id: string, name: string, signedIn: boolean, model: string) =>
     name,
     logo: 'anthropic',
     installed: true,
+    login: 'browser',
     active: 'default',
     chosen: 'default',
     accounts: [{ id: 'default', builtIn: true, signedIn, limits: [], standing: 'ready' }],
@@ -95,7 +96,7 @@ describe('a new chat box when no agent is signed in', () => {
       expect(notes().length).toBe(1)
     })
     expect(notes()).toEqual([
-      'Opus 5.5 runs on Claude Code, which you’re not signed in to. Sign in to it in Settings › Agents to send.Set up an agent',
+      'Opus 5.5 runs on Claude Code, which you’re not signed in to. Sign in to it in Settings › Accounts to send.Sign in',
     ])
     expect(host.textContent).not.toContain('Pick another model')
   })

@@ -40,6 +40,7 @@ import {
   useAgents,
   useNow,
 } from './agents'
+import { signInPage } from './settings/signInPage'
 import { openLink } from './chat/store'
 import { accountCanReadLimits, lastReset } from './engine/agents/limits'
 import { helpLinkOf, helpRows } from './help'
@@ -233,7 +234,11 @@ export function ProfileMenu({
       } else if (active === 'settings' || active === 'connect' || active === 'shortcuts') {
         onClose(false)
         onSettings(
-          active === 'shortcuts' ? 'shortcuts' : active === 'connect' ? 'agents' : undefined,
+          active === 'shortcuts'
+            ? 'shortcuts'
+            : active === 'connect'
+              ? signInPage(agents)
+              : undefined,
         )
       } else if (active === 'me' || active === 'profile') {
         onClose(false)
@@ -368,7 +373,7 @@ export function ProfileMenu({
             onClick={() => {
               onClose(false)
               // TasteCode's: where the agents are connected, not the section last shown.
-              onSettings('agents')
+              onSettings(signInPage(agents))
             }}
           >
             <span className="yl-dd__icon">

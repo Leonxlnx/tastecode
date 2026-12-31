@@ -99,6 +99,7 @@ import { commandHoldsUntil } from '../shell/background'
 import {
   answered,
   atRest,
+  atWork,
   renewed,
   saysState,
   sending,
@@ -444,6 +445,11 @@ export function createChatService(deps: {
    * and approval mode, the way a new chat starts. Absent when no agent can run it.
    */
   runSetup(setup: ChatSetup): RunSetup | undefined
+  /** How many chats of a provider work now, as the list shows it. The server's own list does not
+      tell: nothing is announced in it when a turn begins or ends. */
+  working(provider: ProviderId): number
+  /** Told whenever that may have changed. */
+  onWork(listener: () => void): () => void
 } {
   const { connection, projects, roster, emit } = deps
   const places = deps.places ?? ARCHIVED_BY_YOU
@@ -637,13 +643,17 @@ export function createChatService(deps: {
     return list.sort((a, b) => b.updated - a.updated)
   }
 
+  /** Who waits for chats to stop working (`onWork`). */
+  const workHeard = new Set<() => void>()
+
   /** Tells the window the list, once for however many changes came together. */
   function tellList() {
-    if (!watching || !projects.known || listOwed) return
+    if ((!watching && workHeard.size === 0) || !projects.known || listOwed) return
     listOwed = true
     queueMicrotask(() => {
       listOwed = false
-      emit({ type: 'chat.list', chats: summaries() })
+      if (watching) emit({ type: 'chat.list', chats: summaries() })
+      for (const listener of workHeard) listener()
     })
   }
 
@@ -4273,6 +4283,17 @@ export function createChatService(deps: {
     onThread(listener) {
       started.add(listener)
       return () => void started.delete(listener)
+    },
+    working(provider) {
+      const now = Date.now()
+      return projects
+        .projects()
+        .flatMap((project) => project.sessions)
+        .filter((one) => one.provider === provider && atWork(one, lives.get(one.id), now)).length
+    },
+    onWork(listener) {
+      workHeard.add(listener)
+      return () => void workHeard.delete(listener)
     },
     serverSetup(setup) {
       const source = sourceFor(setup)

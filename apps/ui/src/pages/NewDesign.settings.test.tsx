@@ -11,8 +11,8 @@ vi.mock('../chat/ChatView', () => ({ ChatView: () => <div id="chat" /> }))
 vi.mock('../Composer', () => ({ Composer: nothing }))
 vi.mock('../ChatList', () => ({ ChatList: nothing }))
 vi.mock('../AgentsCard', () => ({
-  AgentsCard: ({ onOpen }: { onOpen: () => void }) => (
-    <button id="limit-accounts" onClick={() => onOpen()}>
+  AgentsCard: ({ onOpen }: { onOpen: (page: string) => void }) => (
+    <button id="limit-accounts" onClick={() => onOpen('accounts')}>
       Accounts
     </button>
   ),
@@ -169,7 +169,7 @@ describe('Settings comes back on the section the user was on', () => {
     await settingsKey()
     await settle()
     await click(document.getElementById('limit-accounts'))
-    expect(shown()).toBe('agents')
+    expect(shown()).toBe('accounts')
     // and the section picked after that is the one kept
     await click(document.getElementById('pick-usage'))
     await settingsKey()

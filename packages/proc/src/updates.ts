@@ -6,7 +6,14 @@ import { commandOverride, locateCommand } from './cli.js'
 export type CliUpdateSource = {
   command: string
   url: string
-  check(currentVersion: string): Promise<{ latestVersion: string; command?: string | undefined }>
+  /** Where its makers say what is new in a release. */
+  notes?: string
+  check(currentVersion: string): Promise<{
+    latestVersion: string
+    command?: string | undefined
+    /** The command puts the new version beside the one in use, so chats that work go on. */
+    beside?: true | undefined
+  }>
 }
 
 const VERSION = /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\+[0-9A-Za-z.-]+)?(?=\s|$)/

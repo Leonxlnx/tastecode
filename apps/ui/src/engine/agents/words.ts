@@ -63,7 +63,7 @@ export function cantRun(
   if (why.installed === false)
     return `${model} runs on ${agent}, which isn’t installed. ${alone ? 'Install it in Settings › Agents to send.' : 'Pick another model to send.'}`
   if (!why.problem && why.accounts.every((account) => account.signedIn === false))
-    return `${model} runs on ${agent}, which you’re not signed in to. ${alone ? 'Sign in to it in Settings › Agents to send.' : 'Pick another model to send.'}`
+    return `${model} runs on ${agent}, which you’re not signed in to. ${alone ? 'Sign in to it in Settings › Accounts to send.' : 'Pick another model to send.'}`
   return `${model} runs on ${agent}, which can’t run here yet. ${alone ? 'See Settings › Agents.' : 'Pick another model to send.'}`
 }
 

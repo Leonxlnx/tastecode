@@ -28,6 +28,8 @@ import type {
 } from '@yolren/contracts'
 import { logoFor, nameOf, planName, useAgents, useNow } from '../agents'
 import { limitGroups } from '../engine/agents/limit-words'
+import { givenLabel } from '../engine/agents/words'
+import { DEFAULT_ACCOUNT } from '../engine/core/roster'
 import { parseSourceId, sameSource } from '../engine/core/sources'
 import antigravityLogo from '../assets/providers/antigravity-mono.png'
 import claudeLogo from '../assets/providers/claude-mono.png'
@@ -612,7 +614,16 @@ function Accounts({ history, figure }: { history: UsageHistory; figure: Figure }
     (agent.accounts ?? []).map((account) => {
       const known = agents.find((one) => sameSource(one.id, agent.id))
       const own = known?.accounts.find((one) => one.id === account.id)
-      return { agent, account, name: known && own ? nameOf(known, own) : account.label }
+      return {
+        agent,
+        account,
+        name:
+          known && own
+            ? nameOf(known, own)
+            : // Its agent is off, or it was removed: a name it was given, never a made-up number.
+              (givenLabel(account.id, account.label) ??
+              (account.id === DEFAULT_ACCOUNT ? agent.name : `Removed ${agent.name} account`)),
+      }
     }),
   )
   if (rows.length === 0) return null

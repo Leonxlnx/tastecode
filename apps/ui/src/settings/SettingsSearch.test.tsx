@@ -110,7 +110,11 @@ describe('Settings search index', () => {
     // New chat has no background to set.
     expect(where('wallpaper')).toEqual([])
     expect(where('mcp')).toContain('connections:Connections')
-    expect(where('sign in')[0]).toMatch(/^(agents:Sign in|github:GitHub)/)
+    expect(where('sign in')[0]).toMatch(/^(accounts:Sign in|github:GitHub)/)
+    // Who is signed in is on a page of its own, whatever a person calls it.
+    for (const said of ['add account', 'sign out', 'rename account', 'api key', 'limits', 'email'])
+      expect(where(said).join(' '), said).toMatch(/accounts:/)
+    expect(where('update')).toContain('agents:Update all')
     // What is called that comes before what has only to do with it.
     expect(where('log')[0]).toBe('about:Keep an error log')
     // The newer settings too (t-first, 19 Dec: "reply" found nothing).

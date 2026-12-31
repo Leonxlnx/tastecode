@@ -69,6 +69,7 @@ type SettingsPlace =
   | 'appearance'
   | 'usage'
   | 'schedules'
+  | 'accounts'
   | 'agents'
   | 'models'
   | 'skills'
@@ -389,11 +390,12 @@ export function windowMenus(now: WindowState, act: WindowActs): Menus {
     ],
     agent: [
       {
-        id: 'agents',
-        label: 'Agents and Accounts…',
+        id: 'accounts',
+        label: 'Accounts…',
         icon: 'person.2',
-        run: () => act.settings('agents'),
+        run: () => act.settings('accounts'),
       },
+      { id: 'agents', label: 'Agents…', icon: 'terminal', run: () => act.settings('agents') },
       { id: 'models', label: 'Models…', icon: 'cpu', run: () => act.settings('models') },
       {
         id: 'skills',

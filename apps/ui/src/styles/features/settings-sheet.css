@@ -1672,8 +1672,7 @@
   white-space: nowrap;
 }
 
-/* In the list all that is said about an agent is one row: its light and its seam lie under the line
-   about a newer version too, and a press there opens it as well. */
+/* In the list all that is said about an agent is one row: a press anywhere on it opens the agent. */
 .f-set__agents > .f-set-agent {
   --f-set-end: var(--f-set-pad);
 
@@ -1694,31 +1693,10 @@
   inset: 0;
 }
 
-.f-set__agents .f-agentset-line {
-  position: relative;
-  pointer-events: none;
-}
-
-.f-set__agents .f-agentset-line__acts {
-  pointer-events: auto;
-}
-
 .f-set__body .f-set__agents .yl-set__about {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* Its Sign in is on the row in the list, before the sign that the row goes somewhere. */
-.f-set-agent[data-signs-in] > .yl-set__btn {
-  position: absolute;
-  top: 12px;
-  right: var(--f-set-act);
-}
-
-/* Its words end before it. */
-.f-set-agent[data-signs-in] > .f-set__go > .yl-set__words {
-  margin-right: 76px;
 }
 
 /* Whose account it is has all the room that its state leaves. A state that is a whole sentence is cut

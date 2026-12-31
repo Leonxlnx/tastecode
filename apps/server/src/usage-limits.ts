@@ -20,8 +20,9 @@ import {
  * readings (the account pool, each account's held limit snapshot and its last
  * sign-in check), so it never starts a vendor process or asks a vendor.
  *
- * It names accounts by the label the user gave them in TasteCode and nothing
- * else: no account id, folder, email or plan identity reaches the agent.
+ * It names accounts as `accountNames` does: by the name the user gave them, else by
+ * the first part of their address or their plan. No account id, folder or whole
+ * address reaches the agent.
  */
 
 /** One provider as the orchestrator hands it over: its pool and each account's held values. */

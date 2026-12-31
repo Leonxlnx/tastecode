@@ -12,9 +12,7 @@ vi.mock('../host', () => ({
   revealEntry: () => {},
 }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
-vi.mock('./AgentGroups', () => ({ AgentGroups: () => null }))
-vi.mock('./AddAgents', () => ({ AddAgentsTool: () => null }))
-vi.mock('./InstallCard', () => ({ AgentRunRows: () => null }))
+vi.mock('./AgentGroups', () => ({ AgentGroups: () => null, AccountGroups: () => null }))
 
 const account = (id: string, more: Partial<AgentAccount>): AgentAccount => ({
   id,
@@ -52,21 +50,20 @@ const { plainUpdateError } = await import('../updates')
 HTMLElement.prototype.showPopover ??= () => {}
 HTMLElement.prototype.hidePopover ??= () => {}
 
-describe('Settings › Agents words', () => {
+describe('Settings › Accounts words', () => {
   let root: Root
   let page: HTMLElement
   beforeEach(() => {
     page = document.createElement('div')
     document.body.append(page)
     root = createRoot(page)
-    act(() => root.render(<Settings section="agents" onClose={() => {}} />))
-    act(() => page.querySelector<HTMLElement>('[data-agent]')!.click())
+    act(() => root.render(<Settings section="accounts" onClose={() => {}} />))
   })
   afterEach(() => {
     act(() => root.unmount())
     page.remove()
   })
-  const rows = () => [...page.querySelectorAll('.yl-set__account')]
+  const rows = () => [...page.querySelectorAll('.f-acct')]
 
   it('does not tell a signed-out own sign-in to sign out', () => {
     expect(rows()[0]!.textContent).toContain('Sign in')
@@ -74,7 +71,7 @@ describe('Settings › Agents words', () => {
   })
 
   it('says Signing in, not Starting, while a terminal sign-in runs', () => {
-    expect(rows()[1]!.querySelector('.yl-set__state-text')!.textContent).toBe('Signing in')
+    expect(rows()[1]!.querySelector('.f-acct__state')!.textContent).toBe('Signing in')
   })
 })
 

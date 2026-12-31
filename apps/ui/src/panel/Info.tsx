@@ -13,6 +13,7 @@ import { useTint, wornBy } from '../features/agentset/tint'
 import { useRepo } from '../features/git/where'
 import { inFolder, openFileLink } from '../features/links/open'
 import { LimitBars } from '../features/usage/LimitBar'
+import { InfoAccount } from '../features/accounts/InfoAccount'
 import { useLimitDisplay } from '../features/usage/limitDisplay'
 import {
   COMMIT,
@@ -210,7 +211,11 @@ export function InfoPane({ open }: PaneProps) {
             {agent && <ProviderLogo src={logoFor(agent)} />}
             {agent?.name ?? info.setup.agent}
           </Row>
-          {agent && account && <Row name="Account">{nameOf(agent, account)}</Row>}
+          {agent && account && (
+            <Row name="Account">
+              <InfoAccount chat={chat.id} agent={agent} info={info} working={busy} />
+            </Row>
+          )}
           {plan && <Row name="Plan">{plan}</Row>}
           <Row name="Model">{model || 'Its default'}</Row>
           {effort && <Row name="Effort">{effort}</Row>}

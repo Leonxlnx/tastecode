@@ -27,7 +27,7 @@ describe('why a turn failed', () => {
 
   it('leaves what is plain already, and what it does not know, as it came', () => {
     for (const error of [
-      'The agent is signed out. Sign in again in Settings › Agents.',
+      'The agent is signed out. Sign in again in Settings › Accounts.',
       'No more credit.',
       'MCP error -32000: Connection closed',
       '400 Bad Request: {"error":{"message":"messages: at least one is required"}}',

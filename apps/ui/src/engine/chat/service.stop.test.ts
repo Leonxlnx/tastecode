@@ -461,6 +461,36 @@ describe('Stop', () => {
   })
 })
 
+// The server announces no list for a turn that begins or ends, so its rows say neither.
+describe('how many chats work, for what must wait for them', () => {
+  it('counts a chat from its turn’s start to its end, and one until its Stop is through', async () => {
+    const h = await working()
+    const heard = vi.fn()
+    h.service.onWork(heard)
+    // As the list said when it was read.
+    expect(h.service.working('codex')).toBe(2)
+    expect(h.service.working('claude-code')).toBe(0)
+
+    h.pushEvent(turnCompleted('t9'), 9, 'th-2')
+    await Promise.resolve()
+    expect(h.service.working('codex')).toBe(1)
+    expect(heard).toHaveBeenCalledOnce()
+
+    h.pushEvent(turnStarted('t10'), 10, 'th-2')
+    await Promise.resolve()
+    expect(h.service.working('codex')).toBe(2)
+
+    // At rest to you at once, but its agent still has to hear it.
+    h.stop()
+    await Promise.resolve()
+    expect(h.state()).toBe('idle')
+    expect(h.service.working('codex')).toBe(2)
+    h.push({ ...turnCompleted('t1', 'interrupted'), stoppedByUser: true } as never)
+    await Promise.resolve()
+    expect(h.service.working('codex')).toBe(1)
+  })
+})
+
 describe('Stop in a new chat, before the server has it', () => {
   /** A chat whose agent is being started. */
   async function starting(answers: Answers = {}) {

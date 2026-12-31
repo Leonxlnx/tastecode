@@ -758,7 +758,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     if (this.#provider === 'acp' && !findAgentSpec(this.#spec.id))
       return `${name} is not signed in. Sign in with it in a terminal, then try again.`
     const login = [command, ...loginArgs].join(' ')
-    return `${name} is not signed in. Sign in under Settings › Agents, or run \`${login}\` in a terminal.`
+    return `${name} is not signed in. Sign in under Settings › Accounts, or run \`${login}\` in a terminal.`
   }
 
   async interrupt(): Promise<void> {

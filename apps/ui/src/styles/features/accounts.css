@@ -1,0 +1,528 @@
+/* ---------- Accounts and agents ----------
+   Settings › Accounts (settings/Accounts.tsx), Settings › Agents (settings/AgentsPage.tsx,
+   AgentUpdates.tsx), and a plan limit in two lines (features/usage/LimitMeter.tsx), which stands in
+   both and in the menus that pick an account. Built on Settings' own rows (settings-sheet.css). */
+
+/* ---------- A limit in two lines: its bar and figure, then its name and when it starts over ---------- */
+
+.f-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 168px;
+  min-width: 0;
+  text-align: left;
+}
+
+.f-meter__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 18px;
+}
+
+.f-meter__track {
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgb(var(--yl-fg) / 12%);
+}
+
+.f-meter__track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--nd-text-2);
+  transition: width var(--dur-page-in) var(--ease-out);
+}
+
+.f-meter__value {
+  flex: none;
+  /* As wide as "100% used", so the bars over each other are one length. */
+  min-width: 67px;
+  color: var(--nd-text);
+  font: 500 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.f-meter__ends {
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-meter[data-high] .f-meter__track > span {
+  background: var(--yl-warn-fill);
+}
+
+.f-meter[data-high] .f-meter__value {
+  color: var(--yl-warn);
+}
+
+/* ---------- Settings › Accounts ---------- */
+
+/* What the page begins with stands where every other page's first box does. The line over it that
+   comes and goes takes its gap along, so nothing jumps as it closes. */
+.f-set__body .f-accounts > .yl-sr:first-child + :is(.yl-set__sheet, .yl-set__heading),
+.f-set__body .f-accounts > .yl-sr:first-child + .yl-acc + :is(.yl-set__sheet, .yl-set__heading),
+.f-set__body .yl-set__content > .yl-sr:first-child + .yl-acc + .f-agents {
+  margin-top: 0;
+}
+
+/* The agent, over its accounts: a press opens what it is and can. */
+.f-set__body .f-accts__agent {
+  min-height: 44px;
+}
+
+.f-set__body .f-accts__agent .yl-set__label {
+  font: 500 13.5px / 18px var(--font-ui);
+}
+
+.f-set__body .f-accts__agent .f-set__sign > .yl-logo {
+  width: 18px;
+  height: 18px;
+}
+
+/* An agent and its accounts are one thing: the lines are between the accounts. */
+.f-set__body
+  :is(
+    .f-accts__agent + .f-acct,
+    .f-accts__agent + .f-accts__list > .f-acct:first-child,
+    .f-acct:first-child
+  )
+  > .f-acct__row::after {
+  content: none;
+}
+
+.f-set__body .f-acct__row {
+  padding-block: 9px;
+}
+
+/* Which one new chats use: a mark in the column of the icons. */
+.f-acct__pick {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--f-set-slot);
+  height: var(--f-set-slot);
+}
+
+/* Larger to press than it looks. */
+.f-acct__pick::after {
+  content: '';
+  position: absolute;
+  inset: -9px -8px;
+}
+
+.f-acct__pick > i {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid rgb(var(--yl-fg) / 30%);
+  border-radius: 50%;
+  transition:
+    border-width 140ms var(--ease-out),
+    border-color 120ms ease;
+}
+
+.f-acct__pick:hover:not(:disabled) > i {
+  border-color: var(--nd-text-2);
+}
+
+.f-acct__pick[aria-checked='true'] > i {
+  border-width: 5px;
+  border-color: var(--yl-accent);
+}
+
+.f-acct__pick:disabled > i {
+  opacity: 0.45;
+}
+
+.f-acct__pick:focus-visible {
+  outline: none;
+}
+
+.f-acct__pick:focus-visible > i {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 2px;
+}
+
+.f-acct__named {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 18px;
+}
+
+.f-set__body .f-acct__row .yl-set__words {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.f-set__body .f-acct__row :is(.yl-set__about, .f-acct__name) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A long address gives way before the plan after it does. */
+.f-set__body .f-acct__about {
+  display: flex;
+}
+
+.f-acct__about > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.f-acct__about > span:last-child:not(:first-child) {
+  flex: none;
+  max-width: 60%;
+}
+
+/* A name that is changed where it stands: a press, F2, or Rename in its menu. */
+.f-acct__rename {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  /* Room for the focus ring beside the letters; over and under them it stays off the next line. */
+  margin-inline: -5px;
+  padding-inline: 5px;
+  color: var(--nd-text);
+  font: 500 13.5px / 18px var(--font-ui);
+  cursor: text;
+}
+
+.f-acct__rename > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-acct__rename > svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-right: -18px;
+  color: var(--nd-text-3);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.f-acct__rename:is(:hover, :focus-visible) > svg {
+  margin-right: 0;
+  opacity: 1;
+}
+
+.f-acct__rename:focus-visible {
+  border-radius: 4px;
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 0.5px;
+}
+
+/* Its field lies exactly over the name: the letters stay where they were. */
+.f-acct__field {
+  box-sizing: border-box;
+  flex: 0 1 260px;
+  min-width: 0;
+  height: 22px;
+  margin: -2px 0 -2px -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: calc(var(--yl-r-control) - 3px);
+  corner-shape: squircle;
+  outline: none;
+  background: var(--nd-main-bg);
+  box-shadow: 0 0 0 1px var(--yl-edge);
+  color: var(--nd-text);
+  font: 500 13.5px / 18px var(--font-ui);
+}
+
+.f-acct__field::placeholder {
+  color: var(--nd-text-3);
+}
+
+/* What is left, in two columns that stand under each other on the whole page. */
+.f-acct__limits {
+  display: flex;
+  flex: none;
+  gap: 20px;
+}
+
+.f-acct__state {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  max-width: 48%;
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.f-acct__state > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-acct__state > .yl-run {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.f-acct__state[data-high] {
+  color: var(--yl-warn);
+}
+
+/* The menus stand in one column, one that has none leaves its place. */
+.f-acct__more {
+  flex: none;
+  width: 28px;
+  margin: 0 -6px 0 -3px;
+}
+
+.f-acct__more > .yl-tool {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  color: var(--nd-text-2);
+}
+
+.f-acct__more > .yl-tool:is(:hover, [aria-expanded='true']) {
+  color: var(--nd-text);
+}
+
+/* What is said under an account starts where its words do. */
+.f-acct__note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0 var(--f-set-pad) 12px calc(var(--f-set-pad) + var(--f-set-lead));
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.f-acct__note > span {
+  flex: 1 1 200px;
+}
+
+.f-acct .yl-set__ask {
+  padding: 0 var(--f-set-pad) 12px calc(var(--f-set-pad) + var(--f-set-lead));
+}
+
+/* Too narrow for both: the limits go under whose they are. */
+@container settings (width < 660px) {
+  .f-set__body .f-acct__row[data-bars] {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .f-set__body .f-acct__row[data-bars] > .yl-set__words {
+    flex: 1 1 calc(100% - 2 * var(--f-set-lead) - 28px);
+  }
+
+  .f-acct__row[data-bars] > .f-acct__limits {
+    order: 1;
+    flex: 1 0 100%;
+    /* Its bars give way, so they end where the row does. */
+    min-width: 0;
+    padding-left: var(--f-set-lead);
+  }
+
+  .f-acct__limits > .f-meter {
+    flex: 0 1 200px;
+  }
+}
+
+/* ---------- Settings › Agents ---------- */
+
+/* What is new, over the list. It is as high as any row there. */
+.f-set__body .yl-acc .yl-set__sheet.f-agent-updates {
+  margin: 0 0 12px;
+}
+
+.f-set__body .f-agent-updates .yl-set__about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-agent-updates [data-mono],
+.f-agent [data-mono],
+.f-agent__run code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+/* What a release brought: a word that opens its makers' page. */
+.f-agentset-new {
+  color: inherit;
+  font: inherit;
+  text-decoration: underline transparent;
+  text-underline-offset: 2px;
+  transition:
+    color 120ms ease,
+    text-decoration-color 120ms ease;
+}
+
+.f-agentset-new:is(:hover, :focus-visible) {
+  color: var(--nd-text);
+  text-decoration-color: currentcolor;
+}
+
+/* A row: its words are the button, over all of it; what can be done with it stands on that. */
+.f-agents > .f-agent {
+  display: flex;
+  align-items: center;
+}
+
+.f-set__body .f-agents > .f-agent > .f-set__go {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  padding-right: 0;
+}
+
+/* One that is off, or not here, opens nothing. */
+.f-set__body .f-agents > .f-agent:has(> div.f-set__go) {
+  --f-set-lit: 0;
+}
+
+.f-agents > .f-agent > div.f-set__go > .yl-set__words::after {
+  content: none;
+}
+
+.f-agent[data-off] :is(.f-set__sign, .yl-set__label) {
+  opacity: 0.55;
+}
+
+.f-agent__end {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 var(--f-set-pad) 0 var(--f-set-gap);
+  pointer-events: none;
+}
+
+.f-agent__end > :is(button, code) {
+  pointer-events: auto;
+}
+
+.f-agent__end > .f-agentset-drop {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 0 -4px 0 0;
+}
+
+.f-agent__switch {
+  display: grid;
+  flex: none;
+  place-items: center;
+  height: 28px;
+  margin-left: 4px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.f-agent__switch:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 2px;
+}
+
+.f-agent__go {
+  display: grid;
+  flex: none;
+  justify-items: end;
+  width: 8px;
+  margin-left: 4px;
+  color: var(--nd-text-3);
+}
+
+.f-set__body .f-agent__run {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.f-agent__run > :is(svg, .yl-run) {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.f-agent__run > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.f-agent__run code {
+  margin-left: 8px;
+}
+
+.f-agent__run[data-phase='failed'] > svg {
+  color: var(--yl-error);
+}
+
+/* ---------- An account, where a chat is ---------- */
+
+.yl-dd__item--two:has(.f-meter) {
+  align-items: center;
+}
+
+.f-info-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.f-info-account > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-info-account > svg {
+  flex: none;
+  color: var(--nd-text-3);
+}
+
+/* A long name gives way before the button does. */
+.yl-limitc__next {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-meter__track > span,
+  .f-acct__pick > i {
+    transition: none;
+  }
+}

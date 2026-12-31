@@ -155,7 +155,7 @@ const SignInRefusalSchema = z
   .object({ message: z.string(), http_status: z.number().optional() })
   .passthrough()
 export const GROK_SIGN_IN_AGAIN =
-  'Sign in to Grok again under Settings › Agents, or run `grok login` in a terminal.'
+  'Sign in to Grok again under Settings › Accounts, or run `grok login` in a terminal.'
 
 /**
  * Formats a structured Grok 401 sign-in refusal (`{ message, http_status: 401 }`) into the

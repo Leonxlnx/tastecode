@@ -238,6 +238,10 @@ function plainName(agent: Agent, account: AgentAccount) {
   return account.builtIn ? agent.name : 'New account'
 }
 
+/** Whether an account goes by its plan, which is then not said a second time beside its name. */
+export const calledByPlan = (account: AgentAccount) =>
+  !!account.signedIn && !account.label && !account.email
+
 /**
  * An account's name: the one the user gave it, else its address, its plan or its agent. Two
  * accounts of one agent that would read alike that way ("Max" twice) are told apart by a

@@ -40,6 +40,19 @@ describe('provider update service', () => {
     await expect(service.commandFor('codex')).resolves.toBe('codex update')
   })
 
+  it('says where the release is told and whether running chats go on through the update', async () => {
+    const { service, source, check } = fixture()
+    expect((await service.list())[0]).not.toHaveProperty('besideRunning')
+    Object.assign(source.updater, { notes: 'https://example.com/news' })
+    check.mockResolvedValue({ latestVersion: '0.11.0', command: 'codex update', beside: true })
+    expect(await service.list(true)).toMatchObject([
+      { notesUrl: 'https://example.com/news', besideRunning: true },
+    ])
+    // Nothing the app can run itself: there is no update for a chat to go on through.
+    check.mockResolvedValue({ latestVersion: '0.11.0', beside: true })
+    expect((await service.list(true))[0]).not.toHaveProperty('besideRunning')
+  })
+
   it('does not query releases or offer updates for missing CLIs', async () => {
     const { service, system, check } = fixture()
     system.isInstalled.mockResolvedValue(false)

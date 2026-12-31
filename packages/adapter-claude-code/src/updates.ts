@@ -42,6 +42,7 @@ async function releaseChannel(): Promise<'stable' | 'latest'> {
 export const CLAUDE_UPDATES: CliUpdateSource = {
   command: 'claude',
   url: 'https://code.claude.com/docs/en/setup#update-claude-code',
+  notes: 'https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md',
   async check() {
     const executable = await cliPath('claude')
     const parts = executable?.split(path.sep) ?? []
@@ -58,11 +59,16 @@ export const CLAUDE_UPDATES: CliUpdateSource = {
     if (parts.some((part) => part.startsWith('Anthropic.ClaudeCode_'))) {
       return { latestVersion, command: 'winget upgrade --id Anthropic.ClaudeCode --exact' }
     }
-    const native =
+    // Its own installer keeps every version in a folder of its own, and on Windows sets the running
+    // file aside before it puts the new one there. A package manager replaces the files in place.
+    const beside =
       parts.includes('versions') ||
-      parts.includes('node_modules') ||
       (process.platform === 'win32' &&
         executable === path.join(os.homedir(), '.local', 'bin', 'claude.exe'))
-    return { latestVersion, command: native ? 'claude update' : undefined }
+    return {
+      latestVersion,
+      command: beside || parts.includes('node_modules') ? 'claude update' : undefined,
+      ...(beside ? { beside: true as const } : {}),
+    }
   },
 }

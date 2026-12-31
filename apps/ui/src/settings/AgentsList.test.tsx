@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fieldIn } from './Form.test-support'
-import type { Agent, AgentChoice, AgentsSetup } from '@yolren/contracts'
+import type { Agent, AgentChoice, AgentRun, AgentsSetup, AgentUpdate } from '@yolren/contracts'
 
 vi.mock('../host', () => ({
   host: { available: true, engine: true, demo: false, send: () => {}, on: () => () => {} },
@@ -12,9 +12,13 @@ vi.mock('../host', () => ({
   revealEntry: () => {},
 }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
-vi.mock('./AgentGroups', () => ({ AgentGroups: () => null }))
+vi.mock('./AgentGroups', () => ({ AgentGroups: () => null, AccountGroups: () => null }))
 
-const state = vi.hoisted(() => ({ agents: [] as Agent[], setup: {} as AgentsSetup }))
+const state = vi.hoisted(() => ({
+  agents: [] as Agent[],
+  setup: {} as AgentsSetup,
+  heard: new Set<() => void>(),
+}))
 const done = vi.hoisted(() => [] as string[])
 const own = vi.hoisted(() => ({ error: undefined as string | undefined, silent: false }))
 vi.mock('../agents', async (original) => ({
@@ -24,13 +28,24 @@ vi.mock('../agents', async (original) => ({
   readLimits: () => {},
   signIn: (agent: string) => done.push(`sign in ${agent}`),
 }))
-vi.mock('../features/agentset/store', () => ({
+vi.mock('../features/agentset/store', async () => ({
   canSetUp: () => true,
-  useSetup: () => state.setup,
+  useSetup: await import('react').then(
+    ({ useSyncExternalStore }) =>
+      () =>
+        useSyncExternalStore(
+          (hear) => {
+            state.heard.add(hear)
+            return () => state.heard.delete(hear)
+          },
+          () => state.setup,
+        ),
+  ),
   listAgent: (agent: string, on: boolean) => done.push(`${on ? 'list' : 'drop'} ${agent}`),
   installAgent: (agent: string) => done.push(`install ${agent}`),
-  updateAgent: () => {},
-  stopRun: () => {},
+  updateAgent: (agent: string) => done.push(`update ${agent}`),
+  stopRun: (agent: string, forget?: boolean) => done.push(`${forget ? 'ok' : 'stop'} ${agent}`),
+  checkUpdates: () => done.push('look'),
   addOwnAgent: (name: string, command: string, left: AbortSignal) => {
     done.push(`own ${name}: ${command}`)
     left.addEventListener('abort', () => done.push(`left ${name}`))
@@ -121,6 +136,12 @@ const menuRow = (name: string) =>
   [...page.querySelectorAll<HTMLElement>('[role="option"]')].find((one) =>
     one.textContent?.includes(name),
   )
+/** The engine tells what goes on now. */
+const become = (setup: Partial<AgentsSetup>) =>
+  act(() => {
+    state.setup = { ...state.setup, ...setup }
+    for (const hear of state.heard) hear()
+  })
 const openMenu = () => press(page.querySelector('button[aria-label="Add agents"]'))
 
 describe('Settings › Agents: what stands on the page', () => {
@@ -183,6 +204,168 @@ describe('Settings › Agents: what stands on the page', () => {
     expect(names()).toEqual(['Claude Code', 'OpenCode'])
     expect(page.textContent).toContain('Set one up to begin')
     expect(page.textContent).toContain('Models from many makers, some of them free')
+  })
+})
+
+describe('Settings › Agents: a row', () => {
+  const row = (id: string) => page.querySelector(`[data-agent="${id}"]`)!
+
+  it('says the version and nothing of the accounts, with its switch and its arrow', () => {
+    state.agents = [{ ...claude, version: '2.1.350 (Claude Code)' }]
+    show()
+    expect(row('claude-code').querySelector('.yl-set__about')?.textContent).toBe('2.1.350')
+    expect(row('claude-code').textContent).not.toContain('a@b.c')
+    const on = row('claude-code').querySelector('[role="switch"]')!
+    expect(on.getAttribute('aria-checked')).toBe('true')
+    press(on)
+    expect(done).toEqual(['drop claude-code'])
+  })
+
+  it('keeps one that is switched off in the list, where it is switched on again', () => {
+    state.setup = {
+      ...state.setup,
+      roster: [...roster, choice('codex', 'Codex', { added: false })],
+    }
+    show()
+    expect(names()).toEqual(['Claude Code', 'Codex'])
+    // It opens nothing: there is only its switch.
+    expect(row('codex').querySelector('button.f-set__go')).toBeNull()
+    expect(row('claude-code').querySelector('button.f-set__go')).not.toBeNull()
+    press(row('codex').querySelector('[role="switch"]'))
+    expect(done).toEqual(['list codex'])
+  })
+
+  it('leads to its Sign in on the Accounts page while nobody is signed in to it', () => {
+    state.agents = [
+      agent('claude-code', 'Claude Code', {
+        accounts: [{ id: 'default', builtIn: true, signedIn: false, limits: [], standing: 'off' }],
+      }),
+    ]
+    // A newer version of it doesn't take the button away.
+    state.setup = {
+      ...state.setup,
+      updates: [{ agent: 'claude-code', latest: '2.2.0', canUpdate: true, url: 'https://e.com' }],
+    }
+    show()
+    press(row('claude-code').querySelector('[aria-label="Sign in to Claude Code"]'))
+    expect(page.querySelector('[data-section]')?.getAttribute('data-section')).toBe('accounts')
+    // Nothing was started by itself.
+    expect(done).toEqual([])
+  })
+
+  it('says in place what an update waits for, how it goes and how it ended', () => {
+    const during = (run: AgentRun) => become({ runs: [run] })
+    const text = () => row('claude-code').querySelector('.yl-set__about')?.textContent
+    const acts = () =>
+      [...row('claude-code').querySelectorAll('.yl-set__btn')].map((one) => one.textContent)
+    show()
+    during({ agent: 'claude-code', kind: 'update', phase: 'waiting', chats: 2 })
+    expect(text()).toBe('Waits for 2 chats to finish')
+    // It is called off over the list, as all of them are.
+    expect(acts()).toEqual([])
+    during({
+      agent: 'claude-code',
+      kind: 'update',
+      phase: 'running',
+      version: '2.2.0',
+      line: 'added 1',
+    })
+    expect(text()).toBe('Updating to 2.2.0…added 1')
+    expect(acts()).toEqual([])
+    during({ agent: 'claude-code', kind: 'update', phase: 'done', version: '2.2.0' })
+    expect(text()).toBe('Updated to 2.2.0')
+    expect(acts()).toEqual([])
+    during({ agent: 'claude-code', kind: 'update', phase: 'failed' })
+    expect(text()).toBe('The update didn’t finish')
+    expect(acts()).toEqual(['Try again'])
+    press(row('claude-code').querySelector('[aria-label="OK: Claude Code"]'))
+    expect(done).toEqual(['ok claude-code'])
+  })
+})
+
+describe('Settings › Agents: newer versions', () => {
+  const codex = agent('codex', 'Codex')
+  const update = (id: string, latest: string, more: Partial<AgentUpdate> = {}): AgentUpdate => ({
+    agent: id,
+    latest,
+    canUpdate: true,
+    url: 'https://example.com',
+    ...more,
+  })
+  const line = () => page.querySelector('.f-agent-updates')
+
+  it('are one line over the list, taken with one press, and a mark in each row', () => {
+    state.agents = [{ ...claude, version: '2.1.350' }, codex]
+    state.setup = {
+      ...state.setup,
+      updates: [
+        update('claude-code', '2.1.358', { notes: 'https://example.com/news' }),
+        update('codex', '0.150.0'),
+      ],
+    }
+    show()
+    expect(line()?.querySelector('.yl-set__label')?.textContent).toBe('2 updates')
+    expect(line()?.querySelector('.yl-set__about')?.textContent).toBe(
+      'Claude Code 2.1.358 · Codex 0.150.0',
+    )
+    const mark = page.querySelector('[data-agent="claude-code"] .f-agent__run')
+    expect(mark?.textContent).toBe('2.1.3502.1.358 is out')
+    // Its button is over the list; the row has none that would stand elsewhere.
+    expect(page.querySelector('[data-agent="claude-code"] .yl-set__btn')).toBeNull()
+    press(line()!.querySelector('.yl-set__btn'))
+    expect(done).toEqual(['update claude-code', 'update codex'])
+  })
+
+  it('say in the same line what runs, what comes after it, and end it all', () => {
+    state.agents = [claude, codex]
+    show()
+    become({
+      runs: [
+        { agent: 'codex', kind: 'update', phase: 'waiting', chats: 1, version: '0.150.0' },
+        { agent: 'claude-code', kind: 'update', phase: 'running', version: '2.1.358' },
+      ],
+    })
+    expect(line()?.querySelector('.yl-set__label')?.textContent).toBe(
+      'Updating Claude Code 2.1.358',
+    )
+    expect(line()?.querySelector('.yl-set__about')?.textContent).toBe(
+      'Codex waits for 1 chat to finish',
+    )
+    press(line()!.querySelector('.yl-set__btn'))
+    expect(done).toEqual(['stop claude-code', 'stop codex'])
+    become({ runs: [{ agent: 'claude-code', kind: 'update', phase: 'done', version: '2.1.358' }] })
+    expect(line()?.textContent).toBe('Claude Code updated to 2.1.358')
+  })
+
+  it('are not said to be none while there is no network to look with', () => {
+    state.agents = [{ ...claude, version: '2.1.350' }]
+    show()
+    press(page.querySelector('[data-agent="claude-code"] button.f-set__go'))
+    const look = () => press(page.querySelector('[aria-label="Look for an update of Claude Code"]'))
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    try {
+      look()
+      expect(page.textContent).toContain('No internet connection')
+      // Nothing was asked: an answer without a network would take away what is known to be out.
+      expect(done).toEqual([])
+    } finally {
+      online.mockRestore()
+    }
+    look()
+    expect(page.textContent).toContain('Looking for a newer one')
+    become({})
+    expect(page.textContent).toContain('No newer one found')
+  })
+
+  it('that can’t be put in from here lead to their page', () => {
+    state.agents = [claude]
+    state.setup = {
+      ...state.setup,
+      updates: [update('claude-code', '2.1.358', { canUpdate: false, current: '2.1.350' })],
+    }
+    show()
+    expect(line()?.querySelector('.yl-set__label')?.textContent).toBe('Claude Code 2.1.358 is out')
+    expect(line()?.querySelector('.yl-set__btn')?.textContent).toBe('How to update')
   })
 })
 
@@ -257,7 +440,7 @@ describe('Settings › Agents: one of your own', () => {
     expect(page.querySelector('[data-flip="acp:mine"] .yl-set__about')?.textContent).toBe(
       'my-agent --acp',
     )
-    press(page.querySelector('[data-agent="acp:mine"]'))
+    press(page.querySelector('[data-agent="acp:mine"] .f-set__go'))
     expect(page.textContent).toContain('my-agent --acp')
     const button = (text: string) =>
       [...page.querySelectorAll<HTMLButtonElement>('.yl-set__ask button')].find(
