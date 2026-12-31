@@ -51,6 +51,7 @@ import {
   toSessionLoadError,
 } from './errors.js'
 import { Streamer } from './events.js'
+import { formAnswer, formQuestions, FormRequestSchema } from './forms.js'
 import type { AcpMcpServer } from './mcp.js'
 import {
   AcpSubagentTracker,
@@ -79,6 +80,7 @@ import { acpSessionUsage, acpTurnUsage } from './usage.js'
 import { touchesOnlyWorkspace } from './workspace-paths.js'
 import {
   PROTOCOL_VERSION,
+  AuthStatusSchema,
   InitializeResultSchema,
   NewSessionResultSchema,
   SetConfigOptionResultSchema,
@@ -89,6 +91,7 @@ import {
   type NewSessionResult,
   type PermissionOptionKind,
   type PromptResult,
+  type SessionConfigOption,
   type ContentBlock,
   type ToolCallFields,
 } from './protocol.js'
@@ -222,6 +225,15 @@ export type AcpSessionProbe = { signedIn: boolean; models: Model[] }
  */
 const START_QUIET_MS = 180_000
 
+/** The agent only tidies up: nothing waits longer than this for it. */
+const TIDY_MS = 5_000
+
+/**
+ * The agent's own ways to work after its plan mode, the one that asks first. A mode that isn't
+ * among them can be one that asks for nothing, which is never chosen for the person.
+ */
+const MODES_AFTER_PLAN = ['default', 'ask', 'normal', 'agent', 'code', 'build', 'act']
+
 /** Longest wait for an agent to start and open a probe session. */
 const PROBE_TIMEOUT_MS = 120_000
 /**
@@ -307,6 +319,8 @@ type ListedModel = { current: string | undefined; name: string | undefined }
 
 type PendingPermission = {
   respond: (result: JsonRpcValue) => void
+  /** The agent's own number for its request, by which it takes it back. */
+  rpcId: string | number | undefined
   options: PermissionOption[]
   call: ToolCallFields
   request: Extract<DomainEvent, { type: 'approval.requested' }>['request']
@@ -314,6 +328,12 @@ type PendingPermission = {
   childId?: string
   /** Asked for a sub-agent that a plan turn started. */
   plan: boolean
+}
+
+type PendingQuestion = {
+  rpcId?: string | number | undefined
+  answer: (answers: Record<string, string[]>) => void
+  cancel: () => void
 }
 
 function sameBackgroundRows(a: readonly BackgroundRow[], b: readonly BackgroundRow[]): boolean {
@@ -421,6 +441,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   #modeValues: string[] = []
   /** The agent's current session mode (`plan`, `default`, …) from mode updates or session open. */
   #agentModeId: string | undefined
+  /** The modes the session named the older way, without a config select. */
+  #agentModes: string[] = []
   #streamer: Streamer | undefined
   #activeTurn:
     | { threadId: string; turnId: string; providerInitiated?: boolean; wakePromptId?: string }
@@ -433,7 +455,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   #planTurn = false
   #images = false
   #audio = false
-  #loadSession = false
+  /** How the agent opens a saved session again; `resume` doesn't replay it. */
+  #reopen: 'session/load' | 'session/resume' | undefined
   /**
    * Permission requests waiting on the user.
    *
@@ -448,11 +471,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   #pendingPlanExits = new Map<string, (result: JsonRpcValue) => void>()
   /** What was allowed for the session where the agent itself keeps no such answer (`grantOf`). */
   readonly #grants = new Set<string>()
-  /** `_x.ai/ask_user_question` requests waiting on the user's answers. */
-  #pendingUserInputs = new Map<
-    string,
-    { respond: (result: JsonRpcValue) => void; mapped: MappedXaiQuestion[] }
-  >()
+  /** Questions of the agent (`_x.ai/ask_user_question`, `elicitation/create`) not answered yet. */
+  #pendingUserInputs = new Map<string, PendingQuestion>()
   /** Subagent spawn calls and child session progress for the active process. */
   #subagents: AcpSubagentTracker
   /** Running stoppable background commands/monitors reported by the agent. */
@@ -521,7 +541,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   /** Whether the connected agent can reload this session after its process ends. */
   get resumable(): boolean {
-    return this.#loadSession
+    return this.#reopen !== undefined
   }
 
   get capabilities(): Capabilities {
@@ -557,7 +577,6 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     })
     if (!session.sessionId) throw new Error(`${this.#spec.name} started no session`)
     this.#sessionId = session.sessionId
-    if (session.modes?.currentModeId) this.#agentModeId = session.modes.currentModeId
     return this.#finishSessionOpen(session.sessionId, workspacePath, session, options)
   }
 
@@ -569,7 +588,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#prepareSession(options, false)
     const sessionId = parseAcpThreadId(threadId, this.#spec.id)
     const rpc = await this.#connect(workspacePath)
-    if (!this.#loadSession) {
+    if (!this.#reopen) {
       await this.dispose()
       // To the chat this is a session that is gone: a new one takes the conversation over.
       throw missingSession(`${this.#spec.name} cannot open a saved session again`)
@@ -608,7 +627,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#loadingSessionId = sessionId
     try {
       const loaded = await this.#answered(
-        rpc.request('session/load', {
+        rpc.request(this.#reopen ?? 'session/load', {
           sessionId,
           cwd: workspacePath,
           mcpServers: this.#sessionMcpServers(),
@@ -617,9 +636,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       )
       this.#sessionId = sessionId
       const parsed = NewSessionResultSchema.safeParse(loaded ?? {})
-      if (parsed.success && parsed.data.modes?.currentModeId) {
-        this.#agentModeId = parsed.data.modes.currentModeId
-      }
+      if (parsed.success) this.#recordModes(parsed.data)
       return parsed.success ? parsed.data : undefined
     } catch (cause) {
       throw toSessionLoadError(cause, workspacePath, () => this.#notSignedIn())
@@ -685,12 +702,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     // If the session is stuck in the agent's own plan mode (for example from an
     // earlier plan turn or a resumed session saved in plan mode), switch it back
     // to default mode before starting an ordinary build turn.
-    if (!plan && this.#agentModeId === 'plan') {
-      await rpc
-        .request('session/set_mode', { sessionId: this.#sessionId, modeId: 'default' })
-        .catch(() => undefined)
-      this.#agentModeId = 'default'
-    }
+    if (!plan && this.#agentModeId === 'plan') await this.#leaveAgentPlanMode(rpc)
 
     // A skill picked as `$name` runs as the agent's own `/name` command.
     const message = skillMentionAsCommand(text, this.#commands)
@@ -749,6 +761,22 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       })
 
     return turnId
+  }
+
+  async #leaveAgentPlanMode(rpc: AcpRpc): Promise<void> {
+    const bySelect = this.#modeConfigId !== undefined && this.#modeValues.includes('plan')
+    const modes = bySelect ? this.#modeValues : this.#agentModes
+    // One that named no modes knows `default`, as the first agents of the protocol did.
+    const mode =
+      modes.length === 0 ? 'default' : MODES_AFTER_PLAN.find((one) => modes.includes(one))
+    if (!mode) return
+    try {
+      if (bySelect) await this.#setConfigOption(this.#modeConfigId, mode)
+      else await rpc.request('session/set_mode', { sessionId: this.#sessionId, modeId: mode })
+    } catch {
+      // It goes on in the mode it has and says so itself.
+    }
+    this.#agentModeId = mode
   }
 
   /** What the user can do when the agent says it has no login. */
@@ -818,12 +846,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     if (decision === 'abort') void this.interrupt()
   }
 
-  /** Answers a pending `_x.ai/ask_user_question` prompt from the agent. */
+  /** Answers a question of the agent that waits. */
   respondToUserInput(requestId: string, answers: Record<string, string[]>): void {
     const pending = this.#pendingUserInputs.get(requestId)
     if (!pending) return
     this.#pendingUserInputs.delete(requestId)
-    pending.respond(buildXaiQuestionResponse(pending.mapped, answers))
+    pending.answer(answers)
     this.emit('event', { type: 'user_input.resolved', id: requestId })
   }
 
@@ -944,11 +972,19 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     const probe = async (): Promise<AcpSessionProbe> => {
       const rpc = await this.#connect(folder)
       try {
+        // One that can say so without a session is asked first.
+        if (this.#initialize?.agentCapabilities?.auth?.status) {
+          const { state } = await rpc
+            .request('auth/status', {}, { result: AuthStatusSchema })
+            .catch(() => ({ state: undefined }))
+          if (state === 'unauthenticated') return { signedIn: false, models: [] }
+        }
         const session = await rpc.request(
           'session/new',
           { cwd: folder, mcpServers: [] },
           { result: NewSessionResultSchema },
         )
+        await this.#dropSession(rpc, session.sessionId)
         const models = sessionModels(session)
         // ACP names no model that hears: the agent answers for all of its own.
         return {
@@ -966,6 +1002,19 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       limit?.end()
       await this.dispose()
     }
+  }
+
+  /**
+   * A session nobody asked for is taken out of the agent's own history again, where the agent
+   * can do that, so its list of chats doesn't fill with empty ones.
+   */
+  async #dropSession(rpc: AcpRpc, sessionId: string | undefined): Promise<void> {
+    const can = this.#initialize?.agentCapabilities?.sessionCapabilities
+    const method = can?.delete ? 'session/delete' : can?.close ? 'session/close' : undefined
+    if (!method || !sessionId) return
+    await rpc.request(method, { sessionId }, { timeoutMs: TIDY_MS }).catch((cause: unknown) => {
+      this.emit('log', `${this.#spec.name} kept an empty session: ${String(cause)}`)
+    })
   }
 
   /** Commands and skills the agent runs itself when a message starts with `/name`. */
@@ -1028,7 +1077,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#modeConfigId = undefined
     this.#modeValues = []
     this.#agentModeId = undefined
-    this.#loadSession = false
+    this.#agentModes = []
+    this.#reopen = undefined
     this.#completedPromptIds.clear()
     this.#stoppedTurns.clear()
     this.#commands = []
@@ -1037,7 +1087,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     return stopped
   }
 
-  /** Restart with launch-only settings, keeping the session through `session/load`. */
+  /** Restart with launch-only settings, opening the same session again. */
   async #applySettings(settings: AcpTurnSettings): Promise<void> {
     if (!this.#argsFor) {
       // An agent that selects its model or effort in-session (Kimi, Antigravity)
@@ -1063,7 +1113,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       effort: settings.effort ?? this.#settings.effort,
     }
     if (!this.#relaunchesFor(settings)) return
-    if (!this.#loadSession) {
+    if (!this.#reopen) {
       throw new Error(
         `${this.#spec.name} cannot reload this chat, so it keeps the model and effort it started with. Start a new chat to change them.`,
       )
@@ -1080,8 +1130,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       await previous?.dispose()
       this.#settings = next
       const rpc = await this.#connect(this.#workspacePath, generation)
-      if (!this.#loadSession)
-        throw new Error(`${this.#spec.name} no longer supports session resume`)
+      if (!this.#reopen) throw new Error(`${this.#spec.name} no longer supports session resume`)
       await this.#loadAcpSession(rpc, sessionId, this.#workspacePath)
       this.#model = next.model
     } catch (error) {
@@ -1145,16 +1194,21 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       this.#heard?.()
       this.#onNotification(method, params)
     })
-    rpc.onServerRequest((method, params, respond) => {
+    rpc.onServerRequest((method, params, respond, requestId) => {
       this.#heard?.()
-      this.#onRequest(method, params, respond)
+      this.#onRequest(method, params, respond, requestId)
     })
     const init = await this.#answered(
       rpc.request(
         'initialize',
         {
           protocolVersion: PROTOCOL_VERSION,
-          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
+          clientCapabilities: {
+            fs: { readTextFile: false, writeTextFile: false },
+            // Its questions come as forms. An address to open is not taken: nothing here
+            // could show what stands behind it before the person says yes.
+            elicitation: { form: {} },
+          },
           clientInfo: { name: 'tastecode', version: '0.0.0' },
         },
         { result: InitializeResultSchema },
@@ -1182,7 +1236,11 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
     this.#images = init.agentCapabilities?.promptCapabilities?.image ?? false
     this.#audio = init.agentCapabilities?.promptCapabilities?.audio ?? false
-    this.#loadSession = init.agentCapabilities?.loadSession ?? false
+    this.#reopen = init.agentCapabilities?.loadSession
+      ? 'session/load'
+      : init.agentCapabilities?.sessionCapabilities?.resume
+        ? 'session/resume'
+        : undefined
     const capMeta = init.agentCapabilities?._meta
     this.#hasXaiExtensions =
       capMeta !== undefined && Object.keys(capMeta).some((key) => key.startsWith('x.ai/'))
@@ -1251,9 +1309,39 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#modelConfigId = discovered ?? (this.#listedModel ? undefined : this.#spec.modelConfigId)
     this.#modelConfigFromFallback = !discovered && Boolean(this.#modelConfigId)
     this.#recordEffort(data)
-    const modeOption = data ? modeConfigOption(data) : undefined
-    this.#modeConfigId = modeOption?.id
-    this.#modeValues = configOptionValues(modeOption)
+    if (data) this.#recordModes(data)
+  }
+
+  #recordModes({ modes, configOptions }: NewSessionResult): void {
+    const select = modeConfigOption({ configOptions })
+    this.#modeConfigId = select?.id
+    this.#modeValues = configOptionValues(select)
+    this.#agentModes = (modes?.availableModes ?? []).flatMap(({ id }) => id ?? [])
+    const current = modes?.currentModeId ?? select?.currentValue
+    if (typeof current === 'string') this.#agentModeId = current
+  }
+
+  /**
+   * The agent changed its options by itself (`config_option_update`): another model with other
+   * efforts, a mode it went into. The next message sets again what the chat was given.
+   */
+  #onConfigOptions(configOptions: SessionConfigOption[]): void {
+    const now = { configOptions }
+    const model = modelConfigOption(now)
+    if (model?.id) {
+      this.#modelConfigId = model.id
+      this.#modelConfigFromFallback = false
+      this.#listedModel = undefined
+      if (this.#model && typeof model.currentValue === 'string') this.#model = model.currentValue
+    }
+    this.#recordEffort(now)
+    const effort = effortConfigOption(now)?.currentValue
+    if (this.#effort && typeof effort === 'string') this.#effort = effort
+    const mode = modeConfigOption(now)
+    if (!mode) return
+    this.#modeConfigId = mode.id
+    this.#modeValues = configOptionValues(mode)
+    if (typeof mode.currentValue === 'string') this.#agentModeId = mode.currentValue
   }
 
   #recordEffort(data: Pick<NewSessionResult, 'configOptions'> | undefined): void {
@@ -1352,6 +1440,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       this.#onXaiNotification(params)
       return
     }
+    if (method === '$/cancel_request') {
+      this.#onRequestTakenBack(asRecord(params)?.['requestId'])
+      return
+    }
     if (method !== 'session/update') return
     const notification = decodeSessionNotification(params)
     if (!notification) return
@@ -1367,6 +1459,11 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
     if (update.sessionUpdate === 'current_mode_update') {
       if (update.currentModeId) this.#agentModeId = update.currentModeId
+      return
+    }
+    if (update.sessionUpdate === 'config_option_update') {
+      if (update.configOptions && !this.#loadingSessionId)
+        this.#onConfigOptions(update.configOptions)
       return
     }
 
@@ -1665,6 +1762,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     method: string,
     params: JsonRpcValue | undefined,
     respond: (result: JsonRpcValue) => void,
+    rpcId?: string | number,
   ): void {
     if (method === '_x.ai/exit_plan_mode') {
       this.#onExitPlanModeRequest(params, respond)
@@ -1672,6 +1770,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
     if (method === '_x.ai/ask_user_question') {
       this.#onAskUserQuestionRequest(params, respond)
+      return
+    }
+    if (method === 'elicitation/create') {
+      this.#onFormRequest(params, respond, rpcId)
       return
     }
     if (method !== 'session/request_permission') {
@@ -1743,6 +1845,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
     this.#pendingApprovals.set(id, {
       respond,
+      rpcId,
       options,
       call,
       request: approval,
@@ -1865,21 +1968,71 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       respond({ outcome: 'cancelled' })
       return
     }
+    this.#askUser(request.toolCallId, this.#activeTurn.turnId, mapped, {
+      answer: (answers) => respond(buildXaiQuestionResponse(mapped, answers)),
+      cancel: () => respond({ outcome: 'cancelled' }),
+    })
+  }
+
+  /** A question the agent, or an MCP server behind it, asks as a form. */
+  #onFormRequest(
+    params: JsonRpcValue | undefined,
+    respond: (result: JsonRpcValue) => void,
+    rpcId?: string | number,
+  ): void {
+    const request = this.#parseRequest(
+      FormRequestSchema,
+      params,
+      'elicitation',
+      'elicitation/create',
+    )
+    const cancel = () => respond({ action: 'cancel' })
+    const child = this.#isOtherSession(request.sessionId ?? undefined)
+    if (child && !this.#subagents.hasChild(request.sessionId ?? undefined)) return cancel()
+    const questions = formQuestions(request)
+    if (questions.length > 0 && !this.#activeTurn) this.#maybeStartWakeTurn()
+    // Outside a turn there is no chat to ask it in.
+    if (questions.length === 0 || !this.#activeTurn || this.#turnStopped()) return cancel()
+    this.#askUser(request.toolCallId ?? undefined, this.#activeTurn.turnId, questions, {
+      rpcId,
+      answer: (answers) => respond(formAnswer(questions, answers)),
+      cancel,
+    })
+  }
+
+  #askUser(
+    toolCallId: string | undefined,
+    turnId: string,
+    questions: readonly Pick<MappedXaiQuestion, 'question'>[],
+    pending: PendingQuestion,
+  ): void {
     const id =
-      request.toolCallId && !this.#pendingUserInputs.has(request.toolCallId)
-        ? request.toolCallId
+      toolCallId && !this.#pendingUserInputs.has(toolCallId)
+        ? toolCallId
         : `question-${crypto.randomUUID()}`
-    this.#pendingUserInputs.set(id, { respond, mapped })
+    this.#pendingUserInputs.set(id, pending)
     this.emit('event', {
       type: 'user_input.requested',
       request: {
         id,
-        turnId: this.#activeTurn.turnId,
-        questions: mapped.map((entry) => entry.question),
+        turnId,
+        questions: questions.map((entry) => entry.question),
         autoResolutionMs: null,
         createdAt: Date.now(),
       },
     })
+  }
+
+  /** The agent no longer needs an answer it asked for (`$/cancel_request`): its card goes. */
+  #onRequestTakenBack(rpcId: unknown): void {
+    if (typeof rpcId !== 'string' && typeof rpcId !== 'number') return
+    this.#cancelApprovals((pending) => pending.rpcId === rpcId)
+    for (const [id, pending] of this.#pendingUserInputs) {
+      if (pending.rpcId !== rpcId) continue
+      this.#pendingUserInputs.delete(id)
+      pending.cancel()
+      this.emit('event', { type: 'user_input.resolved', id })
+    }
   }
 
   /** Allowed for this session before, by an agent that has no answer for that. */
@@ -2019,7 +2172,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
     this.#pendingPlanExits.clear()
     for (const [id, pending] of this.#pendingUserInputs) {
-      pending.respond({ outcome: 'cancelled' })
+      pending.cancel()
       this.emit('event', { type: 'user_input.resolved', id })
     }
     this.#pendingUserInputs.clear()
