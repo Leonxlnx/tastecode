@@ -70,6 +70,7 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
   const [opening, setOpening] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const choose = useRef<HTMLButtonElement>(null)
+  const sheet = useRef<HTMLDivElement>(null)
   const run = useRef(0)
 
   const take = async (files: FileList | null) => {
@@ -82,10 +83,13 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
       await takePicture(picked, () => mine === run.current)
       if (mine === run.current) onChange(backdrop?.where ?? 'start')
     } catch (failed) {
-      if (mine === run.current)
+      if (mine === run.current) {
         setError(
           failed instanceof PictureError ? failed.message : 'That picture could not be opened.',
         )
+        // It may have been dropped while the page was somewhere else.
+        sheet.current?.scrollIntoView({ block: 'nearest' })
+      }
     } finally {
       if (mine === run.current) setOpening(false)
     }
@@ -119,7 +123,7 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
   return (
     <>
       <Heading title="Background" />
-      <div className="yl-set__sheet f-ground" data-over={over || undefined}>
+      <div ref={sheet} className="yl-set__sheet f-ground" data-over={over || undefined}>
         {there ? (
           <>
             <div className="yl-set__option f-ground__picture" data-big="">

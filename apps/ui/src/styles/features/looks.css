@@ -35,6 +35,8 @@
   /* The page's top is this one's then, and has no fade. */
   .f-set__body:has(.f-scene) {
     --f-set-over: 0px;
+    /* What the keys or the search go to stops under it, not behind it. */
+    scroll-padding-top: 248px;
   }
 }
 
