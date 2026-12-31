@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import type {
   ApprovalDecision,
   ApprovalMode,
+  BackgroundTaskKind,
   BackgroundTaskOutcome,
   Capabilities,
   DomainEvent,
@@ -301,7 +302,12 @@ const TURN_CONTENT_UPDATES = new Set([
   'plan',
 ])
 
-type BackgroundRow = { id: string; description: string }
+type BackgroundRow = {
+  id: string
+  description: string
+  kind?: BackgroundTaskKind
+  command?: string
+}
 
 type ListedModel = { current: string | undefined; name: string | undefined }
 
@@ -1506,9 +1512,13 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   #recordBackgroundTask(task: XaiTaskSnapshot): void {
-    const row = {
+    const command = task.command?.trim()
+    const kind = task.kind === 'monitor' ? 'monitor' : command ? 'command' : undefined
+    const row: BackgroundRow = {
       id: task.task_id,
-      description: task.description?.trim() || task.command?.trim() || task.task_id,
+      description: task.description?.trim() || command || task.task_id,
+      ...(kind ? { kind } : {}),
+      ...(command ? { command } : {}),
     }
     const tasks =
       task.kind === 'subagent' ? this.#reportedBackgroundAgents : this.#backgroundTaskMap

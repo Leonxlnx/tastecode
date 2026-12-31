@@ -1014,7 +1014,9 @@ describe('S111: background task retention, task list, stop, and loss reporting',
     await tick()
 
     expect(adapter.hasBackgroundWork()).toBe(true)
-    expect(adapter.backgroundTasks()).toEqual([{ id: 'bg-1', description: 'dev server' }])
+    expect(adapter.backgroundTasks()).toEqual([
+      { id: 'bg-1', description: 'dev server', kind: 'command', command: 'pnpm dev' },
+    ])
 
     // When the task finishes with will_wake=true, hasBackgroundWork stays true until wake finishes.
     fake.taskDone(bg1.task_id, bg1.command, bg1.description, true)
@@ -1032,7 +1034,7 @@ describe('S111: background task retention, task list, stop, and loss reporting',
 
     // Start another background task and stop it explicitly.
     fake.taskBg('bg-2', 'vite', 'vite server')
-    expect(adapter.backgroundTasks()).toEqual([{ id: 'bg-2', description: 'vite server' }])
+    expect(adapter.backgroundTasks()).toMatchObject([{ id: 'bg-2', description: 'vite server' }])
     await adapter.stopBackgroundTask('bg-2')
     expect(fake.requests).toContainEqual({
       method: '_x.ai/task/kill',

@@ -503,6 +503,8 @@ export class AcpSubagentTracker {
     description: string | undefined,
     clearBackground = false,
   ): boolean {
+    // Grok names a helper by the sort of agent it is, and has no other name for it.
+    if (name) run.subagent = { ...run.subagent, type: name }
     const addName = Boolean(name && !run.subagent.name)
     const addDesc = Boolean(description && !run.subagent.description)
     const dropBg = clearBackground && run.subagent.background !== undefined
