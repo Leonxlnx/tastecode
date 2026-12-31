@@ -197,6 +197,9 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  /* Room for the focus ring beside the letters; over and under them it stays off the next line. */
+  margin-inline: -5px;
+  padding-inline: 5px;
   color: var(--nd-text);
   font: 500 13.5px / 18px var(--font-ui);
   cursor: text;
@@ -227,7 +230,7 @@
 .f-acct__rename:focus-visible {
   border-radius: 4px;
   outline: 1.5px solid var(--nd-text);
-  outline-offset: 3px;
+  outline-offset: 0.5px;
 }
 
 /* Its field lies exactly over the name: the letters stay where they were. */
@@ -235,8 +238,8 @@
   box-sizing: border-box;
   flex: 0 1 260px;
   min-width: 0;
-  height: 24px;
-  margin: -3px 0 -3px -6px;
+  height: 22px;
+  margin: -2px 0 -2px -6px;
   padding: 0 6px;
   border: 0;
   border-radius: calc(var(--yl-r-control) - 3px);
@@ -339,6 +342,8 @@
   .f-acct__row[data-bars] > .f-acct__limits {
     order: 1;
     flex: 1 0 100%;
+    /* Its bars give way, so they end where the row does. */
+    min-width: 0;
     padding-left: var(--f-set-lead);
   }
 
@@ -476,11 +481,6 @@
 
 .f-agent__run code {
   margin-left: 8px;
-}
-
-.f-agent__run > b {
-  font: inherit;
-  color: var(--nd-text-2);
 }
 
 .f-agent__run[data-phase='failed'] > svg {
