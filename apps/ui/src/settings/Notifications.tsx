@@ -13,7 +13,6 @@ import {
   type Tried,
 } from '../features/notify/system'
 import { Fold } from '../Fold'
-import { host } from '../host'
 import { PRODUCT_NAME } from '../product'
 import { Toggle } from '../Settings'
 import { WINDOWS } from '../system'
@@ -21,7 +20,13 @@ import { Heading, SettingRow } from './parts'
 import { AsksIcon, BellOffIcon, DoneIcon, ErrorIcon, SoundIcon, TryIcon } from './RowIcons'
 
 const MAC = navigator.userAgent.includes('Mac')
-const SYSTEM = !host.available ? 'Your browser' : WINDOWS ? 'Windows' : MAC ? 'macOS' : 'The system'
+const SYSTEM = !canOpenNotificationSettings()
+  ? 'Your browser'
+  : WINDOWS
+    ? 'Windows'
+    : MAC
+      ? 'macOS'
+      : 'The system'
 
 /** What holds them back, and what that means; nothing where nothing does, or nobody can say. */
 export function heldWords(
