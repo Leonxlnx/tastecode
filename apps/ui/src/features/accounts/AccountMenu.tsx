@@ -84,7 +84,7 @@ export function AccountMenu({
       fromKeys={fromKeys}
       anchor={anchor}
       label={label}
-      width={372}
+      width={384}
       toEnd={toEnd}
       twoLine
       choices={accountChoices(agent, accounts, display, now)}

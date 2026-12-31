@@ -9,7 +9,7 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  width: 164px;
+  width: 172px;
   min-width: 0;
   text-align: left;
 }
@@ -40,7 +40,7 @@
 .f-meter__value {
   flex: none;
   /* As wide as "100% used", so the bars over each other are one length. */
-  min-width: 66px;
+  min-width: 67px;
   color: var(--nd-text);
   font: 500 12px / 16px var(--font-ui);
   font-variant-numeric: tabular-nums;

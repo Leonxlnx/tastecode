@@ -25,6 +25,10 @@ const { InfoAccount } = await import('./InfoAccount')
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 HTMLElement.prototype.showPopover ??= () => {}
 HTMLElement.prototype.hidePopover ??= () => {}
+Element.prototype.animate ??= (() => ({
+  finished: Promise.resolve(),
+  cancel: () => {},
+})) as unknown as typeof Element.prototype.animate
 
 const account = (id: string, more: Partial<AgentAccount> = {}): AgentAccount => ({
   id,
