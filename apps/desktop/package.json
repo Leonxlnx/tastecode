@@ -135,6 +135,10 @@
         "to": "office-signer.ps1"
       },
       {
+        "from": "resources/notification-state.ps1",
+        "to": "notification-state.ps1"
+      },
+      {
         "from": "dist/feedback",
         "to": "feedback",
         "filter": [

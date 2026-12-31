@@ -1,7 +1,7 @@
 /**
  * Builds the interface's native parts (macOS only) into dist: sim-input, which sends touches and
  * keys to an iOS simulator (native/sim-input.m), and glass.node, the setup window's Liquid Glass
- * (native/glass.m). Skipped with a note where there is no clang; the app goes on without them.
+ * and what macOS lets the app's notifications do (native/glass.m). Skipped with a note where there is no clang; the app goes on without them.
  * Windows and Linux never compile anything here.
  */
 import { execFileSync } from 'node:child_process'
@@ -38,6 +38,8 @@ const PARTS = [
       'Cocoa',
       '-framework',
       'QuartzCore',
+      '-framework',
+      'UserNotifications',
     ],
     without: 'the first start stands in the main window',
   },

@@ -39,6 +39,16 @@ import {
   OVERLAY_BACKGROUND,
 } from './computer-use-overlay.js'
 import { ToastHold } from './toast-hold.js'
+import {
+  NotificationStates,
+  readMac,
+  readWindows,
+  settingsPage,
+  type MacNotifications,
+  type NotificationState,
+} from './notification-state.js'
+import { noteId, SystemNotes, tagOfId, tagOfLaunch } from './system-notes.js'
+import { WindowFront } from './window-front.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { dataFolder } from '@harness/proc/data-folder'
 import { killTree, reapOrphanedProcesses } from '@harness/proc/kill'
@@ -50,7 +60,7 @@ import {
   attachmentPreviewFromUrl,
   pickedAttachment,
 } from './attachment-preview.js'
-import { appUserModelId, keepDevIcon } from './app-identity.js'
+import { appUserModelId, keepDevIcon, ownsShortcut, toastActivatorId } from './app-identity.js'
 import { keepFilesOnThisComputer } from './app-requests.js'
 import { configureWindowClose } from './background-lifecycle.js'
 import {
@@ -66,6 +76,7 @@ import { UtilityPipes } from './utility-pipes.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
 import { noticesFile, openNotices } from './licence-notices.js'
 import { badgeBitmap, badgeDescription } from './attention-badge.js'
+import { parseChatAttentionReport } from './chat-attention.js'
 import {
   ChatNotifier,
   flashUntilFocus,
@@ -424,6 +435,7 @@ const previewCaptures = new PreviewCaptureOwner({
 // healthy, compositor off. The watchdog below covers whatever this misses.
 if (process.platform === 'win32') {
   app.setAppUserModelId(appUserModelId(app.isPackaged))
+  app.setToastActivatorCLSID(toastActivatorId(app.isPackaged))
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 }
 app.setName(nativeAppName)
@@ -720,33 +732,41 @@ let sideChatWindow: BrowserWindow | undefined
 /** The designer's host process (terminals, files, git, GitHub, MCP, simulator). */
 let luneriHost: LuneriHost | undefined
 
+/** Whether the person has the main window in front of them; its page hears of each change. */
+const windowFront = new WindowFront(
+  () => mainWindow,
+  (front) => {
+    if (mainWindow && !mainWindow.isDestroyed())
+      mainWindow.webContents.send(LUNERI_CHANNELS.front, front)
+  },
+)
+
 /** OS notifications and the badge for chats that need the user while the window is away. */
 const chatNotifier = new ChatNotifier({
-  isAway: () => {
-    const window = mainWindow
-    return (
-      !window ||
-      window.isDestroyed() ||
-      !window.isVisible() ||
-      window.isMinimized() ||
-      !window.isFocused()
-    )
-  },
+  isAway: () => !windowFront.now,
   requestAttention: () => requestWindowAttention(process.platform, mainWindow, app.dock),
   show: showChatNotification,
   setBadge: setAttentionBadge,
-  openChat: (chatId) => {
-    const window = mainWindow
-    const ready = window && !window.isDestroyed() && !window.webContents.isLoading()
-    showMainWindow()
-    // A window that is created or still loading (macOS keeps running without one)
-    // gets the chat with its page's first report, once the page listens.
-    if (ready) window.webContents.send('harness:openChat', chatId)
-    else chatToOpen = chatId
-  },
+  openChat: openFromNotification,
 })
 /** A clicked chat waiting for the page to load. */
 let chatToOpen: string | undefined
+
+/** A notification was pressed: the window comes up, on its chat where it is about one. */
+function openFromNotification(tag: string): void {
+  const window = mainWindow
+  const ready = window && !window.isDestroyed() && !window.webContents.isLoading()
+  // As the app starts its window comes up by itself, once there is something to see in it.
+  if (ready || startupWindowReady) {
+    showMainWindow()
+    if (process.platform === 'darwin') app.focus({ steal: true })
+  }
+  if (tag === '') return
+  // A window that is created or still loading (macOS keeps running without one)
+  // gets the chat with its page's first report, once the page listens.
+  if (ready) window.webContents.send('harness:openChat', tag)
+  else chatToOpen = tag
+}
 
 /** Run from the repository on Windows, the taskbar shows this app's icon (app-identity.ts). */
 function showOwnIcon(): void {
@@ -1155,8 +1175,14 @@ function createWindow(): void {
   window.on('focus', () => {
     restoreMainWindowPresence(process.platform, app, window)
     chatNotifier.windowFocused()
+    windowFront.changed()
   })
   window.on('show', () => restoreMainWindowPresence(process.platform, app, window))
+  const frontChanged = () => windowFront.changed()
+  window.on('blur', frontChanged)
+  window.on('hide', frontChanged)
+  window.on('minimize', frontChanged)
+  window.webContents.on('did-finish-load', () => windowFront.pageLoaded())
   window.on('unresponsive', () => {
     console.error('[desktop] main window renderer became unresponsive')
     void diagnostics?.record('renderer', 'Main window became unresponsive')
@@ -1535,42 +1561,124 @@ function launchLuneriHost() {
   }
 }
 
-function showLuneriNotification(note: LuneriNote, sender: WebContents): void {
-  const asking = BrowserWindow.fromWebContents(sender)
-  if (process.platform === 'win32' && asking && !asking.isDestroyed() && !asking.isFocused())
-    flashUntilFocus(asking)
-  if (!Notification.isSupported()) return
-  const shown = new Notification({
-    title: note.title,
-    body: note.body,
-    silent: note.silent === true,
-  })
-  luneriNotes.add(shown)
-  shown.on('show', showOwnIcon)
-  if (pagePlaysSound(note, process.platform))
-    shown.on('show', () => {
-      if (!sender.isDestroyed()) sender.send(LUNERI_CHANNELS.notificationSound)
-    })
-  const forget = () => luneriNotes.delete(shown)
-  shown.on('click', () => {
-    forget()
-    const window = BrowserWindow.fromWebContents(sender)
-    if (!window || window.isDestroyed()) return
-    if (window.isMinimized()) window.restore()
-    window.show()
-    window.focus()
-    sender.send(LUNERI_CHANNELS.notificationClick, note.tag)
-  })
-  shown.on('close', forget)
-  shown.on('failed', forget)
+/** The page's notifications, one for each chat, until it was seen (system-notes.ts). */
+const systemNotes = new SystemNotes({
+  platform: process.platform,
+  create: (options) => new Notification(options),
   // Waits while an agent uses the computer, as the chat notifications do.
-  toastHold.show(() => {
-    shown.show()
-    return shown
+  hold: (show) => toastHold.show(show),
+  open: openFromNotification,
+})
+
+/** What the system does with them now (notification-state.ts). */
+const notificationStates = new NotificationStates(() => {
+  if (process.platform === 'win32')
+    return readWindows(notificationScript(), appUserModelId(app.isPackaged))
+  if (process.platform === 'darwin') return readMac(macNative())
+  return Promise.resolve('unknown')
+})
+
+const notificationScript = () =>
+  app.isPackaged
+    ? path.join(process.resourcesPath, 'notification-state.ps1')
+    : path.join(here, '..', 'resources', 'notification-state.ps1')
+
+let macPart: MacNotifications | undefined
+/** The same file as the setup window's glass: loaded when somebody asks. */
+const macNative = () => (macPart ??= loadGlass() as MacNotifications | undefined)
+
+function showLuneriNotification(
+  note: LuneriNote,
+  sender: WebContents,
+  heard?: (sent: boolean) => void,
+): void {
+  const asking = BrowserWindow.fromWebContents(sender)
+  if (process.platform === 'win32' && asking && !asking.isDestroyed() && !windowFront.now)
+    flashUntilFocus(asking)
+  if (!Notification.isSupported()) {
+    heard?.(false)
+    return
+  }
+  const playSound = () => {
+    if (!sender.isDestroyed()) sender.send(LUNERI_CHANNELS.notificationSound)
+  }
+  systemNotes.post(note, {
+    shown: () => {
+      showOwnIcon()
+      if (pagePlaysSound(note, process.platform)) playSound()
+      heard?.(true)
+    },
+    failed: (error) => {
+      console.warn('[desktop] notification failed:', error)
+      heard?.(false)
+      // Switched off in the system, its sound with it: the page plays its own for a person who
+      // wants one. Never while Do not disturb is on.
+      if (note.silent === true) return
+      void notificationStates.ask(true).then((state) => {
+        if (state === 'app-off' || state === 'all-off') playSound()
+      })
+    },
   })
 }
-/** Shown notifications, kept so they are not collected before they are pressed. */
-const luneriNotes = new Set<Notification>()
+
+/** How long one that was tried may take to come up before nothing came of it. */
+const TRY_LIMIT_MS = 4_000
+
+async function tryNotification(
+  note: LuneriNote,
+  sender: WebContents,
+): Promise<{ sent: boolean; state: NotificationState }> {
+  const sent = await new Promise<boolean>((resolve) => {
+    setTimeout(() => resolve(false), TRY_LIMIT_MS)
+    showLuneriNotification(note, sender, resolve)
+  })
+  return { sent, state: await notificationStates.ask(true) }
+}
+
+/**
+ * Notifications of an earlier run still lie in the system's list, and one may be what starts the
+ * app: pressed, they open their chat. Windows hands back what they carry, macOS their names.
+ */
+function answerOldNotifications(): void {
+  if (process.platform === 'win32') {
+    Notification.handleActivation(({ type, arguments: launch }) => {
+      if (type === 'click') openFromNotification(tagOfLaunch(launch) ?? '')
+    })
+    // Windows asks for the class only of an app that has said it is there, which Electron does
+    // with its first notification.
+    if (ownsShortcut(app.getPath('appData'), nativeAppName, process.execPath, shell))
+      Notification.isSupported()
+  } else if (process.platform === 'darwin') {
+    if (startedBy !== undefined) openFromNotification(startedBy)
+    void notificationStates.ask(true).then(async (state) => {
+      // Asking for them makes macOS ask the person, which is for later (askOnce).
+      if (state === 'unasked' || state === 'unknown') return
+      for (const old of await Notification.getHistory()) {
+        const tag = tagOfId(old.id)
+        if (tag === undefined) continue
+        oldNotes.set(tag, old)
+        old.on('click', () => openFromNotification(tag))
+      }
+    })
+  }
+}
+/** The chat of the notification that started the app (macOS). */
+let startedBy: string | undefined
+app.once('ready', (_event, launch: unknown) => {
+  const id = (launch as { identifier?: unknown } | undefined)?.identifier
+  if (typeof id === 'string') startedBy = tagOfId(id)
+})
+/** Those of an earlier run (macOS), kept so that a press is heard. */
+const oldNotes = new Map<string, Notification>()
+
+/** macOS asks whether the app may notify with the app's first notification, which is then lost.
+    So it asks as the first agent starts to work, while the person is there to answer. */
+let askedMac = false
+function askOnce(): void {
+  if (askedMac || !windowFront.now) return
+  askedMac = true
+  Notification.isSupported()
+}
 
 registerLuneriIpc({
   ipcMain,
@@ -1626,6 +1734,19 @@ registerLuneriIpc({
     showTerminalMenu(contents, BrowserWindow.fromWebContents(contents), selected),
   isSideChatWindow: (window) => window === sideChatWindow,
   notify: showLuneriNotification,
+  notificationsSeen: (tags) => {
+    systemNotes.seen(tags)
+    const old = tags.filter((tag) => oldNotes.delete(tag))
+    if (old.length) Notification.remove(old.map((tag) => noteId(tag, process.platform)))
+  },
+  notificationState: (fresh) => notificationStates.ask(fresh),
+  testNotification: tryNotification,
+  openNotificationSettings: () => {
+    void notificationStates.ask().then((state) => {
+      const page = settingsPage(process.platform, state, appUserModelId(true))
+      if (page) void shell.openExternal(page)
+    })
+  },
   setTheme: applyLuneriTheme,
   setGrounds: applyLuneriGrounds,
 })
@@ -1837,6 +1958,10 @@ ipcMain.on('harness:chatAttention', (event, report: unknown) => {
   // would each announce themselves as finished or failed.
   if (appIsQuitting) return
   chatNotifier.report(report)
+  if (process.platform === 'darwin' && !askedMac) {
+    const chats = parseChatAttentionReport(report)?.chats
+    if (chats?.some((chat) => chat.state === 'working')) askOnce()
+  }
   if (chatToOpen) {
     event.sender.send('harness:openChat', chatToOpen)
     chatToOpen = undefined
@@ -2472,7 +2597,6 @@ if (ownsSingleInstance) {
     }
   })
   app.on('will-quit', () => {
-    // A notification left in the notification centre would reopen a chat of a closed app.
     chatNotifier.dispose()
     // electron-updater installs a ready update as the app exits, when nobody can hear it fail.
     const installs = installingUpdate ? undefined : appUpdater?.installsOnQuit()
@@ -2599,10 +2723,17 @@ if (ownsSingleInstance) {
     setInterval(() => void sweepStaleCaptures(), CAPTURE_SWEEP_INTERVAL_MS).unref()
     createWindow()
     logStartupMilestone('window-created')
+    answerOldNotifications()
     browserProfile.start()
     installApplicationMenu()
     createBackgroundTray()
     app.on('activate', openAgain)
+    // Behind the lock screen nobody sees the window, though it stays in front.
+    powerMonitor.on('lock-screen', () => windowFront.setLocked(true))
+    powerMonitor.on('unlock-screen', () => {
+      windowFront.setLocked(false)
+      if (windowFront.now) chatNotifier.windowFocused()
+    })
     if (process.platform === 'darwin') {
       // The menus are the window's in front: another one has no tabs to close.
       app.on('browser-window-focus', (_event, window) => {

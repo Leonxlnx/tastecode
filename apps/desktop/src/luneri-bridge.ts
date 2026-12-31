@@ -6,6 +6,7 @@ import {
   OPEN_TAB_MESSAGE,
 } from './luneri-channels.js'
 import { isLuneriKeyChord, isLuneriPageCommand, type LuneriKeyChord } from './luneri-menu.js'
+import type { NotificationState } from './notification-state.js'
 
 /**
  * `window.yolren`: what the designer's interface asks of the desktop shell (its
@@ -30,6 +31,18 @@ export type LuneriBridge = {
   notify(note: { title: string; body: string; tag: string; silent?: boolean }): void
   onNotificationClick(listener: (tag: string) => void): void
   onNotificationSound?(listener: () => void): void
+  notifications?: {
+    seen(tags: string[]): void
+    state(fresh?: boolean): Promise<NotificationState>
+    test(note: {
+      title: string
+      body: string
+      tag: string
+      silent?: boolean
+    }): Promise<{ sent: boolean; state: NotificationState }>
+    openSettings(): void
+    onFront(listener: (front: boolean) => void): void
+  }
   terminalMenu(selected: boolean): void
   theme(source: LuneriTheme): Promise<boolean>
   grounds?(colours: { dark?: string; light?: string }): void
@@ -112,6 +125,13 @@ export function createLuneriBridge(): LuneriBridge {
 
   // Whether the window is maximised: main says so after each load and on every change.
   let maximized = false
+  // What holds now is said to whoever comes later: the first word lands before the page listens.
+  let front: boolean | undefined
+  const frontListeners = new Set<(front: boolean) => void>()
+  ipcRenderer.on(C.front, (_event, now: unknown) => {
+    front = now === true
+    for (const listener of frontListeners) listener(front)
+  })
   const maximizedListeners = new Set<(maximized: boolean) => void>()
   ipcRenderer.on(C.maximized, (_event, value: unknown) => {
     maximized = value === true
@@ -149,6 +169,21 @@ export function createLuneriBridge(): LuneriBridge {
     },
     onNotificationSound: (listener) => {
       ipcRenderer.on(C.notificationSound, () => listener())
+    },
+    notifications: {
+      seen: (tags) => ipcRenderer.send(C.notificationsSeen, tags),
+      state: async (fresh) =>
+        (await ipcRenderer.invoke(C.notificationState, fresh === true)) as NotificationState,
+      test: async (note) =>
+        (await ipcRenderer.invoke(C.notificationTest, note)) as {
+          sent: boolean
+          state: NotificationState
+        },
+      openSettings: () => ipcRenderer.send(C.notificationSettings),
+      onFront: (listener) => {
+        frontListeners.add(listener)
+        if (front !== undefined) listener(front)
+      },
     },
     terminalMenu: (selected) => ipcRenderer.send(C.terminalMenu, selected === true),
     theme: async (source) => (await ipcRenderer.invoke(C.theme, source)) === true,

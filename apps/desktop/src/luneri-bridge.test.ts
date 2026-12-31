@@ -156,6 +156,22 @@ describe('createLuneriBridge', () => {
     })
   })
 
+  it('says whether the window is in front, also to a page that listens after the first word', async () => {
+    const { notifications } = await bridge()
+    const early = vi.fn()
+    notifications!.onFront(early)
+    expect(early).not.toHaveBeenCalled()
+    emit(LUNERI_CHANNELS.front, {}, true)
+    const late = vi.fn()
+    notifications!.onFront(late)
+    expect(early).toHaveBeenCalledExactlyOnceWith(true)
+    expect(late).toHaveBeenCalledExactlyOnceWith(true)
+    emit(LUNERI_CHANNELS.front, {}, false)
+    expect(late).toHaveBeenLastCalledWith(false)
+    notifications!.seen(['a'])
+    expect(electron.send).toHaveBeenLastCalledWith(LUNERI_CHANNELS.notificationsSeen, ['a'])
+  })
+
   it('reports no native material', async () => {
     expect((await bridge()).material).toBe('none')
   })
