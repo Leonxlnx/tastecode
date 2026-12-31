@@ -24,6 +24,18 @@ describe('the rows of a turn under way', () => {
       expect(css.split(`\n${part} {`)[1]?.split('}')[0], part).toContain('var(--yl-tl-in, 8px)')
   })
 
+  it('stand on the edge of the text in the panel, too', () => {
+    // Taken back once, by the box around the steps there or by their own.
+    const panel = read('panel.css')
+    const story = read('features/turn-story.css')
+    expect(/\n\.yl-side__steps,\s*\.yl-side__card \{([^}]*)\}/.exec(panel)?.[1]).toContain(
+      'margin: 0 -8px;',
+    )
+    expect(/\n\.yl-side__steps > \.yl-steps \{([^}]*)\}/.exec(story)?.[1]).toContain(
+      'margin-inline: 0;',
+    )
+  })
+
   it('stand closer together under the line of their stretch than the lines around them', () => {
     const story = read('features/turn-story.css')
     const own = /\[data-within\][^{}]*:not\(\[data-mark\]\)[^{}]*\.yl-tl__row \{\s*height: (\d+)px;/

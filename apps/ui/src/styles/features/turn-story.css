@@ -67,6 +67,12 @@
   margin-top: 12px;
 }
 
+/* In the panel (a side chat, a subagent's page) the box around the steps takes back the 8 px of
+   their rows already: with no sign before them the words then stood out to the left of the text. */
+.yl-side__steps > .yl-steps {
+  margin-inline: 0;
+}
+
 /* The steps of an opened stretch, a little in: what is under the line is in it. */
 .yl-acc[data-within] > .yl-acc__inner > .yl-tl {
   padding-left: 16px;
