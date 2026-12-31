@@ -338,6 +338,7 @@ describe('chat.helpers', () => {
     expect(lists('th-1').at(-1)?.helpers).toEqual([
       {
         item: 'old',
+        account: 'default',
         name: 'Reviewer',
         task: 'Find the token refresh',
         state: 'done',
@@ -383,18 +384,18 @@ describe('chat.helpers', () => {
     send({ type: 'chat.helpers', chat: 'th-2', watch: true })
     await wait(60)
     const on = Object.fromEntries(
-      (lists('th-2').at(-1)?.helpers ?? []).map((one) => [one.item, one.on]),
+      (lists('th-2').at(-1)?.helpers ?? []).map((one) => [one.item, [one.on, one.account]]),
     )
     expect(on).toEqual({
-      // By the name it was given, not by its address.
-      elsewhere: 'Claude Code · Sonnet 5.6 · Work',
-      home: 'Claude Code · Sonnet 5.6',
-      'home-named': 'Claude Code · Sonnet 5.6',
+      // By its id: the window calls it as it does everywhere.
+      elsewhere: ['Claude Code · Sonnet 5.6', 'work'],
+      home: ['Claude Code · Sonnet 5.6', undefined],
+      'home-named': ['Claude Code · Sonnet 5.6', undefined],
       // Another agent with several accounts: which one, whichever it is.
-      'other-agent': 'Codex · sonnet · Spare',
-      'other-agent-default': 'Codex · sonnet · me@example.com',
+      'other-agent': ['Codex · sonnet', 'spare'],
+      'other-agent-default': ['Codex · sonnet', 'default'],
       // An ACP agent signs in by itself.
-      'acp-agent': 'kimi · sonnet',
+      'acp-agent': ['kimi · sonnet', undefined],
     })
     // The logo to show: none for an agent that isn't listed (any more).
     const logos = Object.fromEntries(

@@ -26,7 +26,6 @@ import type {
   HostMessage,
 } from '@yolren/contracts'
 import { sameModel } from '../../listed-as'
-import { givenLabel } from '../agents/words'
 import type { Subagent } from '../core/dev'
 import { DEFAULT_ACCOUNT, type Roster } from '../core/roster'
 import { sourceId } from '../core/sources'
@@ -132,9 +131,9 @@ export function createHelpersService(deps: {
 
   /* ---------- The list ---------- */
 
-  /** The name of the account a helper runs as (the one it was given, else its address): on its
-      chat's own agent only when that isn't the chat's account, on another agent whenever that
-      agent has several. An ACP agent or a harness signs in by itself, so it has none. */
+  /** The account a helper runs as: on its chat's own agent only when that isn't the chat's
+      account, on another agent whenever that agent has several. An ACP agent or a harness signs
+      in by itself, so it has none. */
   function accountOf(agent: Subagent, watch: Watch): string | undefined {
     if (!agent.provider || agent.agent !== undefined) return undefined
     const accounts = (roster as Partial<Roster>).accounts?.(agent.provider) ?? []
@@ -143,9 +142,7 @@ export function createHelpersService(deps: {
     if (chat && chat.agent === undefined && chat.provider === agent.provider) {
       if (runs === (chat.accountId ?? DEFAULT_ACCOUNT)) return undefined
     } else if (accounts.length < 2) return undefined
-    const account = accounts.find((one) => one.id === runs)
-    // "Default" and "Account 2" would say nothing of which one it is.
-    return account ? (givenLabel(account.id, account.label) ?? account.email) : undefined
+    return accounts.some((one) => one.id === runs) ? runs : undefined
   }
 
   function listed(item: string, run: Run): ChatHelper {
@@ -182,7 +179,7 @@ export function createHelpersService(deps: {
           (helper.model && nameOf(helper.model)) ||
           (helper.source ? 'Provider default' : 'Model not reported')
         const account = agent && accountOf(agent, watch)
-        const on = [name, model, account].filter(Boolean).join(' · ')
+        const on = `${name} · ${model}`
         const reads = !helper.source && source?.capabilities?.subagentTranscript
         const saved = reads && !helper.transcript && !helper.workflow
         const runs = helper.state === 'running'
@@ -193,6 +190,7 @@ export function createHelpersService(deps: {
           // Its logo comes with the roster: one that isn't there would show nothing.
           ...(source ? { agent: source.id } : {}),
           on,
+          ...(account ? { account } : {}),
           ...(helper.model ? { modelName: model } : {}),
           ...(helper.workflow?.agents
             ? {

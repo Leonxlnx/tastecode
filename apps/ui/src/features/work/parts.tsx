@@ -5,7 +5,7 @@
  */
 import { useState, type ReactNode } from 'react'
 import type { AgentId, ChatHelper, ChatWorkflow } from '@yolren/contracts'
-import { useAgents } from '../../agents'
+import { accountOf, shortNameOf, useAgents } from '../../agents'
 import { useSummary } from '../../chat/store'
 import { SideChatIcon, TerminalIcon } from '../../icons'
 import { sameModel } from '../../listed-as'
@@ -98,6 +98,16 @@ export function useModelName(agent: AgentId | undefined, model: string | undefin
   return sameModel(agents.find((one) => one.id === agent)?.models ?? [], model)?.name ?? model
 }
 
+/** The account a subagent runs as, called as everywhere; nothing where that is its chat's own. */
+export function useAccountName({ agent, source, account }: ChatHelper): string {
+  const { agents } = useAgents()
+  const runs = account ? agents.find((one) => one.id === (agent ?? source)) : undefined
+  const its = runs && accountOf(runs, account)
+  const name = its ? shortNameOf(runs, its) : ''
+  // One that nothing tells apart goes by its agent, whose logo stands before the row.
+  return name === runs?.name ? '' : name
+}
+
 /**
  * At the end of the row of the call that started a subagent or a workflow, in the chat: what is
  * known of it, how it ended (`children`) and its time (ticking while it runs), in the words and the
@@ -125,7 +135,7 @@ export function HelperMeta({
   ) : (
     lasted(helper.ms)
   )
-  const facts = helperFacts(helper).join(' · ')
+  const facts = helperFacts(helper, useAccountName(helper)).join(' · ')
   return (
     <span className="f-subagents-meta">
       {running && helper.needs && <span className="f-subagents-needs">{NEEDS_YOU}</span>}

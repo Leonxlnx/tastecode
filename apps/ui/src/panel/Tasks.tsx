@@ -29,7 +29,14 @@ import {
   type Work,
 } from '../features/work/list'
 import { toolName } from '../features/work/names'
-import { HelperMark, Progress, RunMark, TaskMark, useModelName } from '../features/work/parts'
+import {
+  HelperMark,
+  Progress,
+  RunMark,
+  TaskMark,
+  useAccountName,
+  useModelName,
+} from '../features/work/parts'
 import { clearHelpers, useWork } from '../features/work/store'
 import { useWayBack } from '../features/work/wayBack'
 import {
@@ -448,6 +455,7 @@ const HelperRow = memo(function HelperRow({
 }) {
   const live = helper.state === 'running'
   const agent = useSummary(chat)?.agent
+  const account = useAccountName(helper)
   const title = helperTitle(helper)
   const failure = failureOf(helper)
   const doing = live && !helper.needs && !helper.queued ? doingOf(helper) : ''
@@ -491,7 +499,7 @@ const HelperRow = memo(function HelperRow({
               )
             }
           >
-            <Facts kind={helperKind(helper)} facts={helperFacts(helper)} chat={from} />
+            <Facts kind={helperKind(helper)} facts={helperFacts(helper, account)} chat={from} />
           </Words>
         </button>
         <span className="f-work__tools">

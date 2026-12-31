@@ -75,13 +75,15 @@ export function agentsDone({ total, ended, failed }: ChatWorkflow): string[] {
 }
 
 /** What is known of it, in the order it is always said: its sort, its model, how hard that
-    thinks, its steps. A workflow: how many of its agents are done. */
-export function helperFacts(helper: ChatHelper): string[] {
+    thinks, the account it runs as where that is not its chat's (`account`, by its name), its steps.
+    A workflow: how many of its agents are done. */
+export function helperFacts(helper: ChatHelper, account = ''): string[] {
   if (isWorkflow(helper)) return helper.workflow ? agentsDone(helper.workflow) : [stepsOf(helper)]
   return [
     sortOf(helper),
     modelOf(helper),
     helper.effort ? effortName(helper.effort) : '',
+    account,
     stepsOf(helper),
   ].filter(Boolean)
 }

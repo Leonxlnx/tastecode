@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ChatHelper, ChatItem, ChatSummary, ScheduledChat } from '@yolren/contracts'
+import type { Agent, ChatHelper, ChatItem, ChatSummary, ScheduledChat } from '@yolren/contracts'
 import type { Task } from '../tasks'
 
 vi.mock('../running', () => ({ drawRunning: () => {} }))
@@ -20,7 +20,12 @@ const state = {
   tasks: [] as Task[],
   helpers: new Map<string, ChatHelper[]>(),
   schedules: [] as Partial<ScheduledChat>[],
+  agents: [] as Partial<Agent>[],
 }
+vi.mock('../agents', async (original) => ({
+  ...(await original<typeof import('../agents')>()),
+  useAgents: () => ({ known: true, complete: true, agents: state.agents }),
+}))
 vi.mock('../features/schedules/schedules', async (original) => ({
   ...(await original<typeof import('../features/schedules/schedules')>()),
   useSchedules: () => ({ known: true, available: true, list: state.schedules }),
@@ -74,7 +79,7 @@ let root: ReturnType<typeof createRoot> | undefined
 afterEach(() => {
   act(() => root?.unmount())
   document.body.innerHTML = ''
-  const none = { chats: [], items: [], tasks: [], helpers: new Map(), schedules: [] }
+  const none = { chats: [], items: [], tasks: [], helpers: new Map(), schedules: [], agents: [] }
   Object.assign(state, { open: 'x', ...none })
   for (const list of [went, stopped, watched]) list.length = 0
 })
@@ -119,6 +124,39 @@ describe('subagents in the list of what works beside the chats', () => {
     expect(part(row('went'), '.yl-task__when')).toBe('Done · 12m')
     expect(row('went').querySelector('.f-work__line')).toBeNull()
     expect(texts('.yl-tasks__name')[0]).toBe('Running now 3')
+  })
+
+  it('names the account of one that runs as another than its chat, as the switcher does', () => {
+    const account = { builtIn: false, signedIn: true, limits: [], standing: 'ready' as const }
+    state.agents = [
+      {
+        id: 'claude-code',
+        name: 'Claude Code',
+        accounts: [
+          { ...account, id: 'default', builtIn: true, email: 'me@example.com' },
+          { ...account, id: 'work', email: 'team.lead@example.com' },
+          { ...account, id: 'spare', email: 'spare@example.com', label: 'For tests' },
+          { ...account, id: 'bare' },
+        ],
+      },
+    ]
+    state.chats = [chat('x')]
+    const known = { agent: 'claude-code', model: 'm', modelName: 'Opus 5.6', tools: 3 }
+    state.helpers.set('x', [
+      helper('one', { ...known, account: 'work' }),
+      helper('two', { ...known, account: 'spare' }),
+      helper('home', known),
+      helper('gone', { ...known, account: 'removed' }),
+      // Nothing tells it apart: it would read as its agent.
+      helper('plain', { ...known, account: 'bare' }),
+    ])
+    const { row } = pane()
+    const facts = (of: string) => part(row(`Task ${of}`), '.f-work__facts')
+    expect(facts('one')).toBe('Subagent · Opus 5.6 · team.lead · 3 steps')
+    expect(facts('two')).toBe('Subagent · Opus 5.6 · For tests · 3 steps')
+    expect(facts('home')).toBe('Subagent · Opus 5.6 · 3 steps')
+    expect(facts('gone')).toBe('Subagent · Opus 5.6 · 3 steps')
+    expect(facts('plain')).toBe('Subagent · Opus 5.6 · 3 steps')
   })
 
   it('has a workflow as one entry, with its agents counted and the phase it is in', () => {

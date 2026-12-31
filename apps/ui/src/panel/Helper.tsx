@@ -32,7 +32,7 @@ import { endOf } from '../features/subagents/asked'
 import { Clock } from '../features/subagents/parts'
 import { stopHelpers, useHelperTalk } from '../features/subagents/store'
 import { askedIn } from '../features/waiting/items'
-import { HelperMark } from '../features/work/parts'
+import { HelperMark, useAccountName } from '../features/work/parts'
 import { useWayBack } from '../features/work/wayBack'
 import {
   doingOf,
@@ -71,7 +71,10 @@ function Status({ helper, from }: { helper: ChatHelper; from?: string | undefine
   ) : helper.ms !== undefined && helper.ms >= 1000 ? (
     `${took(helper.ms)}, ${clockWords(helper.at)} to ${clockWords(endOf(helper))}`
   ) : null
-  const facts = [helperKind(helper), ...helperFacts(helper), tokensOf(helper)].filter(Boolean)
+  const account = useAccountName(helper)
+  const facts = [helperKind(helper), ...helperFacts(helper, account), tokensOf(helper)].filter(
+    Boolean,
+  )
   // Its model stands among the facts already.
   const where =
     !isWorkflow(helper) &&
