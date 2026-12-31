@@ -23,8 +23,14 @@ export type AgentChoice = {
   through?: string
   /** Its tool can be installed from here (`agents.install`); else only by its page. */
   canInstall?: boolean
+  /** The line `agents.install` runs, as its maker gives it: read before it is pressed. */
+  install?: string
+  /** A program that line runs through and that isn't here ("Node.js"): it has to come first. */
+  needs?: string
   /** That page: how its maker says to install it. */
   guide?: string
+  /** Who makes it, as the maker names itself; absent: the backend can't say. */
+  maker?: string
   /** What it is and what it is for, in half a line; absent: the backend can't say. */
   about?: string
   /** It is listed because you put it there; absent for one that is listed from the start. */
@@ -44,9 +50,15 @@ export type OwnAgent = {
 export type AgentRun = {
   agent: AgentId
   kind: 'install' | 'update'
-  phase: 'running' | 'done' | 'failed' | 'stopped'
+  /** `waiting`: asked for, and not begun yet (`chats`). */
+  phase: 'waiting' | 'running' | 'done' | 'failed' | 'stopped'
   /** The last line it printed. */
   line?: string
+  /** The version an update brings. */
+  version?: string
+  /** How many chats of this agent work now: an update that would take their files away begins once
+      they are done. None: it waits for another update to end. */
+  chats?: number
 }
 
 /** A newer release of an agent's tool than the one on this computer. */
@@ -57,6 +69,8 @@ export type AgentUpdate = {
   /** It can be updated from here; else only from its page (`url`). */
   canUpdate: boolean
   url: string
+  /** Where its makers say what is new. */
+  notes?: string
 }
 
 /** The services an API connection can reach, as the backend names them. */

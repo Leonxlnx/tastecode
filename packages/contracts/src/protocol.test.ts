@@ -266,6 +266,20 @@ describe('domain events', () => {
     expect(item.type).toBe('unknown')
   })
 
+  it('keeps what an agent says a command is for', () => {
+    const command = {
+      id: 'i1',
+      turnId: 't1',
+      type: 'command',
+      status: 'completed',
+      command: 'pnpm vitest run tasks',
+      createdAt: 1,
+    }
+    expect(ItemSchema.parse(command)).toEqual(command)
+    const told = { ...command, purpose: 'Run the tests of the task list' }
+    expect(ItemSchema.parse(told)).toEqual(told)
+  })
+
   it('preserves assistant phases without rejecting legacy items', () => {
     const legacy = {
       id: 'i1',

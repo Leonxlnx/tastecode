@@ -8,14 +8,57 @@
  * stop it. Only `chat.helpers` and `chat.helper` are new.
  */
 
-/** A subagent as its row in the chat and the Subagents tool show it. */
+/** One agent of a workflow. What is absent, nobody said. */
+export type ChatWorkflowAgent = {
+  id: string
+  /** What the workflow calls it. */
+  label?: string
+  /** Its place in `ChatWorkflow.phases`. */
+  phase?: number
+  state: 'queued' | 'running' | 'done' | 'failed' | 'stopped'
+  /** The sort of agent it is ("Explore"). */
+  type?: string
+  model?: string
+  /** That model by its own name, when it is known. */
+  modelName?: string
+  effort?: string
+  at?: number
+  ms?: number
+  tools?: number
+  tokens?: number
+  /** What it does now. */
+  now?: string
+  /** What it was asked, or the start of it. */
+  task?: string
+  /** What it found, or why it failed; or the start of that. */
+  report?: string
+  /** Its conversation can be read (`chat.helper` with `agent`), by this name. */
+  transcript?: string
+}
+
+/** A script that starts agents of its own, in phases: one row for all of them. */
+export type ChatWorkflow = {
+  name?: string
+  phases?: string[]
+  agents?: ChatWorkflowAgent[]
+  /** How many it started so far, how many are over, and how many of those failed. */
+  total: number
+  ended: number
+  failed: number
+}
+
+/** A subagent as its row in the chat and the Tasks tool show it. */
 export type ChatHelper = {
   /** The chat's row that started it (the agent's call): the helper's id in the chat. */
   item: string
   /** What the agent calls it ("Explore"). */
   name?: string
+  /** The sort of agent it was started as ("Explore", "code-reviewer"). */
+  type?: string
   /** What it was asked to do, in the agent's words. */
   task?: string
+  /** It is a workflow: one row for all the agents its script starts. */
+  workflow?: ChatWorkflow
   state: 'running' | 'done' | 'failed' | 'stopped'
   /** The agent went on without waiting for it. */
   background?: boolean
@@ -50,6 +93,8 @@ export type ChatHelper = {
   agent?: string
   /** The subagent's own model id, when reported. */
   model?: string
+  /** How hard that model thinks for it, when reported. */
+  effort?: string
   /** The provider, model and, when needed, account as displayed in Subagents. */
   on?: string
   /** That model by its own name, when it is known, for a row with no room for all of `on`. */
@@ -76,8 +121,17 @@ export type HelpersClientMessage =
   /** Open (or close) one helper's conversation as a chat under `as`: answered with
       `chat.history` for `as` (with `missing` when there's no conversation to read), then
       `chat.events` as it goes on. `asks`: the conversation that asks in its place
-      (`ChatHelper.asking`), not its own. */
-  | { type: 'chat.helper'; chat: string; item: string; as: string; open: boolean; asks?: true }
+      (`ChatHelper.asking`), not its own. `agent`: that of one agent of a workflow
+      (`ChatWorkflowAgent.transcript`). */
+  | {
+      type: 'chat.helper'
+      chat: string
+      item: string
+      as: string
+      open: boolean
+      asks?: true
+      agent?: string
+    }
   /** Stop these helpers and nothing else: the chat's agent goes on. Each says how it went
       (`ChatHelper.stopping`, `problem`). */
   | { type: 'chat.helperStop'; chat: string; items: string[] }
