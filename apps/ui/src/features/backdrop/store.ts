@@ -49,6 +49,8 @@ export interface Backdrop extends BackdropSettings {
   tone: Tone
   /** The same of the picture itself. */
   sharp: Tone
+  /** Whether the copy the shell keeps for drawing has this blur: not while the slider is moved. */
+  made: boolean
   small: string
   soft: boolean
 }
@@ -106,6 +108,7 @@ export function backdropIn(kept: unknown): Backdrop | undefined {
     size: { width, height },
     tone: toneIn(o['tone']),
     sharp: toneIn(o['sharp']),
+    made: o['made'] !== false,
     small:
       typeof small === 'string' && /^data:image\/[a-z]+;base64,[\w+/=]+$/.test(small) ? small : '',
     soft: o['soft'] === true,
@@ -277,7 +280,7 @@ function use(next: string | undefined, small: string | undefined) {
   if (gone.length) setTimeout(() => gone.forEach((one) => URL.revokeObjectURL(one)), 4_000)
 }
 
-/** The kept picture, for another blur; asked for once and held only while Settings is open. */
+/** The kept picture, for another blur; asked for once and held only while somebody may move it. */
 let original: { id: string; blob: Promise<Blob>; bitmap?: Promise<ImageBitmap> } | undefined
 
 function keptBlob(): Promise<Blob> {
@@ -300,14 +303,27 @@ function originalOf(of: Backdrop) {
   return held
 }
 
-/** Settings is closed: nobody moves the blur, so the opened picture goes. */
-export function letGo() {
+function letGo() {
   const held = original
   original = undefined
   void held?.bitmap?.then(
     (bitmap) => bitmap.close(),
     () => {},
   )
+}
+
+/** Settings shows the background: the picture stays opened for the slider until the answer is called. */
+let editing = false
+export function editBackdrop(): () => void {
+  editing = true
+  return () => {
+    editing = false
+    rested()
+  }
+}
+/** Nobody moves the blur and none is being made any more: the opened picture goes. */
+function rested() {
+  if (!editing && !making && !wanted && !rest) letGo()
 }
 
 const windowSize = (): Size => ({ width: innerWidth, height: innerHeight })
@@ -350,27 +366,37 @@ async function run() {
       const next = URL.createObjectURL(made.blob)
       backdrop = { ...backdrop, tone: made.tone }
       use(next, next)
-      if (fine) {
-        keep()
-        const shown = blur === 0 ? null : await dataUrlOf(made.blob)
-        if (host.available && backdrop.id === of.id) host.send({ type: 'background.shown', shown })
-      }
       draw()
       reportGrounds()
       tell()
+      if (!fine) continue
+      const shown = blur === 0 ? null : await dataUrlOf(made.blob)
+      if (backdrop?.id !== of.id) continue
+      if (host.available) host.send({ type: 'background.shown', shown })
+      if (backdrop.blur !== blur) continue
+      backdrop = { ...backdrop, made: true }
+      keep()
     }
   } catch {
     // The kept file is gone or broken: what is on the page stays, and the next start says so.
     wanted = undefined
   } finally {
     making = false
+    rested()
   }
 }
 
-function askBlur(blur: number) {
-  wanted = { blur, fine: false }
+function noBlur() {
+  wanted = undefined
   clearTimeout(rest)
+  rest = 0
+}
+
+function askBlur(blur: number) {
+  noBlur()
+  wanted = { blur, fine: false }
   rest = window.setTimeout(() => {
+    rest = 0
     wanted = { blur, fine: true }
     void run()
   }, REST_MS)
@@ -384,9 +410,11 @@ export function setBackdrop(patch: Partial<BackdropSettings>) {
   if (!backdrop) return
   const before = backdrop
   backdrop = backdropIn({ ...before, ...patch })!
+  const blurs = backdrop.blur !== before.blur
+  if (blurs) backdrop.made = false
   keep()
   draw()
-  if (backdrop.blur !== before.blur) askBlur(backdrop.blur)
+  if (blurs) askBlur(backdrop.blur)
   else reportGrounds()
   tell()
 }
@@ -402,8 +430,7 @@ export function putPicture(ready: Ready) {
   // Another picture keeps where it is shown and how strong; its middle is a new question.
   const { where, dim } = backdrop ?? FIRST
   letGo()
-  wanted = undefined
-  clearTimeout(rest)
+  noBlur()
   backdrop = {
     id: crypto.randomUUID(),
     where,
@@ -413,6 +440,7 @@ export function putPicture(ready: Ready) {
     size: ready.size,
     tone: ready.tone,
     sharp: ready.tone,
+    made: true,
     small: ready.small,
     soft: ready.soft,
   }
@@ -429,8 +457,7 @@ export function putPicture(ready: Ready) {
 export function removeBackdrop() {
   if (!backdrop) return
   letGo()
-  wanted = undefined
-  clearTimeout(rest)
+  noBlur()
   backdrop = undefined
   lost = false
   use(undefined, undefined)
@@ -455,7 +482,7 @@ export async function takeOut(): Promise<(() => void) | undefined> {
   return () => {
     void dataUrlOf(blob).then((picture) => {
       if (backdrop) return
-      backdrop = was
+      backdrop = { ...was, made: was.blur === 0 }
       lost = false
       original = { id: was.id, blob: Promise.resolve(blob) }
       use(URL.createObjectURL(blob), small?.startsWith('blob:') ? undefined : small)
@@ -486,6 +513,10 @@ export function startBackdrop() {
   } catch {
     backdrop = undefined
   }
+  // Closed while the blur was being moved: what is kept has another one, or none yet. It is covered
+  // as the picture itself has to be until the blur is made.
+  const unmade = !!backdrop && !backdrop.made
+  if (backdrop && unmade) backdrop = { ...backdrop, tone: backdrop.sharp }
   const address = backdrop && addressOf(backdrop)
   if (backdrop && !address) {
     // Nothing kept it: a plain browser starts without.
@@ -494,6 +525,11 @@ export function startBackdrop() {
   }
   use(address, address)
   draw()
+  if (backdrop) {
+    // The themes have told the shell theirs just now.
+    reportGrounds()
+    if (unmade) askBlur(backdrop.blur)
+  }
   // Another theme's colours: how much of them it takes is worked out anew.
   onThemes(() => {
     if (!backdrop) return

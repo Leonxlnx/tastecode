@@ -5,7 +5,14 @@ import { BlurIcon, DimIcon, PictureRowIcon, WhereIcon } from '../../settings/Row
 import { Range } from '../home/Range'
 import { FocusPick } from './FocusPick'
 import { PictureError } from './picture'
-import { letGo, removeBackdrop, setBackdrop, takePicture, useBackdrop, type Where } from './store'
+import {
+  editBackdrop,
+  removeBackdrop,
+  setBackdrop,
+  takePicture,
+  useBackdrop,
+  type Where,
+} from './store'
 
 const WHERE: { id: Where; label: string }[] = [
   { id: 'start', label: 'New chat' },
@@ -95,8 +102,7 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
     }
   }
   const over = useHandedOver((files) => void take(files))
-  // Nobody moves the blur any more once the page is left.
-  useEffect(() => letGo, [])
+  useEffect(editBackdrop, [])
 
   const src = preview ?? url
   const there = backdrop && src && !lost

@@ -106,6 +106,30 @@ describe('a background of one’s own', () => {
     expect(localStorage.getItem('yolren.picture.sheet')).toBe(sheet())
   })
 
+  it('covers it as the sharp picture needs until a blur it was closed in the middle of is made', async () => {
+    const weak = { bright: 60, dark: 200, busy: 0, mean: [90, 80, 70] }
+    const share = () => Number(/--bd-ground: rgb\(9 9 9 \/ ([\d.]+)/.exec(sheet())![1])
+    await fresh({ ...KEPT, blur: 40 })
+    const sharp = share()
+    // Made and kept: its own measure counts, and nobody is asked for the picture.
+    await fresh({ ...KEPT, blur: 40, tone: weak })
+    expect(share()).toBeLessThan(sharp)
+    expect(sent).toEqual([])
+    const { setBackdrop } = await fresh({ ...KEPT, tone: weak, sharp: KEPT.tone })
+    setBackdrop({ blur: 40 })
+    await fresh(kept())
+    expect(share()).toBe(sharp)
+    await vi.waitFor(() => expect(sent).toContainEqual({ type: 'background.watch' }))
+  })
+
+  it('tells the window its colour again at the start, after the themes told theirs', async () => {
+    await fresh()
+    expect(grounds).toHaveBeenLastCalledWith({
+      dark: expect.stringMatching(/^#[\da-f]{6}$/i),
+      light: expect.stringMatching(/^#[\da-f]{6}$/i),
+    })
+  })
+
   it('hands a new picture to the host once, and keeps where it shows', async () => {
     const { putPicture, setBackdrop, backdropView } = await fresh()
     putPicture(READY)
