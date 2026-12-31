@@ -298,9 +298,21 @@ describe('a plan mode of the agent that a message to build ends', () => {
     ])
   })
 
-  it('never goes to one that may ask for nothing', async () => {
+  it('goes back to the one it had, not to one that only answers questions', async () => {
+    const to = async (...ids: string[]) =>
+      (await after({ 'session/new': { sessionId: 'sess-1', modes: modes(...ids) } })).map(
+        ({ params }) => (params as { modeId?: string }).modeId,
+      )
+    // Kilo's `ask` changes nothing; a name nobody knows here is right where it was in it.
+    expect(await to('code', 'ask', 'plan')).toEqual(['code'])
+    expect(await to('debug', 'code', 'plan')).toEqual(['debug'])
+    // Opened in its plan mode, nobody saw the one before.
+    expect(await to('plan', 'ask', 'code')).toEqual(['code'])
+  })
+
+  it('never picks one by itself that may ask for nothing', async () => {
     expect(
-      await after({ 'session/new': { sessionId: 'sess-1', modes: modes('yolo', 'plan') } }),
+      await after({ 'session/new': { sessionId: 'sess-1', modes: modes('plan', 'yolo') } }),
     ).toEqual([])
   })
 })

@@ -229,10 +229,11 @@ const START_QUIET_MS = 180_000
 const TIDY_MS = 5_000
 
 /**
- * The agent's own ways to work after its plan mode, the one that asks first. A mode that isn't
- * among them can be one that asks for nothing, which is never chosen for the person.
+ * Where an agent goes from its own plan mode when nobody saw which one it had before. A mode that
+ * isn't among them can be one that asks for nothing, which is never chosen for the person. `ask` is
+ * the last: some mean by it that they only answer questions and change nothing (Kilo).
  */
-const MODES_AFTER_PLAN = ['default', 'ask', 'normal', 'agent', 'code', 'build', 'act']
+const MODES_AFTER_PLAN = ['default', 'normal', 'agent', 'code', 'build', 'act', 'ask']
 
 /** Longest wait for an agent to start and open a probe session. */
 const PROBE_TIMEOUT_MS = 120_000
@@ -441,6 +442,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   #modeValues: string[] = []
   /** The agent's current session mode (`plan`, `default`, …) from mode updates or session open. */
   #agentModeId: string | undefined
+  /** The last mode it was in that wasn't its plan mode: where it goes back to. */
+  #modeBeforePlan: string | undefined
   /** The modes the session named the older way, without a config select. */
   #agentModes: string[] = []
   #streamer: Streamer | undefined
@@ -766,9 +769,14 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   async #leaveAgentPlanMode(rpc: AcpRpc): Promise<void> {
     const bySelect = this.#modeConfigId !== undefined && this.#modeValues.includes('plan')
     const modes = bySelect ? this.#modeValues : this.#agentModes
+    const before = this.#modeBeforePlan
     // One that named no modes knows `default`, as the first agents of the protocol did.
     const mode =
-      modes.length === 0 ? 'default' : MODES_AFTER_PLAN.find((one) => modes.includes(one))
+      modes.length === 0
+        ? 'default'
+        : before && modes.includes(before)
+          ? before
+          : MODES_AFTER_PLAN.find((one) => modes.includes(one))
     if (!mode) return
     try {
       if (bySelect) await this.#setConfigOption(this.#modeConfigId, mode)
@@ -1077,6 +1085,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#modeConfigId = undefined
     this.#modeValues = []
     this.#agentModeId = undefined
+    this.#modeBeforePlan = undefined
     this.#agentModes = []
     this.#reopen = undefined
     this.#completedPromptIds.clear()
@@ -1318,7 +1327,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#modeValues = configOptionValues(select)
     this.#agentModes = (modes?.availableModes ?? []).flatMap(({ id }) => id ?? [])
     const current = modes?.currentModeId ?? select?.currentValue
-    if (typeof current === 'string') this.#agentModeId = current
+    if (typeof current === 'string') this.#noteAgentMode(current)
+  }
+
+  #noteAgentMode(mode: string): void {
+    this.#agentModeId = mode
+    if (mode !== 'plan') this.#modeBeforePlan = mode
   }
 
   /**
@@ -1341,7 +1355,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     if (!mode) return
     this.#modeConfigId = mode.id
     this.#modeValues = configOptionValues(mode)
-    if (typeof mode.currentValue === 'string') this.#agentModeId = mode.currentValue
+    if (typeof mode.currentValue === 'string') this.#noteAgentMode(mode.currentValue)
   }
 
   #recordEffort(data: Pick<NewSessionResult, 'configOptions'> | undefined): void {
@@ -1458,7 +1472,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
 
     if (update.sessionUpdate === 'current_mode_update') {
-      if (update.currentModeId) this.#agentModeId = update.currentModeId
+      if (update.currentModeId) this.#noteAgentMode(update.currentModeId)
       return
     }
     if (update.sessionUpdate === 'config_option_update') {
