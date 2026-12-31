@@ -620,7 +620,7 @@ const ChatRow = memo(function ChatRow({
   keep?: string | undefined
 }) {
   const flow = chatflow({ chat: id, working, queue, points })
-  if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
+  if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} out />
   if (row.kind === 'work')
     return <WorkView row={row} chat={id} gather={gather} under={under} keep={keep} />
   if (row.kind === 'earlier')

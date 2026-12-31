@@ -234,6 +234,72 @@ describe('a turn under way', () => {
     ])
   })
 
+  it('leaves a step you opened where it is as it ends, until you close it or the line', async () => {
+    await state('running')
+    await history([asked('u1', 'Fix the login'), ran('s1', 'pnpm build', { output: 'built' })])
+    await draw()
+    await press('Runpnpm build')
+    await event({ item: ran('s2', 'pnpm lint') })
+    expect(lines()).toEqual(['Ran 2 commands', 'Runpnpm build'])
+    expect(inSight(page.querySelector('.yl-tl__out')!)).toBe(true)
+    // Closed, it is one of the two.
+    await press('Runpnpm build')
+    expect(lines()).toEqual(['Ran 2 commands'])
+    // Closed with the line over it, it goes as well.
+    await press('Ran 2 commands')
+    await press('Runpnpm build')
+    await press('Ran 2 commands')
+    expect(lines()).toEqual(['Ran 2 commands'])
+  })
+
+  it('folds nothing away that you have in hand, until it has left the view', async () => {
+    vi.useFakeTimers()
+    // Everything stands in the view, from its top on.
+    let bottom = 100
+    const rect = () => ({ top: 0, bottom, height: bottom, left: 0, right: 0, width: 0 }) as DOMRect
+    const spies = [
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(rect),
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(rect),
+    ]
+    const pass = async () => {
+      // It looks, and then what leaves folds up.
+      for (let turn = 0; turn < 3; turn++) await act(async () => void vi.advanceTimersByTime(1000))
+    }
+    try {
+      await state('running')
+      await history(WORK)
+      await draw()
+      const before = lines()
+      const node = [...page.querySelectorAll('.yl-say')].filter(inSight).at(-1)!
+      document.getSelection()!.selectAllChildren(node)
+      await event({ item: said('x3', 'Now the tests.') })
+      await pass()
+      expect(lines()).toEqual([...before, 'Now the tests.'])
+      expect(document.getSelection()!.toString()).toBe('It reads the values too late.')
+      document.getSelection()!.removeAllRanges()
+      await pass()
+      expect(lines()).toEqual(['Earlier · 4 steps', 'Now the tests.'])
+
+      await event({ item: ran('s5', 'pnpm test', { output: '3 passed' }) })
+      await press('Runpnpm test')
+      await event({ item: said('x4', 'All of them pass.') })
+      await pass()
+      expect(lines()).toEqual([
+        'Earlier · 4 steps',
+        'Now the tests.',
+        'Runpnpm test',
+        'All of them pass.',
+      ])
+      bottom = 0
+      await pass()
+      expect(lines()).toEqual(['Earlier · 5 steps', 'All of them pass.'])
+    } finally {
+      spies.forEach((spy) => spy.mockRestore())
+      document.getSelection()!.removeAllRanges()
+      vi.useRealTimers()
+    }
+  })
+
   it('gives a step a row of its own only once it takes a while', async () => {
     vi.useFakeTimers({ now: 1_000_000 })
     try {
