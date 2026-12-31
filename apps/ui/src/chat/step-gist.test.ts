@@ -16,6 +16,9 @@ describe('what a command does', () => {
     expect(gistOf('cat src/a.ts b.ts').files).toEqual(['src/a.ts', 'b.ts'])
     expect(said('cat a b c d e')).toBe('read: 5 files')
     expect(said('cat "my notes.md" 2>/dev/null')).toBe('read: my notes.md')
+    expect(said("sed -n '1,60p' src/a.ts && sed -n '60,140p' src/a.ts && cat b.ts")).toBe(
+      'read: a.ts, b.ts',
+    )
   })
 
   it('is searching, by what it looks for and where', () => {
@@ -39,6 +42,32 @@ describe('what a command does', () => {
     expect(said('ls src/chat')).toBe('list: in chat')
     expect(said('rg --files src')).toBe('list: in src')
     expect(said("find . -name '*.png' -maxdepth 2")).toBe('list: *.png')
+    expect(
+      said(
+        "Get-ChildItem -Recurse -Filter *.ts src | Where-Object { $_.FullName -notmatch 'dist|out' } | ForEach-Object { $_.Name }",
+      ),
+    ).toBe('list: *.ts in src')
+    expect(said("rg --files src | sed -n '1,40p'")).toBe('list: in src')
+  })
+
+  it('names what is done with the output, and leaves out what only picks from it', () => {
+    expect(said('cat fix.patch | git apply --3way')).toBe('run: cat fix.patch | git apply')
+    expect(said('Get-ChildItem *.log | Sort-Object Length | Remove-Item -Force')).toBe(
+      'run: Get-ChildItem *.log | Remove-Item',
+    )
+    expect(said('rg -l old src | xargs sed -i s/old/new/')).toBe('run: rg -l old src | xargs sed')
+    expect(said('pnpm build 2>&1 | tee build.log')).toBe('run: pnpm build')
+    expect(said('curl -s https://example.com/a.json | jq -r .tag')).toBe(
+      'run: curl -s https://example.com/a.json',
+    )
+    expect(said('cat a.sql | psql && git status')).toBe('run: cat a.sql | psql, git status')
+    // Not understood: up to its first pipe, with a sign that more follows.
+    expect(
+      said("Get-Content $p | ForEach-Object { if ($i -ge 200) { '{0}: {1}' -f $i, $_ }; $i++ }"),
+    ).toBe('run: Get-Content $p …')
+    expect(said('for f in $(git diff | head); do echo "$f"; done')).toBe(
+      'run: for f in $(git diff | head); do echo "$f"; done',
+    )
   })
 
   it('is running a command by its first useful words, without what its output goes through', () => {
@@ -57,6 +86,14 @@ describe('what a command does', () => {
     )
   })
 
+  it('does not take the code of a script for its name', () => {
+    expect(said("node -e \"const a = require('fs'); a.rmSync('x')\"")).toBe('run: node script')
+    expect(said('python3 -c "import json; print(1)" | head')).toBe('run: python3 script')
+    expect(said('python -')).toBe('run: python script')
+    expect(said('node scripts/shoot.mjs -e x')).toBe('run: node scripts/shoot.mjs -e x')
+    expect(said('perl -v')).toBe('run: perl -v')
+  })
+
   it('never calls something a look that does more', () => {
     for (const command of [
       'cat a.ts > b.ts',
@@ -68,6 +105,13 @@ describe('what a command does', () => {
       'rg -l old | xargs sed -i s/old/new/',
       'Get-ChildItem *.log | ForEach-Object { Remove-Item $_ }',
       'ls $(rm x)',
+      "Get-ChildItem -Recurse -Filter '*.log' $env:TEMP | Remove-Item -Force",
+      'Get-ChildItem *.log | Where-Object { Remove-Item $_ }',
+      'cat fix.patch | git apply --3way',
+      'cat deploy.txt | bash',
+      'cat names.txt | sort -o names.txt',
+      'echo key=1 > .env; cat .env',
+      'echo y | npx create-thing; ls',
       'cat a.ts …',
     ])
       expect(gistOf(command).does, command).toBe('run')

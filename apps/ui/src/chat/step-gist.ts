@@ -27,10 +27,12 @@ const LOOKED_AT = 600
 /** The longest object of a line. */
 const MOST = 72
 
-/** The statements of a command line, each as the parts of its pipe, each as its words without
-    quotes. Undefined where it does more than run programs in a row (a loop, a script block, a
-    value worked out first, a text typed in): such a one is only told by its start. */
 type Part = { words: string[]; from: number; to: number }
+
+/** The statements of a command line, each as the parts of its pipe, each as its words without
+    quotes; a script block (`Where-Object { $_.Length -gt 1 }`) is one word. Undefined where it does
+    more than run programs in a row (a loop, a value worked out first, a text typed in): such a one
+    is only told by its start. */
 function statementsOf(line: string): Part[][] | undefined {
   const all: Part[][] = []
   let pipe: Part[] = []
@@ -83,6 +85,14 @@ function statementsOf(line: string): Part[][] | undefined {
       at = end
       continue
     }
+    // Only as a word of its own after a program: `{ a; b; }` and `${x}` are something else.
+    if (char === '{' && word === undefined && words.length > 0) {
+      const end = line.indexOf('}', at)
+      if (end < 0 || /[({`]/.test(line.slice(at + 1, end))) return undefined
+      word = line.slice(at, end + 1)
+      at = end
+      continue
+    }
     if (/[(){}`]/.test(char) || (char === '<' && line[at + 1] === '<')) return undefined
     word = (word ?? '') + char
   }
@@ -107,6 +117,33 @@ const SAYS = /^(?:echo|printf|write-(?:host|output)|cd|set-location|pwd|true|sle
 const READS = /^(?:cat|bat|type|get-content|gc|head|tail|less|more|nl)$/i
 const SEARCHES = /^(?:rg|grep|egrep|fgrep|ag|ack|findstr|select-string|sls)$/i
 const LISTS = /^(?:ls|dir|ll|tree|get-childitem|gci|fd|find)$/i
+/** What output can go through without anything done with it: programs that pick from it, order it or
+    count it. */
+const PICKS =
+  /^(?:head|tail|sort|uniq|wc|cut|tr|nl|cat|bat|column|less|more|jq|rg|grep|egrep|fgrep|findstr|select-string|sls|select-object|select|where-object|where|sort-object|measure-object|measure|group-object|convertfrom-json|format-(?:table|list|wide)|ft|fl|out-(?:string|host))$/i
+/** And where it is only kept or dropped. */
+const KEEPS = /^(?:tee|tee-object|out-null|out-file|set-clipboard|clip)$/i
+
+/** Whether a part of a pipe only picks from what comes: not `sort -o a.txt`, not
+    `Where-Object { Remove-Item $_ }`. */
+function onlyPicks(words: string[]): boolean {
+  const [first = '', ...rest] = words
+  const program = nameOf(first).replace(/\.exe$/i, '')
+  // `ForEach-Object { $_.FullName }`, `sed -n '1,40p'`
+  if (/^(?:foreach-object|%)$/i.test(program))
+    return /^\{\s*\$_(?:\.\w+)*\s*\}$/.test(rest.join(' '))
+  if (/^sed$/i.test(program)) return rest[0] === '-n' && PRINTS.test(rest[1] ?? '')
+  if (!PICKS.test(program)) return false
+  return !rest.some(
+    (word) =>
+      /^(?:-o|--output(?:=.*)?)$/.test(word) ||
+      (word.startsWith('{') &&
+        /[;=|&]|(?:^|\s)[a-z]+-[a-z]+/i.test(word.slice(1).replace(/'[^']*'|"[^"]*"/g, ''))),
+  )
+}
+/** The lines `sed -n` prints, and nothing else it can be told to do. */
+const PRINTS = /^[\d,$;\sp]+$/
+
 /** Flags of theirs that have a value of their own after them. */
 const TAKES = {
   read: /^-(?:n|c|totalcount|tail|head|first|last|encoding|readcount|delimiter)$/i,
@@ -165,7 +202,7 @@ function lookOf(words: string[]): Gist | undefined {
   if (program === 'git' && rest[0] === 'ls-files') return { does: 'list', object: '' }
   if (/^sed$/i.test(program)) {
     // `sed -n '1,80p' file` reads some lines of it; any other sed changes something.
-    if (rest[0] !== '-n' || !/^[\d,$;\sp]+$/.test(rest[1] ?? '')) return undefined
+    if (rest[0] !== '-n' || !PRINTS.test(rest[1] ?? '')) return undefined
     return readOf(rest.slice(2))
   }
   if (READS.test(program)) return readOf(argumentsOf(rest, TAKES.read))
@@ -192,7 +229,9 @@ function lookOf(words: string[]): Gist | undefined {
   return undefined
 }
 
-function readOf(files: string[]): Gist | undefined {
+/** `said`: a file read in two pieces is one file. */
+function readOf(said: string[]): Gist | undefined {
+  const files = [...new Set(said)]
   if (files.length === 0) return undefined
   return {
     does: 'read',
@@ -212,9 +251,18 @@ function shortOf(words: string[]): string {
     const told = rest.find((word) => /^[a-z][\w:.-]*$/i.test(word))
     return told ? `${program} ${told}` : program
   }
-  const on = rest.find((word) => !isFlag(word))
+  const on = rest.find((word) => !isFlag(word) && !word.startsWith('{'))
   return on ? `${program} ${nameOf(on)}` : program
 }
+
+/** The parts of a pipe that do something with what comes out of its first ("git apply", "xargs rm"):
+    a line that leaves them out would say less than what happens. */
+const actsOf = (pipe: Part[]) =>
+  pipe
+    .slice(1)
+    .filter(({ words }) => !onlyPicks(words) && !KEEPS.test(nameOf(words[0]!)))
+    .map(({ words }) => ` | ${shortOf(words)}`)
+    .join('')
 
 const kept = new Map<string, Gist>()
 const KEPT = 500
@@ -230,29 +278,51 @@ export function gistOf(command: string): Gist {
   return found
 }
 
+/** A program given to an interpreter with the command itself (`node -e "…"`, `python - <<EOF`): its
+    code is no name for it. */
+const TYPED =
+  /^(?:"[^"]*[\\/])?(python[\d.]*|py|node|bun|deno|ruby|perl|php)(?:\.exe)?"?\s+(?:-|-c|-e|-p|-pe|--eval|--print|eval)(?=\s|$)/i
+
+/** A line up to what its output is first put through; `…` where something is. */
+function beforePipe(line: string): string {
+  let quote = ''
+  let deep = 0
+  for (let at = 0; at < line.length; at++) {
+    const char = line[at]!
+    if (quote) {
+      if (char === quote) quote = ''
+    } else if (char === '"' || char === "'") quote = char
+    else if (/[({]/.test(char)) deep++
+    else if (/[)}]/.test(char)) deep--
+    else if (char === '|' && deep === 0) {
+      if (line[at + 1] === '|') at++
+      else return at === 0 ? line : `${line.slice(0, at).trim()} …`
+    }
+  }
+  return line
+}
+
 function workOut(command: string): Gist {
   const more = command.endsWith(' …')
   const line = command.replace(/ ?…$/, '').slice(0, LOOKED_AT).trim()
-  const begins = firstWords(line, MOST)
-  const start: Gist = {
-    does: 'run',
-    object: more && !begins.endsWith('…') ? `${begins} …` : begins,
-  }
+  const typed = TYPED.exec(line)?.[1]
+  if (typed) return { does: 'run', object: `${typed.toLowerCase()} script` }
+  const whole = (words: string) => (more && !words.endsWith('…') ? `${words} …` : words)
+  const start: Gist = { does: 'run', object: whole(firstWords(line, MOST)) }
   const statements = statementsOf(line)
   // More than its first line, or what it was cut to: what follows may do anything.
-  if (!statements || statements.length === 0 || more) return start
-  const doing = statements.filter((pipe) => !SAYS.test(nameOf(pipe[0]!.words[0]!)))
+  if (!statements || more) return { does: 'run', object: whole(firstWords(beforePipe(line), MOST)) }
+  if (statements.length === 0) return start
+  // `echo x > a.txt` writes a file, `echo y | program` runs one.
+  const doing = statements.filter(
+    (pipe) =>
+      pipe.length > 1 || !SAYS.test(nameOf(pipe[0]!.words[0]!)) || !withoutOutput(pipe[0]!.words),
+  )
   if (doing.length === 0) return start
   const looks = doing.map((pipe) => {
     const words = pipe.map((part) => withoutOutput(part.words))
-    // `tee`, `xargs rm`: what comes out of a look can be put to work.
-    if (
-      words.some(
-        (part) =>
-          !part || /^(?:tee|xargs|foreach-object|%|out-file|set-content)$/i.test(part[0] ?? ''),
-      )
-    )
-      return undefined
+    // `xargs rm`, `git apply`, `Remove-Item`: what comes out of a look can be put to work.
+    if (words.some((part, at) => !part || (at > 0 && !onlyPicks(part)))) return undefined
     return lookOf(words[0]!)
   })
   const [first] = looks
@@ -267,9 +337,10 @@ function workOut(command: string): Gist {
     const [part] = doing[0]!
     // Said as it was typed, up to where its output goes.
     const said = line.slice(part!.from, part!.to).replace(NOWHERE, '')
-    return { does: 'run', object: firstWords(said, MOST) }
+    const acts = actsOf(doing[0]!)
+    return { does: 'run', object: `${firstWords(said, acts ? 40 : MOST)}${acts}` }
   }
-  const names = [...new Set(doing.map((pipe) => shortOf(pipe[0]!.words)))]
+  const names = [...new Set(doing.map((pipe) => shortOf(pipe[0]!.words) + actsOf(pipe)))]
   return {
     does: 'run',
     object: names.length > 3 ? `${names.slice(0, 3).join(', ')} and more` : names.join(', '),

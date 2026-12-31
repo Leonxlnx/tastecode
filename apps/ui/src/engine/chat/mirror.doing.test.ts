@@ -33,7 +33,7 @@ describe('the line over the chat box while a step runs', () => {
     const line = (command: string) =>
       doingAfter([started, step({ id: 'r', type: 'command', command })])
     const node = 'node -e "setTimeout(() => {}, 9)"'
-    expect(line(`Set-Location 'C:\\work\\another site'; ${node}`)).toBe(`Running ${node}`)
+    expect(line(`Set-Location 'C:\\work\\another site'; ${node}`)).toBe('Running node script')
     expect(line('cd "/srv/another site" && npm test')).toBe('Running npm test')
     expect(line('cd /srv/site\nnpm test')).toBe('Running npm test')
     expect(line('cd /srv/site\nnpm test\nnpm run lint')).toBe('Running npm test …')
