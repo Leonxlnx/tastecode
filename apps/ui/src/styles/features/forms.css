@@ -85,6 +85,8 @@
   min-height: 74px;
   max-height: min(320px, 44vh);
   padding: 2px var(--f-form-pad) 12px;
+  /* More than it shows goes on under the choices, and does not end at them as if that were all. */
+  mask-image: linear-gradient(#000 calc(100% - 12px), transparent);
   overflow-y: auto;
   overscroll-behavior: contain;
   resize: none;
@@ -370,6 +372,11 @@
 
 .f-form__step > :is(.f-form__choices, .f-form__hint, .yl-set__ask) {
   padding: 0 var(--f-form-pad) 2px calc(var(--f-form-pad) + 22px);
+}
+
+.f-form__step > .f-form__choices + .f-form__drop + .f-form__hint,
+.f-form__step > .f-form__choices + .f-form__hint {
+  padding-top: 3px;
 }
 
 /* A step that begins with a choice: its number stands beside that. */

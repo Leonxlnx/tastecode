@@ -400,6 +400,11 @@ describe('Settings › Schedules', () => {
     expect(step(3).textContent).toContain('In the same chat')
     expect(step(3).textContent).toContain('Asks me first')
 
+    // Its own words are the first of the steps.
+    const numbers = () =>
+      [...el.querySelectorAll('form .f-form__number')].map((one) => one.textContent)
+    expect(numbers()).toEqual(['1', '2', '3'])
+
     await act(async () => button('Add a step').click())
     // A step without words can't be saved.
     expect(button('Save').hasAttribute('disabled')).toBe(true)

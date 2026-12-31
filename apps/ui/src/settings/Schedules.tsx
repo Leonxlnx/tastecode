@@ -7,10 +7,10 @@
  *   Pause or Resume, Edit and Remove (asked first in place). A run with steps says where it
  *   stands, with Go on and End run where it waits for you; one that a webhook starts shows its
  *   address when asked, since that is a secret.
- * - "New schedule" unfolds a plain form where it stands: what to do, then a row each for the
- *   project, how often, the time, the model and the mode. It is named by its first words; an edit
- *   can rename it. Further steps are there when asked for. Full access asks for a confirmation,
- *   since nobody is there to watch the run.
+ * - "New schedule" turns into the form to write one on (Form.tsx): what to do, and under it how
+ *   often, when, in which project, with which model and mode, as one sentence of small buttons.
+ *   It goes by its first words until it is given a name. Further steps are there when asked for.
+ *   Full access asks for a confirmation, since nobody is there to watch the run.
  *
  * The server keeps and runs them, also with no window open (engine/schedules/service.ts).
  */
@@ -785,15 +785,22 @@ function ScheduleForm({
     >
       {/* Until it is given one it goes by its first words. */}
       <Title value={name} placeholder="Name (optional)" onChange={setName} />
-      <Text
-        label="Prompt"
-        value={prompt}
-        placeholder="What should it do?"
-        focus
-        // With steps after it, it is one of them.
-        small={steps.length > 0}
-        onChange={setPrompt}
-      />
+      {/* With steps after it, it is the first of them. */}
+      <div className={steps.length > 0 ? 'f-form__step' : undefined}>
+        {steps.length > 0 && (
+          <span className="f-form__number" aria-hidden>
+            1
+          </span>
+        )}
+        <Text
+          label="Prompt"
+          value={prompt}
+          placeholder="What should it do?"
+          focus
+          small={steps.length > 0}
+          onChange={setPrompt}
+        />
+      </div>
       <FoldEach items={steps} keyOf={(step) => String(step.key)}>
         {(step) => (
           <StepFields
