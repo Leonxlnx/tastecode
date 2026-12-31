@@ -220,7 +220,8 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Everywhere', words: 'keys hotkeys keyboard shortcut zoom' },
     { label: 'Tabs', words: 'new tab close tab next tab' },
     { label: 'Chat', words: 'send new line stop commands find' },
-    { label: 'Right panel', words: 'files changes terminal browser' },
+    { label: 'Sidebar', words: 'choose select several chats all delete rename project' },
+    { label: 'Right panel', words: 'files changes tasks terminal browser' },
     { label: 'Files', words: 'go to file save rename find line' },
   ],
   about: [

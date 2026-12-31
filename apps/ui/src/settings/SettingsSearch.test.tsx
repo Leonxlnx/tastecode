@@ -118,6 +118,8 @@ describe('Settings search index', () => {
     // By the name of one that is not there yet, or of how it is spoken to.
     for (const said of ['acp', 'devin', 'gemini'])
       expect(where(said), said).toEqual(['agents:Add agents'])
+    expect(where('select several')).toEqual(['shortcuts:Sidebar'])
+    expect(where('tasks')).toContain('shortcuts:Right panel')
     // What is called that comes before what has only to do with it.
     expect(where('log')[0]).toBe('about:Keep an error log')
     // The newer settings too (t-first, 19 Dec: "reply" found nothing).
