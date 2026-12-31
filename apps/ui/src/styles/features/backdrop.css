@@ -123,6 +123,16 @@ html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-views .yl-on {
   opacity: var(--bd-chat-share);
 }
 
+/* A plate of the page's own grey is lost on a picture of the same grey: what you wrote stands on a
+   breath of the words' colour, and the lines of a table are drawn with it. */
+html[data-backdrop='app'] .nd[data-shows='chat'] .yl-msg__bubble {
+  background: color-mix(in srgb, var(--nd-text) 9%, transparent);
+}
+
+html[data-backdrop='app'] .nd[data-shows='chat'] .yl-md :is(th, td) {
+  border-bottom-color: color-mix(in srgb, var(--nd-text) 13%, transparent);
+}
+
 /* What fades out at the top of a chat goes into the colour the picture has there from far away. */
 html[data-backdrop='app'] .nd[data-shows='chat'] :is(.yl-edge, .yl-now) {
   --nd-main-bg: var(--bd-flat-chat);

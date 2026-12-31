@@ -52,7 +52,7 @@
 }
 
 .f-scene__side > .f-set__choose {
-  margin: 0 0 0 -9px;
+  margin: 0;
 }
 
 .f-scene button {
@@ -328,7 +328,7 @@
 }
 
 [data-pictured] .f-mini__asked {
-  background: color-mix(in srgb, var(--m-text) 10%, transparent);
+  background: color-mix(in srgb, var(--m-text) 9%, transparent);
 }
 
 .f-mini__answer {
