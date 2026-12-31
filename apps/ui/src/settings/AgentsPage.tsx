@@ -289,8 +289,9 @@ function VersionRow({
   about: string | undefined
 }) {
   const setup = useSetup()
-  /** The state it was asked in: any later one has the answer. */
-  const [asked, setAsked] = useState<AgentsSetup | null>(null)
+  /** The state it was asked in: any later one has the answer. Without a network there is none to
+      wait for. */
+  const [asked, setAsked] = useState<AgentsSetup | 'offline' | null>(null)
   const looking = asked === setup
   return (
     <SettingRow
@@ -299,7 +300,13 @@ function VersionRow({
       info={about}
       detail={
         asked && (
-          <span role="status">{looking ? 'Looking for a newer one' : 'No newer one found'}</span>
+          <span role="status">
+            {looking
+              ? 'Looking for a newer one'
+              : asked === 'offline'
+                ? 'No internet connection'
+                : 'No newer one found'}
+          </span>
         )
       }
     >
@@ -310,6 +317,7 @@ function VersionRow({
           aria-label={`Look for an update of ${agent.name}`}
           disabled={looking}
           onClick={() => {
+            if (navigator.onLine === false) return setAsked('offline')
             setAsked(setup)
             checkUpdates()
           }}

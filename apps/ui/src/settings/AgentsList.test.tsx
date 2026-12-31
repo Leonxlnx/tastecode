@@ -336,6 +336,26 @@ describe('Settings › Agents: newer versions', () => {
     expect(line()?.textContent).toBe('Claude Code updated to 2.1.358')
   })
 
+  it('are not said to be none while there is no network to look with', () => {
+    state.agents = [{ ...claude, version: '2.1.350' }]
+    show()
+    press(page.querySelector('[data-agent="claude-code"] button.f-set__go'))
+    const look = () => press(page.querySelector('[aria-label="Look for an update of Claude Code"]'))
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    try {
+      look()
+      expect(page.textContent).toContain('No internet connection')
+      // Nothing was asked: an answer without a network would take away what is known to be out.
+      expect(done).toEqual([])
+    } finally {
+      online.mockRestore()
+    }
+    look()
+    expect(page.textContent).toContain('Looking for a newer one')
+    become({})
+    expect(page.textContent).toContain('No newer one found')
+  })
+
   it('that can’t be put in from here lead to their page', () => {
     state.agents = [claude]
     state.setup = {
