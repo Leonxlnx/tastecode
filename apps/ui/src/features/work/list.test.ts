@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import type { ChatHelper, ChatItem } from '@yolren/contracts'
+import type { ChatHelper, ChatItem, ScheduledChat } from '@yolren/contracts'
 import type { Task } from '../../tasks'
 import { asksOf } from '../subagents/asked'
-import { endedByDay, FIRST_ROWS, gather, runningByChat, type Work } from './list'
+import { endedByDay, FIRST_ROWS, gather, runningByChat, scheduledRuns, type Work } from './list'
 
 const now = new Date(2026, 11, 30, 14, 0).getTime()
 const HOUR = 3_600_000
@@ -28,7 +28,7 @@ const helper = (item: string, at: number, more: Partial<ChatHelper> = {}): ChatH
 })
 const all = (tasks: Task[], helpers: Record<string, ChatHelper[]> = {}) =>
   gather(tasks, new Map(Object.entries(helpers)), (chat) => `Chat ${chat}`)
-const name = (one: Work) => one.helper?.item ?? one.task!.id
+const name = (one: Work) => one.helper?.item ?? one.task?.id ?? one.run!.name
 const running = (work: Work[], here: string | null) =>
   runningByChat(work, here).map((group) => [group.from, group.work.map(name)])
 const days = (work: Work[], here: string | null, asks = NO_ASKS, whole?: Set<string>) =>
@@ -69,6 +69,40 @@ describe('what runs now', () => {
     expect(running(all([flow], { y: [row] }), 'x')).toEqual([
       ['Chat x', ['w1']],
       ['Chat y', ['call-1']],
+    ])
+  })
+})
+
+describe('the runs of schedules', () => {
+  const started = { outcome: 'started' as const, due: 1, at: 7, chat: 'c' }
+  const of = (state: 'running' | 'idle', more: Partial<ScheduledChat>) =>
+    scheduledRuns(
+      [
+        { id: 's', name: 'Nightly', agent: 'codex', model: 'm', last: started, ...more },
+      ] as ScheduledChat[],
+      new Map([['c', { state }]]),
+    )
+
+  it('are those that go on, or wait for your go-ahead', () => {
+    const run = { id: 's', chat: 'c', name: 'Nightly', agent: 'codex', model: 'm', at: 7 }
+    expect(of('running', {})).toEqual([{ ...run, needs: false }])
+    expect(of('idle', {})).toEqual([])
+    // What its chat does after the run is no longer the schedule's.
+    expect(of('running', { last: { ...started, over: true } })).toEqual([])
+    const skipped = { outcome: 'skipped' as const, due: 1, at: 7, reason: 'late' as const }
+    expect(of('running', { last: skipped })).toEqual([])
+    const at = (state: 'running' | 'asking' | 'stopped') =>
+      of('idle', { progress: { step: 2, of: 3, state, chat: 'c' } })
+    expect(at('running')).toEqual([{ ...run, needs: false, step: 'Step 2 of 3' }])
+    expect(at('asking')).toEqual([{ ...run, needs: true, step: 'Step 2 of 3' }])
+    expect(at('stopped')).toEqual([])
+  })
+
+  it('stand under a line of their own', () => {
+    const work = gather([task('dev', 'x', undefined)], new Map(), (chat) => chat, of('running', {}))
+    expect(running(work, 'x')).toEqual([
+      ['Chat x', ['dev']],
+      ['Schedules', ['Nightly']],
     ])
   })
 })

@@ -76,8 +76,24 @@
   color: var(--nd-text-2);
 }
 
-.f-work__facts > code {
+.f-work__facts code {
   font: 400 11.5px / 15px var(--font-mono);
+}
+
+/* A long command leaves room for the chat it runs for. */
+.f-work__facts:has(> .f-work__of) {
+  display: flex;
+}
+
+.f-work__facts > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.f-work__facts > .f-work__of {
+  min-width: 40%;
+  white-space: pre;
 }
 
 .f-work__of > svg {

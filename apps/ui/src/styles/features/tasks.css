@@ -45,6 +45,7 @@
 }
 
 .yl-tasks__clear {
+  flex: none;
   height: 24px;
   /* Its words end where the times under it do. */
   margin: -4px -7px -4px auto;
@@ -52,6 +53,7 @@
   color: var(--nd-text-3);
   font-weight: 400;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .yl-tasks__more {

@@ -1,6 +1,7 @@
 /**
  * Agents and tasks (the Tasks tab): everything that works beside a chat, in one list. What runs
- * now on top, by chat and newest first: subagents, workflows, commands left running. Under it the
+ * now on top, by chat and newest first: subagents, workflows, commands left running, and the runs
+ * of schedules, which are chats of their own. Under it the
  * to-do list the open chat's agent keeps, then what ended, by day.
  *
  * Each row says what it is by its mark and its first word, then what is known of it, always in the
@@ -24,9 +25,10 @@ import {
   runningByChat,
   type Batch,
   type ChatWork,
+  type ScheduledRun,
   type Work,
 } from '../features/work/list'
-import { HelperMark, Progress, TaskMark } from '../features/work/parts'
+import { HelperMark, Progress, RunMark, TaskMark, useModelName } from '../features/work/parts'
 import { clearHelpers, useWork } from '../features/work/store'
 import {
   doingOf,
@@ -44,7 +46,7 @@ import {
   taskKind,
 } from '../features/work/words'
 import { Flipping } from '../Flipping'
-import { ChatIcon, StopIcon } from '../icons'
+import { ChatIcon, HistoryIcon, StopIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { askTab } from '../tabAsk'
@@ -157,6 +159,8 @@ export function TasksPane({ active, chat }: PaneProps) {
         open={openIds.has(one.id)}
         onToggle={toggle}
       />
+    ) : one.run ? (
+      <RunRow key={one.id} id={one.id} run={one.run} />
     ) : (
       <HelperRow
         key={one.id}
@@ -309,10 +313,10 @@ function ChatHead({ of, here }: { of: ChatWork; here: string | null }) {
   const words = (
     <>
       <span className="f-work__mark">
-        <ChatIcon size={14} />
+        {of.work[0]?.run ? <HistoryIcon size={14} /> : <ChatIcon size={14} />}
       </span>
       <span className="f-work__chatname">{own ? 'This chat' : of.from}</span>
-      <span className="yl-tasks__note">{of.work.length}</span>
+      {of.work.length > 1 && <span className="yl-tasks__note">{of.work.length}</span>}
     </>
   )
   return (
@@ -350,14 +354,16 @@ function Facts({
 }) {
   return (
     <span className="f-work__facts">
-      <span className="f-work__kind">{kind}</span>
-      {facts?.map((fact) => ` · ${fact}`)}
-      {command && (
-        <>
-          {' · '}
-          <code>{command}</code>
-        </>
-      )}
+      <span>
+        <span className="f-work__kind">{kind}</span>
+        {facts?.map((fact) => ` · ${fact}`)}
+        {command && (
+          <>
+            {' · '}
+            <code>{command}</code>
+          </>
+        )}
+      </span>
       {chat && (
         <span className="f-work__of">
           {' · '}
@@ -503,6 +509,27 @@ const HelperRow = memo(function HelperRow({
     </div>
   )
 })
+
+/** A run of a schedule that goes on: a chat of its own, which it opens. */
+function RunRow({ id, run }: { id: string; run: ScheduledRun }) {
+  const model = useModelName(run.agent, run.model)
+  return (
+    <div className="yl-task f-work" data-flip={id} data-status="running">
+      <div className="yl-task__row">
+        <button className="yl-task__main" onClick={() => openChat(run.chat)}>
+          <RunMark run={run} />
+          <Words
+            title={run.name}
+            when={run.needs ? NEEDS_YOU : <Clock since={run.at} />}
+            end={run.needs ? 'needs' : 'running'}
+          >
+            <Facts kind="Scheduled chat" facts={[model, run.step ?? ''].filter(Boolean)} />
+          </Words>
+        </button>
+      </div>
+    </div>
+  )
+}
 
 /** Many subagents one of your messages started, all ended: one row, which opens to each. */
 function BatchRow({

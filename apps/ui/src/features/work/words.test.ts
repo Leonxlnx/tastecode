@@ -87,10 +87,15 @@ describe('a workflow', () => {
   it('says the phase that is at work, else the next', () => {
     const phases = ['Map', 'Review', 'Verify']
     const agents = [agent('a', 'done', 0), agent('b', 'queued', 2), agent('c', 'running', 1)]
-    expect(doingOf(helper({ workflow: flow({ phases, agents }) }))).toBe('Review')
-    expect(doingOf(helper({ workflow: flow({ phases, agents: agents.slice(0, 2) }) }))).toBe(
-      'Verify',
-    )
+    const now = (more: Partial<ChatWorkflow>) => doingOf(helper({ workflow: flow(more) }))
+    expect(now({ phases, agents })).toBe('Phase 2 of 3 · Review')
+    expect(now({ phases, agents: agents.slice(0, 2) })).toBe('Phase 3 of 3 · Verify')
+    expect(
+      now({
+        phases: ['Look'],
+        agents: agents.slice(0, 1).map((one) => ({ ...one, state: 'running' as const })),
+      }),
+    ).toBe('Look')
     expect(doingOf(helper({ workflow: flow({ phases }), report: 'Starting' }))).toBe('Starting')
   })
 

@@ -93,9 +93,10 @@ export function phaseNow(workflow: ChatWorkflow): number | undefined {
     where neither is known. */
 export function doingOf(helper: ChatHelper): string {
   if (helper.workflow) {
+    const { phases = [] } = helper.workflow
     const phase = phaseNow(helper.workflow)
-    const name = phase === undefined ? undefined : helper.workflow.phases?.[phase]
-    if (name) return name
+    const name = phase === undefined ? undefined : phases[phase]
+    if (name) return phases.length > 1 ? `Phase ${phase! + 1} of ${phases.length} · ${name}` : name
   }
   return firstLine(helper.report) ?? helper.now ?? ''
 }

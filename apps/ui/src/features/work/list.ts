@@ -3,16 +3,31 @@
  * one's first; then what ended, by day, the open chat's before the others'. The newest first in
  * each. Pure; the hooks that gather it are store.ts.
  */
-import type { ChatHelper } from '@yolren/contracts'
+import type { AgentId, ChatHelper, ChatSummary, ScheduledChat } from '@yolren/contracts'
 import { dayHead } from '../../when'
 import type { Task } from '../../tasks'
 import { endOf as helperEnd, type Asks } from '../subagents/asked'
 
-/** A subagent or a workflow of a chat, or a task its agent left running. */
+/** A run of a schedule, while it is not over: a chat of its own, which no other one waits for. */
+export type ScheduledRun = {
+  id: string
+  /** The chat it runs in. */
+  chat: string
+  name: string
+  agent: AgentId
+  /** The agent's own id for it; '': its default. */
+  model: string
+  at: number
+  needs: boolean
+  /** Of a run with steps: "Step 2 of 3". */
+  step?: string
+}
+
+/** A subagent or a workflow of a chat, a task its agent left running, or a schedule's run. */
 export type Work = {
   /** The same while it runs and after. */
   id: string
-  /** None: an example. */
+  /** The chat it works for. None: an example, or a schedule's run. */
   chat: string | undefined
   /** That chat's title. */
   from: string
@@ -20,7 +35,11 @@ export type Work = {
   at: number
   /** When it ended. */
   end: number
-} & ({ helper: ChatHelper; task?: undefined } | { task: Task; helper?: undefined })
+} & (
+  | { helper: ChatHelper; task?: undefined; run?: undefined }
+  | { task: Task; helper?: undefined; run?: undefined }
+  | { run: ScheduledRun; helper?: undefined; task?: undefined }
+)
 
 /** Many subagents one of your messages started, once they ended: one row for all of them. */
 export type Batch = {
@@ -38,15 +57,43 @@ export const FIRST_ROWS = 12
 /** Fewer subagents than this stay rows of their own. */
 const BATCH = 4
 
+/** The line over the schedules' runs, where a chat's title stands over what works for it. */
+export const SCHEDULES = 'Schedules'
+
 export const helperId = (chat: string, item: string) => `helper ${chat} ${item}`
+
+/** The schedules' runs that go on, or wait for your go-ahead. */
+export function scheduledRuns(
+  schedules: readonly ScheduledChat[],
+  chats: ReadonlyMap<string, Pick<ChatSummary, 'state'>>,
+): ScheduledRun[] {
+  return schedules.flatMap(({ id, name, agent, model, last, progress }): ScheduledRun[] => {
+    if (last?.outcome !== 'started' || last.over) return []
+    const chat = progress?.chat ?? last.chat
+    const state = chats.get(chat)?.state
+    const needs = progress?.state === 'asking' || state === 'waiting'
+    if (!needs && state !== 'running' && progress?.state !== 'running') return []
+    const step = progress && { step: `Step ${progress.step} of ${progress.of}` }
+    return [{ id, chat, name, agent, model, at: last.at, needs, ...step }]
+  })
+}
 
 /** All of it, each once: a workflow is a task of its chat and a row of it as well. */
 export function gather(
   tasks: readonly Task[],
   helpers: ReadonlyMap<string, readonly ChatHelper[]>,
   titleOf: (chat: string) => string,
+  runs: readonly ScheduledRun[] = [],
 ): Work[] {
-  const all: Work[] = []
+  const all: Work[] = runs.map((run) => ({
+    id: `run ${run.id}`,
+    chat: undefined,
+    from: SCHEDULES,
+    running: true,
+    at: run.at,
+    end: 0,
+    run,
+  }))
   const known = new Set<string>()
   for (const [chat, list] of helpers)
     for (const helper of list) {
@@ -74,13 +121,13 @@ export function gather(
 export type ChatWork = { chat: string | undefined; from: string; work: Work[] }
 
 /** What waits for you comes first, what waits for room last. */
-const rank = ({ helper }: Work) => (helper?.needs ? 0 : helper?.queued ? 2 : 1)
+const rank = ({ helper, run }: Work) => (helper?.needs || run?.needs ? 0 : helper?.queued ? 2 : 1)
 
 /** What runs now, by chat: the open one's first, then the chat something began in last. */
 export function runningByChat(work: readonly Work[], here: string | null): ChatWork[] {
   const chats = new Map<string | undefined, ChatWork>()
   for (const one of work.filter((one) => one.running).sort((a, b) => b.at - a.at)) {
-    // An example has no chat, only the name of one.
+    // An example has no chat, only the name of one, and a schedule's run none at all.
     const key = one.chat ?? one.from
     let group = chats.get(key)
     if (!group) chats.set(key, (group = { chat: one.chat, from: one.from, work: [] }))

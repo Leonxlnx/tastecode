@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ChatHelper, ChatItem, ChatSummary } from '@yolren/contracts'
+import type { ChatHelper, ChatItem, ChatSummary, ScheduledChat } from '@yolren/contracts'
 import type { Task } from '../tasks'
 
 vi.mock('../running', () => ({ drawRunning: () => {} }))
@@ -19,7 +19,12 @@ const state = {
   items: [] as ChatItem[],
   tasks: [] as Task[],
   helpers: new Map<string, ChatHelper[]>(),
+  schedules: [] as Partial<ScheduledChat>[],
 }
+vi.mock('../features/schedules/schedules', async (original) => ({
+  ...(await original<typeof import('../features/schedules/schedules')>()),
+  useSchedules: () => ({ known: true, available: true, list: state.schedules }),
+}))
 vi.mock('../chat/store', async (original) => ({
   ...(await original<typeof import('../chat/store')>()),
   useCurrentChat: () => state.open,
@@ -69,7 +74,8 @@ let root: ReturnType<typeof createRoot> | undefined
 afterEach(() => {
   act(() => root?.unmount())
   document.body.innerHTML = ''
-  Object.assign(state, { open: 'x', chats: [], items: [], tasks: [], helpers: new Map() })
+  const none = { chats: [], items: [], tasks: [], helpers: new Map(), schedules: [] }
+  Object.assign(state, { open: 'x', ...none })
   for (const list of [went, stopped, watched]) list.length = 0
 })
 function pane() {
@@ -125,7 +131,7 @@ describe('subagents in the list of what works beside the chats', () => {
     expect(part(row('Review all'), '.f-work__facts')).toBe(
       'Workflow · 7 of 22 agents done · 1 failed',
     )
-    expect(part(row('Review all'), '.f-work__line')).toBe('Look')
+    expect(part(row('Review all'), '.f-work__line')).toBe('Phase 2 of 2 · Look')
   })
 
   it('stops one, or all of a chat’s at once, and shows one in its chat', () => {
@@ -148,6 +154,20 @@ describe('subagents in the list of what works beside the chats', () => {
     press(row('Task d').querySelector('[title="Show in chat"]'))
     press(box.querySelector('button.f-work__chatline'))
     expect(went).toEqual(['chat:y', ['y', 'd'], 'chat:y'])
+  })
+
+  it('has the run of a schedule that goes on under its own line, which opens its chat', () => {
+    state.chats = [chat('x', { state: 'idle' }), chat('s')]
+    const last = { outcome: 'started' as const, due: 1, at: Date.now() - 5_000, chat: 's' }
+    const nightly = { id: 'n', name: 'Nightly check', agent: 'codex' as const, model: 'gpt-x' }
+    const over = { ...nightly, id: 'o', name: 'Over', last: { ...last, over: true as const } }
+    state.schedules = [{ ...nightly, last }, over]
+    const { box, all, texts, row } = pane()
+    expect(texts('.f-work__chatline')).toEqual(['Schedules'])
+    expect(all('.yl-task')).toHaveLength(1)
+    expect(part(row('Nightly check'), '.f-work__facts')).toBe('Scheduled chat · gpt-x')
+    press(box.querySelector('.yl-task__main'))
+    expect(went).toEqual(['chat:s'])
   })
 
   it('has twelve of one message in one row once they ended, which opens to each', () => {

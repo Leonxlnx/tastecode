@@ -13,6 +13,7 @@ import type { Task } from '../../tasks'
 import { AgentMark } from '../../WorkingMark'
 import { Clock } from '../subagents/parts'
 import { WatchIcon, WorkflowIcon } from './icons'
+import type { ScheduledRun } from './list'
 import { helperFacts, isWorkflow, lasted, NEEDS_YOU, QUEUED } from './words'
 import '../../styles/features/work.css'
 
@@ -72,6 +73,14 @@ export function TaskMark({ task }: { task: Pick<Task, 'kind' | 'status'> }) {
   )
 }
 
+export function RunMark({ run }: { run: ScheduledRun }) {
+  return (
+    <Mark works={!run.needs}>
+      <AgentMark agent={run.agent} />
+    </Mark>
+  )
+}
+
 /** How far a workflow is: what failed is part of what is over. */
 export function Progress({ of }: { of: ChatWorkflow }) {
   if (!of.total) return null
@@ -82,13 +91,11 @@ export function Progress({ of }: { of: ChatWorkflow }) {
   )
 }
 
-/** A model by its own name, as its agent lists it. */
-function useNamed(helper: ChatHelper, agent: AgentId | undefined): ChatHelper {
+/** A model by its own name, as its agent lists it; its id where that does not. */
+export function useModelName(agent: AgentId | undefined, model: string | undefined): string {
   const { agents } = useAgents()
-  if (!helper.model || helper.modelName) return helper
-  const models = agents.find((one) => one.id === (helper.source ?? agent))?.models ?? []
-  const name = sameModel(models, helper.model)?.name
-  return name ? { ...helper, modelName: name } : helper
+  if (!model) return ''
+  return sameModel(agents.find((one) => one.id === agent)?.models ?? [], model)?.name ?? model
 }
 
 /**
@@ -106,7 +113,8 @@ export function HelperMeta({
   children?: ReactNode
 }) {
   const agent = useSummary(chat)?.agent
-  const helper = useNamed(told, agent)
+  const name = useModelName(told.source ?? agent, told.model)
+  const helper = told.modelName || !name ? told : { ...told, modelName: name }
   const running = helper.state === 'running'
   const time = helper.queued ? (
     QUEUED

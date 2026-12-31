@@ -631,7 +631,7 @@ describe('the Background tasks tool in the app', () => {
     )
     const [first, second] = lines
     // One line, single spaces, nothing that steers the eye; as text, never as markup.
-    const command = box.querySelector<HTMLElement>('.f-work__facts > code')!
+    const command = box.querySelector<HTMLElement>('.f-work__facts code')!
     expect(first!.textContent).toBe('Dev server')
     expect(command.textContent).toBe('npm run dev rm -rf ./build [31m gnp.exe')
     expect(command.children).toHaveLength(0)
