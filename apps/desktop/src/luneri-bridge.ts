@@ -25,6 +25,7 @@ export type LuneriBridge = {
   trash(path: string): Promise<boolean>
   reveal(path: string): void
   pathForFile(file: File): string
+  pictureOf?(file: File): Promise<string | null>
   popOut(): void
   setPinned(pinned: boolean): void
   notify(note: { title: string; body: string; tag: string; silent?: boolean }): void
@@ -138,6 +139,17 @@ export function createLuneriBridge(): LuneriBridge {
       } catch {
         return ''
       }
+    },
+    // The page hands over the file itself, never a path: only what the person dropped or picked.
+    pictureOf: async (file) => {
+      let path = ''
+      try {
+        path = webUtils.getPathForFile(file)
+      } catch {
+        return null
+      }
+      const picture: unknown = path && (await ipcRenderer.invoke(C.picture, path))
+      return typeof picture === 'string' && picture.startsWith('data:image/') ? picture : null
     },
     popOut: () => ipcRenderer.send(C.popOut),
     setPinned: (pinned) => ipcRenderer.send(C.pin, pinned === true),

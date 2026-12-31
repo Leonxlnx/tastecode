@@ -52,6 +52,7 @@ import {
 } from './attachment-preview.js'
 import { appUserModelId, keepDevIcon } from './app-identity.js'
 import { keepFilesOnThisComputer } from './app-requests.js'
+import { asksForBackground, backgroundResponse, pictureBySystem } from './background-picture.js'
 import { configureWindowClose } from './background-lifecycle.js'
 import {
   createAppUpdateController,
@@ -1628,6 +1629,8 @@ registerLuneriIpc({
   notify: showLuneriNotification,
   setTheme: applyLuneriTheme,
   setGrounds: applyLuneriGrounds,
+  picture: (file) =>
+    pictureBySystem(file, (path, size) => nativeImage.createThumbnailFromPath(path, size)),
 })
 
 // A theme change (the interface's choice, or the system's while it follows it) repaints the
@@ -2628,6 +2631,8 @@ function configureAttachmentPreviews(): void {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
     }
+
+    if (asksForBackground(request.url)) return backgroundResponse(productDataPath, request)
 
     const preview = attachmentPreviewFromUrl(request.url, attachmentPreviewSecret)
     if (!preview) return new Response(null, { status: 404 })

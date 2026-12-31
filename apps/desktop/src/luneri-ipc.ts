@@ -238,6 +238,8 @@ export type LuneriIpcDependencies = {
    * asks.
    */
   setTheme: (theme: LuneriTheme | undefined) => boolean
+  /** A picture only the system can open, as a data URL (background-picture.ts). */
+  picture: (path: unknown) => Promise<string | undefined>
   /** The ground each look's theme gives the windows, kept for the next start. */
   setGrounds: (grounds: LuneriGrounds) => void
 }
@@ -263,6 +265,10 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
       deps.worktreeDirectory,
     )
     return target ? deps.trash(target) : false
+  })
+  ipcMain.handle(C.picture, async (event, value: unknown) => {
+    if (!deps.isAllowedSender(event)) return null
+    return (await deps.picture(value)) ?? null
   })
   on(C.reveal, (_event, value) => {
     const target = revealablePagePath(value)

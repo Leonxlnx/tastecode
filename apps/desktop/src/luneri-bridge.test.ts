@@ -190,6 +190,23 @@ describe('createLuneriBridge', () => {
     expect(api.pathForFile({} as File)).toBe('')
   })
 
+  it('has a picture opened by the path of the file itself, and takes only a picture back', async () => {
+    const api = await bridge()
+    electron.invoke.mockResolvedValueOnce('data:image/jpeg;base64,AAAA')
+    expect(await api.pictureOf!({} as File)).toBe('data:image/jpeg;base64,AAAA')
+    expect(electron.invoke).toHaveBeenLastCalledWith(
+      LUNERI_CHANNELS.picture,
+      'C:\\Users\\me\\a.png',
+    )
+    electron.invoke.mockResolvedValueOnce('https://example.com/a.png')
+    expect(await api.pictureOf!({} as File)).toBeNull()
+    electron.invoke.mockClear()
+    // A file that is on no disk (pasted) has no path to open.
+    electron.getPathForFile.mockImplementationOnce(() => '')
+    expect(await api.pictureOf!({} as File)).toBeNull()
+    expect(electron.invoke).not.toHaveBeenCalled()
+  })
+
   it('ignores zoom factors outside what a page may set', async () => {
     const api = await bridge()
     expect(api.zoom.get()).toBe(1.25)
