@@ -171,6 +171,56 @@ describe('the phone half of the engine', () => {
     expect(t.last().error).toBeUndefined()
   })
 
+  it('makes the code anew in place when an address comes, and keeps the old one if it cannot', async () => {
+    const away = [...ON.addresses, { host: '100.101.2.3', kind: 'tailscale' as const }]
+    let made = 0
+    let fails = false
+    let status: PhoneAccessStatus = ON
+    const t = setup((method) => {
+      if (method === 'phone.status') return status
+      if (method === 'phone.cancelPairing') return (status = ON)
+      if (method !== 'phone.startPairing') throw new Error(`unexpected ${method}`)
+      if (fails) throw new Error('not now')
+      made += 1
+      status = { ...status, pairingExpiresAt: T0 + TTL + made }
+      return { status, pairing: { uri: `${URI}${made}`, expiresAt: T0 + TTL + made } }
+    })
+    t.phone.handle({ type: 'phone.watch' })
+    t.phone.handle({ type: 'phone.pair' })
+    await settle()
+    expect(t.last().pairing?.uri).toBe(`${URI}1`)
+
+    const from = t.said.length
+    status = { ...status, addresses: away }
+    t.transport.emit('phone.changed', status)
+    // The new one's end is told before the code is here: the old one stays on screen until then.
+    t.transport.emit('phone.changed', { ...status, pairingExpiresAt: T0 + TTL + 2 })
+    await settle()
+    expect(t.last().pairing?.uri).toBe(`${URI}2`)
+    expect(t.last().busy).toBeUndefined()
+    expect(t.said.slice(from).every((said) => said.pairing)).toBe(true)
+    // The same addresses again make nothing.
+    t.transport.emit('phone.changed', status)
+    await settle()
+    expect(made).toBe(2)
+
+    fails = true
+    status = { ...status, addresses: ON.addresses }
+    t.transport.emit('phone.changed', status)
+    await settle()
+    expect(t.last().pairing?.uri).toBe(`${URI}2`)
+    expect(t.last().failed).toBeUndefined()
+
+    // A phone that used the old one while the new one was made: no code is left open.
+    fails = false
+    status = { ...status, addresses: away }
+    t.transport.emit('phone.changed', status)
+    t.transport.emit('phone.changed', { ...ON, addresses: away })
+    await settle()
+    expect(t.last().pairing).toBeUndefined()
+    expect(t.calls().at(-1)).toBe('phone.cancelPairing')
+  })
+
   it('opens a pairing code until a phone pairs, then names the phone', async () => {
     const t = setup((method) => {
       if (method === 'phone.status') return ON
