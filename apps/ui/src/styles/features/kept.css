@@ -8,6 +8,8 @@
   /* As high with its buttons as without them: pressing Undo moves nothing under it. */
   line-height: 20px;
   text-align: left;
+  /* It takes the keyboard from the Undo that went: nothing of it can be pressed then. */
+  outline: none;
 }
 
 .f-kept__sign {
@@ -52,7 +54,7 @@
     color var(--dur-hover) ease;
 }
 
-.f-kept__acts > button:hover:not(:disabled) {
+.f-kept__acts > button:hover {
   background: rgb(var(--yl-fg) / 6%);
   color: var(--nd-text);
 }

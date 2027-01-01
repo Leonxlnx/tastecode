@@ -111,3 +111,36 @@ it('leaves the words as they were with an older server, and until the list is re
   expect(said()).toBe('Remembered for this project: No em dashes.')
   expect(buttons()).toEqual([])
 })
+
+it('keeps the keyboard where it is, asks once, and says what came of it', () => {
+  const button = (words: string) =>
+    [...host.querySelectorAll('button')].find((one) => one.textContent === words)!
+  show([KEPT])
+  const status = host.querySelector('[role="status"]')!
+  expect(status.textContent).toBe('Remembered for this project: No em dashes.')
+  button('For every project').focus()
+  press('For every project')
+  show([KEPT], { saving: true })
+  expect(document.activeElement).toBe(button('For every project'))
+  press('For every project')
+  press('Undo')
+  expect(fake.saved).toHaveBeenCalledOnce()
+  expect(fake.removed).not.toHaveBeenCalled()
+  show([{ id: 7, text: 'No em dashes.' }])
+  expect(document.activeElement).toBe(button('Only this project'))
+
+  button('Undo').focus()
+  press('Undo')
+  show([])
+  // The same place says it, so that it is read out.
+  expect(host.querySelector('[role="status"]')).toBe(status)
+  expect(status.textContent).toBe('No longer remembered')
+  expect(document.activeElement).toBe(host.querySelector('p'))
+})
+
+it('leaves the keyboard alone where Settings removed the sentence', () => {
+  show([KEPT])
+  const before = document.activeElement
+  show([])
+  expect(document.activeElement).toBe(before)
+})
