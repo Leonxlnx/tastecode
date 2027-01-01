@@ -5,7 +5,7 @@
  * - With no phone yet there is one row: it turns phone access on and unfolds the code where it
  *   stands, with the three things to do on the phone. The moment a phone pairs, the code gives
  *   way to its name; one that runs out offers a new one in its place.
- * - The switch comes once there is something to switch off. Only a press may enable access or
+ * - The switch comes once there is something to switch off, and not beside the first code. Only a press may enable access or
  *   ask for a pairing link; opening this page never does.
  * - Where it works: on the same Wi-Fi and anywhere else (WhereItWorks.tsx, as in Devices).
  *
@@ -80,7 +80,7 @@ export function Phone() {
     <>
       <PageTop title="Phone access" />
       <Phones phone={phone} />
-      {(phone.enabled || phone.devices.length > 0) && <Access phone={phone} />}
+      {(phone.devices.length > 0 || (phone.enabled && !phone.pairing)) && <Access phone={phone} />}
       {phone.listening && (
         <WhereItWorks
           near={phone.addresses.some(({ kind }) => kind === 'lan')}
@@ -434,8 +434,18 @@ function Code({
             choose Allow.
           </p>
         )}
+        <p className="yl-ghsign__wait">
+          <RunningIcon kind="chase" />
+          <span>
+            Expires in <span className="f-phone-left">{timeLeft(pairing.expiresAt, now)}</span>
+          </span>
+        </p>
+        <p className="f-phone-about">
+          No camera? Copy the link and paste it on your iPhone, under Other Ways. Keep both to
+          yourself.
+        </p>
         <div className="yl-ghsign__acts">
-          <button className="yl-np__btn" data-ink="" disabled={cancelling} onClick={copyLink}>
+          <button className="yl-np__btn" disabled={cancelling} onClick={copyLink}>
             <CopyIcon size={14} />
             {copy === 'copied' ? 'Copied' : 'Copy link'}
           </button>
@@ -447,16 +457,6 @@ function Code({
             Cancel
           </button>
         </div>
-        <p className="yl-ghsign__wait">
-          <RunningIcon kind="chase" />
-          <span>
-            Expires in <span className="f-phone-left">{timeLeft(pairing.expiresAt, now)}</span>
-          </span>
-        </p>
-        <p className="f-phone-about">
-          No camera? Copy the link and paste it on your iPhone, under Other Ways. Keep both to
-          yourself.
-        </p>
         {copy === 'failed' && (
           <p className="f-phone-issue" data-alone="" role="alert">
             The link couldn’t be copied.

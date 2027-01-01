@@ -103,7 +103,8 @@ export function Devices() {
       ) : (
         <>
           <ThisDevice fleet={fleet} issue={refresh.error} />
-          {(fleet.enabled || incoming.length > 0 || shared) && (
+          {/* Nothing to see or to share before the first one is linked. */}
+          {(incoming.length > 0 || shared) && (
             <>
               <Heading title="Linked to this device" />
               <div className="yl-set__sheet">

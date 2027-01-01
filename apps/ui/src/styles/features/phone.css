@@ -70,9 +70,12 @@
   padding-top: 4px;
 }
 
+.f-phone-words > p {
+  margin: 0;
+}
+
 .f-phone-about {
   max-width: 46ch;
-  margin: 0;
   color: var(--nd-text-2);
   font: 400 12px / 16px var(--font-ui);
   text-wrap: pretty;
