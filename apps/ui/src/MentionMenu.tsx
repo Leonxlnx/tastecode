@@ -8,11 +8,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { createPortal } from 'react-dom'
 import { FileIcon } from './icons'
 import { light } from './menu'
+import { hangOver, useMoved } from './SlashMenu'
 import { glideHeight } from './glide'
 import { FILES_CUT, Marked, type Found } from './panel/QuickOpen'
 
 const WIDTH = 420
-const GAP = 8
 const LEAVE_MS = 130
 const RESIZE = { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
 
@@ -59,10 +59,7 @@ export function MentionMenu({
     const box = anchor.current?.getBoundingClientRect()
     const el = sheet.current
     if (!box || !el) return
-    el.style.left = `${Math.round(box.left)}px`
-    el.style.bottom = `${Math.round(innerHeight - box.top + GAP)}px`
-    el.style.width = `${Math.round(Math.min(WIDTH, box.width))}px`
-    el.style.maxHeight = `${Math.round(Math.max(160, box.top - GAP - 16))}px`
+    hangOver(el, box, WIDTH)
   })
   useLayoutEffect(() => {
     if (!open) return
@@ -70,6 +67,8 @@ export function MentionMenu({
     light(highlight.current, row)
     row?.scrollIntoView({ block: 'nearest' })
   })
+
+  const moved = useMoved(open)
 
   const paths = shown.found.map((one) => one.path).join('\n')
   useLayoutEffect(() => {
@@ -104,7 +103,7 @@ export function MentionMenu({
                 role="option"
                 aria-selected={at === shown.active}
                 onPointerMove={() => {
-                  if (open && at !== active) onActive(at)
+                  if (open && at !== active && moved()) onActive(at)
                 }}
                 onClick={() => open && onPick(one.path)}
               >

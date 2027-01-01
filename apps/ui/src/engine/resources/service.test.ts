@@ -169,8 +169,18 @@ describe('a skill or a server as the box lists it', () => {
   })
 
   it('sends a server as @id, says what it offers, and why it can’t be used', () => {
-    expect(SERVERS.servers.map(serverItem)).toEqual([
-      { id: 'github', name: 'GitHub', token: '@github', description: '2 tools', scope: 'Personal' },
+    expect(SERVERS.servers.map((server) => serverItem(server, SERVERS.capabilities))).toEqual([
+      {
+        id: 'github',
+        name: 'GitHub',
+        token: '@github',
+        description: '2 tools',
+        scope: 'Personal',
+        tools: [
+          { name: 'search', token: '@github:search', description: '' },
+          { name: 'issue', token: '@github:issue', description: '' },
+        ],
+      },
       {
         id: 'linear',
         name: 'linear',
@@ -178,24 +188,47 @@ describe('a skill or a server as the box lists it', () => {
         description: 'Issues and projects',
         scope: 'Project',
         off: 'Needs sign-in',
+        fix: 'signIn',
       },
       {
         id: 'figma',
         name: 'figma',
         token: '@figma',
-        description: '1 tool',
+        description: 'It exited with code 1',
         scope: 'Personal',
-        off: 'It exited with code 1',
+        off: 'Didn’t start',
       },
       {
         id: 'old',
         name: 'old',
         token: '@old',
-        description: 'No tools listed',
+        description: '',
         scope: 'Personal',
         off: 'Turned off',
+        fix: 'turnOn',
       },
     ])
+  })
+
+  it('offers the step that helps only where the agent can take it', () => {
+    const fixes = (over: object) =>
+      SERVERS.servers.map(
+        (server) => serverItem(server, { ...SERVERS.capabilities, ...over }).fix ?? null,
+      )
+    expect(fixes({ reconnect: true, hideInherited: true })).toEqual([
+      null,
+      'signIn',
+      'reconnect',
+      'turnOn',
+    ])
+    expect(fixes({ startOAuth: false, remove: false })).toEqual([null, null, null, null])
+  })
+
+  it('keeps an id with a space one name in the words', () => {
+    const [github] = SERVERS.servers
+    const item = serverItem({ ...github!, id: 'Google Drive' }, SERVERS.capabilities)
+    expect(item.token).toBe('@"Google Drive"')
+    expect(item.tools?.[0]?.token).toBe('@"Google Drive:search"')
   })
 })
 
@@ -261,22 +294,16 @@ describe('the box’s lists in the engine', () => {
     expect(t.lists.map((list) => list.items.length)).toEqual([3, 3])
   })
 
-  it('has none for no folder’s servers, an API connection or an agent’s servers, without asking', async () => {
+  it('has none for no folder’s servers or an API connection, without asking', async () => {
     const t = setup((method) => {
       throw new Error(`unexpected ${method}`)
     })
     t.service.handle({ type: 'resources.read', cwd: '', kind: 'servers', agent: 'codex' })
     t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'skills', agent: 'api:work' })
     t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'servers', agent: 'api:work' })
-    t.service.handle({
-      type: 'resources.read',
-      cwd: CWD,
-      kind: 'servers',
-      agent: 'claude-code:qa7-fake',
-    })
     await settle()
     expect(t.requests()).toEqual([])
-    expect(t.lists.map((list) => list.items)).toEqual([[], [], [], []])
+    expect(t.lists.map((list) => list.items)).toEqual([[], [], []])
     expect(t.lists.every((list) => !list.failed && !list.loading)).toBe(true)
   })
 
@@ -317,6 +344,30 @@ describe('the box’s lists in the engine', () => {
       ['$cinetic'],
     ])
     expect(t.lists[0]).toMatchObject({ agent: 'claude-code:qa7-fake', kind: 'skills' })
+  })
+
+  // Its chats load the servers added here for its provider, but `$` listed none of them.
+  it('lists for an agent of a provider the servers added here, not the provider’s own', async () => {
+    const t = setup(() => SERVERS)
+    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'servers', agent: 'acp:gemini' })
+    await settle()
+    expect(t.requests()).toEqual([
+      { method: 'mcp.list', params: { provider: 'acp', projectPath: CWD } },
+    ])
+    expect(t.lists[0]!.items.map((item) => item.token)).toEqual(['@linear'])
+  })
+
+  it('reads the servers again once a sign-in to one of them is done', async () => {
+    const t = setup(() => SERVERS)
+    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'servers', agent: 'codex' })
+    await settle()
+    const end = { provider: 'codex' as const, projectPath: CWD, serverId: 'linear', loginId: 'l1' }
+    t.transport.emit('mcp.oauth', { ...end, success: false, error: 'No' })
+    await settle()
+    expect(t.requests()).toHaveLength(1)
+    t.transport.emit('mcp.oauth', { ...end, success: true, error: null })
+    await settle()
+    expect(t.requests()).toHaveLength(2)
   })
 
   it('shows the last list at once when asked again, and keeps it when a read fails', async () => {

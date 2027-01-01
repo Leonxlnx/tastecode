@@ -4172,6 +4172,7 @@ export function createChatService(deps: {
           description: one.description,
           ...(one.argumentHint ? { hint: one.argumentHint } : {}),
           ...(one.source === 'custom' ? { own: true } : {}),
+          ...(one.kind === 'skill' ? { skill: true as const } : {}),
           ...(one.aliases?.length ? { aliases: one.aliases } : {}),
         }))
       } catch {

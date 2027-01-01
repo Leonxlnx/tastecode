@@ -29,6 +29,7 @@ import { rowsOf } from '../chat/rows'
 import { took, useChat, useSummary, wordsOf } from '../chat/store'
 import { useThoughtsShown } from '../chat/thoughts'
 import { nowWord } from '../chat/words'
+import { PickedWords } from '../features/composer/pick-chip'
 import { endOf } from '../features/subagents/asked'
 import { Clock } from '../features/subagents/parts'
 import { stopHelpers, useHelperTalk } from '../features/subagents/store'
@@ -450,7 +451,7 @@ function Talk({
           case 'user':
             return (
               <p key={item.id} className="yl-msg yl-msg--you" style={style}>
-                {wordsOf(item)}
+                <PickedWords text={wordsOf(item)} />
               </p>
             )
           case 'text':

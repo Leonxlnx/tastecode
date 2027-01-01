@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { ResourceItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { noneText, ranked, textBeside, tokensIn, triggerAt } from './match'
+import { BY_WHAT, pickRows, RECENT, restText, triggerAt } from './match'
 
 /** A piece of the box's text, after another piece if given. */
 function textNode(data: string, before?: string) {
@@ -22,16 +22,15 @@ const item = (token: string, extra: Partial<ResourceItem> = {}): ResourceItem =>
 })
 
 describe('the trigger at the caret', () => {
-  it('is a $ or @ at a word’s start, and the name typed after it', () => {
+  it('is a $ at a word’s start, and the name typed after it', () => {
     const node = textNode('make it $front')
-    expect(triggerAt(node, node.length)).toMatchObject({
-      marker: '$',
-      query: 'front',
-      start: 8,
-      end: 14,
-    })
-    expect(triggerAt(textNode('@'), 1)).toMatchObject({ marker: '@', query: '', start: 0, end: 1 })
-    expect(triggerAt(textNode('see (@git'), 9)).toMatchObject({ marker: '@', query: 'git' })
+    expect(triggerAt(node, node.length)).toMatchObject({ query: 'front', start: 8, end: 14 })
+    expect(triggerAt(textNode('$'), 1)).toMatchObject({ query: '', start: 0, end: 1 })
+    expect(triggerAt(textNode('see ($git'), 9)).toMatchObject({ query: 'git' })
+  })
+
+  it('is no @: that lists the project’s files', () => {
+    expect(triggerAt(textNode('see @git'), 8)).toBeNull()
   })
 
   it('takes in the rest of the name the caret is inside', () => {
@@ -40,8 +39,6 @@ describe('the trigger at the caret', () => {
   })
 
   it('is nothing inside a word, after a space, or in other text', () => {
-    const mail = textNode('admin@example.com')
-    expect(triggerAt(mail, mail.length)).toBeNull()
     const price = textNode('costs 5$')
     expect(triggerAt(price, price.length)).toBeNull()
     const spaced = textNode('$skill and')
@@ -53,78 +50,115 @@ describe('the trigger at the caret', () => {
     const price = textNode('costs $5 and $10')
     expect(triggerAt(price, price.length)).toBeNull()
     expect(triggerAt(price, 8)).toBeNull()
-    const scale = textNode('use the @2x picture')
-    expect(triggerAt(scale, 11)).toBeNull()
-    const alone = textNode('$')
-    expect(triggerAt(alone, 1)).toMatchObject({ marker: '$', query: '' })
   })
 
   it('at its text’s start, follows a word only after a space', () => {
     const glued = textNode('$sk', 'word')
     expect(triggerAt(glued, 3)).toBeNull()
     const apart = textNode('$sk', 'word ')
-    expect(triggerAt(apart, 3)).toMatchObject({ marker: '$', query: 'sk' })
+    expect(triggerAt(apart, 3)).toMatchObject({ query: 'sk' })
   })
 })
 
-describe('the tokens already in the message', () => {
-  it('are read around the one being typed, wherever the same marker is', () => {
-    const box = document.createElement('div')
-    const node = document.createTextNode('$motion-design for the hero, and $mo')
-    box.append(node)
-    const trigger = triggerAt(node, node.length)!
-    expect(textBeside(box, trigger)).toBe('$motion-design for the hero, and  ')
-    expect([...tokensIn(textBeside(box, trigger))]).toEqual(['$motion-design'])
-  })
-
-  it('are each $name and @server at a word’s start', () => {
-    expect([...tokensIn('use $frontend-design with @github, not me@home.com or 5$')]).toEqual([
-      '$frontend-design',
-      '@github',
-    ])
-  })
-})
-
-describe('what matches, best first', () => {
-  const items = [
+describe('the rows', () => {
+  const skills = [
     item('$webapp-testing', { description: 'Drives the app in a browser' }),
-    item('$frontend-design'),
+    item('$frontend-design', { description: 'Pages that look made' }),
     item('$design-review'),
     item('$redesign'),
-    item('@github', { name: 'GitHub' }),
   ]
+  const servers = [
+    item('@github', {
+      name: 'GitHub',
+      description: 'Issues and code',
+      tools: [
+        { name: 'create_issue', token: '@github:create_issue', description: 'Opens an issue' },
+        { name: 'search', token: '@github:search', description: '' },
+      ],
+    }),
+    item('@linear', { off: 'Needs sign-in', fix: 'signIn' }),
+    item('@design-board'),
+  ]
+  const rows = (typed: string, taken: string[] = [], lately: string[] = []) =>
+    pickRows(skills, servers, typed, new Set(taken), lately).map((row) => [row.group, row.token])
 
-  it('lists everything in its order with nothing typed', () => {
-    expect(ranked(items, '', new Set()).map((one) => one.token)).toEqual(
-      items.map((one) => one.token),
-    )
-  })
-
-  it('puts the name’s start first, then a word’s start, then anywhere, then what it does', () => {
-    expect(ranked(items, 'design', new Set()).map((one) => one.token)).toEqual([
-      '$design-review',
-      '$frontend-design',
-      '$redesign',
+  it('are the skills, then the servers, with those that can’t be used last', () => {
+    expect(rows('')).toEqual([
+      ['Skills', '$webapp-testing'],
+      ['Skills', '$frontend-design'],
+      ['Skills', '$design-review'],
+      ['Skills', '$redesign'],
+      ['MCP servers', '@github'],
+      ['MCP servers', '@design-board'],
+      ['MCP servers', '@linear'],
     ])
-    expect(ranked(items, 'browser', new Set()).map((one) => one.token)).toEqual(['$webapp-testing'])
   })
 
-  it('finds a server by its shown name too', () => {
-    expect(ranked(items, 'GitH', new Set()).map((one) => one.token)).toEqual(['@github'])
+  it('start with the three used last that are there and can be used, each listed once', () => {
+    const lately = ['@linear', '@github', '$gone', '$redesign', '$design-review', '@design-board']
+    expect(rows('', [], lately)).toEqual([
+      [RECENT, '@github'],
+      [RECENT, '$redesign'],
+      [RECENT, '$design-review'],
+      ['Skills', '$webapp-testing'],
+      ['Skills', '$frontend-design'],
+      ['MCP servers', '@design-board'],
+      ['MCP servers', '@linear'],
+    ])
+    // A handful in all needs no other order.
+    expect(
+      pickRows(skills, [], '', new Set(), ['$redesign']).every((row) => row.group === 'Skills'),
+    ).toBe(true)
   })
 
-  it('leaves out what’s already in the message, and the same one listed twice', () => {
-    const twice = [...items, item('$redesign', { scope: 'Project' })]
-    expect(ranked(twice, '', new Set(['$frontend-design'])).map((one) => one.token)).toEqual([
+  it('narrow over all groups, the best match first, and its group with it', () => {
+    expect(rows('design')).toEqual([
+      ['Skills', '$design-review'],
+      ['Skills', '$frontend-design'],
+      ['Skills', '$redesign'],
+      ['MCP servers', '@design-board'],
+    ])
+    expect(rows('GitH')[0]).toEqual(['MCP servers', '@github'])
+  })
+
+  it('bring a server’s tools along once more than a letter is typed', () => {
+    expect(rows('create')).toEqual([['Tools', '@github:create_issue']])
+    expect(rows('github')).toEqual([
+      ['MCP servers', '@github'],
+      ['Tools', '@github:create_issue'],
+      ['Tools', '@github:search'],
+    ])
+    // One letter would bring every tool there is.
+    expect(rows('s').some(([group]) => group === 'Tools')).toBe(false)
+  })
+
+  it('keep what only a description says for the end', () => {
+    expect(rows('made')).toEqual([[BY_WHAT, '$frontend-design']])
+  })
+
+  it('leave out what’s already in the message, and the same one listed twice', () => {
+    const twice = [...skills, item('$redesign', { scope: 'Project' })]
+    expect(pickRows(twice, [], '', new Set(['$frontend-design'])).map((row) => row.token)).toEqual([
       '$webapp-testing',
       '$design-review',
       '$redesign',
-      '@github',
     ])
+  })
+
+  it('say where one comes from only when that tells two apart', () => {
+    const both = [item('$pdf', { scope: 'Project' }), item('$my-pdf', { name: 'pdf' }), skills[3]!]
+    expect(pickRows(both, [], '', new Set()).map((row) => row.where)).toEqual([
+      'Project',
+      'Personal',
+      undefined,
+    ])
+    expect(
+      pickRows([], servers, 'search', new Set()).find((row) => row.kind === 'tool')?.where,
+    ).toBe('GitHub')
   })
 })
 
-describe('what the sheet says with nothing to list', () => {
+describe('the line under the rows', () => {
   const list = (over: object = {}) => ({
     cwd: 'E:/p',
     agent: 'codex',
@@ -132,14 +166,20 @@ describe('what the sheet says with nothing to list', () => {
     items: [],
     ...over,
   })
-  it('says why, in order', () => {
-    expect(noneText('@', '', null, null)).toBe('Pick a project to see its MCP servers')
-    // The skills that come with the app need no folder.
-    expect(noneText('$', '', null, null)).toBe('Looking for skills…')
-    expect(noneText('$', '', 'E:/p', null)).toBe('Looking for skills…')
-    expect(noneText('@', '', 'E:/p', list({ loading: true }))).toBe('Looking for MCP servers…')
-    expect(noneText('$', '', 'E:/p', list({ failed: true }))).toBe('Couldn’t read the skills')
-    expect(noneText('@', 'lin', 'E:/p', list())).toBe('No MCP server by that name')
-    expect(noneText('$', '', 'E:/p', list())).toBe('No skills for this project yet')
+  it('says what is still missing from them, and why', () => {
+    expect(restText('', 'E:/p', null, null, 0)).toBe('Looking for skills and MCP servers…')
+    expect(restText('', 'E:/p', list(), list({ loading: true }), 3)).toBe(
+      'Looking for MCP servers…',
+    )
+    expect(restText('', null, null, null, 0)).toBe('Looking for skills…')
+    expect(restText('', null, list(), null, 2)).toBe('Pick a project to use its MCP servers')
+    expect(restText('', 'E:/p', list({ failed: true }), list(), 0)).toBe(
+      'The skills couldn’t be read',
+    )
+    expect(restText('', 'E:/p', list(), list({ failed: true }), 2)).toBe(
+      'The MCP servers couldn’t be read',
+    )
+    expect(restText('lin', 'E:/p', list(), list(), 0)).toBe('No skill or MCP server by that name')
+    expect(restText('', 'E:/p', list(), list(), 0)).toBe('')
   })
 })

@@ -154,11 +154,15 @@ export function commandsFor(
   const rest = theirs.filter(
     (command) => !HIDDEN.has(command.name) && !command.name.startsWith('_'),
   )
+  // One name is one command: what runs is the app's own first, then yours over the agent's.
+  const names = new Set(own.map((command) => command.name))
+  const once = (command: ChatCommand) =>
+    !names.has(command.name) && Boolean(names.add(command.name))
   return [
     ...own,
     ...saved,
-    ...rest.filter((command) => command.own),
-    ...rest.filter((command) => !command.own),
+    ...rest.filter((command) => command.own).filter(once),
+    ...rest.filter((command) => !command.own).filter(once),
   ]
 }
 
