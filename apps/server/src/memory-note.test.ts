@@ -63,6 +63,9 @@ describe('the note that tells an agent the list', () => {
     const note = memoryNote([dashes], { canKeep: true })
     expect(withoutMemoryNote(`Fix it${note}`)).toBe('Fix it')
     expect(withoutMemoryNote(`Fix it${note}\n`)).toBe('Fix it')
+    // A message of pictures alone is only the note, and some agents save it without its blank lines.
+    expect(withoutMemoryNote(note)).toBe('')
+    expect(withoutMemoryNote(note.trim())).toBe('')
     // Asking about the note itself: only the one the app put behind goes.
     const asked = `What is this?${note} And this?`
     expect(withoutMemoryNote(asked)).toBe(asked)

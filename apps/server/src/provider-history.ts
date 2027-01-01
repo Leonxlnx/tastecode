@@ -17,7 +17,7 @@ import { checkoutOwner } from './checkout-owner.js'
 import { isBackgroundWorkspace } from './background-workspace.js'
 import { settleTimes, type SavedMoment } from './estimated-times.js'
 import { withoutCreatifyNote } from './creatify.js'
-import { withoutMemoryNote } from './memory-note.js'
+import { nameWithoutMemoryNote, withoutMemoryNote } from './memory-note.js'
 import { withoutPickedNote } from './picked.js'
 import { withKeptPictures } from './imported-pictures.js'
 import {
@@ -806,11 +806,13 @@ export class ProviderHistory {
               // The app's own background writing, saved by a provider that saves everything.
               // Asked once: the default reads the environment again for every session.
               const temporary = os.tmpdir()
-              return sessions.map((session: SavedSession) =>
-                !session.internal && isBackgroundWorkspace(session.workspacePath, temporary)
+              return sessions.map((listed: SavedSession) => {
+                const title = nameWithoutMemoryNote(listed.title)
+                const session = title === listed.title ? listed : { ...listed, title }
+                return !session.internal && isBackgroundWorkspace(session.workspacePath, temporary)
                   ? { ...session, internal: true }
-                  : session,
-              )
+                  : session
+              })
             },
             (error: unknown) => {
               listing.save(false)
