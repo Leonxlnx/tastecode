@@ -329,14 +329,19 @@ const SAID: Record<string, string> = {
   run: 'running',
 }
 
+/** Up to this many checks are counted at a glance. */
+const COUNTED = 5
+
 function Checks({ spec }: Of<{ items: unknown[] }>) {
   const all = spec.items.filter(Array.isArray) as [unknown, unknown, unknown?][]
   const passed = all.filter(([, state]) => lookup(STATES, state) === 'pass').length
   return (
     <div className="yl-vis__checks">
-      <span className="yl-vis__tally">
-        {passed} of {all.length} passed
-      </span>
+      {all.length > COUNTED && (
+        <span className="yl-vis__tally">
+          {passed} of {all.length} passed
+        </span>
+      )}
       {all.slice(0, 16).map(([name, state, detail], i) => {
         const look = lookup(STATES, state) ?? 'skip'
         return (
@@ -446,11 +451,11 @@ function Mix({ spec }: Of<{ items: Spec[] }>) {
             data-place={at[i]}
             style={lag(i, 50)}
           >
-            {one.title && <h4 className="yl-vis__tile-title">{one.title}</h4>}
+            {one.title && <div className="yl-vis__tile-title">{one.title}</div>}
             <div className="yl-vis__body">
               <Draw spec={one as never} />
             </div>
-            {one.note && <p className="yl-vis__tile-note">{one.note}</p>}
+            {one.note && <div className="yl-vis__tile-note">{one.note}</div>}
             {i === 0 && leads && spec.do && <Actions labels={spec.do} />}
           </section>
         )
@@ -584,7 +589,7 @@ function Body({ spec }: { spec: Spec }) {
       </div>
       {(spec.note || buttons) && (
         <div className="yl-vis__foot">
-          {spec.note && <p>{spec.note}</p>}
+          {spec.note && <span className="yl-vis__foot-note">{spec.note}</span>}
           {buttons && <Actions labels={buttons} />}
         </div>
       )}

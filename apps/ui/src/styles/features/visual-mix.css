@@ -54,13 +54,13 @@
 }
 
 .yl-vis__tile-title {
-  margin: 0 0 10px;
+  margin-bottom: 10px;
   color: var(--nd-text-3);
   font: 500 12.5px / 16px var(--font-ui);
 }
 
 .yl-vis__tile-note {
-  margin: 10px 0 0;
+  margin-top: 10px;
   color: var(--nd-text-2);
   font: 400 12.5px / 18px var(--font-ui);
 }
@@ -79,7 +79,6 @@
 
 .yl-vis__lead-head,
 .yl-vis__lead-text {
-  margin: 0;
   text-wrap: pretty;
 }
 
@@ -123,9 +122,18 @@
   gap: 8px 16px;
 }
 
-.yl-vis__foot > p {
+.yl-vis__foot-note {
   flex: 1 1 180px;
-  margin: 0;
+}
+
+/* The buttons are gone once you said something else. */
+.yl-vis__foot:empty {
+  display: none;
+}
+
+.yl-vis__card:has(+ .yl-vis__foot:empty) {
+  border-bottom: 0;
+  box-shadow: none;
 }
 
 .yl-vis__foot:has(> .yl-vis__do) {
@@ -161,14 +169,63 @@
   color: var(--nd-text);
   font: 550 12.5px / 1 var(--font-ui);
   cursor: pointer;
-  transition: opacity 140ms ease;
 }
 
-.yl-vis__other:disabled {
-  opacity: 0.45;
-  cursor: default;
+.yl-vis__did {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 8px 0 2px;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 1 var(--font-ui);
 }
 
-.yl-vis__do > [data-on]:disabled {
-  opacity: 1;
+.yl-vis__checks > .yl-vis__check:first-child {
+  border-top: 0;
+}
+
+/* In half the width: names take a second line rather than lose their end, a figure's small line
+   stands at the foot of its tile, and a ring has its names beside it. */
+.yl-vis__tile > .yl-vis__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.yl-vis__tile > .yl-vis__body > .yl-vis__stats {
+  flex: 1;
+}
+
+.yl-vis__tile .yl-vis__stat > .yl-vis__spark {
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+.yl-vis__tile > .yl-vis__do {
+  flex: none;
+}
+
+.yl-vis__tile .yl-vis__check {
+  height: auto;
+  min-height: 30px;
+  padding: 5px 0;
+}
+
+.yl-vis__tile .yl-vis__check > .yl-vis__name {
+  white-space: normal;
+}
+
+.yl-vis__tile .yl-vis__donut {
+  gap: 14px 20px;
+}
+
+.yl-vis__tile .yl-vis__donut .yl-vis__dial--big {
+  width: 104px;
+  height: 104px;
+}
+
+.yl-vis__tile .yl-vis__donut > .yl-vis__legend {
+  flex: 1 1 130px;
+  min-width: 0;
 }

@@ -183,7 +183,18 @@ function Grid({ f, unit }: { f: Frame; unit: string }) {
   )
 }
 
-function XLabels({ f, labels, at }: { f: Frame; labels: string[]; at: (i: number) => number }) {
+/** `band`: how wide each one's place is, where they stand under something as wide (a column). */
+function XLabels({
+  f,
+  labels,
+  at,
+  band = 0,
+}: {
+  f: Frame
+  labels: string[]
+  at: (i: number) => number
+  band?: number
+}) {
   const shown = spaced(labels, f.width - f.left - f.right)
   const last = labels.length - 1
   return (
@@ -195,7 +206,13 @@ function XLabels({ f, labels, at }: { f: Frame; labels: string[]; at: (i: number
             x={at(i)}
             y={f.height - 6}
             textAnchor={
-              labels.length > 2 && i === 0 ? 'start' : i === last && last > 0 ? 'end' : 'middle'
+              label.length * 7 <= band
+                ? 'middle'
+                : labels.length > 2 && i === 0
+                  ? 'start'
+                  : i === last && last > 0
+                    ? 'end'
+                    : 'middle'
             }
           >
             {label}
@@ -430,7 +447,7 @@ export function ColumnChart({
             )
           })}
         </g>
-        <XLabels f={f} labels={items.map(([label]) => label)} at={at} />
+        <XLabels f={f} labels={items.map(([label]) => label)} at={at} band={band} />
       </svg>
       {pick !== null && !labelled && items[pick] && (
         <Readout

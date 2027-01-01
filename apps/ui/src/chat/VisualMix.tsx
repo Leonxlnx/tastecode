@@ -5,6 +5,7 @@
  * from what the tiles hold, so no two answers need look alike and none costs more words.
  */
 import { useContext, useEffect, useState } from 'react'
+import { TaskDoneIcon } from '../icons'
 import { reply, VisualAnswer, words } from './visualKit'
 import type { Spec } from './visualSpec'
 import '../styles/features/visual-mix.css'
@@ -61,8 +62,8 @@ export function places(items: readonly Spec[]): Place[] {
 export function Headline({ spec }: { spec: Spec }) {
   return (
     <div className="yl-vis__lead">
-      <p className="yl-vis__lead-head">{words(spec['head'])}</p>
-      {words(spec['text']) && <p className="yl-vis__lead-text">{words(spec['text'])}</p>}
+      <div className="yl-vis__lead-head">{words(spec['head'])}</div>
+      {words(spec['text']) && <div className="yl-vis__lead-text">{words(spec['text'])}</div>}
     </div>
   )
 }
@@ -106,13 +107,22 @@ export function Countdown({ spec }: { spec: Spec }) {
   )
 }
 
-/** Up to three buttons; the one pressed goes into the chat as what the person says. They are
-    closed after that, and once the person has said anything else. */
+/** Up to three buttons; the one pressed goes into the chat as what the person says. After that only
+    its words stay, and none once the person has said anything else. */
 export function Actions({ labels }: { labels: readonly string[] }) {
   const answer = useContext(VisualAnswer)
   const [picked, setPicked] = useState<string>()
   const chosen = picked ?? labels.find((label) => label === answer?.trim())
-  const closed = picked !== undefined || answer !== undefined
+  if (chosen !== undefined)
+    return (
+      <div className="yl-vis__do">
+        <span className="yl-vis__did">
+          <TaskDoneIcon size={14} />
+          {chosen}
+        </span>
+      </div>
+    )
+  if (answer !== undefined) return null
   return (
     <div className="yl-vis__do">
       {labels.map((label, i) => (
@@ -120,11 +130,9 @@ export function Actions({ labels }: { labels: readonly string[] }) {
           key={label}
           type="button"
           className={i === 0 ? 'yl-vis__send' : 'yl-vis__other yl-hov'}
-          disabled={closed}
-          data-on={chosen === label || undefined}
           onClick={(e) => {
-            setPicked(label)
             reply(e.currentTarget, { text: label })
+            setPicked(label)
           }}
         >
           {label}

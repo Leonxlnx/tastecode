@@ -21,9 +21,6 @@ export const CORE = [
   'checks',
   'share',
   'heat',
-  'mix',
-  'headline',
-  'countdown',
 ] as const
 
 export const MORE_KINDS = [
@@ -58,13 +55,17 @@ export const MORE_KINDS = [
   'palette',
 ] as const
 
+/** What puts others together or stands next to them (VisualMix.tsx). Apart from the two lists
+    above, which the phone draws all of: there these are read as words. */
+export const TILE_KINDS = ['mix', 'headline', 'countdown'] as const
+
 /** The most tiles one mix has. */
 export const MIX_MOST = 6
 /** The most buttons under a visual, and how long what they say may be. */
 const DO_MOST = 3
 const DO_LONG = 60
 
-const ALL = new Set<string>([...CORE, ...MORE_KINDS])
+const ALL = new Set<string>([...CORE, ...MORE_KINDS, ...TILE_KINDS])
 
 const ALIASES: Record<string, string> = {
   bar: 'bars',

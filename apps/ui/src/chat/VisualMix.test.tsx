@@ -120,18 +120,18 @@ describe('the buttons', () => {
     page.addEventListener('yl-visual-reply', (e) => heard.push((e as CustomEvent).detail))
     await show({ ...small, do: ['Install it', 'Later'] })
     await act(async () => all()[0]!.click())
-    await act(async () => all()[1]!.click())
     expect(heard).toEqual([{ text: 'Install it' }])
-    expect(all().every((one) => one.disabled)).toBe(true)
-    expect(all()[0]!.hasAttribute('data-on')).toBe(true)
+    expect(all()).toHaveLength(0)
+    expect(page.querySelector('.yl-vis__did')?.textContent).toBe('Install it')
   })
 
-  it('are closed once you said anything, and show the one you took', async () => {
+  it('leave the one you took, and nothing once you said something else', async () => {
     await show({ ...small, do: ['Install it', 'Later'] }, 'Later')
-    expect(all().map((one) => [one.disabled, one.hasAttribute('data-on')])).toEqual([
-      [true, false],
-      [true, true],
-    ])
+    expect(all()).toHaveLength(0)
+    expect(page.querySelector('.yl-vis__did')?.textContent).toBe('Later')
+    await show({ ...small, do: ['Install it', 'Later'] }, 'Wait, what is new?')
+    expect(page.querySelector('.yl-vis__do')).toBeNull()
+    expect(page.querySelector('.yl-vis__foot')?.childElementCount).toBe(0)
   })
 
   it('stand in the headline a mix starts with, else under it', async () => {

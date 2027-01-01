@@ -48,8 +48,10 @@ pasted into the release body of v0.6.0.
   can draw charts, steps and comparisons in the chat. Answers stream in at an even pace, and read
   from the right in Arabic, Hebrew and Persian. A finished turn is your message, one line for the
   work and the answer: open the line for the story, a step for its command. A step says what its
-  command is for, and every agent's tools read as plain words. Agents end with a summary that you
-  understand without reading anything above it. An agent may think for as long as it needs: the
+  command is for, and every agent's tools read as plain words. Agents answer in a sentence
+  or two and draw the rest where that says more: several small tiles at once, a countdown, a
+  headline, and buttons that answer for you. You understand it without reading anything above it.
+  An agent may think for as long as it needs: the
   chat says that something is wrong only when that is known, a command past its time limit, with
   Stop beside it, or no internet connection. A turn cut off by closing Syntax can be continued with
   one click, and work that goes on after a restart reads as one turn. So does work an agent goes

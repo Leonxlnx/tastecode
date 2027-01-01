@@ -7,7 +7,14 @@ import { Markdown } from './Markdown'
 import { Visual } from './Visual'
 import { MORE } from './VisualKinds'
 import { VisualAnswer, type VisualReply } from './visualKit'
-import { CORE, MORE_KINDS, parseVisual, visualMarkdown, visualsAsMarkdown } from './visualSpec'
+import {
+  CORE,
+  MORE_KINDS,
+  TILE_KINDS,
+  parseVisual,
+  visualMarkdown,
+  visualsAsMarkdown,
+} from './visualSpec'
 
 vi.mock('./store', () => ({ openLink: () => {} }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
@@ -148,7 +155,8 @@ const HARD: Record<string, unknown> = {
 describe('parseVisual', () => {
   it('knows every kind the renderer draws, and only those', () => {
     expect(new Set(Object.keys(MORE))).toEqual(new Set(MORE_KINDS))
-    for (const kind of [...CORE, ...MORE_KINDS]) expect(HARD[kind], kind).toBeDefined()
+    for (const kind of [...CORE, ...MORE_KINDS, ...TILE_KINDS])
+      expect(HARD[kind], kind).toBeDefined()
   })
 
   it('never takes a prototype name for a kind', () => {

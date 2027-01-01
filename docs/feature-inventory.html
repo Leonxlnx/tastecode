@@ -2573,28 +2573,31 @@
                 >Visual replies: an agent's ```visual drawn in the chat
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
-                  >one JSON object in a ```visual fence is drawn as one of 38 kinds (charts, tables,
+                  >one JSON object in a ```visual fence is drawn as one of 43 kinds (charts, tables,
                   checks, steps, choices and more; <code>chat/Visual.tsx</code>,
-                  <code>chat/VisualKinds.tsx</code>), read by one parser
-                  (<code>chat/visualSpec.ts</code>) that refuses prototype names and takes fields
-                  agents get slightly wrong (objects for tuples, "data" for "items", numbers as
-                  strings, singular kind names); while it arrives a ghost card with its title and
-                  about as many lines as rows so far (a line chart's ghost keeps room for its
-                  headline), then the drawing in the same card with its entrance once: a chart or
-                  stat appears once, whole, at its final size (one 240 ms fade, nothing inside it
-                  grows or draws itself), lists keep their row entrance; drawn still from history
-                  and when the chat's windowing mounts it again; a visual that cannot be drawn
-                  (unknown kind, broken JSON, nothing to show, a field that would crash) is one
-                  quiet line, "This visual could not be drawn.", with its source behind Show source,
-                  never a crash of the window and never raw JSON; cut lists say how many rows were
-                  left out; chart kinds give screen readers their values as words; long labels show
-                  their full text on hover; a choices visual sends one answer, marks it and closes
-                  once you said anything after its reply; a before-and-after kind (delta: each row
-                  before to after with its change and a pair of thin bars for its size, green the
-                  better way and red the worse only when "better" says which, a unit per row), steps
-                  with an optional state (done, now, next, fail, skip) and a stat with an optional
-                  small trend and "better"; line, lines and columns are drawn in real pixels on a
-                  value axis of round numbers with quiet grid lines and labels that never collide
+                  <code>chat/VisualKinds.tsx</code>), several of them in one as tiles whose places
+                  follow from what they hold (mix, with a headline or a countdown among them;
+                  <code>chat/VisualMix.tsx</code>), any with up to three buttons that answer for you
+                  ("do"), read by one parser (<code>chat/visualSpec.ts</code>) that refuses
+                  prototype names and takes fields agents get slightly wrong (objects for tuples,
+                  "data" for "items", numbers as strings, singular kind names); while it arrives a
+                  ghost card with its title and about as many lines as rows so far (a line chart's
+                  ghost keeps room for its headline), then the drawing in the same card with its
+                  entrance once: a chart or stat appears once, whole, at its final size (one 240 ms
+                  fade, nothing inside it grows or draws itself), lists keep their row entrance;
+                  drawn still from history and when the chat's windowing mounts it again; a visual
+                  that cannot be drawn (unknown kind, broken JSON, nothing to show, a field that
+                  would crash) is one quiet line, "This visual could not be drawn.", with its source
+                  behind Show source, never a crash of the window and never raw JSON; cut lists say
+                  how many rows were left out; chart kinds give screen readers their values as
+                  words; long labels show their full text on hover; a choices visual sends one
+                  answer, marks it and closes once you said anything after its reply; a
+                  before-and-after kind (delta: each row before to after with its change and a pair
+                  of thin bars for its size, green the better way and red the worse only when
+                  "better" says which, a unit per row), steps with an optional state (done, now,
+                  next, fail, skip) and a stat with an optional small trend and "better"; line,
+                  lines and columns are drawn in real pixels on a value axis of round numbers with
+                  quiet grid lines and labels that never collide
                   (<code>chat/visualChart.tsx</code>), with a readout that follows the pointer or
                   the arrow keys; bars are soft fills behind their labels; table columns of figures
                   are right-aligned; choices use the app's radio and a checklist its checkbox; a
