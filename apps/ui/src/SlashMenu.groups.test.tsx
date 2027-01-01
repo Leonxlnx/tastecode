@@ -40,7 +40,16 @@ describe('the commands under /', () => {
     expect(rows('comp')[0]).toBe('Codex: compact')
   })
 
+  it('put a name that begins that way before one only called so too', () => {
+    // /clear is /reset as well.
+    const found = rows('re').map((row) => row.split(': ')[1])
+    expect(found.indexOf('rename')).toBeGreaterThanOrEqual(0)
+    expect(found.indexOf('rename')).toBeLessThan(found.indexOf('clear'))
+  })
+
   it('keep what only a description says for the end', () => {
+    // The start of a word in it, not letters in the middle of one.
+    expect(rows('orten')).toEqual([])
     expect(rows('conversation')).toEqual(['In the description: compact'])
     expect(rows('tab')).toEqual(['In the description: clear', 'In the description: fork'])
   })

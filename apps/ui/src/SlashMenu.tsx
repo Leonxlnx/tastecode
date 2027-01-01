@@ -10,7 +10,7 @@ import {
 import { createPortal } from 'react-dom'
 import type { ChatCommand } from '@yolren/contracts'
 import { OWN } from './chat/commands'
-import { BY_WHAT } from './features/composer/match'
+import { BY_WHAT, inWords } from './features/composer/match'
 import { light } from './menu'
 import { atRest, glideHeight, heightOf } from './glide'
 import { reducedMotion } from './pages/motion'
@@ -41,6 +41,7 @@ export function matching<T extends SlashCommand>(
   const exact: T[] = []
   const exactAlias: T[] = []
   const starts: T[] = []
+  const aliasStarts: T[] = []
   const words: T[] = []
   const inside: T[] = []
   const about: T[] = []
@@ -51,18 +52,18 @@ export function matching<T extends SlashCommand>(
     else if (aliases.includes(query)) exactAlias.push(command)
     else if (name.startsWith(query)) starts.push(command)
     else if (options?.mid) continue
-    else if (aliases.some((alias) => alias.startsWith(query))) starts.push(command)
+    // After every name that does: "/re" is /rename, and /reset only then.
+    else if (aliases.some((alias) => alias.startsWith(query))) aliasStarts.push(command)
     else if (name.split(/[-:_]/).some((word) => word.startsWith(query))) words.push(command)
     else if (name.includes(query)) inside.push(command)
     // Not a saved prompt by a word of its text: Enter would put it in for a path like "/api".
-    else if (
-      query.length > 1 &&
-      command.text === undefined &&
-      command.description.toLowerCase().includes(query)
-    )
+    else if (query.length > 1 && command.text === undefined && inWords(command.description, query))
       about.push(command)
   }
-  return [...exact, ...exactAlias, ...starts, ...words, ...inside, ...about].slice(0, SHOWN)
+  return [...exact, ...exactAlias, ...starts, ...aliasStarts, ...words, ...inside, ...about].slice(
+    0,
+    SHOWN,
+  )
 }
 
 /** Whose a command is. The app's own are known by what they say, not as the objects they are:

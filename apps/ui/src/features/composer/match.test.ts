@@ -147,6 +147,19 @@ describe('the rows', () => {
     expect(rows('s').some(([group]) => group === 'Tools')).toBe(false)
   })
 
+  it('take two letters only from where a word begins', () => {
+    const split = item('$pdf', { description: 'Merge and split files' })
+    const tools = [
+      item('@web', { tools: [{ name: 'click', token: '@web:click', description: '' }] }),
+      item('@linear'),
+    ]
+    const found = (typed: string) =>
+      pickRows([split], tools, typed, new Set()).map((row) => row.token)
+    expect(found('li')).toEqual(['@linear'])
+    expect(found('lic')).toEqual(['@web:click'])
+    expect(found('spl')).toEqual(['$pdf'])
+  })
+
   it('keep what only a description says for the end', () => {
     expect(rows('made')).toEqual([[BY_WHAT, '$frontend-design']])
   })

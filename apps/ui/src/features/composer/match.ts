@@ -61,8 +61,17 @@ function rankOf(names: readonly string[], query: string): number {
   if (all.includes(query)) return 0
   if (all.some((name) => name.startsWith(query))) return 1
   if (all.some((name) => words(name).some((word) => word.startsWith(query)))) return 2
-  if (all.some((name) => name.includes(query))) return 3
+  // Two letters stand in the middle of nearly every name.
+  if (query.length > 2 && all.some((name) => name.includes(query))) return 3
   return -1
+}
+
+/** Whether a word of a description begins with what's typed. */
+export function inWords(description: string, query: string): boolean {
+  const text = description.toLowerCase()
+  for (let at = text.indexOf(query); at >= 0; at = text.indexOf(query, at + 1))
+    if (at === 0 || !/[\p{L}\p{N}_]/u.test(text[at - 1]!)) return true
+  return false
 }
 
 /** The name in a token, without what marks and holds it together. */
@@ -134,7 +143,7 @@ function narrowed(
   for (const pick of all) {
     const rank = rankOf([bare(pick.token), pick.name], query)
     if (rank >= 0) found.push({ pick, rank })
-    else if (query.length > 1 && pick.description.toLowerCase().includes(query)) about.push(pick)
+    else if (query.length > 1 && inWords(pick.description, query)) about.push(pick)
   }
   // One letter would bring every tool there is.
   if (query.length > 1)

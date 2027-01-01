@@ -22,7 +22,7 @@ import type { ChatCommand } from '@yolren/contracts'
 import { SlashMenu, type MenuKind, type MenuRow } from './SlashMenu'
 import { askResources, useResources } from './features/composer/resources'
 import { foldOf, GROUPS, pickRows, restText, triggerAt, type Row } from './features/composer/match'
-import { kindWords, learn, markFor, usedLately } from './features/composer/picks'
+import { learn, markFor, usedLately } from './features/composer/picks'
 import { tokenFor, tokensIn } from './features/composer/tokens'
 import { insertPick } from './features/composer/pick-chip'
 import { keepAgent, openPage, serverDo } from './features/mcp/store'
@@ -171,7 +171,7 @@ export function useResourceMenu({
     },
     whose: (row) => {
       const one = byId.get(row.id ?? '')
-      return one ? (one.kind === 'tool' ? kindWords(one) : one.scope) : ''
+      return one ? (one.of ?? one.scope) : ''
     },
     ...(bare
       ? {}

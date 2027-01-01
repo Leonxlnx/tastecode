@@ -33,7 +33,7 @@ type Action = 'files' | 'slash' | 'picks'
 const ACTIONS: { id: Action; label: string; key?: string; icon: ComponentType }[] = [
   { id: 'files', label: 'Add files or photos', icon: PaperclipIcon },
   { id: 'slash', label: 'Slash commands', key: '/', icon: SlashIcon },
-  { id: 'picks', label: 'Skills and MCP servers', key: '$', icon: ToolIcon },
+  { id: 'picks', label: 'Skills and MCP', key: '$', icon: ToolIcon },
 ]
 
 const EXIT_MS = 100
