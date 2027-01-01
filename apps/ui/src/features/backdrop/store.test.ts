@@ -142,17 +142,34 @@ describe('a background of one’s own', () => {
     expect(sent).toHaveLength(1)
   })
 
-  it('is gone without a trace, and Undo has it back as it was', async () => {
+  it('is only not shown after Reset, and Undo has it back as it was', async () => {
     const { putPicture, setBackdrop, takeOut, backdropView } = await fresh(null)
     putPicture(READY)
-    setBackdrop({ dim: 40 })
-    const back = await takeOut()
-    expect(backdropView().backdrop).toBeUndefined()
-    expect([sheet(), root.dataset['backdrop'], localStorage.length]).toEqual(['', undefined, 0])
-    expect(sent.at(-1)).toEqual({ type: 'background.save', picture: null })
+    setBackdrop({ dim: 40, where: 'app' })
+    const before = backdropView()
+    const back = takeOut()
+    expect(backdropView()).toMatchObject({ backdrop: undefined, hasOwn: true })
+    expect([sheet(), root.dataset['backdrop'], kept()]).toEqual(['', undefined, null])
     back!()
-    await vi.waitFor(() => expect(backdropView().backdrop?.dim).toBe(40))
-    expect(sent.at(-1)).toEqual({ type: 'background.save', picture: READY.dataUrl })
+    expect(backdropView()).toEqual(before)
+    expect(root.dataset['backdrop']).toBe('app')
+    // The file in the app's folder was never touched.
+    expect(sent).toEqual([{ type: 'background.save', picture: READY.dataUrl }])
+  })
+
+  it('outlives a Reset that comes while it is switched off, and the next start', async () => {
+    const first = await fresh()
+    first.switchBackdrop(false)
+    first.takeOut()
+    const next = await fresh(null)
+    expect(next.backdropView()).toMatchObject({ backdrop: undefined, hasOwn: true })
+    // As the app came: the clouds are first, and the picture is beside them.
+    next.switchBackdrop(true)
+    expect(next.kindOf(next.backdropView().backdrop!)).toBe('clouds')
+    next.showKind('own')
+    expect(next.backdropView().backdrop).toMatchObject({ id: 'one-1', dim: 30 })
+    expect(next.backdropView().url).toContain('background/one-1')
+    expect(sent).toEqual([])
   })
 
   it('falls back to the plain page when the kept file is gone', async () => {
@@ -303,10 +320,10 @@ describe('the clouds behind the app', () => {
     const { switchBackdrop, setBackdrop, takeOut, backdropView } = await fresh(null)
     switchBackdrop(true)
     setBackdrop({ dim: 25 })
-    const back = await takeOut()
+    const back = takeOut()
     expect([backdropView().backdrop, localStorage.length]).toEqual([undefined, 0])
     back!()
-    await vi.waitFor(() => expect(backdropView().backdrop?.dim).toBe(25))
+    expect(backdropView().backdrop?.dim).toBe(25)
     expect(sent).toEqual([])
   })
 

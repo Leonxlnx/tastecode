@@ -7,7 +7,7 @@ vi.mock('../../host', () => ({ host: { available: false, send: () => {}, on: () 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const { BackdropLayer } = await import('./Backdrop')
-const { putPicture, removeBackdrop, setBackdrop } = await import('./store')
+const { putPicture, removeOwn, setBackdrop, takeOut } = await import('./store')
 const tone = { bright: 200, dark: 40, busy: 0.2, mean: [90, 90, 90] as const }
 const ready = (width: number, height: number) => ({
   blob: new Blob(['x'], { type: 'image/webp' }),
@@ -52,7 +52,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => {
     root.unmount()
-    removeBackdrop()
+    removeOwn()
+    takeOut()
   })
   page.remove()
   vi.unstubAllGlobals()

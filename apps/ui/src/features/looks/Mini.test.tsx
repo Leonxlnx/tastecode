@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { BUILT_IN_THEME_ID } from '@harness/contracts'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { removeBackdrop, switchBackdrop } from '../backdrop/store'
+import { switchBackdrop, takeOut } from '../backdrop/store'
 import { startGlass } from '../glass/store'
 import { chooseTheme } from '../themes'
 import { Mini } from './Mini'
@@ -65,6 +65,6 @@ it('has the clouds of its own look, and the glass, as soon as they are switched 
     root.render(<Mini look="light" page="home" width={300} />)
   })
   expect(source('light')).toBe('./backdrop/clouds-light.webp')
-  act(() => removeBackdrop())
+  act(() => void takeOut())
   vi.unstubAllGlobals()
 })
