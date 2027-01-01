@@ -156,7 +156,7 @@ describe('one line for what an agent did by itself, live, saved and after a reco
         'user',
         'worked, 1 steps',
         '  1 steps',
-        `${DONE}: 168k tokens are now 21k`,
+        `  ${DONE}: 168k tokens are now 21k`,
         'Built.',
         'turn',
       ],
@@ -179,14 +179,14 @@ describe('one line for what an agent did by itself, live, saved and after a reco
         'user',
         'worked, 1 steps',
         '  1 steps',
-        `${DONE} 2 times in 3 tries: 190k tokens are now 21k`,
+        `  ${DONE} 2 times in 3 tries: 190k tokens are now 21k`,
         'Built.',
         'turn',
       ],
     )
   })
 
-  it('leaves each of a long turn where it happened, the last one in sight', () => {
+  it('leaves each of a long turn where it happened, among its work', () => {
     expectSame(
       [
         begin,
@@ -209,8 +209,8 @@ describe('one line for what an agent did by itself, live, saved and after a reco
         '  1 steps',
         `  ${DONE}: 170k tokens are now 22k`,
         '  1 steps',
+        `  ${DONE}: 171k tokens are now 23k`,
         '  1 steps',
-        `${DONE}: 171k tokens are now 23k`,
         'Built.',
         'turn',
       ],
@@ -230,7 +230,7 @@ describe('one line for what an agent did by itself, live, saved and after a reco
       [
         'user',
         'worked, 0 steps',
-        DONE,
+        `  ${DONE}`,
         'The conversation could not be compacted.',
         'Stuck.',
         'turn',
@@ -242,7 +242,7 @@ describe('one line for what an agent did by itself, live, saved and after a reco
     const wait = line('c1', DONE)
     expectSame(
       [begin, prompt, ...runs('a'), wait[0]!, ...runs('b'), wait[1]!, ...says('m', 'Ok.'), finish],
-      ['user', 'worked, 2 steps', '  1 steps', '  1 steps', DONE, 'Ok.', 'turn'],
+      ['user', 'worked, 2 steps', '  1 steps', `  ${DONE}`, '  1 steps', 'Ok.', 'turn'],
     )
   })
 
@@ -265,9 +265,9 @@ describe('one line for what an agent did by itself, live, saved and after a reco
         'worked, 3 steps',
         '  1 steps',
         '  1 steps',
+        `  ${DONE}`,
         '  1 steps',
         failed,
-        DONE,
         'Ok.',
         'turn',
       ],
@@ -278,7 +278,7 @@ describe('one line for what an agent did by itself, live, saved and after a reco
     const answered = 'Codex could not be reached. It answered on try 2.'
     const [c, r] = [line('c1', DONE), line('r1', answered, "Codex can't be reached")]
     const tail = [...line('c2', DONE), ...says('m', 'Ok.'), finish]
-    const expected = ['user', 'worked, 0 steps', `  ${DONE}`, answered, DONE, 'Ok.', 'turn']
+    const expected = ['user', 'worked, 0 steps', `  ${DONE}`, `  ${DONE}`, answered, 'Ok.', 'turn']
     expectSame([begin, prompt, c[0]!, r[0]!, c[1]!, r[1]!, ...tail], expected)
     expectSame([begin, prompt, c[0]!, r[0]!, r[1]!, c[1]!, ...tail], expected)
     // Also where nothing is drawn before them, and where the second lasts longer than a third.
@@ -300,11 +300,18 @@ describe('one line for what an agent did by itself, live, saved and after a reco
       ...says('m', 'Ok.'),
       finish,
     ]
-    expectSame(events(again(failed)), ['user', 'worked, 0 steps', DONE, failed, 'Ok.', 'turn'])
+    expectSame(events(again(failed)), [
+      'user',
+      'worked, 0 steps',
+      `  ${DONE}`,
+      failed,
+      'Ok.',
+      'turn',
+    ])
     expectSame(events(again(COMPACTING, 'failed')), [
       'user',
       'worked, 0 steps',
-      DONE,
+      `  ${DONE}`,
       'Ok.',
       'turn',
     ])
@@ -319,7 +326,7 @@ describe('one line for what an agent did by itself, live, saved and after a reco
         again(`${DONE}: 168k tokens are now 21k`),
         finish,
       ],
-      ['user', 'worked, 0 steps', `${DONE}: 168k tokens are now 21k`, 'Ok.', 'turn'],
+      ['user', 'worked, 0 steps', `  ${DONE}: 168k tokens are now 21k`, 'Ok.', 'turn'],
     )
   })
 
@@ -329,7 +336,7 @@ describe('one line for what an agent did by itself, live, saved and after a reco
     const expected = [
       'user',
       'worked, 0 steps',
-      `${DONE} 2 times in 3 tries: 168k tokens are now 21k`,
+      `  ${DONE} 2 times in 3 tries: 168k tokens are now 21k`,
       'Ok.',
       'turn',
     ]
@@ -362,7 +369,7 @@ describe('one line for what an agent did by itself, live, saved and after a reco
         ...says('m', 'Ok.'),
         finish,
       ],
-      ['user', 'worked, 0 steps', `${DONE} 2 times: 168k tokens are now 21k`, 'Ok.', 'turn'],
+      ['user', 'worked, 0 steps', `  ${DONE} 2 times: 168k tokens are now 21k`, 'Ok.', 'turn'],
     )
   })
 
