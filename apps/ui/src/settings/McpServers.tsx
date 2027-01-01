@@ -15,7 +15,7 @@ import { Acts } from './Acts'
 import { useEffect, useState } from 'react'
 import type { AgentMcpAction, AgentMcpServer, AgentMcpState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
-import { SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
+import { loads, SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
 import { fromText, removeText, setText } from '../features/mcp/origin'
 import { KnownOnes, knownLeft } from '../features/mcp/known'
 import {
@@ -564,7 +564,7 @@ export function McpServers({
   const [picked, setAgent] = useState(keptAgent)
   const agent = only ?? picked
   const [made, setMade] = useState<string | Added>('')
-  /** The agent whose Add form is open. */
+  /** The agent whose Add form is open; '': whichever the page shows. */
   const [adding, setAdding] = useState<string | null>(null)
   const [more, setMore] = useState(false)
   const { name: agentName, others, none } = useToolsOf(state, only)
@@ -574,7 +574,7 @@ export function McpServers({
   }, [agent, cwd])
   useEffect(() => () => void (host.engine && unwatchMcp()), [])
   // "Add" was pressed in the chat box: not once more here. The page takes it, not the form: that one
-  // comes and goes while the list is still another agent's, and some agents have none.
+  // waits for its own agent's list, and some agents have none.
   useEffect(() => {
     if (takeAdd()) setAdding(agent ?? '')
   }, [agent])
@@ -723,12 +723,12 @@ export function McpServers({
         </Fold>
         {current?.known && current.can.add && (
           <AddServer
-            key={`add:${agent ?? ''}`}
+            key={`add:${state.agent}`}
             state={current}
             agentName={agentName}
             project={project}
-            adding={adding === (agent ?? '')}
-            onAdding={(open) => setAdding(open ? (agent ?? '') : null)}
+            adding={adding === '' || (adding !== null && loads(adding, state.agent))}
+            onAdding={(open) => setAdding(open ? state.agent : null)}
             onDone={setMade}
           />
         )}

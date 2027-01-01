@@ -310,20 +310,25 @@ describe('Settings › Connections: adding one', () => {
   })
 
   // The window still has the list Settings showed last; the asked agent's comes a moment later.
-  it('keeps the asked form open while the list is still another agent’s', () => {
+  it('opens the asked form with its own agent’s list, not with another’s before it', () => {
     const caps = { listed: true, add: true, hide: false }
-    const show = (agent: string, more: Partial<AgentMcpState> = {}) => {
+    const show = (agent: string, more: Partial<AgentMcpState> = {}, only = 'codex') => {
       shown.state = { ...state(agent, agent, caps), ...more }
-      act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="codex" />))
+      act(() => root.render(<McpServers cwd="E:/repo" project="repo" only={only} />))
       return page.querySelector('form')
     }
     askSettings('connections', true)
-    show('claude-code')
+    expect(show('claude-code')).toBeNull()
     expect(show('codex')).not.toBeNull()
+    act(() => root.render(null))
+    // One whose servers are kept for what it is reached through.
+    askSettings('connections', true)
+    expect(show('claude-code', {}, 'acp:kiro')).toBeNull()
+    expect(show('acp', {}, 'acp:kiro')).not.toBeNull()
     act(() => root.render(null))
     // One whose list was never read in this window.
     askSettings('connections', true)
-    show('claude-code')
+    expect(show('claude-code')).toBeNull()
     expect(show('codex', { known: false })).toBeNull()
     expect(show('codex')).not.toBeNull()
     const cancel = [...page.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!
