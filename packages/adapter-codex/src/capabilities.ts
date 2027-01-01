@@ -1,4 +1,4 @@
-import type { Capabilities } from '@harness/contracts'
+import type { Capabilities, McpCapabilities } from '@harness/contracts'
 
 export const CODEX_CAPABILITIES: Capabilities = {
   steer: true,
@@ -31,4 +31,17 @@ export const CODEX_CAPABILITIES: Capabilities = {
     defaultCompactAt: 90,
     latestCompactAt: 90,
   },
+}
+
+export const CODEX_MCP_CAPABILITIES: McpCapabilities = {
+  inventory: true,
+  add: true,
+  update: true,
+  remove: true,
+  reload: true,
+  startOAuth: true,
+  cancelOAuth: false,
+  // `codex mcp logout` and `codex mcp remove`; the app-server offers neither.
+  signOut: true,
+  removeInherited: true,
 }

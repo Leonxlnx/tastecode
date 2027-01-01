@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import type {
   McpAuth,
-  McpCapabilities,
   McpServer,
   McpServerConfig,
   McpStartupStatus,
@@ -14,18 +13,7 @@ import {
   type ParsedMcpServerStatus,
 } from './schemas.js'
 
-export const CODEX_MCP_CAPABILITIES: McpCapabilities = {
-  inventory: true,
-  add: true,
-  update: true,
-  remove: true,
-  reload: true,
-  startOAuth: true,
-  cancelOAuth: false,
-  // `codex mcp logout` and `codex mcp remove`; the app-server offers neither.
-  signOut: true,
-  removeInherited: true,
-}
+export { CODEX_MCP_CAPABILITIES } from './capabilities.js'
 
 export type PreparedMcpConfig = {
   servers: Record<string, JsonValue>
