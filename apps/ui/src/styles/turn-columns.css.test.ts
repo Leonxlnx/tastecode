@@ -21,7 +21,9 @@ describe('the rows of a turn under way', () => {
     expect(story).toMatch(/\.yl-thread__now > \.yl-now \{\s*column-gap: 4px;/)
     expect(story).toMatch(/\.yl-thread__now \.yl-now__mark \{\s*margin-right: 4px;/)
     // So has a compaction while it runs, out of its words' way.
-    expect(/\n\.yl-compact__mark \{([^}]*)\}/.exec(css)?.[1]).toMatch(/left: -24px;/)
+    expect(/\n\.yl-thread__col \.yl-compact__mark \{([^}]*)\}/.exec(css)?.[1]).toMatch(
+      /left: -24px;/,
+    )
     // What opens under a line starts under its words, and a row's own words 8 px in, which the
     // box of the steps takes back.
     expect(/\n\.yl-steps \{([^}]*)\}/.exec(css)?.[1]).toMatch(/margin: calc\([^;]*\) -8px\s/)
