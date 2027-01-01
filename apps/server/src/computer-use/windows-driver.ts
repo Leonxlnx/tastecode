@@ -198,7 +198,8 @@ export class WindowsComputerDriver implements ComputerDriver {
       'computer-helper',
       WINDOWS_HELPER_SCRIPT,
     )
-    const child = (this.#options.start ?? startWindowsScript)(script)
+    const start: (scriptPath: string) => HelperProcess = this.#options.start ?? startWindowsScript
+    const child = start(script)
     let markReady!: () => void
     let failReady!: (error: Error) => void
     const ready = new Promise<void>((resolve, reject) => {
