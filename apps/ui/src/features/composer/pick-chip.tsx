@@ -6,13 +6,15 @@
  *
  * In the box `drawPicks` turns the tokens it knows into chips after every change: a pick from the
  * menu, a draft put back, words pasted or handed back to it. The one being typed stays words.
+ * Undo takes a chip back as it takes back what is typed.
  */
 import type { ReactNode } from 'react'
 import { ToolIcon } from '../../icons'
 import { logoLook } from '../../logo-tones'
 import { caretAt, endOf, nextChipId, selectionIn } from '../../message'
 import { ProviderLogo } from '../../ProviderLogo'
-import { kindWords, markFor, picksIn, usePicks, type Look } from './picks'
+import { quietly } from './insert'
+import { kindWords, lookOf, markFor, picksIn, usePicks, type Look } from './picks'
 import '../../styles/features/menus.css'
 
 const SVG = 'http://www.w3.org/2000/svg'
@@ -150,10 +152,78 @@ function chipOf(token: string, look: Look): HTMLElement {
 export const putInWhole = (e: Event): boolean => {
   const { inputType, data } = e as InputEvent
   if ((inputType ?? '').startsWith('insertFrom')) return true
-  return inputType === 'insertText' && (data === null || (data.length > 1 && /[$@]./.test(data)))
+  return inputType === 'insertText' && (!data || /[$@]./.test(data))
 }
 
 const inChip = (node: Node) => node.parentElement?.closest('.yl-inline') != null
+
+const textsOf = (box: HTMLElement): Text[] => {
+  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+  const texts: Text[] = []
+  while (walker.nextNode()) texts.push(walker.currentNode as Text)
+  return texts
+}
+
+/** Where words of the box stand in it, as how many characters are before them. A chip counts as
+    its words, so this stays as it is while words become chips. */
+function rangeAt(box: HTMLElement, from: number, to: number): Range | null {
+  let before = 0
+  for (const text of textsOf(box)) {
+    const at = from - before
+    before += text.length
+    if (to > before || inChip(text)) continue
+    // Right behind a chip is the start of the text after it, not the end of what is in it.
+    const range = document.createRange()
+    range.setStart(text, Math.max(0, at))
+    range.setEnd(text, Math.max(0, at) + to - from)
+    return range
+  }
+  return null
+}
+
+/**
+ * Puts a chip in the box over `range`, and `after` behind it, as one step that Undo takes back.
+ * The box takes no markup when it is pasted or typed, only for this. Where the browser won't
+ * (the box isn't being written in, or this is part of another step) nothing is changed: false.
+ */
+function setChip(box: HTMLElement, range: Range, chip: HTMLElement, after: string): boolean {
+  if (document.activeElement !== box) return false
+  // Its words alone; what is drawn goes in by hand, as the page takes no styles out of markup.
+  const plain = chip.cloneNode(false) as HTMLElement
+  plain.textContent = chip.textContent
+  const was = box.contentEditable
+  quietly(box, () => {
+    caretAt(range)
+    box.contentEditable = 'true'
+    document.execCommand?.('insertHTML', false, plain.outerHTML + after)
+    box.contentEditable = was
+  })
+  const put = box.querySelector(`.yl-inline[data-id="${chip.dataset['id']}"]`)
+  put?.replaceChildren(...chip.childNodes)
+  return put !== null
+}
+
+/** Puts a pick from the menu in the box over `range`, a space behind it, and the caret there. */
+export function insertPick(box: HTMLElement, range: Range, token: string) {
+  const look = lookOf(token)
+  const at = offsetOf(box, range)
+  if (look && setChip(box, range, chipOf(token, look), ' ')) {
+    const behind = rangeAt(box, at + token.length + 1, at + token.length + 1)
+    if (behind) caretAt(behind)
+    box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
+    return
+  }
+  caretAt(range)
+  document.execCommand('insertText', false, `${token} `)
+}
+
+/** How many characters stand in the box before where a range begins. */
+function offsetOf(box: HTMLElement, range: Range): number {
+  const before = document.createRange()
+  before.selectNodeContents(box)
+  before.setEnd(range.startContainer, range.startOffset)
+  return before.toString().length
+}
 
 /**
  * Draws the picks a box's words name as chips. The one the caret stands in, or right behind, is
@@ -163,43 +233,39 @@ export function drawPicks(box: HTMLElement, whole = false) {
   const words = box.textContent ?? ''
   if (!words.includes('$') && !words.includes('@')) return
   const range = selectionIn(box)
-  let caret: { node: Node; at: number } | null = range?.collapsed
-    ? { node: range.startContainer, at: range.startOffset }
-    : null
-  // Words put in leave it behind all there is, in the box itself.
-  const atEnd = caret?.node === box && caret.at === box.childNodes.length
-  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
-  const texts: Text[] = []
-  while (walker.nextNode()) if (!inChip(walker.currentNode)) texts.push(walker.currentNode as Text)
-  let moved = false
-  for (const text of texts) {
-    // Each from the last to the first, so those before it keep their places.
-    for (const { token, at, look } of picksIn(text.data).toReversed()) {
-      if (at === 0 && endsWord(text.previousSibling)) continue
-      const end = at + token.length
-      const typing = caret?.node === text && caret.at > at && caret.at <= end
-      if (typing && !whole) continue
-      const rest = text.splitText(at)
-      const after = rest.splitText(token.length)
-      if (caret?.node === text && caret.at > at) {
-        caret = { node: after, at: Math.max(0, caret.at - end) }
-        moved = true
+  const caret = range?.collapsed ? offsetOf(box, range) : null
+  const found: { token: string; at: number; look: Look }[] = []
+  let before = 0
+  for (const text of textsOf(box)) {
+    if (!inChip(text))
+      for (const pick of picksIn(text.data)) {
+        if (pick.at === 0 && endsWord(text.previousSibling)) continue
+        const at = before + pick.at
+        const typing = caret !== null && caret > at && caret <= at + pick.token.length
+        if (!typing || whole) found.push({ ...pick, at })
       }
-      // A caret right behind a chip at the very end can't be seen in every browser.
-      if (after.data === '' && !after.nextSibling) {
-        after.data = ' '
-        if (caret?.node === after) caret.at = 1
-      }
-      rest.replaceWith(chipOf(token, look))
-      if (atEnd) moved = true
-    }
+    before += text.length
   }
-  // Said out loud: browsers differ in where they leave it as a text is split.
-  if (!moved || !caret) return
-  if (atEnd) return caretAt(endOf(box))
-  const to = document.createRange()
-  to.setStart(caret.node, caret.at)
-  caretAt(to)
+  if (found.length === 0) return
+  for (const { token, at, look } of found.toReversed()) {
+    const over = rangeAt(box, at, at + token.length)
+    if (!over) continue
+    // A caret right behind a chip at the very end can't be seen in every browser.
+    const last = at + token.length === words.length
+    const chip = chipOf(token, look)
+    if (setChip(box, over, chip, last ? ' ' : '')) continue
+    const own = rangeAt(box, at, at + token.length)
+    if (!own) continue
+    own.deleteContents()
+    own.insertNode(chip)
+    if (last) chip.after(' ')
+  }
+  if (caret === null) return
+  // Said out loud: where it was, or behind the space a chip at the very end got.
+  const to =
+    caret + ((box.textContent ?? '').length > words.length && caret === words.length ? 1 : 0)
+  const back = rangeAt(box, to, to)
+  caretAt(back ?? endOf(box))
 }
 
 /** Whether what stands before a piece of text ends in a word, so its first characters go on it. */

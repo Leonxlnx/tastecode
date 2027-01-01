@@ -24,6 +24,7 @@ import { askResources, useResources } from './features/composer/resources'
 import { foldOf, GROUPS, pickRows, restText, triggerAt, type Row } from './features/composer/match'
 import { kindWords, learn, markFor, usedLately } from './features/composer/picks'
 import { tokenFor, tokensIn } from './features/composer/tokens'
+import { insertPick } from './features/composer/pick-chip'
 import { keepAgent, openPage, serverDo } from './features/mcp/store'
 import { MoreIcon, PlugIcon, PlusIcon, RunningIcon, ToolIcon } from './icons'
 import { caretAt, selectionIn, textAround } from './message'
@@ -267,8 +268,7 @@ export function useResourceMenu({
     // The space that is there already is the one after it.
     span.setEnd(found.node, found.end + (found.node.data[found.end] === ' ' ? 1 : 0))
     box.focus({ preventScroll: true })
-    caretAt(span)
-    document.execCommand('insertText', false, `${row.token} `)
+    insertPick(box, span, row.token)
     setTyping(null)
   }
 

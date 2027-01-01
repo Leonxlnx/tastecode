@@ -1776,7 +1776,9 @@ export function Composer({
                 lineBefore(e.currentTarget) === '- '
               )
                 replaceBefore(2, '• ')
-              if (!typed.isComposing) drawPicks(e.currentTarget, putInWhole(typed))
+              // What Undo took back to words stays words until something is typed.
+              if (!typed.isComposing && !typed.inputType?.startsWith('history'))
+                drawPicks(e.currentTarget, putInWhole(typed))
               sync()
             }}
             onFocus={() => {

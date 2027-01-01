@@ -141,6 +141,33 @@ describe('the chips in the box', () => {
     expect(getSelection()!.getRangeAt(0).startOffset).toBe(1)
   })
 
+  it('go in as a step Undo knows, while the box is written in, and are drawn in full', () => {
+    picks.learn(list('skills', item('$pdf')))
+    const box = boxWith('use $pdf now')
+    box.tabIndex = 0
+    box.contentEditable = 'plaintext-only'
+    box.focus()
+    caretIn(box.firstChild!, 12)
+    const asked: string[] = []
+    const was = document.execCommand
+    document.execCommand = ((command: string, _ui: boolean, html: string) => {
+      asked.push(`${command} ${box.contentEditable}`)
+      const range = getSelection()!.getRangeAt(0)
+      range.deleteContents()
+      range.insertNode(range.createContextualFragment(html))
+      return true
+    }) as typeof document.execCommand
+    chips.drawPicks(box)
+    document.execCommand = was
+    // The box takes markup for this one step only.
+    expect(asked).toEqual(['insertHTML true'])
+    expect(box.contentEditable).toBe('plaintext-only')
+    expect(box.textContent).toBe('use $pdf now')
+    expect(box.querySelector('.yl-inline .yl-inline__lead')).not.toBeNull()
+    const caret = getSelection()!.getRangeAt(0)
+    expect([caret.startContainer.textContent, caret.startOffset]).toEqual([' now', 4])
+  })
+
   it('say what it is called where its words are its id', () => {
     picks.learn(list('servers', github))
     const box = boxWith('ask @github now')

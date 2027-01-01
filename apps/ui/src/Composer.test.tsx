@@ -162,6 +162,7 @@ beforeEach(() => {
       range.setStartAfter(node)
       range.collapse(true)
     }
+    if (command === 'insertHTML' && text) range.insertNode(range.createContextualFragment(text))
     field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: command }))
     return true
   }) as typeof document.execCommand

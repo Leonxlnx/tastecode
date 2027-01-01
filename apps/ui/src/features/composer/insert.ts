@@ -20,6 +20,16 @@ const inserting = new WeakSet<HTMLElement>()
 /** Whether programmatic text insertion is currently mutating `field`. */
 export const isInserting = (field: HTMLElement) => inserting.has(field)
 
+/** Changes `field` in `change` without the box taking note of every step of it. */
+export function quietly(field: HTMLElement, change: () => void) {
+  inserting.add(field)
+  try {
+    change()
+  } finally {
+    inserting.delete(field)
+  }
+}
+
 /** Line count above which line-by-line `insertText` fallback would stall Chromium's editor. */
 const LONG_LINES = 20
 
