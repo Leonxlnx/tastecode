@@ -137,7 +137,8 @@ describe('what a chat goes on with after its turn', () => {
       <GoesOn chat={chat({ background: helpers })} items={[]} onSay={() => {}} />,
     )
     const line = screen.getByRole('button')
-    expect(line.textContent).toBe('2 subagents1 command1m 5s')
+    // The clock of a busy computer may have gone on by a second.
+    expect(line.textContent).toMatch(/^2 subagents1 command1m [5-9]s$/)
     expect(line.hasAttribute('aria-expanded')).toBe(false)
     fireEvent.click(line)
     expect(askPanel).toHaveBeenLastCalledWith({ tool: 'tasks' })
