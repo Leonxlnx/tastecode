@@ -30,14 +30,28 @@ export function addressIn(typed: string): string | undefined {
   return HOST.test(text) ? `https://${text}` : undefined
 }
 
+/** What starting a command that isn't there says, whoever tried: Node, Rust, Windows, Go, Bun. */
+const NOT_STARTED =
+  /\bspawn .+ ENOENT|program not found|\(os error 2\)|cannot find the (file|path) specified|executable (file )?not found/i
+/** The same words said of some file: only with the command's name next to them is it meant. */
+const NOT_THERE = /no such file or directory|not recognized|not found/i
+
+/** Whether the command itself is missing. One that started may miss a file of its own ("ENOENT:
+    no such file or directory, open '.env'"), and installing it again would not help. */
+function isMissing(said: string, command: string): boolean {
+  if (NOT_STARTED.test(said)) return true
+  const last = (path: string) => path.split(/[\\/]/).at(-1)!
+  const name = last(command)
+  return said
+    .split('\n')
+    .some(
+      (line) =>
+        NOT_THERE.test(line) &&
+        line.split(/[\s"'`‘’“”]+/).some((word) => last(word.replace(/[:;,.]+$/, '')) === name),
+    )
+}
+
 const SAID: [RegExp, (at: string, command: boolean) => string | undefined][] = [
-  [
-    /ENOENT|program not found|no such file|not recognized|command not found|cannot find the (file|path)/i,
-    (at, command) =>
-      command
-        ? `The command ${at} isn’t on this computer. Install it, or remove the connection and add it with the command’s full path.`
-        : undefined,
-  ],
   [
     /ENOTFOUND|getaddrinfo|\bdns\b/i,
     (at, command) =>
@@ -71,9 +85,12 @@ export function failedWords(
 ): string {
   const said = reported.trim()
   const command = transport?.type !== 'http'
-  const plain = transport
-    ? SAID.flatMap(([like, words]) => (like.test(said) ? (words(at, command) ?? []) : []))[0]
-    : undefined
+  const plain =
+    transport && transport.type !== 'http' && isMissing(said, transport.command)
+      ? `The command ${at} isn’t on this computer. Install it, or remove the connection and add it with the command’s full path.`
+      : transport
+        ? SAID.flatMap(([like, words]) => (like.test(said) ? (words(at, command) ?? []) : []))[0]
+        : undefined
   if (!plain) return said
   return `${plain} It said: ${said}`
 }
