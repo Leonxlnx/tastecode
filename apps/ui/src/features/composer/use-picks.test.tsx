@@ -2,7 +2,7 @@
 import { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { drawPicks } from './pick-chip'
+import { drawPicks, insertPick } from './pick-chip'
 import { learn } from './picks'
 import { useBoxPicks } from './use-picks'
 
@@ -138,6 +138,54 @@ it('leaves the caret where it stood when Undo takes a chip back and Redo brings 
     getSelection()!.setBaseAndExtent(box.firstChild!, 0, box.firstChild!, 3),
   )
   expect(getSelection()!.toString()).toBe('use')
+})
+
+it('has the caret behind the space of a chip at the very end when Redo brings it', async () => {
+  const item = { id: 'pdf', name: 'pdf', token: '$pdf', description: '', scope: 'Personal' }
+  learn({ cwd: 'E:/p', agent: 'codex', kind: 'skills', items: [item] })
+  await act(async () => root.render(<Box words="" />))
+  const box = field()
+  box.tabIndex = 0
+  const redone = (words: string, put: () => void) => {
+    box.textContent = words
+    box.focus()
+    getSelection()!.collapse(box.firstChild, words.length)
+    const was = document.execCommand
+    document.execCommand = ((_command: string, _ui: boolean, html: string) => {
+      const range = getSelection()!.getRangeAt(0)
+      range.deleteContents()
+      range.insertNode(range.createContextualFragment(html))
+      return true
+    }) as typeof document.execCommand
+    put()
+    document.execCommand = was
+    const drawn = [...box.childNodes]
+    const step = (inputType: string, change: () => void) => {
+      box.dispatchEvent(new InputEvent('beforeinput', { inputType, bubbles: true }))
+      change()
+      box.dispatchEvent(new InputEvent('input', { inputType, bubbles: true }))
+      const { focusNode, focusOffset } = getSelection()!
+      return focusNode!.textContent!.slice(0, focusOffset)
+    }
+    return [
+      step('historyUndo', () => (box.textContent = words)),
+      // The browser leaves the caret between the chip and its space.
+      step('historyRedo', () => {
+        box.replaceChildren(...drawn)
+        getSelection()!.collapse(box, 2)
+      }),
+    ]
+  }
+  // Pasted, and picked from the menu.
+  expect(redone('make it a $pdf', () => drawPicks(box, true))).toEqual(['make it a $pdf', ' '])
+  expect(
+    redone('see $pd', () => {
+      const over = document.createRange()
+      over.setStart(box.firstChild!, 4)
+      over.setEnd(box.firstChild!, 7)
+      insertPick(box, over, '$pdf')
+    }),
+  ).toEqual(['see $pd', ' '])
 })
 
 it('asks whether a name known from elsewhere is there for this chat', async () => {
