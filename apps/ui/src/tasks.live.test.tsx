@@ -377,7 +377,7 @@ describe('the Background tasks tool in the app', () => {
     chats.held = { th1: { state: 'running', items: [], tasks: items } }
     tell({ type: 'tasks.list', tasks: [row] })
     const box = pane()
-    expect(read(box)).toEqual(['Running now 1', 'Local server', 'To do 1 of 3'])
+    expect(read(box)).toEqual(['Running now 1', 'Local server', 'To do 1 of 3 done'])
     expect(box.querySelector('[aria-current="step"]')!.textContent).toBe('Fix it')
     // The bar draws what the line says: read out too, its number would stand in the line's name.
     expect(box.querySelector<HTMLElement>('.yl-limit__fill')!.style.width).toMatch(/^33/)

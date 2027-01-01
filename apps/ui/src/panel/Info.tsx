@@ -317,7 +317,7 @@ export function InfoPane({ open }: PaneProps) {
               title="Tasks"
               end={
                 <span className="yl-info__count">
-                  {done} of {info.tasks.length}
+                  {done} of {info.tasks.length} done
                 </span>
               }
             >
