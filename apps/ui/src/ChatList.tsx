@@ -1266,6 +1266,10 @@ export function ChatList({
         : `[data-flip="chat:${CSS.escape(at)}"] .f-where`,
     )
 
+  /** The chat's own button on the row a project's line stands on; none for the project's own row. */
+  const rowOfLine = (button: HTMLElement | null) =>
+    button?.closest('.yl-crow')?.querySelector<HTMLElement>('.yl-crow__main')
+
   const renameProject = () => {
     if (!projectMenuOf) return
     keepFocus.current = true
@@ -2134,9 +2138,17 @@ export function ChatList({
             onPointerDown={(e) => press(e, chat)}
             onPress={(e) => {
               if (suppressClick.current) return
+              if (!e.shiftKey && !e.metaKey && !e.ctrlKey)
+                return openWhere(chat, e.currentTarget, e.detail === 0)
+              // It can't be reached while several are chosen: the keys go on from its row.
+              rowOfLine(e.currentTarget)?.focus({ preventScroll: true })
               if (e.shiftKey) chooseTo(chat.id)
-              else if (e.metaKey || e.ctrlKey) choose(chat.id)
-              else openWhere(chat, e.currentTarget, e.detail === 0)
+              else choose(chat.id)
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'F2' || !placeOf(project.id)) return
+              e.preventDefault()
+              startProjectRename(project.id, chat.id)
             }}
             onMiddle={() => open(chat, true)}
             onMenu={(e) => {
@@ -2765,6 +2777,7 @@ export function ChatList({
           onMove={() => moving()}
           onChoose={() => {
             if (!projectMenuOf) return
+            menuReturn.current = rowOfLine(menuReturn.current) ?? menuReturn.current
             startChoosing(null, projectMenuOf.path)
           }}
           onDelete={remove}

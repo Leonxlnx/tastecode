@@ -306,6 +306,48 @@ it('is part of its row while several chats are chosen', async () => {
   expect(all('.f-where').every((one) => one.hasAttribute('inert'))).toBe(true)
 })
 
+it('leaves the keys with the row once several are chosen from there', async () => {
+  await show(WORK, 'list', [place('/shop'), place('/api')])
+  const main = (id: string) => row(id).querySelector('.yl-crow__main')
+  for (const how of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+    line('mid')!.focus()
+    await press(line('mid')!, how)
+    expect(row('mid').dataset['chosen']).toBe('true')
+    expect(document.activeElement).toBe(main('mid'))
+    await act(async () =>
+      main('mid')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+    )
+    expect(all('.yl-crow[data-chosen]')).toHaveLength(0)
+  }
+  // And from the project's menu there, with the keys: Select chats is its fourth.
+  await press(line('mid')!)
+  await pick('Project options')
+  const sheet = all('.yl-cm').find((one) => one.textContent?.includes('Select chats'))!
+  expect(sheet.querySelectorAll('[role="option"]')[3]!.textContent).toBe('Select chats')
+  for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter'])
+    await act(async () => sheet.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+  expect(all('.f-where').every((one) => one.hasAttribute('inert'))).toBe(true)
+  expect(document.activeElement).toBe(main('mid'))
+})
+
+it('renames the project from there with F2, as its own row does', async () => {
+  await show(WORK, 'list', [place('/shop')])
+  const f2 = (id: string) =>
+    act(async () =>
+      line(id)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true })),
+    )
+  await f2('mid')
+  const field = host.querySelector<HTMLInputElement>('input[aria-label="Project name"]')
+  expect(field?.closest('.yl-crow')).toBe(row('mid'))
+  await act(async () =>
+    field!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+  )
+  expect(document.activeElement).toBe(line('mid'))
+  // One the server doesn't keep has no name to change.
+  await f2('alone')
+  expect(host.querySelector('input[aria-label="Project name"]')).toBeNull()
+})
+
 it('takes a project away while its only chat is pinned, and back to its place after', async () => {
   const chats = (pinned: boolean) => [
     chat('a', '/one', 90),

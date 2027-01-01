@@ -4,7 +4,7 @@
  * Activity, Timeline and All chats. It is a button of its own: pressed, it opens what one can do in
  * that project (WhereMenu.tsx), and the rest of the row opens the chat as ever.
  */
-import type { MouseEvent, PointerEvent } from 'react'
+import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react'
 import { NoFolderIcon } from '../../icons'
 import { ChevronIcon, ProjectIcon } from '../../pages/NavIcons'
 import { NO_FOLDER, type Project } from '../../places'
@@ -38,6 +38,7 @@ export function ProjectLine({
   away,
   onPointerDown,
   onPress,
+  onKeyDown,
   onMiddle,
   onMenu,
   ...look
@@ -51,6 +52,7 @@ export function ProjectLine({
   /** The row can be dragged by it, too. */
   onPointerDown: (e: PointerEvent<HTMLButtonElement>) => void
   onPress: (e: MouseEvent<HTMLButtonElement>) => void
+  onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void
   onMiddle: () => void
   onMenu: (e: MouseEvent<HTMLButtonElement>) => void
 }) {
@@ -67,6 +69,7 @@ export function ProjectLine({
       title={none ? undefined : gone ? `${project.path} is gone (moved or deleted)` : project.path}
       onPointerDown={onPointerDown}
       onClick={onPress}
+      onKeyDown={onKeyDown}
       onMouseDown={(e) => {
         if (e.button === 1) e.preventDefault()
       }}
