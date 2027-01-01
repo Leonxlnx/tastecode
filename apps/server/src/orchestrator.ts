@@ -11,7 +11,7 @@ import {
   type Picked,
   type PickedName,
 } from './picked.js'
-import { memoryMark, memoryNote, runsAsCommand, saysCompacted } from './memory-note.js'
+import { memoryMark, memoryNote, runsAsCommand, saysCompacted, UNSURE_TOLD } from './memory-note.js'
 import { MemoryTools, type MemoryToolsHost } from './memory-tools.js'
 import type { MemoryBook } from './memories.js'
 import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
@@ -4205,7 +4205,7 @@ export class Orchestrator {
   #watchMemoryTurn(threadId: string, event: DomainEvent): void {
     if (saysCompacted(event)) {
       this.#memoryTurns.delete(threadId)
-      this.#store.tellMemoryAgain(threadId)
+      this.#saveMemoryTold(() => this.#store.tellMemoryAgain(threadId))
       return
     }
     const watched = this.#memoryTurns.get(threadId)
@@ -4215,7 +4215,7 @@ export class Orchestrator {
       this.#memoryTurns.delete(threadId)
       // Again after an answer: the provider may have named its session only since.
       if (event.status === 'completed' || watched.answered)
-        this.#store.noteMemoryTold(threadId, watched.mark)
+        this.#saveMemoryTold(() => this.#store.noteMemoryTold(threadId, watched.mark))
       return
     }
     if (watched.answered || watched.steered) return
@@ -4230,7 +4230,26 @@ export class Orchestrator {
           event.item.type !== 'notice'
     if (!answers) return
     watched.answered = true
-    this.#store.noteMemoryTold(threadId, watched.mark)
+    this.#saveMemoryTold(() => this.#store.noteMemoryTold(threadId, watched.mark))
+  }
+
+  /**
+   * The list goes to a chat's agent now. Until it answers nobody can say whether it has it: a
+   * stopped or refused message can be in its conversation all the same. So whatever the list is
+   * by then, the next message tells it, also when it is as it was before, or empty.
+   */
+  #memoryGoesOut(threadId: string): void {
+    this.#memoryTurns.delete(threadId)
+    this.#saveMemoryTold(() => this.#store.noteMemoryTold(threadId, UNSURE_TOLD))
+  }
+
+  /** What an agent says must not be lost, nor a message held up, because this can't be written. */
+  #saveMemoryTold(save: () => void): void {
+    try {
+      save()
+    } catch (error) {
+      this.#onLog(`[memory] what a chat was told is not saved: ${errorMessage(error)}`)
+    }
   }
 
   /**
@@ -4497,6 +4516,7 @@ export class Orchestrator {
     if (carried) {
       // Its session already holds the earlier conversation.
       this.#store.clearThreadContinueContext(thread.id)
+      if (continueFrom !== undefined) this.#store.carryMemoryTold(continueFrom, thread.id)
       this.#carriedThreads.add(thread.id)
     }
     const autoSettleDays = this.#store.sidebarSettings().autoSettleDays
@@ -6074,8 +6094,7 @@ export class Orchestrator {
       }
       const brief = hasDesignBrief(this.#repoPath(threadId))
       const picked = woken || wentOn ? '' : await this.#pickedNote(entry, text)
-      const memory = woken || wentOn ? undefined : this.#memoryToTell(threadId, text)
-      const remembered = memory?.note ?? ''
+      const toTell = woken || wentOn ? undefined : this.#memoryToTell(threadId, text)
       // A provider runs its own slash command only when the prompt starts with
       // it, so a command goes as typed and whatever would go in front of it waits
       // for the next prompt. Only a turn that would carry something reads the list.
@@ -6088,9 +6107,13 @@ export class Orchestrator {
           unreadSubagents !== undefined ||
           creatify !== '' ||
           picked !== '' ||
+          toTell !== undefined ||
           this.#store.threadNeedsRestoreContext(threadId)) &&
         !woken &&
         (await this.#isProviderCommand(threadId, entry, text))
+      // A command out of a folder of them (`/git/commit`) is only known by that list.
+      const memory = command ? undefined : toTell
+      const remembered = memory?.note ?? ''
       const words = woken ? '' : wentOn ? GO_ON_PROMPT : `${text}${creatify}${picked}${remembered}`
       const own = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
       const ownPrompt = instructed ? `${PLAN_ONLY_INSTRUCTION}${own}` : own
@@ -6132,6 +6155,7 @@ export class Orchestrator {
       // What the person wants remembered stands behind their words, and with nearly every first
       // message: it is no reason for the title model to name the chat instead of its provider.
       this.#notePromptWrapping(threadId, sent !== `${text}${remembered}`)
+      if (memory) this.#memoryGoesOut(threadId)
       pendingStart.dispatched = true
       const turnId = await answered(entry.session.sendTurn(threadId, sent, attachments, options))
       // Once the provider accepts the prompt, a later disconnect must not repeat its note.
@@ -7212,6 +7236,7 @@ export class Orchestrator {
       const picked = names ? await this.#pickedNote(this.#get(threadId), item.text) : ''
       if (!current() || (names && this.#activeTurnIds.get(threadId) !== activeTurnId))
         throw new Error('there is no running turn to steer')
+      if (memory) this.#memoryGoesOut(threadId)
       await session.steer(
         threadId,
         `${item.text}${creatifyNote}${picked}${memory?.note ?? ''}`,

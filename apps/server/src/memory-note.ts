@@ -48,6 +48,9 @@ export function memoryMark(memories: readonly Memory[]): string {
   return createHash('sha256').update(linesOf(memories)).digest('hex').slice(0, 16)
 }
 
+/** In place of a list's mark while nobody can say what a chat's agent knows. No list has it. */
+export const UNSURE_TOLD = 'again'
+
 /**
  * Whether an agent may run this message as a command, which would take the note for a part of
  * what it was given: one that starts with `/word`, in the agent's list or not, and where a

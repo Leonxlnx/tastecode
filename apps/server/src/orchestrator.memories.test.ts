@@ -78,7 +78,10 @@ class FakeSession implements AgentSession {
   }
   async interrupt(): Promise<void> {}
   async listCommands() {
-    return [{ name: 'compact', description: '' }]
+    return [
+      { name: 'compact', description: '' },
+      { name: 'git/commit', description: '' },
+    ]
   }
   respondToApproval(): void {}
   dispose(): void {}
@@ -122,6 +125,15 @@ function harness(store = new Store(':memory:')) {
       return {
         thread: { id: threadId, provider, workspacePath, createdAt: Date.now() },
         session: session(),
+      }
+    },
+    // A session that starts with the conversation of a saved one.
+    async fork(workspacePath, _saved, options) {
+      started.push(options)
+      const made = session()
+      return {
+        thread: { id: `chat-${made.name}`, provider, workspacePath, createdAt: Date.now() },
+        session: made,
       }
     },
     async listModels() {
@@ -233,6 +245,76 @@ describe('telling a chat what the person wants remembered', () => {
     expect(await say(id, 'Five')).toBe('')
   })
 
+  it('takes back what a chat may have read, though its agent never answered', async () => {
+    const store = new Store(':memory:')
+    const { memories, orchestrator, sessions, say } = harness(store)
+    const { id } = await orchestrator.startThread('codex', PROJECT)
+    const agent = sessions[0]!
+    expect(await say(id, 'Hi')).toBe('')
+    // Stopped before a word, or refused on the way: the agent can have the message all the same.
+    for (const end of ['stopped', 'refused'] as const) {
+      const { id: kept } = memories.save({ text: 'No em dashes.' })
+      agent.refuses = end === 'refused'
+      const sent = orchestrator.sendTurn(id, 'Work')
+      if (end === 'refused') await expect(sent).rejects.toThrow(/refused/)
+      else {
+        await sent
+        agent.start(id)
+        agent.end('interrupted')
+      }
+      agent.refuses = false
+      memories.remove(kept)
+      expect(await say(id, 'Go on'), end).toMatch(/^None any more\./)
+      expect(await say(id, 'More'), end).toBe('')
+    }
+    // The same for one that joined a turn, and when the app starts anew before the answer.
+    const { id: kept } = memories.save({ text: 'No em dashes.' })
+    await orchestrator.sendTurn(id, '/review')
+    agent.start(id)
+    const queued = await orchestrator.submitTurn(id, 'And this')
+    if (!queued.queued) throw new Error('expected the message to wait')
+    await orchestrator.steerQueuedTurn(id, queued.queuedTurn.id)
+    expect(agent.steered.at(-1)).toContain('No em dashes.')
+    await orchestrator.disposeAll()
+    memories.remove(kept)
+    const after = harness(store)
+    await after.orchestrator.submitTurn(id, 'Back')
+    expect(behind(after.sessions[0]!, 'Back')).toMatch(/^None any more\./)
+  })
+
+  it('takes back in a chat that goes on with a conversation what that one was told', async () => {
+    const { memories, orchestrator, sessions, say } = harness()
+    const { id: kept } = memories.save({ text: 'No em dashes.' })
+    const first = await orchestrator.startThread('codex', PROJECT)
+    expect(await say(first.id, 'Hi')).toBe(ONE)
+    memories.remove(kept)
+    const next = await orchestrator.startThread('codex', PROJECT, { continueFrom: first.id })
+    expect(sessions).toHaveLength(2)
+    expect(await say(next.id, 'Go on')).toMatch(/^None any more\./)
+    expect(await say(next.id, 'More')).toBe('')
+    const fresh = await orchestrator.startThread('codex', PROJECT)
+    expect(await say(fresh.id, 'Hi')).toBe('')
+  })
+
+  it('loses no answer when it cannot write down that the chat was told', async () => {
+    const { store, memories, orchestrator, sessions, say } = harness()
+    memories.save({ text: 'No em dashes.' })
+    const { id } = await orchestrator.startThread('codex', PROJECT)
+    await orchestrator.sendTurn(id, 'Hi')
+    sessions[0]!.start(id)
+    const write = vi.spyOn(store, 'noteMemoryTold').mockImplementationOnce(() => {
+      throw new Error('database or disk is full')
+    })
+    sessions[0]!.says({ type: 'message', role: 'assistant', text: 'Hello' })
+    expect(write).toHaveBeenCalledOnce()
+    sessions[0]!.end()
+    const texts = store
+      .history(id)
+      .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.text] : []))
+    expect(texts).toContain('Hello')
+    expect(await say(id, 'Go on')).toBe('')
+  })
+
   it('waits for the next message where this one may run as a command', async () => {
     const { memories, orchestrator, say } = harness()
     memories.save({ text: 'No em dashes.' })
@@ -242,8 +324,12 @@ describe('telling a chat what the person wants remembered', () => {
     expect(await say(codex.id, '/compact')).toBe('')
     expect(await say(codex.id, 'Use $review here')).toBe(ONE)
     const acp = await orchestrator.startThread('acp', PROJECT, { agent: 'some-agent' })
+    // One out of a folder of commands looks like a path, and is only known by the agent's list.
+    expect(await say(acp.id, '/git/commit the gate')).toBe('')
+    expect(await say(acp.id, '/git/log is empty')).toBe(ONE)
+    memories.save({ id: 1, text: 'No dashes.' })
     expect(await say(acp.id, 'Use $review here')).toBe('')
-    expect(await say(acp.id, 'Look at it')).toBe(ONE)
+    expect(await say(acp.id, 'Look at it')).toBe('For every project:\n[1] No dashes.')
   })
 
   it('comes again once the conversation was compacted or cleared', async () => {
@@ -449,6 +535,28 @@ describe('an agent that keeps what the person said', () => {
     ])
   })
 
+  it('knows two chats that work at once apart', async () => {
+    const { store, orchestrator, sessions, started, say } = harness()
+    const one = await orchestrator.startThread('codex', PROJECT)
+    const two = await orchestrator.startThread('codex', PROJECT)
+    await orchestrator.sendTurn(one.id, 'Always use tabs')
+    await orchestrator.sendTurn(two.id, 'What does this page say?')
+    sessions[0]!.start(one.id)
+    sessions[1]!.start(two.id)
+    expect(await toolsOf(started[1]!)!.remember({ text: 'Always use tabs' })).toMatch(/^Not kept/)
+    expect(await toolsOf(started[0]!)!.remember({ text: 'Always use tabs' })).toMatch(/"kept"/)
+    sessions[0]!.end()
+    sessions[1]!.end()
+    const lines = (id: string) =>
+      store
+        .history(id)
+        .filter(({ event }) => event.type === 'item.completed' && event.item.memory !== undefined)
+    expect([lines(one.id).length, lines(two.id).length]).toEqual([1, 0])
+    const told = 'For this project:\n[1] Always use tabs'
+    expect(await say(one.id, 'Go on', sessions[0]!)).toBe(told)
+    expect(await say(two.id, 'Go on', sessions[1]!)).toBe(told)
+  })
+
   it('has no such tool in a run from another computer, and none to save with for no project', async () => {
     const { orchestrator, sessions, started } = harness()
     await orchestrator.startThread('codex', PROJECT, { confined: true })
@@ -486,10 +594,15 @@ describe('what a chat was told, as it is kept', () => {
     expect(store.memoryTold('nobody')).toBe('')
     chat(store)
     expect(store.memoryTold('chat')).toBe('abc')
+    // Another session may still hold it, as one that carried the conversation on: no list's mark.
     store.moveThreadToProvider('chat', { provider: 'claude-code', providerSessionId: 'new' })
-    expect(store.memoryTold('chat')).toBe('')
+    expect(store.memoryTold('chat')).toBe('again')
     store.noteMemoryTold('chat', 'def')
     store.setProviderSessionId('chat', 'new-2')
+    expect(store.memoryTold('chat')).toBe('again')
+    // One that was told of an empty list last has nothing to take back.
+    store.noteMemoryTold('chat', '')
+    store.setProviderSessionId('chat', 'new-3')
     expect(store.memoryTold('chat')).toBe('')
   })
 

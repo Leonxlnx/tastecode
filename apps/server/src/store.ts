@@ -64,7 +64,7 @@ import type { TurnOptions } from './adapters.js'
 import { APP_ASK_PREFIX } from './app-asks.js'
 import { canonicalDataPath } from './data-lease.js'
 import { inEveryProductName } from './earlier-product-names.js'
-import { saysCompacted } from './memory-note.js'
+import { saysCompacted, UNSURE_TOLD } from './memory-note.js'
 import {
   HISTORY_INDEX_COMPLETE_KEY,
   HISTORY_ORDER_COMPLETE_KEY,
@@ -4885,8 +4885,8 @@ export class Store {
 
   /**
    * The mark of the list a chat's agent was told last (memory-note.ts), '' for none. It holds
-   * for the session it was told in: one that took its place, also by an older version of the
-   * app, knows nothing of it.
+   * for the session it was told in: of one that took its place, also by an older version of the
+   * app, nobody knows whether it has the list, so it is told even an empty one (`UNSURE_TOLD`).
    */
   memoryTold(threadId: string): string {
     const thread = this.thread(threadId)
@@ -4896,7 +4896,8 @@ export class Store {
     )?.memory_told
     if (!thread || !told) return ''
     const end = told.indexOf(' ')
-    return told.slice(end + 1) === sessionOf(thread) ? told.slice(0, end) : ''
+    if (end === 0 || told.slice(end + 1) === sessionOf(thread)) return told.slice(0, end)
+    return UNSURE_TOLD
   }
 
   noteMemoryTold(threadId: string, mark: string): void {
@@ -4907,15 +4908,26 @@ export class Store {
       .run(`${mark} ${sessionOf(thread)}`, threadId)
   }
 
+  /** A chat whose session starts with the conversation of another one knows what that was told. */
+  carryMemoryTold(fromThreadId: string, toThreadId: string): void {
+    this.#db
+      .prepare(
+        `UPDATE threads SET memory_told = (SELECT memory_told FROM threads WHERE id = ?)
+         WHERE id = ?`,
+      )
+      .run(fromThreadId, toThreadId)
+  }
+
   /**
    * The agent may have lost what it was told: its conversation was compacted or cleared, went
-   * back to an earlier point, or went on outside the app. No list has this mark, so that an
-   * empty one is told as well: a summary can still hold what was taken off it.
+   * back to an earlier point, or went on outside the app. An empty list is then told as well: a
+   * summary can still hold what was taken off it.
    */
   tellMemoryAgain(threadId: string): void {
     this.#db
       .prepare(
-        `UPDATE threads SET memory_told = 'again' || substr(memory_told, instr(memory_told, ' '))
+        `UPDATE threads
+         SET memory_told = '${UNSURE_TOLD}' || substr(memory_told, instr(memory_told, ' '))
          WHERE id = ? AND memory_told IS NOT NULL`,
       )
       .run(threadId)
@@ -5396,6 +5408,11 @@ export class Store {
           for (const table of THREAD_ROW_TABLES) {
             this.#db.prepare(`DELETE FROM ${table} WHERE thread_id = ?`).run(threadId)
           }
+          for (const table of THREAD_OUTLIVING_TABLES) {
+            this.#db
+              .prepare(`UPDATE ${table} SET thread_id = NULL WHERE thread_id = ?`)
+              .run(threadId)
+          }
           this.subagents.deleteFor(threadId)
           this.#db.prepare(`DELETE FROM threads WHERE id = ?`).run(threadId)
         }
@@ -5408,11 +5425,6 @@ export class Store {
     for (const threadId of ids) {
       this.#historyDeltaRuns.delete(threadId)
       this.#historyOrder.forget(threadId)
-          for (const table of THREAD_OUTLIVING_TABLES) {
-            this.#db
-              .prepare(`UPDATE ${table} SET thread_id = NULL WHERE thread_id = ?`)
-              .run(threadId)
-          }
       this.#historyEpochs.delete(threadId)
       this.#ephemeralThreads.delete(threadId)
       this.#forgetReplaySnapshot(threadId)
