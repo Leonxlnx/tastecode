@@ -38,6 +38,7 @@ import { ProviderLogo } from '../ProviderLogo'
 import { FailedIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { PageTop } from '../Settings'
+import { takeAdd } from '../settingsAsk'
 import { AddRow, Form, Line, Title } from './Form'
 import { Nothing } from './parts'
 import { Tip } from '../Tip'
@@ -78,6 +79,23 @@ export const applies = (when: 'running' | 'new' | undefined, gone = false) =>
     : when === 'running'
       ? 'Running chats pick it up once they finish what they’re on.'
       : 'New and resumed chats get it.'
+
+/** One that was just added, by the name it was given. */
+type Added = { name: string; applies: 'running' | 'new' | undefined }
+
+/** What is said under the list after adding one: what comes next, which the list knows only a
+    moment later. `server`: as it has it by now; for an agent that lists none there is no more. */
+function addedWords(
+  { name, applies: when }: Added,
+  server: AgentMcpServer | undefined,
+  listed: boolean,
+) {
+  const added = `Added ${name}`
+  if (server ? server.state === 'starting' : listed) return `${added}.`
+  if (server?.state === 'failed') return `${added}, but it doesn’t work yet. Open it to see why.`
+  if (server?.auth === 'needed') return `${added}. Sign in to use it.`
+  return `${added}. ${applies(when)}`
+}
 
 function ServerRow({
   server,
@@ -377,13 +395,17 @@ function AddServer({
   state: AgentMcpState
   agentName: string
   project: string | null
-  onDone: (text: string) => void
+  onDone: (added: Added) => void
 }) {
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState({ name: '', target: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEscapeCloses(adding, () => setAdding(false))
+  // "Add" was pressed in the chat box: not once more here.
+  useEffect(() => {
+    if (takeAdd()) setAdding(true)
+  }, [])
   const name = form.name.trim()
   const nameOk = /[\p{L}\p{N}]/u.test(name) && name.length <= 64
   // Add only stayed gray, and nothing said why.
@@ -405,7 +427,7 @@ function AddServer({
     setBusy(false)
     if (!done.ok) return setError(done.error ?? 'It couldn’t be added.')
     setAdding(false)
-    onDone(`Added ${name}. ${applies(done.applies)}`)
+    onDone({ name, applies: done.applies })
     setForm({ name: '', target: '' })
   }
   return (
@@ -525,7 +547,7 @@ export function McpServers({
   const state = useAgentMcp()
   const [picked, setAgent] = useState(keptAgent)
   const agent = only ?? picked
-  const [made, setMade] = useState('')
+  const [made, setMade] = useState<string | Added>('')
   const [more, setMore] = useState(false)
   const { name: agentName, others, none } = useToolsOf(state, only)
 
@@ -555,6 +577,14 @@ export function McpServers({
     server.from !== 'tastecode' &&
     current?.signIn?.server !== server.id
   const all = servers ?? NONE
+  const said =
+    typeof made === 'string'
+      ? made
+      : addedWords(
+          made,
+          all.find((server) => server.from === 'tastecode' && server.name === made.name),
+          current?.listed ?? false,
+        )
   const many = all.filter(waits).length > 3 && !all.every(waits)
   const inUse = many ? all.filter((server) => !waits(server)) : all
   const asleep = many ? all.filter(waits) : NONE
@@ -662,8 +692,8 @@ export function McpServers({
         </div>
         <Fold>
           {made && (
-            <div className="yl-set__made" key={made}>
-              <span>{made}</span>
+            <div className="yl-set__made" key={typeof made === 'string' ? made : made.name}>
+              <span>{said}</span>
             </div>
           )}
         </Fold>

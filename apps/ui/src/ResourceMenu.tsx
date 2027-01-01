@@ -146,10 +146,10 @@ export function useResourceMenu({
   const usable = list.findIndex((row) => !row.off)
   const active = litAt >= 0 ? litAt : Math.max(0, usable)
 
-  const settings = (page: 'skills' | 'connections') => {
+  const settings = (page: 'skills' | 'connections', add = false) => {
     if (agent) keepAgent(agent)
     setTyping(null)
-    askSettings(page)
+    askSettings(page, add)
   }
   const kind: MenuKind = {
     marker: '',
@@ -180,7 +180,7 @@ export function useResourceMenu({
               type="button"
               className="yl-pick__add"
               tabIndex={-1}
-              onClick={() => settings('connections')}
+              onClick={() => settings('connections', true)}
             >
               <PlusIcon size={12} />
               Add
@@ -250,7 +250,7 @@ export function useResourceMenu({
   /** Puts a pick in the message in place of what's typed, a space after it. */
   const pick = (id: string | undefined) => {
     const add = ADD.find((one) => one.id === id)
-    if (bare && add) return settings(add.page)
+    if (bare && add) return settings(add.page, add.page === 'connections')
     if (id === MORE && fold) {
       setUnfolded(true)
       // On to the first of those it stood for.

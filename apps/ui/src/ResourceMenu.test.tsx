@@ -254,10 +254,10 @@ describe('one that can’t be used', () => {
   })
 
   it('opens its page in Settings where nothing can be done from here', async () => {
-    lists.skills = [item('$old', { off: 'Turned off' })]
+    lists.skills = [item('$old', { off: 'Off' })]
     await type('$old')
     await press('Enter')
-    expect(did.askSettings).toHaveBeenCalledWith('skills')
+    expect(did.askSettings).toHaveBeenCalledWith('skills', false)
     expect(did.serverDo).not.toHaveBeenCalled()
   })
 
@@ -279,6 +279,7 @@ describe('with nothing to list', () => {
     await press('ArrowDown')
     await press('Enter')
     expect(did.keepAgent).toHaveBeenCalledWith('claude')
-    expect(did.askSettings).toHaveBeenCalledWith('connections')
+    // With its form open: "Add" was pressed already.
+    expect(did.askSettings).toHaveBeenCalledWith('connections', true)
   })
 })
