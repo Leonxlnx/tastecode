@@ -1,16 +1,28 @@
 /* The line in the chat that says something was kept in memory (chat/Remembered.tsx): one of the chat's
-   quiet lines, with its two ways out at its end. */
+   quiet lines, on the column's edge like the work it came of, with its two ways out at its end. Its
+   words keep clear of the sign where they take more than a line. */
+
+.yl-note.f-kept {
+  display: flex;
+  gap: 6px;
+  /* As high with its buttons as without them: pressing Undo moves nothing under it. */
+  line-height: 20px;
+  text-align: left;
+}
 
 .f-kept__sign {
-  display: inline-block;
+  flex: none;
   width: 14px;
   height: 14px;
-  margin-right: 2px;
-  vertical-align: -2px;
+  margin-top: 3px;
 }
 
 .f-kept__sign > svg {
   display: block;
+}
+
+.f-kept__words {
+  min-width: 0;
 }
 
 .f-kept__text {
@@ -18,6 +30,7 @@
 }
 
 .f-kept__acts {
+  margin-left: 4px;
   white-space: nowrap;
 }
 
@@ -29,6 +42,7 @@
   corner-shape: squircle;
   color: var(--nd-text-2);
   font: 500 12.5px / 20px var(--font-ui);
+  vertical-align: top;
   transition:
     background-color var(--dur-hover) ease,
     color var(--dur-hover) ease;

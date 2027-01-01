@@ -37,13 +37,15 @@ export function Remembered({
   if (!has)
     return (
       <p className="yl-note f-kept">
-        <Sign /> {text}
+        <Sign />
+        <span className="f-kept__words">{text}</span>
       </p>
     )
   if (!now)
     return (
       <p className="yl-note f-kept" role="status" title={kept.text}>
-        <Sign /> No longer remembered
+        <Sign />
+        <span className="f-kept__words">No longer remembered</span>
       </p>
     )
   return <Held now={now} kept={kept} here={here} />
@@ -72,38 +74,41 @@ function Held({ now, kept, here }: { now: Memory; kept: Memory; here: string | u
   }
   return (
     <p className="yl-note f-kept">
-      <Sign /> Remembered for {where}: <span className="f-kept__text">{now.text}</span>
-      <span className="f-kept__acts">
-        {everywhere
-          ? here !== undefined && (
-              <button type="button" disabled={saving} onClick={() => move(here)}>
-                Only this project
-              </button>
-            )
-          : now.project === here && (
-              <button type="button" disabled={saving} onClick={() => move(undefined)}>
-                Every project
-              </button>
-            )}
-        {/* Changed in Settings since, it is the person's own sentence: it is not taken back here. */}
-        {now.text === kept.text && (
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => {
-              setAsked(true)
-              removeMemory(now.id)
-            }}
-          >
-            Undo
-          </button>
+      <Sign />
+      <span className="f-kept__words">
+        Remembered for {where}: <span className="f-kept__text">{now.text}</span>
+        <span className="f-kept__acts">
+          {everywhere
+            ? here !== undefined && (
+                <button type="button" disabled={saving} onClick={() => move(here)}>
+                  Only this project
+                </button>
+              )
+            : now.project === here && (
+                <button type="button" disabled={saving} onClick={() => move(undefined)}>
+                  For every project
+                </button>
+              )}
+          {/* Changed in Settings since, it is the person's own sentence: it is not taken back here. */}
+          {now.text === kept.text && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setAsked(true)
+                removeMemory(now.id)
+              }}
+            >
+              Undo
+            </button>
+          )}
+        </span>
+        {why && (
+          <span className="f-kept__why" role="alert">
+            {why}
+          </span>
         )}
       </span>
-      {why && (
-        <span className="f-kept__why" role="alert">
-          {why}
-        </span>
-      )}
     </p>
   )
 }

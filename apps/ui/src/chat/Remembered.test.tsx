@@ -75,7 +75,7 @@ it('takes it back with Undo, and says then that it is no longer remembered', () 
 
 it('changes between this project and every project in the line', () => {
   show([KEPT])
-  press('Every project')
+  press('For every project')
   expect(fake.saved).toHaveBeenLastCalledWith({ id: 7, text: 'No em dashes.', project: undefined })
   show([{ id: 7, text: 'No em dashes.' }])
   expect(said()).toContain('Remembered for every project: No em dashes.')
@@ -98,7 +98,7 @@ it('knows this project by the chat where the sentence was for every one', () => 
 it('says what Settings made of it since, and does not take that back', () => {
   show([{ ...KEPT, text: 'No dashes at all.' }])
   expect(said()).toContain('Remembered for this project: No dashes at all.')
-  expect(buttons()).toEqual(['Every project'])
+  expect(buttons()).toEqual(['For every project'])
   show([{ ...KEPT, project: 'E:/site' }])
   expect(said()).toContain('Remembered for site: No em dashes.')
   expect(buttons()).toEqual(['Undo'])
