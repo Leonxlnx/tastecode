@@ -736,6 +736,8 @@ export function startServer(
               : `Computer use works only in the ${PRODUCT_NAME} desktop app. Continue without it.`,
         }),
     onComputerUseChanged: (status) => push.broadcast('computerUse.changed', status),
+    // A computer that only works for another has no list of its own person.
+    ...(options.deviceWorker ? {} : { memories }),
     ...(ownBrowser ? { ownBrowser } : {}),
     simulatorAgent: {
       serverId: SIMULATOR_MCP_SERVER_ID,

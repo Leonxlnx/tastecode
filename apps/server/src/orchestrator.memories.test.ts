@@ -1,0 +1,421 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  compactedLine,
+  notCompactedLine,
+  type Capabilities,
+  type DomainEvent,
+  type Item,
+  type ProviderId,
+} from '@harness/contracts'
+import type { AgentSession, ProviderRuntime, StartOptions } from './adapters.js'
+import { McpConfigStore } from './mcp-config.js'
+import { MemoryBook } from './memories.js'
+import { MEMORY_NOTE_OPEN, withoutMemoryNote } from './memory-note.js'
+import { Orchestrator } from './orchestrator.js'
+import { ProjectFolders } from './provider-history.js'
+import { Store } from './store.js'
+
+const CAPABILITIES: Capabilities = {
+  steer: true,
+  fork: false,
+  interrupt: true,
+  reasoningItems: false,
+  approvals: true,
+  images: false,
+}
+
+/** An agent whose turns a test plays by hand. */
+class FakeSession implements AgentSession {
+  readonly capabilities = CAPABILITIES
+  readonly sent: string[] = []
+  readonly steered: string[] = []
+  refuses = false
+  #turns = 0
+  #listeners: Array<(event: DomainEvent) => void> = []
+  emit(event: DomainEvent): void {
+    for (const listener of this.#listeners) listener(event)
+  }
+  async sendTurn(_threadId: string, text: string): Promise<string> {
+    if (this.refuses) throw new Error('refused')
+    this.sent.push(text)
+    this.#turns += 1
+    return this.turn
+  }
+  get turn(): string {
+    return `${this.name}-${this.#turns}`
+  }
+  constructor(readonly name: string) {}
+  /** Something of the running turn. */
+  says(item: Partial<Item> & Pick<Item, 'type'>): void {
+    this.emit({
+      type: 'item.completed',
+      item: {
+        id: crypto.randomUUID(),
+        turnId: this.turn,
+        status: 'completed',
+        createdAt: Date.now(),
+        ...item,
+      },
+    })
+  }
+  start(threadId: string): void {
+    const turn = { id: this.turn, threadId, status: 'running' as const, createdAt: Date.now() }
+    this.emit({ type: 'turn.started', turn })
+    // As it got it; the app shows its own copy where it put something behind the words.
+    this.says({ type: 'message', role: 'user', text: this.sent.at(-1)! })
+  }
+  end(status: 'completed' | 'interrupted' | 'failed' = 'completed'): void {
+    this.emit({ type: 'turn.completed', turnId: this.turn, status })
+  }
+  async steer(_threadId: string, text: string): Promise<void> {
+    this.steered.push(text)
+  }
+  async interrupt(): Promise<void> {}
+  async listCommands() {
+    return [{ name: 'compact', description: '' }]
+  }
+  respondToApproval(): void {}
+  dispose(): void {}
+  on(_event: 'event' | 'log', listener: (value: never) => void): void {
+    this.#listeners.push(listener as (event: DomainEvent) => void)
+  }
+  emitSessionId: (id: string) => void = () => {}
+  onProviderSessionId(listener: (id: string) => void): void {
+    this.emitSessionId = listener
+  }
+}
+
+const cleanups: Array<() => Promise<void> | void> = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+})
+
+const PROJECT = path.resolve('/work/site')
+
+function harness(store = new Store(':memory:')) {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-memories-'))
+  const sessions: FakeSession[] = []
+  const started: StartOptions[] = []
+  const run = Math.random().toString(36).slice(2, 8)
+  const session = () => {
+    const made = new FakeSession(`${run}-${sessions.length + 1}`)
+    sessions.push(made)
+    return made
+  }
+  const runtimeFor = (provider: ProviderId): ProviderRuntime => ({
+    async start(workspacePath, options) {
+      started.push(options)
+      const made = session()
+      return {
+        thread: { id: `chat-${made.name}`, provider, workspacePath, createdAt: Date.now() },
+        session: made,
+      }
+    },
+    async resume(threadId, workspacePath, options) {
+      started.push(options)
+      return {
+        thread: { id: threadId, provider, workspacePath, createdAt: Date.now() },
+        session: session(),
+      }
+    },
+    async listModels() {
+      return []
+    },
+  })
+  const memories = new MemoryBook({
+    store,
+    project: (folder) => new ProjectFolders(store).project(folder) ?? folder,
+    folderGone: () => false,
+    changed: () => {},
+  })
+  const orchestrator = new Orchestrator(store, {
+    onEvent: () => {},
+    onLog: () => {},
+    onLogin: () => {},
+    memories,
+    mcpConfig: new McpConfigStore(path.join(directory, 'mcp.json')),
+    readCredential: (reference) => `secret:${reference}`,
+    runtimeFor,
+  })
+  cleanups.push(
+    () => rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }),
+    () => orchestrator.disposeAll(),
+  )
+  /** Sends a message, has the agent answer it, and returns what the agent got behind the words. */
+  const say = async (threadId: string, text: string, agent = sessions.at(-1)!) => {
+    await orchestrator.sendTurn(threadId, text)
+    agent.start(threadId)
+    agent.says({ type: 'message', role: 'assistant', text: 'Done' })
+    agent.end()
+    return behind(agent, text)
+  }
+  return { store, memories, orchestrator, sessions, started, say }
+}
+
+/** What stands behind the words of the last prompt, without the frame of the note. */
+function behind(agent: FakeSession, text: string): string {
+  const sent = agent.sent.at(-1)!
+  expect(withoutMemoryNote(sent)).toBe(text)
+  return sent === text ? '' : sent.slice(text.length + MEMORY_NOTE_OPEN.length).split('\nYou ')[0]!
+}
+
+const ONE = 'For every project:\n[1] No em dashes.'
+
+describe('telling a chat what the person wants remembered', () => {
+  it('goes behind the first message in full, and again only once the list has changed', async () => {
+    const { store, memories, orchestrator, sessions, started, say } = harness()
+    memories.save({ text: 'No em dashes.' })
+    memories.save({ text: 'Spaces there.', projectPath: path.resolve('/work/shop') })
+    const { id } = await orchestrator.startThread('codex', PROJECT)
+    expect(await say(id, 'Hi')).toBe(ONE)
+    expect(await say(id, 'Go on')).toBe('')
+    memories.save({ text: 'Tabs here.', projectPath: PROJECT })
+    expect(await say(id, 'And now')).toBe(`${ONE}\nFor this project:\n[3] Tabs here.`)
+    expect(await say(id, 'More')).toBe('')
+    memories.setOn(false)
+    expect(await say(id, 'Off')).toMatch(/^None any more\./)
+    expect(await say(id, 'Still off')).toBe('')
+    memories.setOn(true)
+    expect(await say(id, 'On')).toContain('[3] Tabs here.')
+    // The transcript keeps the person's words, and the session's instructions say nothing of it.
+    const said = store
+      .history(id)
+      .flatMap(({ event }) =>
+        event.type === 'item.completed' && event.item.role === 'user' ? [event.item.text] : [],
+      )
+    expect(said).toEqual(['Hi', 'Go on', 'And now', 'More', 'Off', 'Still off', 'On'])
+    expect(JSON.stringify(started)).not.toMatch(/tastecode_memory|Tabs here/)
+    expect(sessions).toHaveLength(1)
+  })
+
+  it('tells a chat nothing while there is nothing', async () => {
+    const { orchestrator, say } = harness()
+    const { id } = await orchestrator.startThread('codex', PROJECT)
+    expect(await say(id, 'Hi')).toBe('')
+  })
+
+  it('counts as told only once the agent has answered', async () => {
+    const { memories, orchestrator, sessions, say } = harness()
+    memories.save({ text: 'No em dashes.' })
+    const { id } = await orchestrator.startThread('codex', PROJECT)
+    const agent = sessions[0]!
+    const fails = async (text: string, play: () => void) => {
+      await orchestrator.sendTurn(id, text)
+      agent.start(id)
+      play()
+      return behind(agent, text)
+    }
+    agent.refuses = true
+    await expect(orchestrator.sendTurn(id, 'One')).rejects.toThrow(/refused/)
+    agent.refuses = false
+    const limit = () => {
+      agent.says({ type: 'notice', text: 'The service is busy. Asking again.' })
+      agent.says({ type: 'error', text: 'You reached your limit.' })
+      agent.end('failed')
+    }
+    expect(await fails('Two', limit)).toBe(ONE)
+    expect(await fails('Three', () => agent.end('interrupted'))).toBe(ONE)
+    // It had begun to answer: what came after does not take the message back.
+    const stopped = () => {
+      agent.emit({ type: 'item.delta', turnId: agent.turn, itemId: 'a', textDelta: 'Well' })
+      agent.end('interrupted')
+    }
+    expect(await fails('Four', stopped)).toBe(ONE)
+    expect(await say(id, 'Five')).toBe('')
+  })
+
+  it('waits for the next message where this one may run as a command', async () => {
+    const { memories, orchestrator, say } = harness()
+    memories.save({ text: 'No em dashes.' })
+    const codex = await orchestrator.startThread('codex', PROJECT)
+    // Only one of them is in the agent's list.
+    expect(await say(codex.id, '/autocompact 70')).toBe('')
+    expect(await say(codex.id, '/compact')).toBe('')
+    expect(await say(codex.id, 'Use $review here')).toBe(ONE)
+    const acp = await orchestrator.startThread('acp', PROJECT, { agent: 'some-agent' })
+    expect(await say(acp.id, 'Use $review here')).toBe('')
+    expect(await say(acp.id, 'Look at it')).toBe(ONE)
+  })
+
+  it('comes again once the conversation was compacted or cleared', async () => {
+    const { memories, orchestrator, sessions, say } = harness()
+    memories.save({ text: 'No em dashes.' })
+    const { id } = await orchestrator.startThread('codex', PROJECT)
+    await say(id, 'Hi')
+    const during = async (text: string) => {
+      await orchestrator.sendTurn(id, 'Work')
+      sessions[0]!.start(id)
+      sessions[0]!.says({ type: 'notice', text })
+      sessions[0]!.says({ type: 'message', role: 'assistant', text: 'Done' })
+      sessions[0]!.end()
+      return behind(sessions[0]!, 'Work')
+    }
+    expect(await during(notCompactedLine('no room'))).toBe('')
+    expect(await during(compactedLine())).toBe('')
+    // Compacted in the very turn that carries the note: no telling what is left of it.
+    expect(await during(compactedLine())).toBe(ONE)
+    expect(await say(id, 'Go on')).toBe(ONE)
+    expect(await say(id, '/clear')).toBe('')
+    expect(await say(id, 'Anew')).toBe(ONE)
+    // A summary can hold what was taken off the list.
+    await during(compactedLine())
+    memories.remove(1)
+    expect(await say(id, 'And now')).toMatch(/^None any more\./)
+    expect(await say(id, 'Good')).toBe('')
+  })
+
+  it('knows after a restart what a chat was told, in the session it was told in', async () => {
+    const store = new Store(':memory:')
+    const before = harness(store)
+    before.memories.save({ text: 'No em dashes.' })
+    const { id } = await before.orchestrator.startThread('codex', PROJECT)
+    // Some agents name their session only with the answer.
+    await before.orchestrator.sendTurn(id, 'Hi')
+    before.sessions[0]!.start(id)
+    before.sessions[0]!.says({ type: 'message', role: 'assistant', text: 'Hello' })
+    before.sessions[0]!.emitSessionId('native-1')
+    before.sessions[0]!.end()
+    await before.orchestrator.disposeAll()
+
+    const after = harness(store)
+    await after.orchestrator.submitTurn(id, 'Go on')
+    const agent = after.sessions[0]!
+    agent.start(id)
+    agent.end()
+    expect(agent.sent).toEqual(['Go on'])
+    agent.emitSessionId('native-2')
+    expect(await after.say(id, 'Who are you?')).toBe(ONE)
+    expect(await after.say(id, 'Go on')).toBe('')
+  })
+
+  it('goes with a message that joins a running turn', async () => {
+    const { store, memories, orchestrator, sessions, say } = harness()
+    memories.save({ text: 'No em dashes.' })
+    const { id } = await orchestrator.startThread('codex', PROJECT)
+    await say(id, 'Hi')
+    const agent = sessions[0]!
+    const join = async (text: string, end: 'completed' | 'interrupted') => {
+      await orchestrator.sendTurn(id, 'Work')
+      agent.start(id)
+      const queued = await orchestrator.submitTurn(id, text)
+      if (!queued.queued) throw new Error('expected the message to wait')
+      await orchestrator.steerQueuedTurn(id, queued.queuedTurn.id)
+      agent.says({ type: 'message', role: 'assistant', text: 'Done' })
+      agent.end(end)
+      return agent.steered.at(-1)!
+    }
+    expect(await join('Also this', 'completed')).toBe('Also this')
+    memories.save({ text: 'Tabs here.', projectPath: PROJECT })
+    const note = await join('And that', 'interrupted')
+    expect(note).toContain('[2] Tabs here.')
+    expect(withoutMemoryNote(note)).toBe('And that')
+    // The turn ended before it was sure that the agent read it.
+    expect(await say(id, 'Well?')).toContain('[2] Tabs here.')
+    const texts = store
+      .history(id)
+      .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.text] : []))
+    expect(texts).toContain('And that')
+    expect(texts.join()).not.toContain('tastecode_memory')
+  })
+
+  it('leaves a chat to its provider to name, as without it', async () => {
+    const { store, memories, orchestrator } = harness()
+    memories.save({ text: 'No em dashes.' })
+    const { id } = await orchestrator.startThread('claude-code', PROJECT)
+    await orchestrator.sendTurn(id, 'Mend the gate')
+    const title = store.thread(id)!.title
+    await expect(orchestrator.generateBackgroundTitle(id, 'Mend the gate', title)).resolves.toEqual(
+      { title, applied: false },
+    )
+    expect(store.provisionalTitle(id)).toBe(title)
+  })
+
+  it('tells nothing to a run that was sent here from another computer', async () => {
+    const { memories, orchestrator, say } = harness()
+    memories.save({ text: 'No em dashes.' })
+    const { id } = await orchestrator.startThread('codex', PROJECT, { confined: true })
+    expect(await say(id, 'Run it')).toBe('')
+  })
+})
+
+describe('what a chat was told, as it is kept', () => {
+  const chat = (store: Store, id = 'chat') => {
+    store.addProject(PROJECT)
+    store.addThread({
+      id,
+      projectPath: PROJECT,
+      provider: 'codex',
+      title: 'Chat',
+      pinned: false,
+      createdAt: 1,
+    })
+    store.noteMemoryTold(id, 'abc')
+  }
+
+  it('holds for one session of one provider', () => {
+    const store = new Store(':memory:')
+    expect(store.memoryTold('nobody')).toBe('')
+    chat(store)
+    expect(store.memoryTold('chat')).toBe('abc')
+    store.moveThreadToProvider('chat', { provider: 'claude-code', providerSessionId: 'new' })
+    expect(store.memoryTold('chat')).toBe('')
+    store.noteMemoryTold('chat', 'def')
+    store.setProviderSessionId('chat', 'new-2')
+    expect(store.memoryTold('chat')).toBe('')
+  })
+
+  it('is told again after turns the chat had outside the app', async () => {
+    const store = new Store(':memory:')
+    chat(store)
+    const turn = (id: string, more: DomainEvent[] = []) =>
+      [
+        {
+          type: 'turn.started',
+          turn: { id, threadId: 'chat', status: 'running', createdAt: Date.now() },
+        } as const,
+        ...more,
+        { type: 'turn.completed', turnId: id, status: 'completed' } as const,
+      ].map((event, at) => ({ key: `${event.type}:${id}:${at}`, event }))
+    const first = turn('import:one')
+    await store.mergeProviderHistoryInSlices('chat', '1', first, { proceed: () => true })
+    expect(store.memoryTold('chat')).toBe('again')
+    store.noteMemoryTold('chat', 'abc')
+    // Read once more, with nothing new.
+    await store.mergeProviderHistoryInSlices('chat', '2', first, { proceed: () => true })
+    expect(store.memoryTold('chat')).toBe('abc')
+    const compacted = {
+      key: 'compacted',
+      event: {
+        type: 'item.completed',
+        item: {
+          id: 'compacted',
+          turnId: 'import:one',
+          type: 'notice',
+          status: 'completed',
+          text: compactedLine(),
+          createdAt: Date.now(),
+        },
+      } as const,
+    }
+    store.mergeProviderHistory('chat', '3', [...first.slice(0, 1), compacted, ...first.slice(1)])
+    expect(store.memoryTold('chat')).toBe('again')
+  })
+
+  it('says nothing of a chat that was never told', () => {
+    const store = new Store(':memory:')
+    chat(store)
+    store.addThread({
+      id: 'other',
+      projectPath: PROJECT,
+      provider: 'codex',
+      title: 'Other',
+      pinned: false,
+      createdAt: 1,
+    })
+    store.tellMemoryAgain('other')
+    expect(store.memoryTold('other')).toBe('')
+  })
+})

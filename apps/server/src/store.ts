@@ -64,6 +64,7 @@ import type { TurnOptions } from './adapters.js'
 import { APP_ASK_PREFIX } from './app-asks.js'
 import { canonicalDataPath } from './data-lease.js'
 import { inEveryProductName } from './earlier-product-names.js'
+import { saysCompacted } from './memory-note.js'
 import {
   HISTORY_INDEX_COMPLETE_KEY,
   HISTORY_ORDER_COMPLETE_KEY,
@@ -572,7 +573,8 @@ CREATE TABLE IF NOT EXISTS threads (
   restored_spans          TEXT,
   history_rewrite_after   INTEGER,
   history_rewrite_through INTEGER,
-  last_said               TEXT
+  last_said               TEXT,
+  memory_told             TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sidebar_settings (
@@ -941,6 +943,8 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'threads', column: 'provisional_title', definition: 'TEXT' },
   // A chat from before it has none until its agent says something again.
   { table: 'threads', column: 'last_said', definition: 'TEXT' },
+  // Which memories the chat's agent was told last, and in which session (`noteMemoryTold`).
+  { table: 'threads', column: 'memory_told', definition: 'TEXT' },
   // The files a restore put back, which its Undo puts back in turn. Rows written
   // before it name none: their Undo puts back the whole folder, as they did.
   { table: 'restore_undos', column: 'files_json', definition: 'TEXT' },
@@ -3492,6 +3496,7 @@ export class Store {
       ? this.#historyOrder.newestStart(threadId)
       : Infinity
     let turnAt = this.thread(threadId)?.createdAt ?? 0
+    let wentOnOutside = false
     /** The turn a new row was written for: its later rows have to come after it. */
     let grew: string | undefined
     let turn: string | undefined
@@ -3553,6 +3558,11 @@ export class Store {
       if (olderTurn) this.#moveRestoreUndo.run(next, threadId)
       else if (event.type === 'turn.started') this.#dropPassedRestoreUndo.run(threadId, next)
       link.run(threadId, key, next)
+      // No session here saw what happened there: the conversation can have been compacted.
+      if (!seqs && !wentOnOutside && (event.type === 'turn.started' || saysCompacted(event))) {
+        wentOnOutside = true
+        this.tellMemoryAgain(threadId)
+      }
       if (seqs) this.#deleteImportedEvents(threadId, seqs)
       if (!seqs || newName) grew = turn
       current.set(key, [next])
@@ -4866,6 +4876,44 @@ export class Store {
   /** Whether there was one. */
   removeMemory(id: number): boolean {
     return Number(this.#db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes) > 0
+  }
+
+  /**
+   * The mark of the list a chat's agent was told last (memory-note.ts), '' for none. It holds
+   * for the session it was told in: one that took its place, also by an older version of the
+   * app, knows nothing of it.
+   */
+  memoryTold(threadId: string): string {
+    const thread = this.thread(threadId)
+    const told = sqliteRow<{ memory_told: string | null }>(
+      this.#db.prepare('SELECT memory_told FROM threads WHERE id = ?'),
+      threadId,
+    )?.memory_told
+    if (!thread || !told) return ''
+    const end = told.indexOf(' ')
+    return told.slice(end + 1) === sessionOf(thread) ? told.slice(0, end) : ''
+  }
+
+  noteMemoryTold(threadId: string, mark: string): void {
+    const thread = this.thread(threadId)
+    if (!thread) return
+    this.#db
+      .prepare('UPDATE threads SET memory_told = ? WHERE id = ?')
+      .run(`${mark} ${sessionOf(thread)}`, threadId)
+  }
+
+  /**
+   * The agent may have lost what it was told: its conversation was compacted or cleared, went
+   * back to an earlier point, or went on outside the app. No list has this mark, so that an
+   * empty one is told as well: a summary can still hold what was taken off it.
+   */
+  tellMemoryAgain(threadId: string): void {
+    this.#db
+      .prepare(
+        `UPDATE threads SET memory_told = 'again' || substr(memory_told, instr(memory_told, ' '))
+         WHERE id = ? AND memory_told IS NOT NULL`,
+      )
+      .run(threadId)
   }
 
   memoryOn(): boolean {
@@ -8869,6 +8917,7 @@ export class Store {
            WHERE id = ?`,
         )
         .run(until, JSON.stringify(spans), threadId)
+      this.tellMemoryAgain(threadId)
       this.#db.exec('COMMIT')
       this.#countRestore(threadId)
       return token
@@ -9200,6 +9249,7 @@ export class Store {
              restored_at = NULLIF(COALESCE(?, restored_at), 0), restored_spans = ? WHERE id = ?`,
         )
         .run(row.restored_before, row.restored_spans_before, threadId)
+      this.tellMemoryAgain(threadId)
       // Also where the reads since went past it: a read that goes on from there never sees it.
       this.#db
         .prepare(
@@ -9917,6 +9967,10 @@ function toProject(row: ProjectRow): StoredProject {
     createdAt: Number(row.created_at),
   }
 }
+
+/** The provider's session a chat is in, as what it was told is noted with it. */
+const sessionOf = ({ provider, providerSessionId, id }: StoredThread): string =>
+  `${provider} ${providerSessionId ?? id}`
 
 function toMemory(row: MemoryRow): Memory {
   return {

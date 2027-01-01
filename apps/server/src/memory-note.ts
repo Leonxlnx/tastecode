@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { Memory } from '@harness/contracts'
+import { saysNotCompacted, waitKind, type DomainEvent, type Memory } from '@harness/contracts'
 import { namesRunAsCommand, pickedNames } from './picked.js'
 
 /**
@@ -63,6 +63,13 @@ export function runsAsCommand(text: string, readsSkillNames: 'all' | 'first' | u
     ).length > 0
   )
 }
+
+/** Whether the conversation was compacted with this: the note may be gone from what is left. */
+export const saysCompacted = (event: DomainEvent): boolean =>
+  event.type === 'item.completed' &&
+  event.item.type === 'notice' &&
+  waitKind(event.item.text) === 'compaction' &&
+  !saysNotCompacted(event.item.text)
 
 /** The user's words of a prompt that carried the note; any other text as it is. */
 export function withoutMemoryNote(text: string): string {
