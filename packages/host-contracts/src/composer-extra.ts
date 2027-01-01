@@ -23,7 +23,18 @@ export type ResourceItem = {
   /** Why it can't be used now ("Disabled", "Sign in required", why it failed to start);
       absent: it can. */
   off?: string
+  /** The one step that helps then, where it can be taken from here (`agentMcp.do`): sign in,
+      turn it on for this project, or connect again. Absent: none can. */
+  fix?: 'signIn' | 'turnOn' | 'reconnect'
+  /** A server: what it runs or calls, cut as in `AgentMcpServer.detail` (its mark is found by
+      it), and whether that is an address. */
+  address?: string
+  /** A server's tools, each with the name the agent calls it by. */
+  tools?: ResourceTool[]
 }
+
+/** One tool of an MCP server, as the box lists it. `token`: what goes in the message. */
+export type ResourceTool = { name: string; token: string; description: string }
 
 /** A list as it stands. `loading`: the agent is still collecting it, more may come.
     `failed`: it couldn't be read (the list is the last one read, if any). */
