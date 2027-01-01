@@ -1,5 +1,6 @@
 import { isDesignBriefAttachment } from '@harness/design-agent/attachment'
 import { isCreatifyAttachment } from './creatify.js'
+import { pickedNames, pickedNote, pickedServer, pickedSkill, type Picked } from './picked.js'
 import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import {
   ApprovalModeSchema,
@@ -606,6 +607,10 @@ function sameQueuedPrompt(a: QueuedTurnEntry, b: QueuedTurnEntry): boolean {
     a.attachments.every((attachment, index) => attachment === b.attachments[index])
   )
 }
+
+/** How long a message waits for the lists that say what the names picked in it are. */
+const PICKED_LIST_MS = 2_500
+
 /** TasteCode's own markers among a prompt's attachments: Creatify's, and Design mode's before it. */
 const isModeMarker = (attachment: string): boolean =>
   isCreatifyAttachment(attachment) || isDesignBriefAttachment(attachment)
@@ -5925,6 +5930,7 @@ export class Orchestrator {
         }
       }
       const brief = hasDesignBrief(this.#repoPath(threadId))
+      const picked = woken || wentOn ? '' : await this.#pickedNote(entry, text)
       // A provider runs its own slash command only when the prompt starts with
       // it, so a command goes as typed and whatever would go in front of it waits
       // for the next prompt. Only a turn that would carry something reads the list.
@@ -5936,10 +5942,11 @@ export class Orchestrator {
           this.#background.hasLost(threadId) ||
           unreadSubagents !== undefined ||
           creatify !== '' ||
+          picked !== '' ||
           this.#store.threadNeedsRestoreContext(threadId)) &&
         !woken &&
         (await this.#isProviderCommand(threadId, entry, text))
-      const words = woken ? '' : wentOn ? GO_ON_PROMPT : `${text}${creatify}`
+      const words = woken ? '' : wentOn ? GO_ON_PROMPT : `${text}${creatify}${picked}`
       const own = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
       const ownPrompt = instructed ? `${PLAN_ONLY_INSTRUCTION}${own}` : own
       let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
@@ -5947,6 +5954,9 @@ export class Orchestrator {
       const lostTasks = lostWork?.flatMap((one) => (one.reported ? [] : [one.name]))
       if (lostTasks?.length) {
         prompt = lostTasksNotice(lostTasks) + prompt
+      }
+      // The prompt carries more than the user's words; the transcript keeps the words.
+      if (lostTasks?.length || picked) {
         pendingStart.submission ??= {
           id: crypto.randomUUID(),
           text,
@@ -7018,14 +7028,16 @@ export class Orchestrator {
     const alreadyOwned = ownedTurnKey ? this.#serverOwnedUserTurns.has(ownedTurnKey) : false
     // The creative skills note of a prompt queued with Creatify on. It needs the
     // turn's id: the transcript must show the words, not what the agent got.
-    const steerNote =
+    const creatifyNote =
       activeTurnId && item.attachments.some(isCreatifyAttachment)
         ? this.#bundledSkills().creatify
         : ''
+    // So does the note that says what the names picked in it are, read before it is handed over.
+    const names = activeTurnId !== undefined && pickedNames(item.text).length > 0
     // The agent's own copy of the steered words is left out of a turn TasteCode
     // records the prompts of, so there TasteCode records these too.
     const recordsSteer = Boolean(
-      activeTurnId && (item.clientSubmissionId || alreadyOwned || steerNote),
+      activeTurnId && (item.clientSubmissionId || alreadyOwned || creatifyNote || names),
     )
     if (ownedTurnKey && recordsSteer) this.#serverOwnedUserTurns.add(ownedTurnKey)
     const generation = this.#panicGeneration
@@ -7046,9 +7058,12 @@ export class Orchestrator {
       this.#noteUserPrompt(threadId, item.text, item.clientSubmissionId, 'running turn')
       // A prompt queued with Creatify on (or, before it, Design mode) carries TasteCode's
       // marker. It is no file: an agent handed it as one tries to read tastecode://….
+      const picked = names ? await this.#pickedNote(this.#get(threadId), item.text) : ''
+      if (!current() || (names && this.#activeTurnIds.get(threadId) !== activeTurnId))
+        throw new Error('there is no running turn to steer')
       await session.steer(
         threadId,
-        `${item.text}${steerNote}`,
+        `${item.text}${creatifyNote}${picked}`,
         attachments.filter((attachment) => !isModeMarker(attachment)),
       )
       if (!current()) return
@@ -9445,6 +9460,69 @@ export class Orchestrator {
    * the slash menu offers. Text that only looks like one, or a list that
    * cannot be read, leaves the turn an ordinary prompt.
    */
+  /**
+   * What the names picked in a message are (picked.ts), as the note behind it. A list that
+   * can't be read, or takes too long, leaves the message as written: it is never held up by one.
+   */
+  async #pickedNote(entry: AttachedThreadRuntime, text: string): Promise<string> {
+    const names = pickedNames(text)
+    if (names.length === 0) return ''
+    const { provider, accountId } = entry.thread
+    const { projectPath } = entry
+    const soon = async <T>(list: Promise<T>): Promise<T | undefined> => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        return await Promise.race([
+          list,
+          new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => resolve(undefined), PICKED_LIST_MS)
+          }),
+        ])
+      } catch {
+        return undefined
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    const skillNames = names.filter((one) => one.marker === '$')
+    const serverNames = names.filter((one) => one.marker === '@')
+    const reads = PROVIDER_CAPABILITIES[provider].readsSkillNames === true
+    const bundled = this.#bundledSkills().skills
+    // An agent that reads `$name` itself needs to be told only of the skills that come with the
+    // app, and its own list is read only where one of those could be meant.
+    const asks = reads ? skillNames.filter((one) => pickedSkill(one, bundled)) : skillNames
+    const [listed, servers] = await Promise.all([
+      asks.length ? soon(this.listSkills(provider, projectPath, accountId)) : undefined,
+      serverNames.length ? soon(this.listMcpServers(provider, projectPath, accountId)) : undefined,
+    ])
+    const skills = listed?.skills ?? bundled
+    const commands =
+      !reads && asks.some((one) => !pickedSkill(one, skills))
+        ? await soon(this.listCommands(provider, projectPath, entry.thread.id))
+        : undefined
+    const picked = names.flatMap((as): Picked[] => {
+      if (as.marker === '@') {
+        const server = pickedServer(as, servers?.servers ?? [])
+        return server ? [server] : []
+      }
+      if (!asks.includes(as)) return []
+      const skill = pickedSkill(as, skills)
+      if (skill) {
+        if (reads && !isDefaultSkillId(skill.id)) return []
+        const file =
+          skill.source.type === 'folder' ? path.join(skill.source.path, 'SKILL.md') : undefined
+        return [{ as, skill: skill.name, ...(file ? { file } : {}) }]
+      }
+      // A skill only the agent lists, as a command: a plugin's, or one of its account's.
+      const command = commands?.commands.find(
+        (one) =>
+          one.kind === 'skill' && (one.name === as.name || one.aliases?.includes(as.name) === true),
+      )
+      return command ? [{ as, skill: command.name }] : []
+    })
+    return pickedNote(picked)
+  }
+
   async #isProviderCommand(
     threadId: string,
     entry: AttachedThreadRuntime,
