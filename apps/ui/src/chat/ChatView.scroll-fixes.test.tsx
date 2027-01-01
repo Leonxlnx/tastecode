@@ -477,9 +477,9 @@ describe('S072: long turn ending keeps your place and Latest reaches the live en
       const running = longTurnItems(stepCount)
       await open(running, {}, 'running')
 
-      // Open Earlier work if it folded so we can scroll directly to the target note.
-      const earlierHead = document.querySelector<HTMLElement>('.yl-work__head')
-      if (earlierHead) await act(() => earlierHead.click())
+      // Open what has folded behind the working line, to scroll directly to the target note.
+      const folded = document.querySelector<HTMLElement>('.yl-now__did')
+      if (folded) await act(() => folded.click())
       await wait()
 
       const targetBefore = document.querySelector<HTMLElement>(

@@ -46,7 +46,7 @@
 .yl-now__did::before {
   content: '';
   position: absolute;
-  inset: 0 -8px 0 16px;
+  inset: 0 -8px 0 18px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
 }
