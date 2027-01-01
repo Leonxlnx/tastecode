@@ -70,8 +70,12 @@ const FAILED_HANDSHAKES_PER_MINUTE = 30
 const PING_INTERVAL_MS = 20_000
 /** As many addresses as a phone keeps for one computer. */
 const MAX_HOSTS = 16
-/** How many ports after its own are tried, while no phone looks for this computer at one. */
-const SPARE_PORTS = 3
+/**
+ * How far after its own the ports are that it may take instead, while no phone looks for this
+ * computer at one: 4318, 4323 and 4324. Those between are for linked computers (device-link.ts),
+ * which would no longer get in.
+ */
+const SPARE_PORTS = [1, 6, 7]
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
 const StoredDeviceSchema = z.object({
@@ -781,11 +785,13 @@ export class PhoneAccess {
   #ports(): number[] {
     const usual = this.#usualPort
     if (usual === 0) return [this.#port]
-    const last = Math.min(usual + SPARE_PORTS, 65_535)
+    const ports = [0, ...SPARE_PORTS]
+      .map((further) => usual + further)
+      .filter((port) => port <= 65_535)
     const { port: known = usual, devices } = this.#state
-    // One outside was saved while HARNESS_PHONE_PORT named another.
-    if (devices.length > 0) return [known > usual && known <= last ? known : usual]
-    return Array.from({ length: last - usual + 1 }, (_, more) => usual + more)
+    // Any other was saved while HARNESS_PHONE_PORT named another.
+    if (devices.length > 0) return [ports.includes(known) ? known : usual]
+    return ports
   }
 
   async #listen(): Promise<void> {

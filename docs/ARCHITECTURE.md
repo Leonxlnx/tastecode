@@ -157,8 +157,8 @@ stored for developers only reads as off. Turned on by asking for a code, it goes
 code no phone used. `HARNESS_PHONE_ACCESS=0` takes it out of a build: then
 nothing can open the phone listener (resuming, turning access on and pairing all refuse with
 "Phone access is not part of this build."), `phone.status` answers `available: false`, and the
-desktop hides Settings › Phone. Once on, a second listener (`HARNESS_PHONE_PORT`, default 4317, or one of the
-next three when that is taken and no phone knows it yet; `HARNESS_PHONE_HOST` binds it to one address, for tests) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
+desktop hides Settings › Phone. Once on, a second listener (`HARNESS_PHONE_PORT`, default 4317, or 4318, 4323
+or 4324 when that is taken and no phone knows it yet; `HARNESS_PHONE_HOST` binds it to one address, for tests) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
 (100.64.0.0/10) addresses only, refuses any request carrying an `Origin` header (no page can
 reach it), and speaks nothing but a **Noise IK** handshake (`Noise_IK_25519_AESGCM_SHA256`,
 prologue `tastecode-link/1`) until the phone has proved its key. The pairing code is a
