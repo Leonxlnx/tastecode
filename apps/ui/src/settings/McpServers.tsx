@@ -94,10 +94,11 @@ type Added = { name: string; applies: 'running' | 'new' | undefined }
 function addedWords(
   { name, applies: when }: Added,
   server: AgentMcpServer | undefined,
-  listed: boolean,
+  { listed = false, checking = false }: Partial<AgentMcpState>,
 ) {
   const added = `Added ${name}`
-  if (server ? server.state === 'starting' : listed) return `${added}.`
+  const open = server?.state === 'starting' || (server?.state === 'unknown' && checking)
+  if (server ? open : listed) return `${added}.`
   if (server?.state === 'failed') return `${added}, but it doesn’t work yet. Open it to see why.`
   if (server?.auth === 'needed') return `${added}. Sign in to use it.`
   return `${added}. ${applies(when)}`
@@ -589,7 +590,7 @@ export function McpServers({
       : addedWords(
           made,
           all.find((server) => server.from === 'tastecode' && server.name === made.name),
-          current?.listed ?? false,
+          current ?? {},
         )
   const many = all.filter(waits).length > 3 && !all.every(waits)
   const inUse = many ? all.filter((server) => !waits(server)) : all

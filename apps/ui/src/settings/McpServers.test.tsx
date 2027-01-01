@@ -314,10 +314,11 @@ describe('Settings › Connections: adding one', () => {
     await type('Name', 'Notion')
     await type('Address or command', 'https://mcp.notion.com/mcp')
     await act(async () => page.querySelector<HTMLElement>('form [type="submit"]')!.click())
-    const said = (servers: AgentMcpState['servers'], listed = true) => {
+    const said = (servers: AgentMcpState['servers'], listed = true, checking = false) => {
       shown.state = {
         ...state('codex', 'Codex', { listed, add: true, hide: false }),
         servers,
+        checking,
       }
       act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
       return page.querySelector('.yl-set__made')!.textContent
@@ -326,6 +327,7 @@ describe('Settings › Connections: adding one', () => {
     const picksUp = 'Added Notion. Running chats pick it up once they finish what they’re on.'
     expect(said([])).toBe('Added Notion.')
     expect(said(mine({ state: 'starting' }))).toBe('Added Notion.')
+    expect(said(mine({ state: 'unknown' }), true, true)).toBe('Added Notion.')
     expect(said(mine({ state: 'stopped', auth: 'needed', can: { signIn: true } }))).toBe(
       'Added Notion. Sign in to use it.',
     )
