@@ -92,6 +92,10 @@ describe("a group of steps' closed header", () => {
     expect(summary([sent, sent])).toBe('Pinged you')
     const held = row({ ...ping, output: 'Not sent: the user muted this chat. Say it in the chat.' })
     expect(summary([held])).toBe('Used 1 other tool')
+    // Nobody saw a call that broke, and of one without an answer nothing is known.
+    const broke = row({ ...ping, state: 'failed', output: 'The window did not answer.' })
+    expect(summary([broke])).not.toContain('inged you')
+    expect(summary([row(ping)])).toBe('Used 1 other tool')
   })
 
   it('says how many of the subagents failed, and calls a workflow a workflow', () => {

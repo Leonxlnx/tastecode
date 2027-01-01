@@ -45,8 +45,12 @@ export function summary(all: Tool[], among = false) {
   const wrote = tools.filter((tool) => tool.tool === 'edit' && made(tool)).length
   const titled = (title: string) => (tool: Tool) => tool.tool === 'other' && tool.title === title
   const asks = titled(TOOL.question)
-  // One that went out. Its answer says where one did not (apps/server/src/pings.ts).
-  const pings = (tool: Tool) => titled(TOOL.ping)(tool) && !tool.output?.startsWith('Not sent')
+  // One that went out: only its answer says so (apps/server/src/pings.ts).
+  const pings = (tool: Tool) =>
+    titled(TOOL.ping)(tool) &&
+    tool.state === 'done' &&
+    !!tool.output &&
+    !tool.output.startsWith('Not sent')
   const others = tools.filter(
     (tool) => tool.tool === 'other' && !plan(tool) && !isPoll(tool) && !asks(tool) && !pings(tool),
   ).length
