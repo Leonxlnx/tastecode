@@ -22,7 +22,7 @@
 
 .f-mem__group {
   min-width: 0;
-  scroll-margin-block: 24px 84px;
+  scroll-margin-block: 24px 60px;
 }
 
 .f-mem__group > .yl-set__heading {
