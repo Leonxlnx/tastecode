@@ -257,6 +257,45 @@ describe('where the working line stands', () => {
     }
   })
 
+  it('keeps what you opened under it open as the turn ends and as the agent goes on by itself', async () => {
+    const opens = () =>
+      page.querySelector('.yl-now__did, .yl-work__head')?.getAttribute('aria-expanded')
+    const inSight = () =>
+      [...page.querySelectorAll('.yl-say')]
+        .filter((el) => !el.closest('.yl-acc:not([data-open])'))
+        .map((el) => el.getAttribute('data-item'))
+    vi.useFakeTimers()
+    try {
+      const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+      await history([asked('u1', 'Fix it'), said('x1', 'The rows.'), step('t1'), said('x2', 'On.')])
+      await draw()
+      await act(() => page.querySelector<HTMLElement>('.yl-now__did')!.click())
+      await event({ item: step('t2') }, { item: said('x3', 'The footer.') }, { item: ended() })
+      await state('idle')
+      // At once and for good: it says so, too, and a press shuts it.
+      expect(opens()).toBe('true')
+      await pass(5000)
+      expect(page.querySelector('.yl-work__head')!.textContent).toMatch(/^Worked for/)
+      expect(opens()).toBe('true')
+      expect(inSight()).toEqual(['x1', 'x2', 'x3'])
+      // The agent goes on by itself (a command of its ended): still one line, as it was.
+      await state('running')
+      await event({ item: said('x4', 'It is done.') }, { item: step('t4') })
+      await event({ item: said('x5', 'And now') })
+      await pass(1000)
+      expect(page.querySelectorAll('.yl-now__did, .yl-work__head')).toHaveLength(1)
+      expect(opens()).toBe('true')
+      await act(() => page.querySelector<HTMLElement>('.yl-now__did')!.click())
+      await event({ item: ended('e2') })
+      await state('idle')
+      await pass(1000)
+      expect(opens()).toBe('false')
+      expect(inSight()).not.toContain('x1')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   describe('in a turn that goes on by itself after a restart', () => {
     const went: ChatItem = { id: 'n1', kind: 'notice', text: 'Went on after the app restarted' }
     const before = [
@@ -451,8 +490,12 @@ describe('where the working line stands', () => {
       expect(inSight()).toEqual([...had, 'x4'])
       await pass(2000)
       expect(inSight()).toEqual([...had, 'x4'])
+      // You opened it: it is there until you shut it, back at the end as well.
       view.reading = false
       await pass(2000)
+      expect(heads()[0]!.getAttribute('aria-expanded')).toBe('true')
+      expect(inSight()).toEqual([...had, 'x4'])
+      await act(() => heads()[0]!.click())
       expect(inSight()).toEqual(['x4'])
     })
   })

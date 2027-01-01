@@ -76,7 +76,6 @@ import {
   Question,
   Steps,
   Turn,
-  useOpen,
   workedFor,
   UserMessage,
   Work,
@@ -462,9 +461,21 @@ function factsOf(row: WorkRow) {
   return facts.length > 0 ? facts.join(' · ') : row.steps > 0 ? stepsSaid(row.steps) : ''
 }
 
+type Line = WorkRow | EarlierRow | undefined
+const sameLine = (one: Line, other: Line) => one?.id === other?.id && one?.turn === other?.turn
+
+/** What is open once the line `was` of a turn is called `is`: that is as the other one was. */
+function renamed(opened: ReadonlySet<string>, was: string, is: string): ReadonlySet<string> {
+  if (opened.has(was) === opened.has(is)) return opened
+  const next = new Set(opened)
+  if (next.delete(was)) next.add(is)
+  else next.delete(is)
+  return next
+}
+
 /** A finished turn's work. It folds up from what the reader had of the turn as it ended: what
-    had folded by then (`under`) stays away, and with that opened (Earlier.tsx), all of it
-    stands. Taken once: the next turn may begin while they still read here. */
+    had folded by then (`under`) stays away. Taken once: the next turn may begin while they still
+    read here. */
 function WorkView({
   row,
   chat,
@@ -478,8 +489,6 @@ function WorkView({
   under: EarlierRow | undefined
   keep?: string | undefined
 }) {
-  const [opened] = useOpen(under?.id ?? '')
-  const [whole] = useState(opened)
   const [away] = useState(() => new Set(under?.rows.map(rowKey)))
   const [pinned, setPinned] = useState(keep)
   if (keep && pinned !== keep) setPinned(keep)
@@ -491,7 +500,7 @@ function WorkView({
       end={row.end}
       did={factsOf(row)}
       gather={gather}
-      stood={whole ? undefined : rowViews(stood, chat, true)}
+      stood={rowViews(stood, chat, true)}
     >
       {row.rows.length > 0 &&
         (kept ? (
@@ -894,6 +903,14 @@ export function ChatView({
       setOpened(
         new Set([...opened].filter((fold) => data.items.some((item) => isFoldOf(fold, item.id)))),
       )
+  }
+  // A turn has one line: the working line has its earlier work, "Worked for" all of it, and the
+  // first takes that one's place again where the agent goes on by itself. What the reader opened or
+  // closed there stays so under the next one's name.
+  const [over, setOver] = useState(line)
+  if (!sameLine(line, over)) {
+    setOver(line)
+    if (line && over && over.turn === line.turn) setOpened((was) => renamed(was, over.id, line.id))
   }
   const [searching, setSearching] = useState(false)
   // Find has no words any more: what was drawn for it goes over some frames, then the folds.
