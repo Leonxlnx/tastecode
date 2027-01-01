@@ -520,6 +520,45 @@ describe('a page read from the end of the log', () => {
     store.close()
   })
 
+  it('carries the tasks as the newest prompt found them', async () => {
+    const plan = (turnId: string, ...done: string[]): DomainEvent => ({
+      type: 'plan.updated',
+      turnId,
+      steps: [...done.map((text) => ({ text, status: 'done' as const })), step],
+    })
+    const step = { text: 'Now', status: 'running' as const }
+    const plansOf = ({ events }: HistoryPage) =>
+      events.flatMap(({ event }) => (event.type === 'plan.updated' ? [event] : []))
+    const store = newStore()
+    const append = (events: DomainEvent[]) =>
+      store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
+    append([prompt('first', 'a'), started('a'), plan('a', 'Old'), completed('a')])
+    append([prompt('second', 'b'), started('b'), plan('b', 'Old', 'New')])
+
+    // Told on the page, it is there once.
+    expect(plansOf(await newestPage(store, 10))).toEqual([
+      plan('a', 'Old'),
+      plan('b', 'Old', 'New'),
+    ])
+    // Told before it, it comes first, before the turn it is not of.
+    const page = await newestPage(store, 1)
+    expect(turnsOf(page.events)).toEqual(['b'])
+    expect(page.events[0]!.event).toEqual(plan('a', 'Old'))
+    expect(plansOf(page)).toHaveLength(2)
+
+    // A page that begins inside the turn: the prompt is before it, too.
+    append(Array.from({ length: 200 }, (_, at) => reply(`reply-${at}`, 'b', 'x'.repeat(200))))
+    const part = await newestPage(store, 10, { bytes: 20_000 })
+    expect(part.page.opening?.map(({ event }) => event)).toEqual([prompt('second', 'b')])
+    expect(part.events[0]!.event).toEqual(plan('a', 'Old'))
+    const older = await readHistoryPage(store, THREAD, {
+      before: decodeHistoryCursor(THREAD, part.page.olderCursor!),
+      turnLimit: 1,
+    })
+    expect(older.events[0]!.event).not.toEqual(plan('a', 'Old'))
+    store.close()
+  })
+
   it('carries the context reading the rows before the page end with', async () => {
     const store = newStore()
     const append = (events: DomainEvent[]) =>
