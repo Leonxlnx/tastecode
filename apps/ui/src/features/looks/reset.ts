@@ -6,6 +6,7 @@ import { BUILT_IN_THEME_ID } from '@harness/contracts'
 import { setThemeChoice, themeChoice } from '../../theme'
 import { setTint, tintNow } from '../agentset/tint'
 import { backdropView, takeOut } from '../backdrop/store'
+import { glassNow, setGlass } from '../glass/store'
 import { DEFAULT_FACE, face, sameFace, setFace } from '../home/face'
 import { codeFont, setCodeFont } from '../reading/codeFont'
 import { readSize, setReadSize } from '../reading/size'
@@ -24,7 +25,8 @@ export function isFirst(): boolean {
     readSize() === 'medium' &&
     codeFont() === '' &&
     sameFace({ ...face(), drawing: '', words: [] }, FACE) &&
-    !backdropView().backdrop
+    !backdropView().backdrop &&
+    !glassNow().on
   )
 }
 
@@ -37,9 +39,11 @@ export async function resetAppearance(): Promise<() => void> {
     read: readSize(),
     font: codeFont(),
     face: face(),
+    glass: glassNow().on,
   }
   const picture = await takeOut()
   const { drawing, words } = before.face
+  if (before.glass) void setGlass(false)
   setTint('violet')
   setReadSize('medium')
   setCodeFont('')
@@ -47,6 +51,7 @@ export async function resetAppearance(): Promise<() => void> {
   await restoreSelection({ follow: 'system', dark: BUILT_IN_THEME_ID, light: BUILT_IN_THEME_ID })
   return () => {
     picture?.()
+    if (before.glass) void setGlass(true)
     setTint(before.tint)
     setReadSize(before.read)
     setCodeFont(before.font)

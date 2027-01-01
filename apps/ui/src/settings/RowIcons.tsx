@@ -280,3 +280,10 @@ export const FrameIcon = () => (
     <Plate />
   </Solid>
 )
+
+/** A pane of glass: a window the light falls on. */
+export const GlassIcon = () => (
+  <Solid cut={<path d="M4.5 8.1 8.1 4.5M4.5 11.5l7-7" strokeWidth="1.3" />}>
+    <Plate />
+  </Solid>
+)

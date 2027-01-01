@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Toggle } from '../../Settings'
 import { Choose, Heading, SettingRow, Sign } from '../../settings/parts'
 import { BlurIcon, DimIcon, FrameIcon, PictureRowIcon, WhereIcon } from '../../settings/RowIcons'
+import { GlassSetting } from '../glass/GlassSetting'
 import { Range } from '../home/Range'
 import { FocusPick, FocusSaid } from './FocusPick'
 import { PictureError } from './picture'
@@ -252,6 +253,7 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
           }}
         />
       </div>
+      <GlassSetting covered={backdrop?.where === 'app' && !lost} onChange={() => onChange('app')} />
     </>
   )
 }

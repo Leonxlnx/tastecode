@@ -2,6 +2,7 @@
 // the page's Content-Security-Policy allows no inline script. It puts the theme the user
 // chose (`yolren.theme`, kept by src/theme.ts) on <html> before the first paint, and the sheet of
 // the person's own theme (`yolren.theme.sheet`, kept by src/features/themes) if they use one.
+// A window of glass (src/features/glass) is seen through from the first paint, if it was the last time.
 // With the clouds or a picture of their own behind the app (src/features/backdrop) its sheet goes on as
 // well, and the picture is asked for: it is there by the time the page is.
 try {
@@ -17,6 +18,14 @@ try {
     document.head.append(sheet)
   }
   const main = !/^#(side-chat|setup$)/.test(location.hash)
+  const glass = localStorage.getItem('yolren.glass.sheet')
+  if (glass && main && window.yolren?.glass) {
+    const sheet = document.createElement('style')
+    sheet.id = 'yl-glass'
+    sheet.textContent = glass
+    document.head.append(sheet)
+    document.documentElement.dataset.glass = ''
+  }
   const picture = localStorage.getItem('yolren.picture.sheet')
   const { id, blur, where } = JSON.parse(localStorage.getItem('yolren.picture')) ?? {}
   if (picture && id && main) {

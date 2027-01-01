@@ -104,6 +104,11 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       words:
         'background clouds wallpaper your own image photo backdrop dim blur position start page',
     },
+    {
+      label: 'Glass',
+      words: 'transparent translucent see-through window vibrancy acrylic mica blur sidebar',
+      behind: 'Picture behind the app',
+    },
     { label: 'Headline', words: 'clock dots braces time greeting new chat home drawing' },
     {
       label: 'Edit the headline',

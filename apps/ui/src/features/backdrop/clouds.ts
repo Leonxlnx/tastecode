@@ -38,6 +38,9 @@ const LOOKS: Record<Look, Drawn> = {
   },
 }
 
+/** Them from far away: what may be behind a window of glass, in Settings' small ones. */
+export const behind: Record<Look, string> = { dark: LOOKS.dark.small, light: LOOKS.light.small }
+
 export const cloudsWith = (settings: BackdropSettings): Backdrop => ({
   ...settings,
   id: CLOUDS,
