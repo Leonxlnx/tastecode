@@ -1068,7 +1068,12 @@ export function ChatList({
 
   const closeMenu = (returnFocus: boolean) => {
     setMenu(null)
-    if (returnFocus && !keepFocus.current) menuReturn.current?.focus({ preventScroll: true })
+    if (returnFocus && !keepFocus.current) {
+      const back = menuReturn.current
+      const moved =
+        !back?.isConnected && (menu === 'where' || menu === 'project') && menuProject !== null
+      ;(moved ? projectButton(menuProject, lineNow()) : back)?.focus({ preventScroll: true })
+    }
     keepFocus.current = false
   }
 
@@ -1266,6 +1271,22 @@ export function ChatList({
         : `[data-flip="chat:${CSS.escape(at)}"] .f-where`,
     )
 
+  /** `line` as it is by now: under the open menu its chat can have gone under the project itself
+      (unpinned on the phone or in another window), which then stands for it. */
+  const lineNow = () =>
+    line !== null && menuProject !== null && projectButton(menuProject, line) ? line : null
+
+  /** The project's own menu, in place of the one its line opened. */
+  const openOptions = () => {
+    const at = lineNow()
+    const button = menuProject === null ? null : projectButton(menuProject, at)
+    if (!button) return closeMenu(false)
+    menuAnchor.current = button
+    menuReturn.current = button
+    setLine(at)
+    setMenu('project')
+  }
+
   /** The chat's own button on the row a project's line stands on; none for the project's own row. */
   const rowOfLine = (button: HTMLElement | null) =>
     button?.closest('.yl-crow')?.querySelector<HTMLElement>('.yl-crow__main')
@@ -1273,14 +1294,14 @@ export function ChatList({
   const renameProject = () => {
     if (!projectMenuOf) return
     keepFocus.current = true
-    startProjectRename(projectMenuOf.path, line)
+    startProjectRename(projectMenuOf.path, lineNow())
   }
 
   const lookProject = () => {
     if (!projectMenuOf) return
     keepFocus.current = true
     lookAnchor.current =
-      projectButton(projectMenuOf.path, line)?.querySelector<HTMLElement>(
+      projectButton(projectMenuOf.path, lineNow())?.querySelector<HTMLElement>(
         '.yl-cproj__icon, .f-where__icon',
       ) ?? null
     setLookFor(projectMenuOf.path)
@@ -2757,7 +2778,7 @@ export function ChatList({
             const chat = chats.find((one) => one.id === id)
             if (chat) open(chat)
           }}
-          onMore={() => setMenu('project')}
+          onMore={openOptions}
           onClose={closeMenu}
         />
         <ProjectMenu

@@ -285,6 +285,42 @@ describe('a name that is being written on a row', () => {
   })
 })
 
+it('leads on to the project’s own menu when the pin is taken away under the open one', async () => {
+  const places = [place('/shop'), place('/api')]
+  const pinned = (on: boolean) =>
+    WORK.map((one) => (one.id === 'old' ? { ...one, pinned: on } : one))
+  const heading = () => all('.yl-cproj').find((one) => one.textContent === 'shop')
+  const draw = await show(pinned(true), 'project', places)
+  const unpinned = async () => {
+    server.chats = pinned(true)
+    await draw()
+    await press(line('old')!)
+    server.chats = pinned(false)
+    await draw()
+    expect(line('old')).toBeNull()
+  }
+  const escape = () =>
+    act(async () =>
+      document.body.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      ),
+    )
+  await unpinned()
+  await escape()
+  expect(document.activeElement).toBe(heading())
+
+  await unpinned()
+  await pick('Project options')
+  expect(choices()).toContain('Rename')
+  await escape()
+  expect(document.activeElement).toBe(heading())
+
+  await unpinned()
+  await pick('Project options')
+  await pick('Rename')
+  expect(host.querySelector('.yl-cproj__row input')).toBe(document.activeElement)
+})
+
 it('chooses among the project’s chats from there, wherever they stand', async () => {
   const more = Array.from({ length: 12 }, (_, i) => chat('abcdefghijkl'[i]!, '/shop', 10 + i))
   await show([...WORK, ...more], 'activity', [place('/shop'), place('/api')])
