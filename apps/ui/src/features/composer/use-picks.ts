@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { wordsOfBox } from '../drafts/kept'
 import { selectionIn } from '../../message'
 import { isInserting } from './insert'
-import { drawPicks } from './pick-chip'
+import { drawPicks, putInWhole } from './pick-chip'
 import { picksIn, usePicks } from './picks'
 import { askResources } from './resources'
 import { tokensIn } from './tokens'
@@ -43,12 +43,22 @@ export function useBoxPicks({
     if (box.querySelectorAll('.yl-inline').length !== before) tell.current()
   }, [field, key, known])
 
-  // A draft from before a restart may name something nobody has listed since.
+  // A draft from before a restart, or words pasted in, may name something nobody has listed since.
   useEffect(() => {
-    const words = field.current ? wordsOfBox(field.current) : ''
-    if (tokensIn(words).length === picksIn(words).length) return
-    askResources('skills', cwd ?? '', agent, account)
-    if (cwd) askResources('servers', cwd, agent, account)
+    const box = field.current
+    if (!box) return
+    const ask = () => {
+      const words = wordsOfBox(box)
+      if (tokensIn(words).length === picksIn(words).length) return
+      askResources('skills', cwd ?? '', agent, account)
+      if (cwd) askResources('servers', cwd, agent, account)
+    }
+    const onInput = (e: Event) => {
+      if (putInWhole(e)) ask()
+    }
+    ask()
+    box.addEventListener('input', onInput)
+    return () => box.removeEventListener('input', onInput)
   }, [field, key, cwd, agent, account])
 
   useEffect(() => {

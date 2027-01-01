@@ -54,7 +54,7 @@ import { useComposerExtras } from './features/composer'
 import { useFieldGlide } from './features/composer/field-glide'
 import { useChatReadStatus, useFilesFirst, useHeldSend } from './features/composer/held'
 import { insertHere, insertInField, isInserting } from './features/composer/insert'
-import { drawPicks } from './features/composer/pick-chip'
+import { drawPicks, putInWhole } from './features/composer/pick-chip'
 import { used } from './features/composer/picks'
 import { useBoxPicks } from './features/composer/use-picks'
 import { WorkflowButton } from './features/fleet/WorkflowButton'
@@ -1776,14 +1776,7 @@ export function Composer({
                 lineBefore(e.currentTarget) === '- '
               )
                 replaceBefore(2, '• ')
-              // Words put in whole hold no name still being typed: pasted ones, and those the app
-              // puts in (insert.ts), whose event names no character.
-              if (!typed.isComposing)
-                drawPicks(
-                  e.currentTarget,
-                  (typed.inputType ?? '').startsWith('insertFrom') ||
-                    (typed.inputType === 'insertText' && typed.data === null),
-                )
+              if (!typed.isComposing) drawPicks(e.currentTarget, putInWhole(typed))
               sync()
             }}
             onFocus={() => {

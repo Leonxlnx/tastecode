@@ -21,15 +21,18 @@ const SKILL =
   'M5.1 1.5h5.8a3.6 3.6 0 0 1 3.6 3.6v5.8a3.6 3.6 0 0 1-3.6 3.6H5.1a3.6 3.6 0 0 1-3.6-3.6V5.1A3.6 3.6 0 0 1 5.1 1.5Z' +
   'M8.9 3.9 5.6 8.5h2.6l-1.1 3.6 3.3-4.6H7.8Z'
 
-/** A token in what is read of it and what only marks it: `$`, a server before its tool, quotes. */
-function said(token: string): [before: string, name: string, after: string] {
+/** A token in what is seen of it and what only marks it: `$`, a server before its tool, quotes.
+    Where it goes by another name than the one it is called by (`@linear`, Linear) nothing of it
+    is, and the name is drawn (menus.css). */
+function said(token: string, look: Look): [before: string, seen: string, after: string] {
   const quoted = token[1] === '"'
   const from = quoted ? 2 : 1
   const end = quoted ? token.length - 1 : token.length
   // A tool's server is in its mark and its hover.
   const tool = token[0] === '@' ? token.indexOf(':') + 1 : 0
   const start = tool > from && tool < end ? tool : from
-  return [token.slice(0, start), token.slice(start, end), token.slice(end)]
+  const seen = token.slice(start, end)
+  return seen === look.name ? [token.slice(0, start), seen, token.slice(end)] : [token, '', '']
 }
 
 const hover = (look: Look) =>
@@ -40,7 +43,7 @@ const hover = (look: Look) =>
 /* ---------- In a message ---------- */
 
 function PickChip({ token, look }: { token: string; look: Look }) {
-  const [before, name, after] = said(token)
+  const [before, seen, after] = said(token, look)
   const mark = markFor(look)
   return (
     <span className="yl-pick" title={hover(look)}>
@@ -48,7 +51,7 @@ function PickChip({ token, look }: { token: string; look: Look }) {
         {mark ? <ProviderLogo src={mark} /> : <ToolIcon size={14} />}
       </span>
       <span className="yl-pick__quiet">{before}</span>
-      {name}
+      {seen || <span className="yl-pick__called" data-name={look.name} aria-hidden />}
       {after && <span className="yl-pick__quiet">{after}</span>}
     </span>
   )
@@ -121,17 +124,32 @@ function chipOf(token: string, look: Look): HTMLElement {
 
   const words = document.createElement('span')
   words.className = 'yl-inline__name'
-  const [before, name, after] = said(token)
+  const [before, seen, after] = said(token, look)
   const quiet = (text: string) => {
     const span = document.createElement('span')
     span.className = 'yl-pick__quiet'
     span.textContent = text
     return span
   }
-  words.append(quiet(before), name)
+  words.append(quiet(before))
+  if (seen) words.append(seen)
+  else {
+    const called = document.createElement('span')
+    called.className = 'yl-pick__called'
+    called.dataset['name'] = look.name
+    called.ariaHidden = 'true'
+    words.append(called)
+  }
   if (after) words.append(quiet(after))
   chip.append(lead, words)
   return chip
+}
+
+/** Whether a change put words in whole, so none of them is a name still being typed: pasted ones,
+    and those the app puts in (insert.ts), whose event names no character. */
+export const putInWhole = (e: Event): boolean => {
+  const { inputType, data } = e as InputEvent
+  return (inputType ?? '').startsWith('insertFrom') || (inputType === 'insertText' && data === null)
 }
 
 const inChip = (node: Node) => node.parentElement?.closest('.yl-inline') != null

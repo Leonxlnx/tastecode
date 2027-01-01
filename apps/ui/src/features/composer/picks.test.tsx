@@ -87,8 +87,10 @@ describe('words with names in them', () => {
     ])
     // What is seen of them.
     for (const quiet of box.querySelectorAll('.yl-pick__quiet')) quiet.remove()
-    expect([...box.querySelectorAll('.yl-pick')].map((chip) => chip.textContent)).toEqual([
-      'github',
+    const seen = (chip: Element) =>
+      chip.textContent || chip.querySelector<HTMLElement>('.yl-pick__called')?.dataset['name']
+    expect([...box.querySelectorAll('.yl-pick')].map(seen)).toEqual([
+      'GitHub',
       'create_issue',
       'Google Drive',
     ])
@@ -137,6 +139,14 @@ describe('the chips in the box', () => {
     // Behind the last one there is a place to go on writing.
     expect(box.textContent).toBe('use $pdf ')
     expect(getSelection()!.getRangeAt(0).startOffset).toBe(1)
+  })
+
+  it('say what it is called where its words are its id', () => {
+    picks.learn(list('servers', github))
+    const box = boxWith('ask @github now')
+    chips.drawPicks(box)
+    expect(box.textContent).toBe('ask @github now')
+    expect(box.querySelector<HTMLElement>('.yl-pick__called')?.dataset['name']).toBe('GitHub')
   })
 
   it('don’t begin in the middle of a word that was split', () => {

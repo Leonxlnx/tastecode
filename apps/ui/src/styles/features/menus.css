@@ -7,10 +7,6 @@
   transform-origin: var(--yl-from, 24px) 0;
 }
 
-.yl-slash__list {
-  max-height: 300px;
-}
-
 /* A group's heading: quiet, over its rows, a little room above every one but the first. */
 .yl-slash__group {
   margin: 0;
@@ -30,6 +26,12 @@
 
 .yl-slash__group + .yl-slash__item {
   scroll-margin-top: 34px;
+}
+
+/* Under the rows: what is still missing from them. */
+.yl-slash__list > div + .yl-slash__none {
+  padding: 8px 10px 6px;
+  font-size: 12.5px;
 }
 
 /* What it does, on its row: always for a skill or a server, for a command only where there is no
@@ -136,6 +138,11 @@
 
 .yl-pick__quiet {
   font-size: 0;
+}
+
+/* What it is called, where its words say it another way: only drawn, so never copied along. */
+.yl-pick__called::after {
+  content: attr(data-name);
 }
 
 @media (prefers-reduced-motion: reduce) {
