@@ -168,6 +168,21 @@ describe('LimitCard', () => {
     expect([left(), lit()]).toEqual([undefined, '100%'])
   })
 
+  it('names the limit the account waits for when two are full, and fills the logo by that one', () => {
+    const HOUR = 3_600_000
+    const limits = [
+      { id: 'five', label: '5-hour', percent: 100, kind: 'session', resetsAt: NOW + 2 * HOUR },
+      { id: 'week', label: 'Weekly', percent: 100, kind: 'week', resetsAt: NOW + 77 * HOUR },
+    ] as AgentAccount['limits']
+    set([account('default', true, { limits, until: NOW + 77 * HOUR, standing: 'spent' })])
+    render()
+    expect(host.querySelector('.yl-limitc__left')?.textContent).toBe('3d5h')
+    expect(host.textContent).toContain('reached its weekly limit')
+    expect(
+      host.querySelector<HTMLElement>('.f-logodots canvas')!.style.getPropertyValue('--done'),
+    ).toBe('54.2%')
+  })
+
   it('offers another account only when it is signed in and has room', () => {
     set([account('default', true), account('work', true)])
     render()

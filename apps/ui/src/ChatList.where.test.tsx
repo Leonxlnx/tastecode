@@ -2,7 +2,7 @@
 import type { ChatSummary, Place } from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Organize } from './chats'
 
 // The project under a chat's name, where the chat doesn't stand under it (ProjectLine, WhereMenu).
@@ -14,11 +14,17 @@ vi.mock('./running', () => ({ drawRunning: () => {} }))
 const server = vi.hoisted(() => ({
   chats: [] as ChatSummary[],
   places: null as Place[] | null,
+  /** Those who hear that the chats are about to change. */
+  before: new Set<() => void>(),
 }))
 vi.mock('./chat/store', async (original) => ({
   ...(await original<typeof import('./chat/store')>()),
   useChats: () => server.chats,
   useChatsKnown: () => true,
+  beforeChatsChange: (hear: () => void) => {
+    server.before.add(hear)
+    return () => server.before.delete(hear)
+  },
 }))
 const renamePlace = vi.hoisted(() => vi.fn())
 vi.mock('./features/sidebar/store', async (original) => ({
@@ -181,6 +187,140 @@ it('leads to the project’s own menu, and renames it where it was pressed', asy
   expect(document.activeElement).toBe(line('mid'))
 })
 
+describe('a name that is being written on a row', () => {
+  const field = () => host.querySelector<HTMLInputElement>('.yl-crow input')
+  const write = (words: string) => {
+    field()!.value = words
+    field()!.setSelectionRange(words.length, words.length)
+  }
+  const renameOn = async (id: string) => {
+    await press(line(id)!)
+    await pick('Project options')
+    await pick('Rename')
+  }
+
+  it('stays on it while its chat ends its turn', async () => {
+    const chats = (state: ChatSummary['state']) => [
+      chat('runs', '/shop', 90, { state }),
+      chat('b', '/api', 80),
+    ]
+    const draw = await show(chats('running'), 'activity', [place('/shop'), place('/api')])
+    await renameOn('runs')
+    write('My better shop')
+    const before = field()
+    const group = row('runs').parentElement
+    // The pointer is elsewhere, which lets the rows go to their places.
+    const out = new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })
+    await act(async () => all('.yl-chats')[0]!.dispatchEvent(out))
+    await act(async () => server.before.forEach((hear) => hear()))
+    server.chats = chats('idle')
+    await draw()
+    expect(row('runs').dataset['status']).not.toBe('running')
+    expect(row('runs').parentElement).toBe(group)
+    expect(field()).toBe(before)
+    expect(field()!.value).toBe('My better shop')
+  })
+
+  it('goes on in another list when its chat goes there', async () => {
+    const places = [place('/shop'), place('/api')]
+    const draw = await show(WORK, 'list', places)
+    await renameOn('old')
+    write('My bet')
+    const before = field()
+    server.chats = WORK.map((one) => (one.id === 'old' ? { ...one, pinned: false } : one))
+    await draw()
+    expect(field()).not.toBe(before)
+    expect([field()!.value, field()!.selectionStart, field()!.selectionEnd]).toEqual([
+      'My bet',
+      6,
+      6,
+    ])
+    expect(document.activeElement).toBe(field())
+    expect(renamePlace).not.toHaveBeenCalled()
+  })
+
+  it('is kept and over when its place is gone', async () => {
+    const places = [place('/shop'), place('/api')]
+    const pinned = (on: boolean) =>
+      WORK.map((one) => (one.id === 'old' ? { ...one, pinned: on } : one))
+    const draw = await show(pinned(true), 'project', places)
+    await renameOn('old')
+    write(' My better  shop ')
+    server.chats = pinned(false)
+    await draw()
+    expect(renamePlace).toHaveBeenCalledExactlyOnceWith('/shop', 'My better shop')
+    // Back again it is a row like any other, and takes no focus.
+    server.chats = pinned(true)
+    await draw()
+    expect(field()).toBeNull()
+
+    // With nothing written, nothing changes.
+    await renameOn('old')
+    expect(field()).not.toBeNull()
+    server.chats = pinned(false)
+    await draw()
+    server.chats = pinned(true)
+    await draw()
+    expect(field()).toBeNull()
+    expect(renamePlace).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the other chats free to be moved when its own was deleted', async () => {
+    const draw = await show(WORK, 'project', [place('/shop'), place('/api')])
+    const first = () => row('mid').querySelector<HTMLElement>('.yl-crow__main')!
+    await act(async () =>
+      row('new')
+        .querySelector('.yl-crow__main')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true })),
+    )
+    write('Another')
+    server.chats = WORK.filter((one) => one.id !== 'new')
+    await draw()
+    const move = (type: string, x: number) =>
+      new PointerEvent(type, { clientX: x, clientY: 5, button: 0, buttons: 1, bubbles: true })
+    await act(async () => first().dispatchEvent(move('pointerdown', 5)))
+    await act(async () => window.dispatchEvent(move('pointermove', 25)))
+    expect(all('.yl-chats__ghost')).toHaveLength(1)
+    await act(async () => window.dispatchEvent(move('pointercancel', 25)))
+  })
+})
+
+it('leads on to the project’s own menu when the pin is taken away under the open one', async () => {
+  const places = [place('/shop'), place('/api')]
+  const pinned = (on: boolean) =>
+    WORK.map((one) => (one.id === 'old' ? { ...one, pinned: on } : one))
+  const heading = () => all('.yl-cproj').find((one) => one.textContent === 'shop')
+  const draw = await show(pinned(true), 'project', places)
+  const unpinned = async () => {
+    server.chats = pinned(true)
+    await draw()
+    await press(line('old')!)
+    server.chats = pinned(false)
+    await draw()
+    expect(line('old')).toBeNull()
+  }
+  const escape = () =>
+    act(async () =>
+      document.body.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      ),
+    )
+  await unpinned()
+  await escape()
+  expect(document.activeElement).toBe(heading())
+
+  await unpinned()
+  await pick('Project options')
+  expect(choices()).toContain('Rename')
+  await escape()
+  expect(document.activeElement).toBe(heading())
+
+  await unpinned()
+  await pick('Project options')
+  await pick('Rename')
+  expect(host.querySelector('.yl-cproj__row input')).toBe(document.activeElement)
+})
+
 it('chooses among the project’s chats from there, wherever they stand', async () => {
   const more = Array.from({ length: 12 }, (_, i) => chat('abcdefghijkl'[i]!, '/shop', 10 + i))
   await show([...WORK, ...more], 'activity', [place('/shop'), place('/api')])
@@ -200,6 +340,48 @@ it('is part of its row while several chats are chosen', async () => {
   expect(all('.yl-cm')).toHaveLength(0)
   expect(row('mid').dataset['chosen']).toBe('true')
   expect(all('.f-where').every((one) => one.hasAttribute('inert'))).toBe(true)
+})
+
+it('leaves the keys with the row once several are chosen from there', async () => {
+  await show(WORK, 'list', [place('/shop'), place('/api')])
+  const main = (id: string) => row(id).querySelector('.yl-crow__main')
+  for (const how of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+    line('mid')!.focus()
+    await press(line('mid')!, how)
+    expect(row('mid').dataset['chosen']).toBe('true')
+    expect(document.activeElement).toBe(main('mid'))
+    await act(async () =>
+      main('mid')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+    )
+    expect(all('.yl-crow[data-chosen]')).toHaveLength(0)
+  }
+  // And from the project's menu there, with the keys: Select chats is its fourth.
+  await press(line('mid')!)
+  await pick('Project options')
+  const sheet = all('.yl-cm').find((one) => one.textContent?.includes('Select chats'))!
+  expect(sheet.querySelectorAll('[role="option"]')[3]!.textContent).toBe('Select chats')
+  for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter'])
+    await act(async () => sheet.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+  expect(all('.f-where').every((one) => one.hasAttribute('inert'))).toBe(true)
+  expect(document.activeElement).toBe(main('mid'))
+})
+
+it('renames the project from there with F2, as its own row does', async () => {
+  await show(WORK, 'list', [place('/shop')])
+  const f2 = (id: string) =>
+    act(async () =>
+      line(id)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true })),
+    )
+  await f2('mid')
+  const field = host.querySelector<HTMLInputElement>('input[aria-label="Project name"]')
+  expect(field?.closest('.yl-crow')).toBe(row('mid'))
+  await act(async () =>
+    field!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+  )
+  expect(document.activeElement).toBe(line('mid'))
+  // One the server doesn't keep has no name to change.
+  await f2('alone')
+  expect(host.querySelector('input[aria-label="Project name"]')).toBeNull()
 })
 
 it('takes a project away while its only chat is pinned, and back to its place after', async () => {

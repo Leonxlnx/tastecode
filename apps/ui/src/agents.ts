@@ -273,11 +273,20 @@ export function shortNameOf(agent: Agent, account: AgentAccount) {
 
 export { limitName }
 
-/** The fullest limit of an account, the one it is told by. */
+/** The fullest limit of an account, the one it is told by. Of several that are full it is the one the
+    account waits for (`until`): its name and the time said with it belong together. */
 export function tightest(account: AgentAccount, now = Date.now()): AgentLimit | undefined {
   const shared = planLimits(account.limits).filter((limit) => !isElapsed(limit, now))
   return shared.reduce<AgentLimit | undefined>(
-    (most, limit) => (!most || limit.percent > most.percent ? limit : most),
+    (most, limit) =>
+      !most ||
+      limit.percent > most.percent ||
+      (limit.percent === most.percent &&
+        account.until !== undefined &&
+        limit.resetsAt === account.until &&
+        most.resetsAt !== account.until)
+        ? limit
+        : most,
     undefined,
   )
 }

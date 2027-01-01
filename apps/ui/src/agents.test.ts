@@ -99,6 +99,22 @@ describe('the limit an account is told by', () => {
       ]),
     ).toBe('Claude and GPT weekly')
   })
+
+  it('is the one the account is back with, where several are full', () => {
+    const at = (hours: number) => Date.now() + hours * 3_600_000
+    const limits = (session: number, week: number): AgentLimit[] => [
+      { ...limit('Session', 100, 'session'), resetsAt: at(session) },
+      { ...limit('Weekly', 100, 'week'), resetsAt: at(week) },
+    ]
+    const back = (limits: AgentLimit[]) =>
+      tightest(
+        account('default', { limits, until: Math.max(...limits.map((one) => one.resetsAt!)) }),
+      )?.label
+    expect(back(limits(2, 77))).toBe('Weekly')
+    expect(back(limits(4, 1))).toBe('Session')
+    // No time known for one of them, so none for the account: the first, as ever.
+    expect(told(limits(2, 77))).toBe('Session')
+  })
 })
 
 describe('shortNameOf', () => {
