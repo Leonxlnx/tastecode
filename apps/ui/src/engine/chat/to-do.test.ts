@@ -131,9 +131,12 @@ describe('the list a chat shows', () => {
     ]
     const live = mirror()
     for (const [at, event] of log.slice(0, -1).entries()) live.apply(event, at + 1)
-    // Who began the turn is not known yet.
-    expect(live.info.tasks).toEqual([])
+    // Who began the turn is not known yet: the window is told nothing of them.
+    const tasksTold = () =>
+      live.drain().events.flatMap((event) => ('info' in event ? (event.info.tasks ?? []) : []))
+    live.drain()
     live.apply(log.at(-1)!, log.length)
+    expect(words(tasksTold())).toBe('read✓ build… check')
     const read = mirror()
     read.replay(log.map((event, at) => ({ seq: at + 1, event })))
     for (const chat of [live, read]) {
