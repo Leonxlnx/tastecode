@@ -51,6 +51,27 @@ describe('why one didn’t start', () => {
     )
   })
 
+  it('says a command is missing only where it is the command', () => {
+    const missing = (said: string, command = 'npx') =>
+      failedWords(said, { ...run, command }, command).startsWith(`The command ${command} isn’t`)
+    for (const said of [
+      'Failed to start: program not found',
+      'No such file or directory (os error 2)',
+      'exec: "npx": executable file not found in $PATH',
+      'npx: command not found',
+      "'npx' is not recognized as an internal or external command",
+      "[Errno 2] No such file or directory: 'npx'",
+    ])
+      expect(missing(said), said).toBe(true)
+    expect(missing("No such file or directory: '/opt/tools/serve'", '/opt/tools/serve')).toBe(true)
+    for (const said of [
+      "Error: ENOENT: no such file or directory, open '/work/.env'",
+      "FileNotFoundError: [Errno 2] No such file or directory: 'config.json'",
+      'sh: jq: command not found',
+    ])
+      expect(failedWords(said, run, 'npx')).toBe(said)
+  })
+
   it('leaves what it can’t read, and one whose way is not known, as it was reported', () => {
     expect(failedWords('It exited with code 1', undefined)).toBe('It exited with code 1')
     expect(failedWords('Missing API key', run, 'npx')).toBe('Missing API key')

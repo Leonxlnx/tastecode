@@ -11,6 +11,7 @@ import { openLink } from '../chat/store'
 import { Gliding } from '../Gliding'
 import { GlobeIcon } from '../icons'
 import { PRODUCT_NAME } from '../product'
+import { MAC, WINDOWS } from '../system'
 import { Heading, SettingRow, GoRow } from './parts'
 import { HouseIcon } from './RowIcons'
 import '../styles/features/where-it-works.css'
@@ -18,10 +19,17 @@ import '../styles/features/where-it-works.css'
 /** Where Tailscale is got, for a computer and for a phone. */
 const TAILSCALE = 'https://tailscale.com/download'
 
+/** The system asks this once, the moment others may reach this computer; refused, none can. */
+export const ALLOW_IT =
+  WINDOWS || MAC
+    ? `If ${WINDOWS ? 'Windows' : 'your Mac'} asks whether ${PRODUCT_NAME} may use the network, choose Allow.`
+    : ''
+
 export function WhereItWorks({
   near,
   away,
   other,
+  asks,
 }: {
   /** This computer has an address on a local network. */
   near: boolean
@@ -29,6 +37,8 @@ export function WhereItWorks({
   away: boolean
   /** What comes to this computer, in the middle of a sentence: "your iPhone". */
   other: string
+  /** Says here what to answer the system, where no code panel does. */
+  asks?: boolean
 }) {
   return (
     <>
@@ -63,7 +73,7 @@ export function WhereItWorks({
         </div>
       </Gliding>
       <p className="yl-set__hint yl-set__hint--after">
-        Leave {PRODUCT_NAME} open and this computer awake.
+        Leave {PRODUCT_NAME} open and this computer awake. {asks && ALLOW_IT}
       </p>
     </>
   )

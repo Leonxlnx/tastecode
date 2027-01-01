@@ -1,4 +1,4 @@
-import type { McpServer, Skill } from '@harness/contracts'
+import type { McpServer, ProviderCommand, Skill } from '@harness/contracts'
 
 /**
  * What the composer's `$` menu puts in a message: `$name` for a skill, `@server` for an MCP
@@ -11,19 +11,57 @@ import type { McpServer, Skill } from '@harness/contracts'
  */
 export type PickedName = { marker: '$' | '@'; name: string }
 
+/** A bare name is all of the word it stands in: "@linear-app/x.ts" is a file, not "@linear". */
 const NAMES =
-  /(?<=^|[\s([{])([$@])(?:"([^"\n]{1,200})"|([\p{L}\p{N}_][\p{L}\p{N}_.:-]*))(?![\p{L}\p{N}_\\/])/gu
+  /(?<=^|[\s([{])[$@](?:"[^"\n]{1,200}"(?![\p{L}\p{N}_\\/])|[\p{L}\p{N}_][\p{L}\p{N}_.:-]*(?![\p{L}\p{N}_.:\-\\/]))/gu
+
+/** Code between backticks; a block that is still open goes to the end. */
+const CODE = /```[^]*?(?:```|$)|`[^`\n]+`/g
+/** What follows a `$name` that is a variable: `->`, `[`, `(`, or a value it is given. */
+const AS_VARIABLE = /^(?:\??->|[[(]|[ \t]*(?:[-+*/.%]|\?\?)?=(?!>))/
+
+/**
+ * What was found in a text, without what stands in code, where `$pdf` is a variable: between
+ * backticks, or pasted as it is. There one use as a variable (`$pdf->Output()`) tells it, for
+ * every line from the first such use to the last and for others that end as code does.
+ * The chat box draws by the same rule (apps/ui `tokens.ts`).
+ */
+function outsideCode<T extends { token: string; at: number }>(text: string, found: T[]): T[] {
+  if (found.length === 0) return found
+  const nameOf = (token: string) => token.replace(/[.:-]+$/, '')
+  const variables = new Map<string, { first: number; last: number }>()
+  for (const { token, at } of found) {
+    const name = nameOf(token)
+    const behind = at + name.length
+    if (token[0] !== '$' || !AS_VARIABLE.test(text.slice(behind, behind + 20))) continue
+    variables.set(name, { first: variables.get(name)?.first ?? at, last: at })
+  }
+  const blocks = text.includes('`') ? [...text.matchAll(CODE)] : []
+  let block = 0
+  return found.filter(({ token, at }) => {
+    while (block < blocks.length && blocks[block]!.index + blocks[block]![0].length <= at)
+      block += 1
+    if (block < blocks.length && blocks[block]!.index < at) return false
+    const used = variables.get(nameOf(token))
+    if (!used) return true
+    if (at >= used.first && at <= used.last) return false
+    const end = text.indexOf('\n', at)
+    return !/[;{}]$/.test(text.slice(at, end === -1 ? undefined : end).trimEnd())
+  })
+}
 
 /** The names a message may have picked, each once, in its order. */
 export function pickedNames(text: string): PickedName[] {
   // Nearly every prompt has neither, and a pasted log can be long.
   if (!text.includes('$') && !text.includes('@')) return []
   const found = new Map<string, PickedName>()
-  for (const [, marker, quoted, bare] of text.matchAll(NAMES)) {
-    const name = (quoted ?? bare)!
+  const hits = [...text.matchAll(NAMES)].map((one) => ({ token: one[0], at: one.index }))
+  for (const { token } of outsideCode(text, hits)) {
+    const marker = token[0] as '$' | '@'
+    const name = token[1] === '"' ? token.slice(2, -1) : token.slice(1)
     // A price ("$10"), not a name.
     if (marker === '$' && /^\d/.test(name)) continue
-    found.set(`${marker}${name}`, { marker: marker as '$' | '@', name })
+    found.set(`${marker}${name}`, { marker, name })
   }
   return [...found.values()]
 }
@@ -53,6 +91,32 @@ export function pickedSkill(as: PickedName, skills: readonly Skill[]): Skill | u
     if (found) return found
   }
   return undefined
+}
+
+/** The command a `$name` means: a skill only the agent lists, a plugin's or its account's. */
+export function pickedCommand(
+  as: PickedName,
+  commands: readonly ProviderCommand[],
+): ProviderCommand | undefined {
+  const skills = commands.filter((one) => one.kind === 'skill')
+  for (const name of spellings(as.name)) {
+    const found = skills.find((one) => one.name === name || one.aliases?.includes(name))
+    if (found) return found
+  }
+  return undefined
+}
+
+/** Whether an agent that looks for `$name` itself sees this one: Codex knows a name by plain
+    letters, digits, `_`, `-` and `:`, and the quotes around any other are ours. */
+export const readAsSkillName = ({ name }: PickedName): boolean =>
+  /^[\w:-]+$/.test(name.replace(/[.:-]+$/, ''))
+
+/** The skills of a message that an adapter may turn into a command (skillMentionAsCommand in
+    adapter-acp): each a word by itself, in a message that isn't a command already. */
+export function namesRunAsCommand(text: string, names: readonly PickedName[]): PickedName[] {
+  if (/^\s*\/[^/\s]+(?:\s|$)/.test(text)) return []
+  const words = new Set(text.split(/\s+/))
+  return names.filter(({ name }) => !/[.:-]$/.test(name) && words.has(`$${name}`))
 }
 
 /** The server, or the tool of one, that an `@name` means. */

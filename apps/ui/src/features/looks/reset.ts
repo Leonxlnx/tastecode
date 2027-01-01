@@ -12,7 +12,10 @@ import { codeFont, setCodeFont } from '../reading/codeFont'
 import { readSize, setReadSize } from '../reading/size'
 import { restoreSelection, themesView } from '../themes/store'
 
-/** What the app comes with; a drawing or words somebody made stay theirs and are only not shown. */
+/**
+ * What the app comes with; a drawing, words or a picture somebody brought stay theirs and are only not
+ * shown.
+ */
 const FACE = { ...DEFAULT_FACE }
 
 export function isFirst(): boolean {
@@ -41,7 +44,7 @@ export async function resetAppearance(): Promise<() => void> {
     face: face(),
     glass: glassNow().on,
   }
-  const picture = await takeOut()
+  const picture = takeOut()
   const { drawing, words } = before.face
   if (before.glass) void setGlass(false)
   setTint('violet')

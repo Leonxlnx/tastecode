@@ -589,6 +589,13 @@ function setAside() {
   backdrop = undefined
 }
 
+/** Their own picture is drawn from where the shell keeps it, where it is not drawn already. */
+function reachOwn() {
+  if (!backdrop || kindOf(backdrop) !== 'own' || drawn.own.dark) return
+  const address = addressOf(backdrop)
+  useOwn(address ? { url: address, preview: address } : undefined)
+}
+
 /** Shows one, as it was the last time; the clouds with nothing set where there is none. */
 function bring(kind: Kind) {
   const { where } = backdrop ?? rest[rest.last ?? kind] ?? FIRST
@@ -600,10 +607,7 @@ function bring(kind: Kind) {
   if (next) {
     // Where it shows is asked once, whichever picture it is.
     backdrop = covered({ ...next, where })
-    if (kind === 'own' && !drawn.own.dark) {
-      const address = addressOf(next)
-      useOwn(address ? { url: address, preview: address } : undefined)
-    }
+    reachOwn()
   }
   changed()
   makeMissing()
@@ -679,47 +683,29 @@ function forgetOwn() {
   if (host.available) host.send({ type: 'background.save', picture: null })
 }
 
-/** Nothing behind the app and nothing kept of it: as it came. */
-export function removeBackdrop() {
+/**
+ * Nothing behind the app, as it came, and answers how to put it back as it was. A picture of their own
+ * waits as it does while the background is off: what somebody brought along is never Reset's to delete.
+ */
+export function takeOut(): (() => void) | undefined {
+  if (!backdrop && !rest.own && !rest.clouds) return undefined
+  const was = { backdrop, rest }
+  rest = { ...rest }
   setAside()
-  forgetOwn()
+  const { own } = rest
+  delete rest.clouds
+  delete rest.last
   use('clouds', LOOKS, undefined)
-  rest = {}
   lost = false
   changed()
-}
-
-/**
- * Removes it as `removeBackdrop` does and answers how to put it back as it was. A picture of their
- * own is asked for first: once it is removed nobody has it any more.
- */
-export async function takeOut(): Promise<(() => void) | undefined> {
-  const own = backdrop && kindOf(backdrop) === 'own' ? backdrop : rest.own
-  if (!backdrop && !own) return undefined
-  const was = { backdrop, rest: { ...rest } }
-  const blob = own && (await originalOf(own).blob.catch(() => undefined))
-  removeBackdrop()
   return () => {
-    void (async () => {
-      const picture = blob && (await dataUrlOf(blob))
-      if (backdrop) return
-      // The copy for drawing went with the picture it was made from.
-      const back = (one: Backdrop | undefined) =>
-        one && kindOf(one) === 'own' ? blob && { ...one, made: one.blur === 0 } : one
-      const mine = back(was.rest.own)
-      rest = { ...was.rest }
-      if (mine) rest.own = mine
-      else delete rest.own
-      backdrop = back(was.backdrop)
-      if (own && blob) {
-        original = { id: own.id, blob: Promise.resolve(blob) }
-        const url = URL.createObjectURL(blob)
-        useOwn({ url, preview: url })
-        if (host.available) host.send({ type: 'background.save', picture: picture! })
-      }
-      changed()
-      makeMissing()
-    })()
+    // Something was chosen since.
+    if (backdrop || rest.own !== own) return
+    backdrop = was.backdrop && covered(was.backdrop)
+    rest = was.rest
+    reachOwn()
+    changed()
+    makeMissing()
   }
 }
 

@@ -325,6 +325,12 @@ vi.mock('./orchestrator.js', () => ({
     addMcpServer(_provider: string, _path: string, server: unknown) {
       state.handled.push('mcp.add(' + JSON.stringify(server) + ')')
     }
+    updateMcpServer(_provider: string, _path: string, server: unknown) {
+      state.handled.push('mcp.update(' + JSON.stringify(server) + ')')
+    }
+    removeMcpServer(_provider: string, _path: string, serverId: string) {
+      state.handled.push('mcp.remove(' + serverId + ')')
+    }
     async listMcpServers() {
       return {
         servers: [{ id: 'demo', tools: [], scope: 'project', enabled: true }],

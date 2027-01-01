@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { McpServerConfig, McpConfigValue } from '@harness/contracts'
+import type { McpServer, McpServerConfig, McpConfigValue } from '@harness/contracts'
 import { removeCredential, writeCredential } from './credentials.js'
 
 // Never let a phone name an existing Keychain entry or define a launch command.
@@ -9,7 +9,8 @@ export function savePhoneServer(
   save: (server: McpServerConfig) => void,
   vault = { write: writeCredential, remove: removeCredential },
 ) {
-  if (!server.enabled) return save(server)
+  // One that is switched off may carry what it runs, which the computer would then switch on.
+  if (!server.enabled) return save({ id: server.id, enabled: false })
   const transport = server.transport
   if (transport.type !== 'http') throw Error('Set launch commands on your computer.')
   const address = new URL(transport.url)
@@ -44,6 +45,19 @@ export function savePhoneServer(
   } catch (error) {
     for (const ref of created) vault.remove(ref)
     throw error
+  }
+}
+
+// A phone takes every server that is off for one hidden in this project, and turns it on by
+// removing that mark. One added in TasteCode is off with what it runs kept in its entry, which
+// removing would lose: this is that entry switched on. Undefined for any other.
+export function switchedOn(entry: McpServer): McpServerConfig | undefined {
+  if (entry.enabled || !entry.added || !entry.transport) return undefined
+  return {
+    id: entry.id,
+    enabled: true,
+    ...(entry.displayName ? { displayName: entry.displayName } : {}),
+    transport: entry.transport,
   }
 }
 

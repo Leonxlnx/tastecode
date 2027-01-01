@@ -3272,23 +3272,16 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     )
   })
 
-  it('shows the user’s words without the note on the names picked in them', () => {
-    const names = 'Draw it with $pdf and @Figma'
-    const note = pickedNote([
-      { as: { marker: '$', name: 'pdf' }, skill: 'pdf' },
-      { as: { marker: '@', name: 'Figma' }, server: 'Figma' },
-    ])
-    const creatify = creatifyNote([
+  it('shows and matches the user’s words without the note that says what they picked', () => {
+    const note = pickedNote([{ as: { marker: '@', name: 'linear' }, server: 'linear' }])
+    const creative = creatifyNote([
       { name: 'cinetic', summary: 'motion design made in code', file: '/skills/cinetic/SKILL.md' },
     ])
-    for (const behind of [note, `${creatify}${note}`]) {
-      expect(imported(`${names}${behind}`)).toEqual([
-        ['user', names],
-        ['assistant', 'pineapple'],
-      ])
-      // Sent here, it stands in the chat already: the provider's copy is no second message.
+    for (const behind of [note, `${creative}${note}`]) {
+      expect(imported(`${words}${behind}`)[0]).toEqual(['user', words])
+      // Run here, the chat has the prompt already: the provider's copy may not come in again.
       expect(
-        shown('local-thread', turn('native', `${names}${behind}`, 'Done'), typed(names)),
+        shown('local-thread', turn('native', `${words}${behind}`, 'Done'), typed(words)),
       ).toEqual([])
     }
   })

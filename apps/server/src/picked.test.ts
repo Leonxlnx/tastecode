@@ -3,10 +3,13 @@ import { describe, expect, it } from 'vitest'
 import {
   PICKED_NOTE_CLOSE,
   PICKED_NOTE_OPEN,
+  namesRunAsCommand,
+  pickedCommand,
   pickedNames,
   pickedNote,
   pickedServer,
   pickedSkill,
+  readAsSkillName,
   withoutPickedNote,
 } from './picked.js'
 
@@ -36,6 +39,34 @@ describe('pickedNames', () => {
     expect(names('$10 a month, $HOME/bin, a@b.com, @src/index.ts @a\\b')).toEqual([])
   })
 
+  it('leaves a file alone whose path begins like a name', () => {
+    expect(
+      names('open @playwright-report/index.html, @linear.app/x and @docs:a\\b with @linear-'),
+    ).toEqual(['@linear-'])
+  })
+
+  it('leaves code alone, where $pdf is a variable', () => {
+    const code = [
+      'function bill(array $rows, $pdf) {',
+      '  $pdf = new FPDF();',
+      '  foreach ($rows as $row) $pdf->Cell(40, 10, $row);',
+      '  log($pdf, $rows);',
+      '  $pdf->Output();',
+      '  return $pdf;',
+      '}',
+    ].join('\n')
+    const known = (text: string) => names(text).filter((name) => !name.startsWith('$row'))
+    expect(known(code)).toEqual([])
+    // What is asked around it is still the person's.
+    expect(known(`Use $pdf to explain this:\n${code}\nThen ask @linear`)).toEqual([
+      '$pdf',
+      '@linear',
+    ])
+    expect(names('Why is this empty?\n```\necho $pdf @linear\n```\nAsk @docs')).toEqual(['@docs'])
+    expect(names('Is `echo $pdf` right, $pdf?')).toEqual(['$pdf'])
+    expect(names('```\necho $pdf')).toEqual([])
+  })
+
   it('names each once', () => {
     expect(names('$pdf then $pdf')).toEqual(['$pdf'])
   })
@@ -45,6 +76,35 @@ describe('pickedNames', () => {
     const began = performance.now()
     expect(pickedNames(log)).toEqual([])
     expect(performance.now() - began).toBeLessThan(1_000)
+  })
+})
+
+describe('which names an agent gets as its own skills by itself', () => {
+  const skills = (text: string) => pickedNames(text).filter((one) => one.marker === '$')
+
+  it('are those of plain letters for one that reads them', () => {
+    const read = (text: string) => skills(text).map(readAsSkillName)
+    expect(read('$pdf, $docs:lint and $release-notes.')).toEqual([true, true, true])
+    expect(read('$"my skill" $größer $v1.2')).toEqual([false, false, false])
+  })
+
+  it('are words by themselves for an adapter that runs one as a command', () => {
+    const run = (text: string) => namesRunAsCommand(text, skills(text)).map((one) => one.name)
+    expect(run('Use $review and then $docs on this')).toEqual(['review', 'docs'])
+    expect(run('Check it with $review. Or ($docs), $"my skill"')).toEqual([])
+    expect(run('/goal ship it with $review')).toEqual([])
+    expect(run('/usr/bin fails, see $review')).toEqual(['review'])
+  })
+
+  it('stand for a command that is a skill, also at the end of a sentence', () => {
+    const commands = [
+      { name: 'compact', description: '' },
+      { name: 'review', description: '', kind: 'skill' as const, aliases: ['check'] },
+    ]
+    const named = (text: string) => pickedCommand(skills(text)[0]!, commands)?.name
+    expect(named('Look at it with $review.')).toBe('review')
+    expect(named('$check it')).toBe('review')
+    expect(named('$compact')).toBeUndefined()
   })
 })
 

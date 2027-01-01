@@ -7,10 +7,13 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { wordsOfBox } from '../drafts/kept'
 import { selectionIn } from '../../message'
 import { isInserting } from './insert'
-import { drawPicks, putInWhole } from './pick-chip'
-import { picksIn, usePicks } from './picks'
+import { drawPicks, dropPicks, putInWhole } from './pick-chip'
+import { isRead, picksIn, usePicks } from './picks'
 import { askResources } from './resources'
 import { tokensIn } from './tokens'
+
+const chipsOf = (box: HTMLElement) =>
+  [...box.querySelectorAll<HTMLElement>('.yl-inline')].map((chip) => chip.dataset['id']).join()
 
 /** `agent`, `account`, `cwd`: whose names the box's are, as for `$` (ResourceMenu.tsx). `drawn`:
     the box changed without anything typed. */
@@ -35,27 +38,65 @@ export function useBoxPicks({
   useEffect(() => {
     tell.current = drawn
   })
+  /** Whether something was typed in the box, which Undo takes back. */
+  const typed = useRef(false)
+  useLayoutEffect(() => {
+    const box = field.current
+    typed.current = false
+    if (!box) return
+    const onInput = () => void (typed.current = true)
+    box.addEventListener('input', onInput)
+    return () => box.removeEventListener('input', onInput)
+  }, [field, key])
   useLayoutEffect(() => {
     const box = field.current
     if (!box || isInserting(box)) return
-    const before = box.querySelectorAll('.yl-inline').length
-    drawPicks(box)
-    if (box.querySelectorAll('.yl-inline').length !== before) tell.current()
-  }, [field, key, known])
+    const whose = { cwd, agent, account }
+    const draw = () => {
+      const before = chipsOf(box)
+      dropPicks(box, whose)
+      drawPicks(box, false, whose)
+      if (chipsOf(box) !== before) tell.current()
+    }
+    if (!typed.current || document.activeElement === box) {
+      draw()
+      return
+    }
+    // The browser changes only a box being written in as a step Undo knows; behind its back, Undo
+    // would put words in wrong places. So that waits for the box, and for the click into it.
+    let wait: ReturnType<typeof setTimeout> | undefined
+    const onFocus = () => void (wait = setTimeout(draw))
+    box.addEventListener('focus', onFocus, { once: true })
+    return () => {
+      box.removeEventListener('focus', onFocus)
+      clearTimeout(wait)
+    }
+  }, [field, key, known, cwd, agent, account])
 
-  // A draft from before a restart, or words pasted in, may name something nobody has listed since.
+  // A draft from before a restart, or words pasted in, may name something nobody has listed
+  // since. So may a chip drawn by what its name is elsewhere.
   useEffect(() => {
     const box = field.current
     if (!box) return
+    const whose = { cwd, agent, account }
     const ask = () => {
       const words = wordsOfBox(box)
-      if (tokensIn(words).length === picksIn(words).length) return
+      const names = tokensIn(words)
+      if (
+        names.length === picksIn(words, whose).length &&
+        names.every(({ token }) => isRead(token, whose))
+      )
+        return
       askResources('skills', cwd ?? '', agent, account)
       if (cwd) askResources('servers', cwd, agent, account)
     }
     const onInput = (e: Event) => {
-      if (putInWhole(e)) ask()
+      if (putInWhole(e) || guessed()) ask()
     }
+    const guessed = () =>
+      [...box.querySelectorAll<HTMLElement>('.yl-inline[data-kind="pick"]')].some(
+        (chip) => !isRead(chip.dataset['words'] ?? '', whose),
+      )
     ask()
     box.addEventListener('input', onInput)
     return () => box.removeEventListener('input', onInput)

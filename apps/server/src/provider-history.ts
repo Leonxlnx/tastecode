@@ -2314,7 +2314,8 @@ function promptTexts(right: Item): Array<string | undefined> {
     const start = text.indexOf(marker)
     if (start !== -1) text = text.slice(start + marker.length)
   }
-  // The same for the notes behind the user's words, in the order `shownWords` takes them off.
+  // The same for what stands behind the words: what the names picked in them are, and before
+  // it the creative skills note of a prompt sent with Creatify on.
   if (text !== undefined) text = withoutCreatifyNote(withoutPickedNote(text))
   return [right.text, text]
 }

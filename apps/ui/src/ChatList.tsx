@@ -79,6 +79,7 @@ import {
 } from './icons'
 import { eachFew } from './each-few'
 import { NameField } from './NameField'
+import { cleanName } from './names'
 import { bezier, reducedMotion, tween } from './pages/motion'
 import { isCut, whenCut } from './settings/cut'
 import { allProjects, setProjectLook, useWorkspace } from './workspace'
@@ -409,6 +410,8 @@ export function ChatList({
   const keepFocus = useRef(false)
   const editing = useRef<string | null>(null)
   const projectEditing = useRef<string | null>(null)
+  /** The field a name is being written in, as it stood after the last change, and whose it is. */
+  const nameField = useRef<{ of: string; field: HTMLInputElement } | null>(null)
   const slideBack = useRef<{ id: string; by: number } | null>(null)
   const refocus = useRef<string | null>(null)
   const refocusProject = useRef<string | null>(null)
@@ -679,7 +682,13 @@ export function ChatList({
   useEffect(() => beforeChatsChange(() => holdPlaces(() => placesNow(chats))))
   useEffect(() => beforeMove(() => moving()))
   // While several are chosen as well: a row that moved would be pressed in another's place.
-  const busy = menu !== null || renaming !== null || drag !== null || lifted !== null || choosing
+  const busy =
+    menu !== null ||
+    renaming !== null ||
+    renamingProject !== null ||
+    drag !== null ||
+    lifted !== null ||
+    choosing
   useEffect(() => {
     keep(busy)
     return () => keep(false)
@@ -1059,7 +1068,12 @@ export function ChatList({
 
   const closeMenu = (returnFocus: boolean) => {
     setMenu(null)
-    if (returnFocus && !keepFocus.current) menuReturn.current?.focus({ preventScroll: true })
+    if (returnFocus && !keepFocus.current) {
+      const back = menuReturn.current
+      const moved =
+        !back?.isConnected && (menu === 'where' || menu === 'project') && menuProject !== null
+      ;(moved ? projectButton(menuProject, lineNow()) : back)?.focus({ preventScroll: true })
+    }
     keepFocus.current = false
   }
 
@@ -1257,17 +1271,37 @@ export function ChatList({
         : `[data-flip="chat:${CSS.escape(at)}"] .f-where`,
     )
 
+  /** `line` as it is by now: under the open menu its chat can have gone under the project itself
+      (unpinned on the phone or in another window), which then stands for it. */
+  const lineNow = () =>
+    line !== null && menuProject !== null && projectButton(menuProject, line) ? line : null
+
+  /** The project's own menu, in place of the one its line opened. */
+  const openOptions = () => {
+    const at = lineNow()
+    const button = menuProject === null ? null : projectButton(menuProject, at)
+    if (!button) return closeMenu(false)
+    menuAnchor.current = button
+    menuReturn.current = button
+    setLine(at)
+    setMenu('project')
+  }
+
+  /** The chat's own button on the row a project's line stands on; none for the project's own row. */
+  const rowOfLine = (button: HTMLElement | null) =>
+    button?.closest('.yl-crow')?.querySelector<HTMLElement>('.yl-crow__main')
+
   const renameProject = () => {
     if (!projectMenuOf) return
     keepFocus.current = true
-    startProjectRename(projectMenuOf.path, line)
+    startProjectRename(projectMenuOf.path, lineNow())
   }
 
   const lookProject = () => {
     if (!projectMenuOf) return
     keepFocus.current = true
     lookAnchor.current =
-      projectButton(projectMenuOf.path, line)?.querySelector<HTMLElement>(
+      projectButton(projectMenuOf.path, lineNow())?.querySelector<HTMLElement>(
         '.yl-cproj__icon, .f-where__icon',
       ) ?? null
     setLookFor(projectMenuOf.path)
@@ -1357,7 +1391,41 @@ export function ChatList({
     if (keys) refocus.current = id
   }
 
-  const landing = (x: number, y: number, from: number | null): number | null => {
+  // The row a name is written on can go meanwhile: its chat is unpinned, archived or deleted on the
+  // phone or in another window. A field React takes away never says that it is over, so the renaming
+  // would go on without one. Made anew in another list it goes on with what was written; with no
+  // place left, that is kept, as when one goes elsewhere (NameField).
+  useLayoutEffect(() => {
+    const was = nameField.current
+    const of =
+      renamingProject !== null
+        ? `project:${renamingProject}`
+        : renaming !== null
+          ? `chat:${renaming}`
+          : null
+    const field =
+      of === null
+        ? null
+        : list.current?.querySelector<HTMLInputElement>(
+            renamingProject !== null ? '.f-where-name, .f-sidebar-rename' : '.yl-crow__input',
+          )
+    nameField.current = of !== null && field ? { of, field } : null
+    if (!was || was.of !== of || was.field === field) return
+    const { value, defaultValue, selectionStart, selectionEnd } = was.field
+    const written = value === defaultValue ? null : value
+    if (!field) {
+      const name = (written && cleanName(written)) || null
+      if (renamingProject !== null) endProjectRename(renamingProject, name, false)
+      else endRename(name)
+    } else if (written !== null) {
+      field.value = written
+      field.setSelectionRange(selectionStart, selectionEnd)
+    }
+  })
+
+  /** The place among the pinned ones a dragged chat would land in, counted without it. `middle`: that
+      of the row that is held, wherever in it the pointer has it. */
+  const landing = (x: number, y: number, from: number | null, middle: number): number | null => {
     const area = scroller.current?.getBoundingClientRect()
     if (!area || x < area.left - SLACK || x > area.right + SLACK) return null
     const box = pinsBox.current
@@ -1369,9 +1437,12 @@ export function ChatList({
     }
     const rect = box.getBoundingClientRect()
     if (y < rect.top - 28 - SLACK || y > rect.bottom + SLACK) return null
-    const others = pinned.length - (from === null ? 0 : 1)
+    // One of them: the place its middle is in, so it takes half a row's way to change it. By the
+    // pointer, a row pressed in its lower half would be a place further down at once.
+    if (from !== null)
+      return Math.max(0, Math.min(pinned.length - 1, Math.floor((middle - rect.top) / TALL)))
     let at = 0
-    for (let slot = 0; slot < others; slot++) if (y > rect.top + (slot + 0.5) * TALL) at++
+    for (let slot = 0; slot < pinned.length; slot++) if (y > rect.top + (slot + 0.5) * TALL) at++
     return at
   }
 
@@ -1437,9 +1508,12 @@ export function ChatList({
       )
     }
 
+    const landsAt = () =>
+      landing(pointer.x, pointer.y, from, box.top + box.height / 2 + pointer.y - startY)
+
     const update = () => {
       if (!current) return
-      const over = landing(pointer.x, pointer.y, from)
+      const over = landsAt()
       const place = over === null ? placeAt(pointer.x, pointer.y) : null
       const inside = insideList(pointer.x, pointer.y)
       if (place !== current.place) showPlace(place)
@@ -1476,7 +1550,7 @@ export function ChatList({
           id: chat.id,
           others,
           from,
-          over: landing(ev.clientX, ev.clientY, from),
+          over: landsAt(),
           box,
           dx,
           dy,
@@ -2085,9 +2159,17 @@ export function ChatList({
             onPointerDown={(e) => press(e, chat)}
             onPress={(e) => {
               if (suppressClick.current) return
+              if (!e.shiftKey && !e.metaKey && !e.ctrlKey)
+                return openWhere(chat, e.currentTarget, e.detail === 0)
+              // It can't be reached while several are chosen: the keys go on from its row.
+              rowOfLine(e.currentTarget)?.focus({ preventScroll: true })
               if (e.shiftKey) chooseTo(chat.id)
-              else if (e.metaKey || e.ctrlKey) choose(chat.id)
-              else openWhere(chat, e.currentTarget, e.detail === 0)
+              else choose(chat.id)
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'F2' || !placeOf(project.id)) return
+              e.preventDefault()
+              startProjectRename(project.id, chat.id)
             }}
             onMiddle={() => open(chat, true)}
             onMenu={(e) => {
@@ -2696,7 +2778,7 @@ export function ChatList({
             const chat = chats.find((one) => one.id === id)
             if (chat) open(chat)
           }}
-          onMore={() => setMenu('project')}
+          onMore={openOptions}
           onClose={closeMenu}
         />
         <ProjectMenu
@@ -2716,6 +2798,7 @@ export function ChatList({
           onMove={() => moving()}
           onChoose={() => {
             if (!projectMenuOf) return
+            menuReturn.current = rowOfLine(menuReturn.current) ?? menuReturn.current
             startChoosing(null, projectMenuOf.path)
           }}
           onDelete={remove}

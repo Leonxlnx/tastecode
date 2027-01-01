@@ -1,8 +1,9 @@
 import { agentMethods } from './agent-settings.js'
 import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { connect, Server } from 'node:net'
+import { connect, createServer, Server, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -59,6 +60,8 @@ function harness(
     beforeSave?: () => void
     available?: boolean
     stored?: string
+    key?: string
+    port?: number
     onLink?: (link: PhoneLinkSocket) => void
     networkInterfaces?: NetworkInterfaces
   } = {},
@@ -67,7 +70,7 @@ function harness(
   const changes: PhoneAccessStatus[] = []
   const state: StoredValue = { value: options.stored }
   const keyWrites: string[] = []
-  let key: string | undefined
+  let key = options.key
   const access = new PhoneAccess({
     available: options.available ?? true,
     store: {
@@ -84,7 +87,7 @@ function harness(
         keyWrites.push(value)
       },
     },
-    port: 0,
+    port: options.port ?? 0,
     host: '127.0.0.1',
     serverName: 'Studio Mac',
     networkInterfaces: options.networkInterfaces ?? lanInterfaces,
@@ -293,8 +296,159 @@ describe('phone access', () => {
     }
   })
 
+  describe('when its port is taken', () => {
+    const taken: Server[] = []
+    afterEach(() => {
+      for (const server of taken.splice(0)) server.close()
+    })
+    /** Another program on the port this computer would use. */
+    async function other(port = 0) {
+      const server = createServer().listen(port, '127.0.0.1')
+      taken.push(server)
+      await once(server, 'listening')
+      return { server, port: (server.address() as AddressInfo).port }
+    }
+
+    it('takes the next one for the first phone, and stays there for it', async () => {
+      const { server, port } = await other()
+      const first = harness({ port })
+      const { status, pairing } = await first.access.startPairing()
+      const moved = status.port
+      expect(moved).toBeGreaterThan(port)
+      const code = payloadOf(pairing.uri)
+      expect(code.port).toBe(moved)
+      const phone = generateNoiseKeyPair()
+      const paired = await link(moved, code.key, phone, { v: 1, name: 'One', pair: code.secret })
+      expect(paired.answer['ok']).toBe(true)
+      await first.access.close()
+      server.close()
+
+      // The usual one is free by now, but the phone would look for this computer in vain there.
+      const again = harness({ port, stored: first.state.value!, key: first.keyWrites[0]! })
+      await again.access.resume()
+      expect(again.access.status()).toMatchObject({ listening: true, port: moved })
+      // Without a phone nobody does.
+      again.access.removeDevice(again.access.status().devices[0]!.id)
+      await again.access.setEnabled(false)
+      expect(await again.access.setEnabled(true)).toMatchObject({ listening: true, port })
+    })
+
+    it('waits for the one its phones know, and comes back by itself', async () => {
+      const { server, port } = await other()
+      const phone = { id: 'd1', name: 'iPhone', publicKey: 'A'.repeat(43), pairedAt: 1 }
+      const { access, changes } = harness({
+        port,
+        key: generateNoiseKeyPair().privateKey.toString('base64url'),
+        stored: JSON.stringify({ version: 2, enabled: true, devices: [phone] }),
+      })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        await access.resume()
+        expect(access.status()).toMatchObject({
+          enabled: true,
+          listening: false,
+          error: `Port ${port} is already in use, so phones cannot connect`,
+        })
+        vi.advanceTimersByTime(ADDRESS_CHECK_MS)
+        await access.setEnabled(true)
+        expect(access.status().listening).toBe(false)
+        server.close()
+        await once(server, 'close')
+        const told = changes.length
+        vi.advanceTimersByTime(ADDRESS_CHECK_MS)
+        await vi.waitFor(() => expect(changes.length).toBeGreaterThan(told))
+        expect(changes.at(-1)).toMatchObject({ enabled: true, listening: true, port })
+        expect(changes.at(-1)?.error).toBeUndefined()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('stops trying once it is turned off or closed', async () => {
+      const { port } = await other()
+      const phone = { id: 'd1', name: 'iPhone', publicKey: 'A'.repeat(43), pairedAt: 1 }
+      const { access } = harness({
+        port,
+        key: generateNoiseKeyPair().privateKey.toString('base64url'),
+        stored: JSON.stringify({ version: 2, enabled: true, devices: [phone] }),
+      })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        await access.resume()
+        expect(vi.getTimerCount()).toBe(1)
+        await access.setEnabled(false)
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
+  describe('turned on by the code button alone', () => {
+    const off = { enabled: false, listening: false }
+    const on = { enabled: true, listening: true }
+    /** The same computer after the app was closed. */
+    const restarted = async ({ access, state }: Harness) => {
+      await access.close()
+      const again = harness({ stored: state.value ?? '' })
+      await again.access.resume()
+      return again.access.status()
+    }
+
+    it('goes off again when the code is cancelled or runs out', async () => {
+      const cancelled = harness()
+      await cancelled.access.startPairing()
+      expect(await cancelled.access.cancelPairing()).toMatchObject(off)
+      expect(cancelled.changes.at(-1)).toMatchObject(off)
+      expect(await restarted(cancelled)).toMatchObject(off)
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const { access } = harness()
+        await access.startPairing()
+        vi.advanceTimersByTime(10 * 60_000)
+        await vi.waitFor(() => expect(access.status()).toMatchObject(off))
+        expect(access.status().pairingExpiresAt).toBeUndefined()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('is off at the next start when the app closes with the code still open', async () => {
+      const open = harness()
+      await open.access.startPairing()
+      expect(open.access.status()).toMatchObject(on)
+      expect(await restarted(open)).toMatchObject(off)
+    })
+
+    it('goes off when no code could be made', async () => {
+      const { access } = harness({ networkInterfaces: () => ({}) })
+      await expect(access.startPairing()).rejects.toThrow(/not on a network/)
+      expect(access.status()).toMatchObject(off)
+    })
+
+    it('stays on once a phone used the code, or the person turned it on', async () => {
+      const used = harness()
+      const { pairing, status } = await used.access.startPairing()
+      const { key, secret } = payloadOf(pairing.uri)
+      const phone = generateNoiseKeyPair()
+      await link(status.port, key, phone, { v: 1, name: 'Phone', pair: secret })
+      // Another code, unused this time: the phone keeps its way in.
+      await used.access.startPairing()
+      expect(await used.access.cancelPairing()).toMatchObject(on)
+      expect(JSON.parse(used.state.value ?? '')).toMatchObject({ enabled: true })
+
+      const chosen = harness()
+      await chosen.access.startPairing()
+      await chosen.access.setEnabled(true)
+      expect(await chosen.access.cancelPairing()).toMatchObject(on)
+      expect(await restarted(chosen)).toMatchObject(on)
+    })
+  })
+
   it('requires fresh key confirmation before registering a phone or spending a code', async () => {
     const { access, links } = harness()
+    await access.setEnabled(true)
     const { pairing, status } = await access.startPairing()
     const payload = payloadOf(pairing.uri)
     const phone = generateNoiseKeyPair()
@@ -548,6 +702,44 @@ describe('phone access', () => {
     expect(await answer).toMatch(/^HTTP\/1\.1 403 /)
   })
 
+  it('keeps no large message of a sender that has proven no key', async () => {
+    const { access } = harness()
+    await access.setEnabled(true)
+    const socket = connect(access.status().port, '127.0.0.1')
+    const closed = new Promise<void>((resolve) => socket.on('close', () => resolve()))
+    socket.on('error', () => undefined)
+    await once(socket, 'connect')
+    const key = randomBytes(16).toString('base64')
+    socket.write(
+      `GET /link HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
+        `Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${key}\r\n\r\n`,
+    )
+    await once(socket, 'data')
+    // A frame announced with 60 MB, and only the start of it: nothing ever says it is whole.
+    const header = Buffer.alloc(14)
+    header[0] = 0x82
+    header[1] = 0x80 | 127
+    header.writeBigUInt64BE(60_000_000n, 2)
+    socket.write(header)
+    socket.write(Buffer.alloc(256 * 1_024))
+    await closed
+  }, 5_000)
+
+  it('takes a long message of a paired phone whole', async () => {
+    const { access, links } = harness()
+    const { pairing, status } = await access.startPairing()
+    const { key, secret } = payloadOf(pairing.uri)
+    const linked = await link(status.port, key, generateNoiseKeyPair(), {
+      v: 1,
+      name: 'Phone',
+      pair: secret,
+    })
+    const heard = new Promise<string>((resolve) => links[0]!.onMessage(resolve))
+    const picture = 'p'.repeat(2_000_000)
+    linked.socket.send(linked.session.send.encrypt(Buffer.from(picture)))
+    expect((await heard).length).toBe(picture.length)
+  })
+
   it('closes a removed phone and does not let it back in', async () => {
     const { access, links } = harness()
     const { pairing, status } = await access.startPairing()
@@ -660,7 +852,7 @@ describe('phone access in a build without it', () => {
     const listen = vi.spyOn(Server.prototype, 'listen')
     const { access, state, changes } = harness({ available: false, stored: leftOn })
 
-    expect(access.cancelPairing()).toMatchObject({ available: false, listening: false })
+    expect(await access.cancelPairing()).toMatchObject({ available: false, listening: false })
     expect(access.removeDevice('d1').devices).toEqual([])
     const off = await access.setEnabled(false)
     expect(off).toMatchObject({ available: false, enabled: false, listening: false })
@@ -711,14 +903,14 @@ describe('phone addresses', () => {
     ])
   })
 
-  it('tells Tailscale from a mobile modem, and tries networks inside the computer last', () => {
+  it('tells Tailscale from a mobile modem, and tries what may be inside the computer last', () => {
     const at = (address: string, netmask: string) => [
       { address, netmask, family: 'IPv4' as const, mac: '', internal: false, cidr: null },
     ]
     expect(
       phoneAddresses(
         {
-          'vEthernet (WSL)': at('172.20.16.1', '255.255.240.0'),
+          'vEthernet (Lab)': at('172.20.16.1', '255.255.240.0'),
           Cellular: at('100.72.10.4', '255.255.255.248'),
           Tailscale: at('100.101.102.103', '255.255.255.255'),
           'Wi-Fi': at('192.168.1.20', '255.255.255.0'),
@@ -731,6 +923,24 @@ describe('phone addresses', () => {
       { host: '100.101.102.103', kind: 'tailscale' },
       { host: '172.20.16.1', kind: 'lan' },
     ])
+  })
+
+  it('takes no network that only exists inside the computer for one', async () => {
+    const at = (address: string) => [{ ...lanInterfaces().en0[0]!, address }]
+    const inside = {
+      'vEthernet (WSL (Hyper-V firewall))': at('172.28.64.1'),
+      'vEthernet (Default Switch)': at('172.17.0.1'),
+      'VMware Network Adapter VMnet8': at('192.168.80.1'),
+      docker0: at('172.18.0.1'),
+      'br-1f2e3d4c5b6a': at('172.19.0.1'),
+    }
+    expect(phoneAddresses(inside, 'studio')).toEqual([])
+    expect(phoneAddresses({ ...inside, 'br-lan': at('192.168.1.1') }, 'studio')).toEqual([
+      { host: 'studio.local', kind: 'hostname' },
+      { host: '192.168.1.1', kind: 'lan' },
+    ])
+    const { access } = harness({ networkInterfaces: () => inside })
+    await expect(access.startPairing()).rejects.toThrow(/not on a network/)
   })
 
   it('tells when an address comes or goes, and a code already on screen stays good', async () => {
