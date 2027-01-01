@@ -9,7 +9,10 @@ import type { McpTransport } from '../core/dev-mcp'
     agent to take or refuse. */
 export function idFor(name: string): string {
   const plain = name.trim().replace(/\s+/g, '-')
-  const id = plain.replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '')
+  const id = plain
+    .replace(/[^\w-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-|-$/g, '')
   if (!id) return plain
   return id === name.trim() ? id : id.toLowerCase()
 }
