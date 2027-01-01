@@ -14,7 +14,9 @@ import { startWindowsScript, writeWindowsScript } from './windows-script.js'
  * window exists but is not shown yet: the helper makes it transparent then, and hides it once it
  * is shown. It only touches the window of a program with `HIDDEN_CONSOLE` in its environment, which
  * the app gives all it starts without a window, and never one that was opened from a window on
- * the screen, such as an editor an agent started. Windows programs are not looked at.
+ * the screen, such as an editor an agent started. Windows programs are not looked at. That a
+ * window is the person's is found out while it is new and stays so, also when the editor is
+ * closed; a console that is older than the helper is left as it is for the same reason.
  *
  * Where Windows Terminal stands in for the console, its window is not the program's. The helper
  * hides it once every program in it is such a one, so never one with a tab of the person's.
@@ -32,7 +34,10 @@ using System.Threading;
 
 public static class HiddenConsoles {
   const string Name = "${HIDDEN_CONSOLE}=";
+  const string Classic = "ConsoleWindowClass";
   const string Terminal = "CASCADIA_HOSTING_WINDOW_CLASS";
+  // One for each program in a terminal. Nobody sees it, whatever Windows says of it.
+  const string Tab = "PseudoConsoleWindow";
   const uint Front = 3, Created = 0x8000, Shown = 0x8002;
 
   delegate void Event(IntPtr hook, uint what, IntPtr window, int part, int child, uint thread, uint time);
@@ -64,6 +69,7 @@ public static class HiddenConsoles {
   [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, out Basics into, int size, out int length);
 
   static int server;
+  // Console windows and tabs found to be an agent's or the person's.
   static Dictionary<IntPtr, bool> agents = new Dictionary<IntPtr, bool>();
 
   static string ClassOf(IntPtr window) {
@@ -99,14 +105,35 @@ public static class HiddenConsoles {
   static HashSet<int> Windowed() {
     HashSet<int> found = new HashSet<int>();
     EnumWindows(delegate(IntPtr window, IntPtr unused) {
-      if (IsWindowVisible(window) && ClassOf(window) != "ConsoleWindowClass") found.Add(ProcessOf(window));
+      if (!IsWindowVisible(window)) return true;
+      string kind = ClassOf(window);
+      if (kind != Classic && kind != Tab) found.Add(ProcessOf(window));
       return true;
     }, IntPtr.Zero);
     return found;
   }
 
-  /// Whether an agent's program is behind this one, and no window the person could have used.
-  static bool IsAgents(int id) {
+  /// When a program was started, or 0.
+  static long Started(int id) {
+    IntPtr process = OpenProcess(0x1000, false, id);
+    if (process == IntPtr.Zero) return 0;
+    long created, ended, kernel, user;
+    bool known = GetProcessTimes(process, out created, out ended, out kernel, out user);
+    CloseHandle(process);
+    return known ? created : 0;
+  }
+
+  static bool IsAgents(IntPtr window) {
+    bool agent;
+    if (agents.TryGetValue(window, out agent)) return agent;
+    char whose = Whose(ProcessOf(window));
+    if (whose != ' ') agents[window] = whose == '1';
+    return whose == '1';
+  }
+
+  /// '1': an agent's program is behind this one, and no window the person could have used.
+  /// '0': such a window is, or it was started to be seen. Nothing: neither is known.
+  static char Whose(int id) {
     bool marked = false;
     long younger = long.MaxValue;
     HashSet<int> windowed = null;
@@ -122,28 +149,26 @@ public static class HiddenConsoles {
         younger = created;
         if (NtQueryInformationProcess(process, 0, out basics, Marshal.SizeOf(typeof(Basics)), out length) != 0) break;
         char mark = Mark(process, basics.Peb);
-        if (mark == '0') return false;
+        if (mark == '0') return '0';
         if (marked && mark != '1') break;
         marked |= mark == '1';
         if (windowed == null) windowed = Windowed();
-        if (windowed.Contains(id)) return false;
+        if (windowed.Contains(id)) return '0';
         id = (int)basics.Parent;
       } finally {
         CloseHandle(process);
       }
     }
-    return marked;
+    return marked ? '1' : ' ';
   }
 
   static void Seen(IntPtr hook, uint what, IntPtr window, int part, int child, uint thread, uint time) {
     if (part != 0 || window == IntPtr.Zero) return;
     string kind = ClassOf(window);
     if (kind == Terminal && what != Created) Ask(window);
-    if (kind != "ConsoleWindowClass") return;
-    bool agent;
-    // A window's id is given out again, so a new one is always looked at.
-    if (what == Created || !agents.TryGetValue(window, out agent)) agents[window] = agent = IsAgents(ProcessOf(window));
-    if (!agent) return;
+    // A window's id is given out again.
+    if (what == Created && (kind == Classic || kind == Tab)) agents.Remove(window);
+    if (kind != Classic || !IsAgents(window)) return;
     SetLayeredWindowAttributes(window, 0, 0, 2);
     if (what != Created) ShowWindowAsync(window, 0);
   }
@@ -162,9 +187,9 @@ public static class HiddenConsoles {
     foreach (IntPtr window in new List<IntPtr>(asked.Keys)) {
       bool any = false, all = true;
       EnumWindows(delegate(IntPtr shown, IntPtr unused) {
-        if (ClassOf(shown) != "PseudoConsoleWindow" || GetAncestor(shown, 3) != window) return true;
+        if (ClassOf(shown) != Tab || GetAncestor(shown, 3) != window) return true;
         any = true;
-        all = all && IsAgents(ProcessOf(shown));
+        all = IsAgents(shown) && all;
         return true;
       }, IntPtr.Zero);
       if (any && all) {
@@ -177,7 +202,7 @@ public static class HiddenConsoles {
       if (asked.ContainsKey(window) || IsWindowVisible(window)) continue;
       bool used = false;
       EnumWindows(delegate(IntPtr shown, IntPtr unused) {
-        used = used || ClassOf(shown) == "PseudoConsoleWindow" && GetAncestor(shown, 3) == window;
+        used = used || ClassOf(shown) == Tab && GetAncestor(shown, 3) == window;
         return !used;
       }, IntPtr.Zero);
       if (used) continue;
@@ -199,7 +224,13 @@ public static class HiddenConsoles {
     foreach (uint what in new uint[] { Created, Shown, Front })
       SetWinEventHook(what, what, IntPtr.Zero, seen, 0, 0, 2);
     // Those already there, which also gets everything above compiled before the first new one.
-    IsAgents(self.Id);
+    Whose(self.Id);
+    long since = Started(self.Id);
+    EnumWindows(delegate(IntPtr window, IntPtr unused) {
+      string kind = ClassOf(window);
+      if ((kind == Classic || kind == Tab) && Started(ProcessOf(window)) < since) agents[window] = false;
+      return true;
+    }, IntPtr.Zero);
     EnumWindows(delegate(IntPtr window, IntPtr unused) {
       if (IsWindowVisible(window)) Seen(IntPtr.Zero, Shown, window, 0, 0, 0, 0);
       return true;

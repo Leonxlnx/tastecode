@@ -3,6 +3,12 @@
 //
 //   hold <ms> <file>       a console program: writes down what console it got, waits, ends
 //   after <ms> <file>      the same, but waits first: what became of a window in the meantime
+//   window <ms> <program> ...
+//                          a program with a window: opens a console with the program from there,
+//                          and closes its window after a while
+//   tab <ms> <file>        a console program that Windows Terminal shows: a second one of these
+//                          has the window of Windows Terminal, this one a tab in it. Later it
+//                          shows that window again, and writes down what became of it
 //   launch <program> ...   what the python.exe of a virtual environment does: starts the real
 //                          program, says nothing about a window, and waits for it
 //   watch <report> <stop>  lists the console windows that appear on this desktop until the file
@@ -20,13 +26,26 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 
 static class ConsoleWindows
 {
     const int DetachedProcess = 0x8, CreateSuspended = 0x4, UseStandardHandles = 0x100;
+    const uint Framed = 0x10CF0000, Popup = 0x90000000;
     const uint KillOnClose = 0x2000, GenericAll = 0x10000000, GenericReadWrite = 0xC0000000;
 
     delegate bool Visit(IntPtr window, IntPtr unused);
+    delegate IntPtr Answer(IntPtr window, uint message, IntPtr w, IntPtr l);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct WindowClass
+    {
+        public uint Style;
+        public Answer Answer;
+        public int ClassExtra, WindowExtra;
+        public IntPtr Instance, Icon, Cursor, Background;
+        public string Menu, Name;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     struct SecurityAttributes
@@ -78,6 +97,16 @@ static class ConsoleWindows
     static extern int GetClassNameW(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetWindowTextW(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern ushort RegisterClassW(ref WindowClass kind);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateWindowExW(uint extra, string kind, string title, uint style, int x, int y, int width, int height, IntPtr owner, IntPtr menu, IntPtr instance, IntPtr unused);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr DefWindowProcW(IntPtr window, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")]
+    static extern IntPtr SetWindowLongPtrW(IntPtr window, int what, IntPtr value);
+    [DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr window, int how);
     [DllImport("kernel32.dll")]
     static extern IntPtr GetConsoleWindow();
     [DllImport("kernel32.dll")]
@@ -113,6 +142,9 @@ static class ConsoleWindows
         {
             case "hold": return Hold(int.Parse(args[1]), args[2]);
             case "after": return After(int.Parse(args[1]), args[2]);
+            case "window": return Window(int.Parse(args[1]), args[2], CommandLine(args, 3));
+            case "tab": return Tab(int.Parse(args[1]), args[2], self);
+            case "terminal": Console.WriteLine((long)Open("CASCADIA_HOSTING_WINDOW_CLASS", Framed)); Stay(120000); return 0;
             case "launch": return Launch(args[1], CommandLine(args, 2));
             case "watch": return Watch(args[1], args[2]);
             case "desktop": return OnDesktop(args[1], int.Parse(args[2]), CommandLine(args, 3));
@@ -145,6 +177,54 @@ static class ConsoleWindows
     static void Note(string file, bool console, bool window)
     {
         File.WriteAllText(file, !console ? "no console" : window ? "a console in a window" : "a console without a window");
+    }
+
+    static readonly Answer Usual = DefWindowProcW;
+
+    static IntPtr Open(string name, uint style)
+    {
+        WindowClass kind = new WindowClass();
+        kind.Answer = Usual;
+        kind.Name = name;
+        RegisterClassW(ref kind);
+        return Must(CreateWindowExW(0, name, name, style, 50, 50, 400, 300, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero));
+    }
+
+    static void Stay(int ms)
+    {
+        for (Stopwatch time = Stopwatch.StartNew(); time.ElapsedMilliseconds < ms; Thread.Sleep(10)) Application.DoEvents();
+    }
+
+    static int Window(int ms, string program, string arguments)
+    {
+        Open("a window of the person", Framed);
+        // The shell gives a console program a console of its own, as a click in that window would.
+        ProcessStartInfo start = new ProcessStartInfo(program, arguments);
+        start.UseShellExecute = true;
+        Process.Start(start);
+        Stay(ms);
+        return 0;
+    }
+
+    static int Tab(int ms, string file, string self)
+    {
+        ProcessStartInfo start = new ProcessStartInfo(self, "terminal");
+        start.UseShellExecute = false;
+        start.RedirectStandardOutput = true;
+        start.CreateNoWindow = true;
+        using (Process other = Process.Start(start))
+        {
+            IntPtr terminal = (IntPtr)long.Parse(other.StandardOutput.ReadLine());
+            // As the console host does it: its owner says in which window the tab is.
+            SetWindowLongPtrW(Open("PseudoConsoleWindow", Popup), -8, terminal);
+            Stay(ms);
+            ShowWindow(terminal, 0);
+            ShowWindow(terminal, 5);
+            Stay(1000);
+            Note(file, true, IsWindowVisible(terminal));
+            other.Kill();
+        }
+        return 0;
     }
 
     static int Launch(string program, string arguments)

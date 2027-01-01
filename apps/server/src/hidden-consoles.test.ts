@@ -68,7 +68,7 @@ describe('the helper that hides the console windows of agents', () => {
 describe.runIf(process.platform === 'win32' && process.env['GITHUB_ACTIONS'] === 'true')(
   'a console that opens behind a detached program of an agent',
   () => {
-    it('loses its window, unless the agent was asked for one', () => {
+    it('loses its window, unless the person asked for it or opened it', () => {
       for (const part of ['DelegationConsole', 'DelegationTerminal']) {
         const set = ['HKCU\\Console\\%%Startup', '/v', part, '/t', 'REG_SZ', '/f', '/d']
         const host = '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'
@@ -91,13 +91,20 @@ describe.runIf(process.platform === 'win32' && process.env['GITHUB_ACTIONS'] ===
           file('script.cjs'),
           `require('node:child_process').execFile(${JSON.stringify(probe)}, ['after', '2000', process.argv[2]])`,
         )
+        // It also opens programs with a window, and the person a console from each. That window
+        // is closed long before the console is done.
         writeFileSync(
           file('agent.cjs'),
           `const { spawn } = require('node:child_process')
-const script = (note, env) =>
-  spawn(process.execPath, [${JSON.stringify(file('script.cjs'))}, note], { detached: true, stdio: 'ignore', env: { ...process.env, ...env } }).unref()
-script(${JSON.stringify(file('agent.txt'))})
-script(${JSON.stringify(file('asked.txt'))}, { ${HIDDEN_CONSOLE}: '0' })
+const open = (program, args, env) =>
+  spawn(program, args, { detached: true, stdio: 'ignore', env: { ...process.env, ...env } }).unref()
+const probe = ${JSON.stringify(probe)}
+const script = ${JSON.stringify(file('script.cjs'))}
+open(process.execPath, [script, ${JSON.stringify(file('agent.txt'))}])
+open(process.execPath, [script, ${JSON.stringify(file('asked.txt'))}], { ${HIDDEN_CONSOLE}: '0' })
+open(probe, ['tab', '3000', ${JSON.stringify(file('agent-tab.txt'))}])
+open(probe, ['window', '8000', probe, 'tab', '12000', ${JSON.stringify(file('person-tab.txt'))}])
+open(probe, ['window', '8000', probe, 'after', '30000', ${JSON.stringify(file('person.txt'))}])
 `,
         )
         const source = (name: string) => JSON.stringify(pathToFileURL(path.join(root, name)).href)
@@ -111,14 +118,24 @@ registerHooks({
 })
 const { startHiddenConsoles } = await import(${source('apps/server/src/hidden-consoles.ts')})
 const { spawnCli } = await import(${source('packages/proc/src/cli.ts')})
-const helper = startHiddenConsoles(${JSON.stringify(folder)})
-helper.stderr.pipe(process.stderr)
-await new Promise((resolve) => helper.stdout.once('data', resolve))
+const started = async () => {
+  const helper = startHiddenConsoles(${JSON.stringify(folder)})
+  helper.stderr.pipe(process.stderr)
+  await new Promise((resolve) => helper.stdout.once('data', resolve))
+  return helper
+}
+const until = Date.now() + 100_000
+const written = async (...notes) => {
+  while (!notes.every((note) => existsSync(note)) && Date.now() < until)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+}
+const first = await started()
 spawnCli(process.execPath, [${JSON.stringify(file('agent.cjs'))}])
-const notes = ${JSON.stringify([file('agent.txt'), file('asked.txt')])}
-const until = Date.now() + 60_000
-while (!notes.every((note) => existsSync(note)) && Date.now() < until)
-  await new Promise((resolve) => setTimeout(resolve, 100))
+await written(...${JSON.stringify(['agent', 'asked', 'agent-tab', 'person-tab'].map((name) => file(`${name}.txt`)))})
+// The app is started again while the person still works in that console.
+first.stdin.end()
+await started()
+await written(${JSON.stringify(file('person.txt'))})
 process.exit(0)
 `,
         )
@@ -131,9 +148,13 @@ process.exit(0)
         expect(ran.status, `${ran.stdout}${ran.stderr}`).toBe(0)
         const note = (name: string) =>
           existsSync(file(name)) ? readFileSync(file(name), 'utf8') : 'not started'
-        expect([note('agent.txt'), note('asked.txt')]).toEqual([
-          'a console without a window',
-          'a console in a window',
+        const notes = ['agent', 'agent-tab', 'asked', 'person-tab', 'person']
+        expect(notes.map((name) => `${name}: ${note(`${name}.txt`)}`)).toEqual([
+          'agent: a console without a window',
+          'agent-tab: a console without a window',
+          'asked: a console in a window',
+          'person-tab: a console in a window',
+          'person: a console in a window',
         ])
       } finally {
         rmSync(folder, { recursive: true, force: true, maxRetries: 10 })
