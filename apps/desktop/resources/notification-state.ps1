@@ -1,6 +1,6 @@
 # Says what Windows does with one app's notifications now (apps/desktop/src/notification-state.ts).
 #
-# Prints one line, `focus=<0|1|2|?> setting=<n|?> banner=<0|1>`, and ends:
+# Prints one line, `focus=<0|1|2|?> setting=<n|?> banner=<0|1> urgent=<0|1|?>`, and ends:
 #   focus    what holds of Do not disturb (focus assist): 0 off, 1 priority only, 2 alarms only.
 #            Windows keeps it as a state of its shell (WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED),
 #            which also knows the rules that turn it on by themselves: a game, a full screen, a
@@ -9,6 +9,8 @@
 #            every app, 3 off by a policy, 4 off by the app itself. Windows may say what it was
 #            until the next notification is sent, so the switches of its settings page count first.
 #   banner   0 where its notifications go to the list without showing.
+#   urgent   whether the person lets its urgent ones through Do not disturb; ? where Windows has
+#            not asked yet, which it does with the first of them.
 # It reads only. Nothing is compiled: the call into ntdll is put together in memory.
 param([Parameter(Mandatory = $true)][string]$AppId)
 
@@ -16,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 $focus = '?'
 $setting = '?'
 $banner = 1
+$urgent = '?'
 
 try {
   $name = New-Object System.Reflection.AssemblyName('NotificationState')
@@ -49,6 +52,7 @@ $user = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
 try {
   $kept = Get-ItemProperty -LiteralPath "$user\Notifications\Settings\$AppId"
   if ($kept.PSObject.Properties['ShowBanner'] -and $kept.ShowBanner -eq 0) { $banner = 0 }
+  if ($kept.PSObject.Properties['AllowUrgentNotifications']) { $urgent = [int]($kept.AllowUrgentNotifications -ne 0) }
   if ($kept.PSObject.Properties['Enabled'] -and $kept.Enabled -eq 0) { $setting = 1 }
 } catch {
 }
@@ -59,4 +63,4 @@ try {
 } catch {
 }
 
-[Console]::Out.WriteLine("focus=$focus setting=$setting banner=$banner")
+[Console]::Out.WriteLine("focus=$focus setting=$setting banner=$banner urgent=$urgent")

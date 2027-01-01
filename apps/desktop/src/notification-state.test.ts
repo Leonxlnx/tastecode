@@ -17,22 +17,35 @@ const SCRIPT = path.join(import.meta.dirname, '..', 'resources', 'notification-s
 
 describe('what Windows does with the notifications', () => {
   it.each([
-    ['focus=0 setting=0 banner=1', 'on'],
+    ['focus=0 setting=0 banner=1 urgent=?', 'on'],
     // Do not disturb, by hand or by a rule; and alarms only.
-    ['focus=1 setting=0 banner=1', 'quiet'],
-    ['focus=2 setting=0 banner=1\r\n', 'quiet'],
+    ['focus=1 setting=0 banner=1 urgent=?', 'quiet'],
+    ['focus=2 setting=0 banner=1 urgent=?\r\n', 'quiet'],
     // Switched off comes first: Do not disturb ends by itself.
-    ['focus=1 setting=1 banner=1', 'app-off'],
-    ['focus=1 setting=2 banner=1', 'all-off'],
-    ['focus=0 setting=3 banner=1', 'all-off'],
-    ['focus=0 setting=0 banner=0', 'list-only'],
+    ['focus=1 setting=1 banner=1 urgent=?', 'app-off'],
+    ['focus=1 setting=2 banner=1 urgent=?', 'all-off'],
+    ['focus=0 setting=3 banner=1 urgent=?', 'all-off'],
+    ['focus=0 setting=0 banner=0 urgent=?', 'list-only'],
     // What was not said is not made up.
-    ['focus=? setting=0 banner=1', 'unknown'],
-    ['focus=0 setting=? banner=1', 'unknown'],
+    ['focus=? setting=0 banner=1 urgent=?', 'unknown'],
+    ['focus=0 setting=? banner=1 urgent=?', 'unknown'],
     ['', 'unknown'],
     ['The term is not recognized', 'unknown'],
   ])('%s is %s', (said, state) => {
     expect(windowsState(said)).toBe(state)
+  })
+
+  it('lets what is urgent through Do not disturb, unless the person said no', () => {
+    const quiet = 'focus=1 setting=0 banner=1 urgent='
+    // Not asked yet: Windows does with the first one, which it shows.
+    expect(windowsState(`${quiet}?`, true)).toBe('urgent-only')
+    expect(windowsState(`${quiet}1`, true)).toBe('urgent-only')
+    expect(windowsState(`${quiet}0`, true)).toBe('quiet')
+    // A Windows from before urgent ones, and alarms only.
+    expect(windowsState(`${quiet}1`)).toBe('quiet')
+    expect(windowsState('focus=2 setting=0 banner=1 urgent=1', true)).toBe('quiet')
+    expect(windowsState('focus=1 setting=0 banner=0 urgent=1', true)).toBe('quiet')
+    expect(windowsState('focus=0 setting=0 banner=1 urgent=1', true)).toBe('on')
   })
 
   it.runIf(process.platform === 'win32')(

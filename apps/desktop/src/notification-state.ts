@@ -13,16 +13,21 @@ import { powershell } from './office-hold.js'
 
 /** As the page hears it (`NotificationState`, packages/host-contracts). */
 export type NotificationState =
-  'on' | 'quiet' | 'list-only' | 'app-off' | 'all-off' | 'unasked' | 'unknown'
+  'on' | 'quiet' | 'urgent-only' | 'list-only' | 'app-off' | 'all-off' | 'unasked' | 'unknown'
 
-/** What the script says (`focus=1 setting=0 banner=1`). Switched off comes before Do not disturb:
-    that one ends by itself. */
-export function windowsState(said: string): NotificationState {
-  const found = /^focus=(\d|\?) setting=(\d|\?) banner=([01])\s*$/m.exec(said)
+/**
+ * What the script says (`focus=1 setting=0 banner=1 urgent=1`). Switched off comes before Do not
+ * disturb: that one ends by itself. `takesUrgent`: this Windows knows urgent notifications
+ * (system-notes.ts); alarms only holds back those too.
+ */
+export function windowsState(said: string, takesUrgent = false): NotificationState {
+  const found = /^focus=(\d|\?) setting=(\d|\?) banner=([01]) urgent=([01?])\s*$/m.exec(said)
   if (!found) return 'unknown'
-  const [, focus, setting, banner] = found
+  const [, focus, setting, banner, urgent] = found
   if (setting === '1' || setting === '4') return 'app-off'
   if (setting === '2' || setting === '3') return 'all-off'
+  const comesUp = takesUrgent && urgent !== '0' && banner === '1'
+  if (focus === '1' && comesUp) return 'urgent-only'
   if (focus === '1' || focus === '2') return 'quiet'
   if (banner === '0') return 'list-only'
   return focus === '0' && setting === '0' ? 'on' : 'unknown'
@@ -79,14 +84,18 @@ export class NotificationStates {
 /** Far more than it takes, also on a computer under load. */
 const SCRIPT_LIMIT_MS = 15_000
 
-export function readWindows(script: string, appId: string): Promise<NotificationState> {
+export function readWindows(
+  script: string,
+  appId: string,
+  takesUrgent = false,
+): Promise<NotificationState> {
   const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass']
   return new Promise((resolve) => {
     execFile(
       powershell(),
       [...args, '-File', script, '-AppId', appId],
       { windowsHide: true, timeout: SCRIPT_LIMIT_MS },
-      (_error, said) => resolve(windowsState(said)),
+      (_error, said) => resolve(windowsState(said, takesUrgent)),
     )
   })
 }

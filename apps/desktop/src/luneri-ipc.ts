@@ -189,11 +189,19 @@ export function revealablePagePath(value: unknown, pathApi: PathApi = path): str
   return pathApi.normalize(value)
 }
 
-export type LuneriNote = { title: string; body: string; tag: string; silent?: boolean }
+export type LuneriNote = {
+  title: string
+  body: string
+  tag: string
+  silent?: boolean
+  urgent?: boolean
+}
+/** What came of one. `waits`: an agent uses the computer, it comes up after that. */
+export type SentNote = { sent: boolean; state: NotificationState; waits?: true }
 
 export function parseLuneriNote(value: unknown): LuneriNote | undefined {
   if (!value || typeof value !== 'object') return undefined
-  const { title, body, tag, silent } = value as Record<string, unknown>
+  const { title, body, tag, silent, urgent } = value as Record<string, unknown>
   if (typeof title !== 'string' || typeof body !== 'string' || typeof tag !== 'string')
     return undefined
   if (tag.length > 256) return undefined
@@ -202,6 +210,7 @@ export function parseLuneriNote(value: unknown): LuneriNote | undefined {
     body: body.slice(0, 240),
     tag,
     ...(silent === true ? { silent } : {}),
+    ...(urgent === true ? { urgent } : {}),
   }
 }
 
@@ -250,10 +259,7 @@ export type LuneriIpcDependencies = {
   notify: (note: LuneriNote, sender: WebContents) => void
   notificationsSeen: (tags: string[]) => void
   notificationState: (fresh: boolean) => Promise<NotificationState>
-  testNotification: (
-    note: LuneriNote,
-    sender: WebContents,
-  ) => Promise<{ sent: boolean; state: NotificationState }>
+  testNotification: (note: LuneriNote, sender: WebContents) => Promise<SentNote>
   openNotificationSettings: () => void
   terminalMenu: (sender: WebContents, selected: boolean) => void
   /**

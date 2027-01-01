@@ -5,6 +5,7 @@ import {
   SystemNotes,
   tagOfId,
   tagOfLaunch,
+  takesUrgent,
   toastXml,
   type NoteOptions,
 } from './system-notes.js'
@@ -12,7 +13,7 @@ import { ToastHold } from './toast-hold.js'
 
 type Heard = (...args: unknown[]) => void
 
-function desk(platform: NodeJS.Platform = 'win32') {
+function desk(platform: NodeJS.Platform = 'win32', urgent = true) {
   /** What the system has up or in its list, by the name it knows it by, as Windows keeps it. */
   const list = new Map<string, NoteOptions>()
   const made: { options: NoteOptions; say: (event: string, ...args: unknown[]) => void }[] = []
@@ -20,6 +21,7 @@ function desk(platform: NodeJS.Platform = 'win32') {
   const hold = new ToastHold()
   const notes = new SystemNotes({
     platform,
+    urgent,
     hold: (show) => hold.show(show),
     open,
     create: (options) => {
@@ -47,6 +49,41 @@ function desk(platform: NodeJS.Platform = 'win32') {
     bodies: () => [...list.values()].map((o) => o.body),
   }
 }
+
+describe('a notification that matters', () => {
+  it('is urgent for a Windows that knows those, and an ordinary one for any other system', () => {
+    const now = desk()
+    now.note('a', 'Needs you', { urgent: true })
+    now.note('b')
+    const [asks, done] = now.made.map(({ options }) => options.toastXml ?? '')
+    expect(asks).toMatch(/^<toast scenario="urgent" launch="type=click&amp;tag=/)
+    expect(done).not.toContain('scenario')
+    const older = desk('win32', false)
+    older.note('a', 'Needs you', { urgent: true })
+    expect(older.made[0]!.options.toastXml).not.toContain('scenario')
+    const mac = desk('darwin')
+    mac.note('a', 'Needs you', { urgent: true })
+    expect(mac.made[0]!.options.toastXml).toBeUndefined()
+  })
+
+  it('is known since Windows 11 22H2', () => {
+    expect(takesUrgent('win32', '10.0.22631')).toBe(true)
+    expect(takesUrgent('win32', '10.0.22000')).toBe(false)
+    expect(takesUrgent('win32', '10.0.19045')).toBe(false)
+    expect(takesUrgent('win32', '')).toBe(false)
+    expect(takesUrgent('darwin', '25.0.99999')).toBe(false)
+  })
+
+  it('waits as any other while an agent uses the computer', () => {
+    const { note, hold, bodies } = desk()
+    hold.setHeld(true)
+    expect(hold.held).toBe(true)
+    note('a', 'Needs you', { urgent: true })
+    expect(bodies()).toEqual([])
+    hold.setHeld(false)
+    expect(bodies()).toEqual(['Needs you'])
+  })
+})
 
 describe('a chat’s notification in the system', () => {
   it('takes the place of the one before, which cannot take it away again', () => {

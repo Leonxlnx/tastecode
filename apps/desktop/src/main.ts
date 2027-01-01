@@ -45,10 +45,9 @@ import {
   readWindows,
   settingsPage,
   type MacNotifications,
-  type NotificationState,
 } from './notification-state.js'
 import { clearWindowsList, OldNotes } from './old-notes.js'
-import { noteId, SystemNotes, tagOfId, tagOfLaunch } from './system-notes.js'
+import { noteId, SystemNotes, tagOfId, tagOfLaunch, takesUrgent } from './system-notes.js'
 import { WindowFront } from './window-front.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { dataFolder } from '@harness/proc/data-folder'
@@ -198,6 +197,7 @@ import {
   registerLuneriIpc,
   reportLuneriFrame,
   type LuneriNote,
+  type SentNote,
   type LuneriTheme,
 } from './luneri-ipc.js'
 import { luneriRouteFor, LUNERI_ZOOM_KEYS, unroutedLuneriActions } from './luneri-menu.js'
@@ -1590,8 +1590,10 @@ function launchLuneriHost() {
 }
 
 /** The page's notifications, one for each chat, until it was seen (system-notes.ts). */
+const urgentNotes = takesUrgent(process.platform, os.release())
 const systemNotes = new SystemNotes({
   platform: process.platform,
+  urgent: urgentNotes,
   create: (options) => new Notification(options),
   // Waits while an agent uses the computer, as the chat notifications do.
   hold: (show) => toastHold.show(show),
@@ -1601,7 +1603,11 @@ const systemNotes = new SystemNotes({
 /** What the system does with them now (notification-state.ts). */
 const notificationStates = new NotificationStates(() => {
   if (process.platform === 'win32')
-    return readWindows(ownScript('notification-state.ps1'), appUserModelId(app.isPackaged))
+    return readWindows(
+      ownScript('notification-state.ps1'),
+      appUserModelId(app.isPackaged),
+      urgentNotes,
+    )
   if (process.platform === 'darwin') return readMac(macNative())
   return Promise.resolve('unknown')
 })
@@ -1659,10 +1665,11 @@ function showLuneriNotification(
 /** How long one that was tried may take to come up before nothing came of it. */
 const TRY_LIMIT_MS = 4_000
 
-async function tryNotification(
-  note: LuneriNote,
-  sender: WebContents,
-): Promise<{ sent: boolean; state: NotificationState }> {
+async function tryNotification(note: LuneriNote, sender: WebContents): Promise<SentNote> {
+  if (toastHold.held) {
+    showLuneriNotification(note, sender)
+    return { sent: false, state: await notificationStates.ask(), waits: true }
+  }
   const sent = await new Promise<boolean>((resolve) => {
     setTimeout(() => resolve(false), TRY_LIMIT_MS)
     showLuneriNotification(note, sender, resolve)
