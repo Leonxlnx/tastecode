@@ -494,6 +494,18 @@ function factsOf(row: WorkRow) {
   return facts.length > 0 ? facts.join(' · ') : row.steps > 0 ? stepsSaid(row.steps) : ''
 }
 
+type Line = WorkRow | EarlierRow | undefined
+const sameLine = (one: Line, other: Line) => one?.id === other?.id && one?.turn === other?.turn
+
+/** What is open once the line `was` of a turn is called `is`: that is as the other one was. */
+function renamed(opened: ReadonlySet<string>, was: string, is: string): ReadonlySet<string> {
+  if (opened.has(was) === opened.has(is)) return opened
+  const next = new Set(opened)
+  if (next.delete(was)) next.add(is)
+  else next.delete(is)
+  return next
+}
+
 /** A finished turn's work. It folds up from what the reader had of the turn as it ended: what
     had folded by then (`under`) stays away. Taken once: the next turn may begin while they still
     read here. */
@@ -927,16 +939,10 @@ export function ChatView({
   // A turn has one line: the working line has its earlier work, "Worked for" all of it, and the
   // first takes that one's place again where the agent goes on by itself. What the reader opened or
   // closed there stays so under the next one's name.
-  const [over, setOver] = useState<{ turn: number; id: string }>()
-  if (line?.id !== over?.id || line?.turn !== over?.turn) {
-    setOver(line && { turn: line.turn, id: line.id })
-    if (line && over?.turn === line.turn && opened.has(over.id) !== opened.has(line.id))
-      setOpened((was) => {
-        const next = new Set(was)
-        if (next.delete(over.id)) next.add(line.id)
-        else next.delete(line.id)
-        return next
-      })
+  const [over, setOver] = useState(line)
+  if (!sameLine(line, over)) {
+    setOver(line)
+    if (line && over && over.turn === line.turn) setOpened((was) => renamed(was, over.id, line.id))
   }
   const [searching, setSearching] = useState(false)
   // Find has no words any more: what was drawn for it goes over some frames, then the folds.
