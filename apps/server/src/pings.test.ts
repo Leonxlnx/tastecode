@@ -112,8 +112,11 @@ describe('the windows a ping goes to', () => {
     expect(asked).toEqual(['page'])
   })
 
-  it('may be none, which the agent is told', async () => {
-    await expect(windows({}).coordinator.ping('a', ping)).rejects.toThrow(AppCommandError)
+  it('may be none, or none that answers, which the agent is told', async () => {
+    await expect(windows({}).coordinator.ping('a', ping)).rejects.toThrow(/^Not sent: no .* window/)
+    const silent = new AppCommandCoordinator(() => {}, 1, 1, 1)
+    silent.setCapability({}, true)
+    await expect(silent.ping('a', ping)).rejects.toThrow('window did not answer')
   })
 })
 

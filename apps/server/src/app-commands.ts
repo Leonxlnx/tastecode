@@ -61,6 +61,8 @@ export class AppCommandCoordinator<Client extends object = WebSocket> {
     private readonly timeoutMs = 15_000,
     /** A theme's file may still have to be read, and the page changes in a fade. */
     private readonly themeTimeoutMs = 60_000,
+    /** The system is given seconds to show it, and is asked what it did with it. */
+    private readonly pingTimeoutMs = 30_000,
   ) {}
 
   setCapability(socket: Client, appTools: boolean | undefined, threads: readonly string[] = []) {
@@ -120,7 +122,12 @@ export class AppCommandCoordinator<Client extends object = WebSocket> {
     const first = await ask(all.filter(shows))
     if (first.includes('watching')) return 'watching'
     const said = new Set([...first, ...(await ask(all.filter((client) => !shows(client))))])
-    return BEST.find((one) => said.has(one)) ?? 'failed'
+    const best = BEST.find((one) => said.has(one))
+    if (!best)
+      throw new AppCommandError(
+        `The ${PRODUCT_NAME} window did not answer, so nobody can say whether the user saw it. Say it in the chat.`,
+      )
+    return best
   }
 
   #run(
@@ -152,7 +159,12 @@ export class AppCommandCoordinator<Client extends object = WebSocket> {
   ): Promise<AppAnswer> {
     // The contract checks the command again: a change names one of the allowed keys and values.
     const command = AppCommandSchema.parse({ ...request, threadId, commandId: randomUUID() })
-    const within = request.action === 'theme' ? this.themeTimeoutMs : this.timeoutMs
+    const within =
+      request.action === 'theme'
+        ? this.themeTimeoutMs
+        : request.action === 'ping'
+          ? this.pingTimeoutMs
+          : this.timeoutMs
     return new Promise<AppAnswer>((resolve, reject) => {
       const end = (error: Error) => {
         const pending = this.#pending.get(command.commandId)
