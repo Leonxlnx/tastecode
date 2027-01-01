@@ -345,6 +345,7 @@ starts[process.argv[2]]()
       // A program detached on its own has no console and no window …
       expect(run('shim', false, true), log).toEqual({ windows: 0, program: 'no console' })
       // … but the one it starts gets both, whatever the app does: it has no part in that start.
+      // The server hides such a window once it is there (apps/server/src/hidden-consoles.ts).
       expect(run('shim', true, true), log).toEqual({ windows: 1, program: 'a console in a window' })
     }, 120_000)
   },

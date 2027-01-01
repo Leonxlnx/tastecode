@@ -2,6 +2,7 @@
 // The tests compile it with the csc.exe of .NET Framework that comes with Windows (C# 5).
 //
 //   hold <ms> <file>       a console program: writes down what console it got, waits, ends
+//   after <ms> <file>      the same, but waits first: what became of a window in the meantime
 //   launch <program> ...   what the python.exe of a virtual environment does: starts the real
 //                          program, says nothing about a window, and waits for it
 //   watch <report> <stop>  lists the console windows that appear on this desktop until the file
@@ -111,6 +112,7 @@ static class ConsoleWindows
         switch (args.Length == 0 ? "" : args[0])
         {
             case "hold": return Hold(int.Parse(args[1]), args[2]);
+            case "after": return After(int.Parse(args[1]), args[2]);
             case "launch": return Launch(args[1], CommandLine(args, 2));
             case "watch": return Watch(args[1], args[2]);
             case "desktop": return OnDesktop(args[1], int.Parse(args[2]), CommandLine(args, 3));
@@ -128,9 +130,21 @@ static class ConsoleWindows
             Thread.Sleep(20);
             window = IsWindowVisible(GetConsoleWindow());
         }
-        File.WriteAllText(file, !console ? "no console" : window ? "a console in a window" : "a console without a window");
+        Note(file, console, window);
         Thread.Sleep(Math.Max(0, ms - (int)time.ElapsedMilliseconds));
         return 0;
+    }
+
+    static int After(int ms, string file)
+    {
+        Thread.Sleep(ms);
+        Note(file, GetConsoleProcessList(new uint[1], 1) > 0, IsWindowVisible(GetConsoleWindow()));
+        return 0;
+    }
+
+    static void Note(string file, bool console, bool window)
+    {
+        File.WriteAllText(file, !console ? "no console" : window ? "a console in a window" : "a console without a window");
     }
 
     static int Launch(string program, string arguments)

@@ -8,6 +8,7 @@ import type {
   TurnOptions,
 } from './adapters.js'
 import { PRODUCT_NAME } from '@harness/contracts'
+import { agentStarts } from './hidden-consoles.js'
 import { leftOverAgentsEnded } from './left-over-agents.js'
 import { retryableLazy } from './retryable-lazy.js'
 import { PROVIDER_CAPABILITIES } from './provider-capabilities.js'
@@ -34,7 +35,11 @@ function deferredRuntime(
 ): ProviderRuntime {
   const resolve = retryableLazy(load)
   /** For a session: not beside an agent of an earlier server that still holds the chat. */
-  const alone = async () => (await Promise.all([resolve(), leftOverAgentsEnded()]))[0]
+  const alone = async () => {
+    const [loaded] = await Promise.all([resolve(), leftOverAgentsEnded()])
+    agentStarts()
+    return loaded
+  }
   const deferred: ProviderRuntime = {
     async start(workspacePath, options) {
       return (await alone()).start(workspacePath, options)
