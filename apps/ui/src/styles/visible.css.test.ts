@@ -30,6 +30,15 @@ describe('the rows over the chat box', () => {
     expect(rule(chat, '.yl-thread__dock > .yl-thread__plan')).toMatch(/flex-shrink:\s*20/)
   })
 
+  it('keep the tasks a line each, so that the card is as high with a task more done', () => {
+    for (const words of ['.yl-plan__now', '.yl-plan__others .yl-plan__text']) {
+      expect(rule(chat, words)).toMatch(/white-space:\s*nowrap/)
+      expect(rule(chat, words)).toMatch(/text-overflow:\s*ellipsis/)
+    }
+    // The one that goes up into the line leaves no picture under the row that takes its place.
+    expect(rule(chat, '.yl-plan__others > .yl-still')).toMatch(/display:\s*none/)
+  })
+
   it('leave some of the chat in sight', () => {
     expect(rule(chat, '.yl-thread__scroll[data-stacked]')).toMatch(/min-height:/)
   })
