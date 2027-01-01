@@ -11,6 +11,7 @@ import { parseDroppedPaths, type DroppedThing } from './dropped-folder-paths.js'
 import { LUNERI_CHANNELS as C } from './luneri-channels.js'
 import { parseLuneriGrounds, type LuneriGrounds } from './luneri-window.js'
 import type { NotificationState } from './notification-state.js'
+import type { WindowGlass } from './window-glass.js'
 
 /**
  * Main's side of the luneri bridge (luneri-bridge.ts). Every handler first checks the sender:
@@ -265,6 +266,8 @@ export type LuneriIpcDependencies = {
   picture: (path: unknown) => Promise<string | undefined>
   /** The ground each look's theme gives the windows, kept for the next start. */
   setGrounds: (grounds: LuneriGrounds) => void
+  /** The main window as glass (window-glass.ts); undefined only asks. */
+  glass: (on: boolean | undefined) => WindowGlass
 }
 
 export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
@@ -337,6 +340,10 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
   on(C.grounds, (_event, value) => {
     const grounds = parseLuneriGrounds(value)
     if (grounds) deps.setGrounds(grounds)
+  })
+  ipcMain.handle(C.glass, (event, value: unknown) => {
+    if (!deps.isAllowedSender(event)) return { on: false, can: 'no' }
+    return deps.glass(typeof value === 'boolean' ? value : undefined)
   })
   on(C.minimize, (event) => deps.windowOf(event.sender)?.minimize())
   on(C.toggleMaximize, (event) => {

@@ -184,6 +184,7 @@ import {
   windowThemeOptions,
   windowThemeSource,
 } from './window-theme.js'
+import { createWindowGlass } from './window-glass.js'
 import { windowBackgroundColor, windowMaterialSupport } from './window-material.js'
 import { isZoomAction, nextZoomFactor, type ZoomAction } from './zoom-shortcuts.js'
 import { nativeAttachment, PickedImagePaths, viewedImagePath } from './viewed-image-path.js'
@@ -326,9 +327,32 @@ function applyLuneriGrounds(grounds: LuneriGrounds): void {
 }
 function paintLuneriGrounds(): void {
   const ground = luneriBackground(nativeTheme.shouldUseDarkColors)
-  for (const window of [mainWindow, sideChatWindow])
-    if (window && !window.isDestroyed()) window.setBackgroundColor(ground)
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(windowGlass.colour())
+  if (sideChatWindow && !sideChatWindow.isDestroyed()) sideChatWindow.setBackgroundColor(ground)
 }
+/** Whether the person chose a window of glass (Settings › Appearance), for the next start. */
+const luneriGlassPath = path.join(productDataPath, 'interface-glass.json')
+const windowGlass = createWindowGlass({
+  platform: process.platform,
+  systemVersion: process.getSystemVersion(),
+  plainOnly: () =>
+    nativeTheme.prefersReducedTransparency || nativeTheme.shouldUseHighContrastColors,
+  ground: () => luneriBackground(applyLuneriTheme(undefined)),
+  window: () => mainWindow,
+  load: () => {
+    try {
+      return JSON.parse(readFileSync(luneriGlassPath, 'utf8')) as unknown
+    } catch {
+      return false
+    }
+  },
+  save: (on) => {
+    writeFile(luneriGlassPath, JSON.stringify(on), { mode: 0o600 }).catch((error: unknown) =>
+      console.warn('[desktop] failed to save the window of glass', error),
+    )
+  },
+  tell: (glass) => mainWindow?.webContents.send(LUNERI_CHANNELS.glassChanged, glass),
+})
 /** What window-chrome.json holds, so an unchanged report does not rewrite it. */
 let savedWindowChrome: string | undefined
 /** The colour each window was last given, so an unchanged report repaints nothing. */
@@ -1116,11 +1140,12 @@ function createWindow(): void {
     ...(restoredWindowState.fullScreen && !offscreen ? { fullscreen: true } : {}),
     minWidth: LUNERI_MIN_SIZE.width,
     minHeight: LUNERI_MIN_SIZE.height,
-    backgroundColor: luneriBackground(applyLuneriTheme(undefined)),
+    ...windowGlass.options(),
     ...luneriTitleBarOptions(process.platform),
     show: false,
     webPreferences: luneriWebPreferences(),
   })
+  windowGlass.made(window)
   mainWindow = window
   windowBackgrounds.set(window, initialBackground)
   window.webContents.on('render-process-gone', () => nativeMenuDispatch.reset(window.webContents))
@@ -1773,6 +1798,7 @@ registerLuneriIpc({
   },
   setTheme: applyLuneriTheme,
   setGrounds: applyLuneriGrounds,
+  glass: (on) => (on === undefined ? windowGlass.state() : windowGlass.set(on)),
   picture: (file) =>
     pictureBySystem(file, (path, size) => nativeImage.createThumbnailFromPath(path, size)),
 })
@@ -1780,6 +1806,7 @@ registerLuneriIpc({
 // A theme change (the interface's choice, or the system's while it follows it) repaints the
 // colour the interface's windows show before and around the page.
 nativeTheme.on('updated', paintLuneriGrounds)
+nativeTheme.on('updated', () => windowGlass.systemChanged())
 
 function appWindows(): BrowserWindow[] {
   const updaterWin = updateProgressWindow?.window()

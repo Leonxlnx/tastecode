@@ -8,6 +8,7 @@ import {
 } from './luneri-channels.js'
 import { isLuneriKeyChord, isLuneriPageCommand, type LuneriKeyChord } from './luneri-menu.js'
 import type { NotificationState } from './notification-state.js'
+import type { WindowGlass } from './window-glass.js'
 
 /**
  * `window.yolren`: what the designer's interface asks of the desktop shell (its
@@ -50,6 +51,11 @@ export type LuneriBridge = {
   terminalMenu(selected: boolean): void
   theme(source: LuneriTheme): Promise<boolean>
   grounds?(colours: { dark?: string; light?: string }): void
+  glass?: {
+    state(): Promise<WindowGlass>
+    set(on: boolean): Promise<WindowGlass>
+    onChange(listener: (glass: WindowGlass) => void): void
+  }
   frame: {
     minimize(): void
     toggleMaximize(): void
@@ -156,7 +162,7 @@ export function createLuneriBridge(): LuneriBridge {
 
   return {
     platform: process.platform,
-    // Native window materials are off in TasteCode: the page paints its own sidebar colour.
+    // Of the shell's own accord the window is plain: `glass` below is what somebody chooses.
     material: 'none',
     connect: () => ipcRenderer.send(C.hostConnect),
     openFolder: async () => {
@@ -213,6 +219,13 @@ export function createLuneriBridge(): LuneriBridge {
     terminalMenu: (selected) => ipcRenderer.send(C.terminalMenu, selected === true),
     theme: async (source) => (await ipcRenderer.invoke(C.theme, source)) === true,
     grounds: (colours) => ipcRenderer.send(C.grounds, colours),
+    glass: {
+      state: async () => (await ipcRenderer.invoke(C.glass)) as WindowGlass,
+      set: async (on) => (await ipcRenderer.invoke(C.glass, on === true)) as WindowGlass,
+      onChange: (listener) => {
+        ipcRenderer.on(C.glassChanged, (_event, glass: unknown) => listener(glass as WindowGlass))
+      },
+    },
     frame: {
       minimize: () => ipcRenderer.send(C.minimize),
       toggleMaximize: () => ipcRenderer.send(C.toggleMaximize),
