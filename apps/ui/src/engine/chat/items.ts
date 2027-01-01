@@ -672,7 +672,8 @@ function rememberRow(row: ToolRow, item: Item, call: ReturnType<typeof parseTool
   const text = Array.isArray(call.args) ? '' : str(call.args?.['text'])
   return {
     ...rest,
-    state: 'failed',
+    // Its title says it already: no "Failed" behind the reason.
+    state: 'done',
     title: TOOL.notRemembered,
     detail: notKeptWords(why.trim()),
     ...(text ? { full: text } : {}),

@@ -75,6 +75,8 @@ export function Memories() {
   /** What was chosen for a new one, for as long as one works in the same project. */
   const [chosen, setChosen] = useState<{ here: string; where: string } | null>(null)
   const where = chosen?.here === here ? chosen.where : here
+  /** Opened from a project: what holds there stands first, right under the field set to it. */
+  const [first, setFirst] = useState<string | null>(null)
   const root = useRef<HTMLDivElement>(null)
 
   const [editingAt, setEditing] = useState<{ id: number; place: string } | null>(null)
@@ -102,12 +104,7 @@ export function Memories() {
     if (!ask) return
     const at = ask.project ?? EVERY
     setChosen({ here, where: at })
-    // Once Settings is there and has put its page to its top.
-    setTimeout(() => {
-      const groups = root.current?.querySelectorAll<HTMLElement>('[data-where]') ?? []
-      for (const group of groups)
-        if (group.dataset['where'] === at) group.scrollIntoView({ block: 'nearest' })
-    }, 60)
+    setFirst(at)
   }, [asked, known, here])
   // Left, nobody can press Undo any more.
   useEffect(() => finishRemoving, [])
@@ -147,13 +144,15 @@ export function Memories() {
   const projects = allProjects(workspace.opened)
   const all = new Map<string, Memory[]>()
   for (const one of memories.list) all.set(placeOf(one), [...(all.get(placeOf(one)) ?? []), one])
-  const groups = [
+  const places = [
     EVERY,
     ...projects.map((one) => one.id),
     ...[...all.keys()]
       .filter((id) => id !== EVERY && !projects.some((one) => one.id === id))
       .sort((a, b) => folderName(a).localeCompare(folderName(b))),
   ].filter((id) => all.has(id))
+  const groups =
+    first !== null && all.has(first) ? [first, ...places.filter((id) => id !== first)] : places
 
   return (
     <div className="f-mem" ref={root} data-off={on ? undefined : ''}>

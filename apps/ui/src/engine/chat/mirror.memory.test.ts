@@ -121,9 +121,9 @@ it('says in plain words why nothing was kept', () => {
   )
   const steps = past.history().items.flatMap((one) => (one.kind === 'tool' ? [one] : []))
   expect(steps.slice(1)).toMatchObject([
-    { state: 'failed', title: 'Not remembered', detail: 'Only your own words are kept.' },
+    { state: 'done', title: 'Not remembered', detail: 'Only your own words are kept.' },
     {
-      state: 'failed',
+      state: 'done',
       title: 'Not remembered',
       detail: 'There is room for 20 in each project. Remove one first.',
     },

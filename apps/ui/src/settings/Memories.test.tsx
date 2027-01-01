@@ -195,12 +195,16 @@ it('takes no new one while it is off, and lets the others be changed', () => {
 })
 
 it('is set to the project it was opened at', () => {
+  const there = { ...DASHES, project: 'E:/site' }
   fake.asked = { project: 'E:/site', n: 1 }
-  show({ list: [SHORT] })
+  show({ list: [SHORT, there] })
   expect(button('Holds for: Site')).toBeTruthy()
+  // Right under the field: nobody has to scroll to what they came for.
+  expect(groups().map(([name]) => name)).toEqual(['Site', 'Every project'])
   act(() => root.render(null))
-  show({ list: [SHORT] })
+  show({ list: [SHORT, there] })
   expect(button('Holds for: App')).toBeTruthy()
+  expect(groups().map(([name]) => name)).toEqual(['Every project', 'Site'])
 })
 
 it('says so when nothing is remembered yet', () => {
