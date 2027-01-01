@@ -247,6 +247,23 @@ describe('where the working line stands', () => {
     }
   })
 
+  it('has the steps, and opens to them, while it waits for you and before it goes on', async () => {
+    const line = () => page.querySelector('.yl-now')!.textContent
+    const did = () => page.querySelector<HTMLElement>('.yl-now__did')!
+    const work = [asked('u1', 'Fix it'), said('x1', 'The rows.'), step('t1'), said('x2', 'On.')]
+    await state('waiting')
+    await history(work)
+    await draw()
+    expect(line()).toBe('Waiting for you· 1 step')
+    await act(() => did().click())
+    expect(did().getAttribute('aria-expanded')).toBe('true')
+    expect(page.querySelector('.yl-work__body [data-item="x1"]')).not.toBeNull()
+    await state('idle', { goesOnSoon: true })
+    await history([...work, ended('turn:t0', { state: 'stopped', ms: 440_000, cut: true })])
+    expect(line()).toBe('Going on in a moment7m 20s· 1 step')
+    expect(did().getAttribute('aria-expanded')).toBe('true')
+  })
+
   it('keeps what you opened under it open as the turn ends and as the agent goes on by itself', async () => {
     const opens = () =>
       page.querySelector('.yl-now__did, .yl-work__head')?.getAttribute('aria-expanded')
