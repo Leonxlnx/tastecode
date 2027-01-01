@@ -9,7 +9,8 @@ export function savePhoneServer(
   save: (server: McpServerConfig) => void,
   vault = { write: writeCredential, remove: removeCredential },
 ) {
-  if (!server.enabled) return save(server)
+  // One that is switched off may carry what it runs, which the computer would then switch on.
+  if (!server.enabled) return save({ id: server.id, enabled: false })
   const transport = server.transport
   if (transport.type !== 'http') throw Error('Set launch commands on your computer.')
   const address = new URL(transport.url)

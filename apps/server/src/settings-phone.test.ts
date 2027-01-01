@@ -75,6 +75,19 @@ it('rejects launch commands, credential references, insecure headers and URL cre
   expect(vault.write).not.toHaveBeenCalled()
 })
 
+it('keeps only the name of a server the phone switches off, never what it would run', () => {
+  const save = vi.fn()
+  for (const transport of [
+    { type: 'stdio', command: 'tool' },
+    { ...http.transport, headers: { Key: { source: 'credential', credentialRef: 'existing' } } },
+  ] as const)
+    savePhoneServer({ id: 'demo', enabled: false, displayName: 'Demo', transport }, save)
+  expect(save.mock.calls).toEqual([
+    [{ id: 'demo', enabled: false }],
+    [{ id: 'demo', enabled: false }],
+  ])
+})
+
 it('retires only the replaced project header from the phone vault', () => {
   const remove = vi.fn()
   const ref = 'mcp.phone.00000000-0000-0000-0000-000000000000'
