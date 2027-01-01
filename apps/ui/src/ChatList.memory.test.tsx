@@ -107,7 +107,8 @@ it('opens a project’s menu by its three dots, and closes it there again', asyn
 })
 
 it('has the same in the menu of a right-click', async () => {
-  await fire(host.querySelector('.yl-cproj')!, 'contextmenu')
+  const web = dots('web').parentElement!.querySelector('.yl-cproj')!
+  await fire(web, 'contextmenu')
   await fire(memory()!, 'click')
   expect(line.showOf).toHaveBeenCalledExactlyOnceWith('E:/web')
 })

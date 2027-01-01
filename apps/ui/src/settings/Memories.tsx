@@ -219,7 +219,11 @@ export function Memories() {
             <Nothing
               of="memory"
               title="Nothing remembered yet"
-              about="Say “from now on” in a chat, or write it above."
+              about={
+                on
+                  ? 'Say “from now on” in a chat, or write it above.'
+                  : 'Turn memory on to have agents remember something.'
+              }
             />
           </div>
         )}
@@ -418,6 +422,7 @@ function SentenceForm({
             label="Holds for"
             value={where}
             width={220}
+            toEnd={false}
             disabled={off}
             options={options}
             onChange={(next) => {

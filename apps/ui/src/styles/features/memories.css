@@ -10,6 +10,10 @@
   opacity: 0.6;
 }
 
+.f-set .f-mem .yl-set__btn.yl-set__pick:disabled {
+  color: var(--nd-text-3);
+}
+
 .f-mem__note {
   font-variant-numeric: tabular-nums;
 }
@@ -22,6 +26,7 @@
 }
 
 .f-mem__group > .yl-set__heading {
+  justify-content: flex-start;
   gap: 7px;
 }
 
@@ -51,14 +56,11 @@
 
 /* ---------- A sentence ---------- */
 
-.f-set__body .f-mem__line {
-  min-height: 38px;
-  padding-block: 5px;
-}
-
 .f-mem__text {
   flex: 1;
   min-width: 0;
+  /* One line is as high as any row; more of them stand apart from the next sentence. */
+  padding-block: 4px;
   color: var(--nd-text);
   font: 400 14px / 20px var(--font-ui);
   overflow-wrap: anywhere;
