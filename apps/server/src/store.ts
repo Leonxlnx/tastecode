@@ -111,7 +111,12 @@ import { SEEN_CHANGES_TABLE, SeenChangeTable } from './seen-changes.js'
 import { SUBAGENT_LIMITS, SUBAGENT_RESTART_LIMIT_MS } from './subagent-limits.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
 import { SupersededEvents, type SupersededCounts } from './superseded-events.js'
-import { THREAD_DELETIONS_TABLE, THREAD_ROW_TABLES, ThreadDeletes } from './thread-deletes.js'
+import {
+  THREAD_DELETIONS_TABLE,
+  THREAD_OUTLIVING_TABLES,
+  THREAD_ROW_TABLES,
+  ThreadDeletes,
+} from './thread-deletes.js'
 import {
   affectsInboxProjection,
   applyInboxProjectionEvent,
@@ -5403,6 +5408,11 @@ export class Store {
     for (const threadId of ids) {
       this.#historyDeltaRuns.delete(threadId)
       this.#historyOrder.forget(threadId)
+          for (const table of THREAD_OUTLIVING_TABLES) {
+            this.#db
+              .prepare(`UPDATE ${table} SET thread_id = NULL WHERE thread_id = ?`)
+              .run(threadId)
+          }
       this.#historyEpochs.delete(threadId)
       this.#ephemeralThreads.delete(threadId)
       this.#forgetReplaySnapshot(threadId)

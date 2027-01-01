@@ -214,3 +214,14 @@ describe('where they are kept', () => {
     expect(store.memories().map((one) => one.projectPath)).toEqual([SITE, undefined])
   })
 })
+  it('names no chat that was deleted the way the window deletes one', () => {
+    const store = new Store(':memory:')
+    const chat = { projectPath: SITE, provider: 'codex' as const, title: 'Chat', pinned: false }
+    store.addThread({ ...chat, id: 'chat', createdAt: 1 })
+    store.addThread({ ...chat, id: 'other', createdAt: 1 })
+    store.addMemory({ text: 'Tabs here.', projectPath: SITE, threadId: 'chat', at: 1 })
+    store.addMemory({ text: 'No em dashes.', threadId: 'other', at: 1 })
+    store.beginThreadDelete('chat')
+    expect(store.memories().map((one) => one.threadId)).toEqual([undefined, 'other'])
+  })
+
