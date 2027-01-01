@@ -261,6 +261,13 @@ describe('the chat column while an answer streams', () => {
     try {
       const state = (now: string) => tell({ type: 'chat.list', chats: [{ ...CHAT, state: now }] })
       await state('idle')
+      // Going straight on by itself it does not fold away in between.
+      await state('running')
+      expect(open()).toBe(true)
+      await tasks('c1')
+      await act(async () => vi.advanceTimersByTime(2000))
+      expect(open()).toBe(true)
+      await state('idle')
       await act(async () => vi.advanceTimersByTime(2000))
       expect(open()).toBe(false)
       await state('running')
