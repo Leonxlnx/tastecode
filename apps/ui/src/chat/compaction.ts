@@ -25,6 +25,8 @@ export type Compaction = {
   detail?: string
   /** What you asked it to keep in mind (`/compact the API notes`). */
   keep?: string
+  /** The agent did it by itself, in the middle of its work: nobody sent `/compact`. */
+  self?: true
 }
 
 type Said = Extract<ChatItem, { kind: 'user' }>
@@ -105,7 +107,7 @@ function kept(item: ChatItem, now: Compaction): Compaction {
 /** A line of the chat that tells of a compaction, as the row that draws it. */
 export function compactionOf(item: Notice): Compaction | undefined {
   const outcome = outcomeOf(item)
-  return outcome && kept(item, { id: item.id, kind: 'compact', ...outcome })
+  return outcome && kept(item, { id: item.id, kind: 'compact', ...outcome, self: true })
 }
 
 /**
