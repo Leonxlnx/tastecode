@@ -54,6 +54,45 @@ function completedTurn(threadId: string): Extract<DomainEvent, { type: 'turn.com
 }
 
 describe('DemoTransport', () => {
+  it('keeps what it is asked to remember, and says why where there is no room', async () => {
+    const ask = async () => {
+      const threadId = await newChat()
+      const sent = transport.request('thread.sendTurn', {
+        threadId,
+        text: 'Remember: no em dashes',
+        clientSubmissionId: `local:${threadId}`,
+      })
+      await call(sent)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(completedTurn(threadId).map((event) => event.status)).toEqual(['completed'])
+      return events.flatMap(({ threadId: of, event }) =>
+        of === threadId && event.type === 'item.completed' ? [event.item] : [],
+      )
+    }
+    const kept = (await ask()).find((item) => item.type === 'notice')
+    expect(kept).toMatchObject({
+      text: 'Remembered for this project: No em dashes',
+      memory: { text: 'No em dashes' },
+    })
+
+    transport.close()
+    transport.server.dispose()
+    transport = new DemoTransport({
+      latencyMs: 1,
+      timing: TIMING,
+      platform: 'linux',
+      memories: 'full',
+    })
+    transport.on('thread.event', (data) => events.push(data))
+    transport.connect()
+    await vi.advanceTimersByTimeAsync(1)
+    const refused = await ask()
+    expect(refused.some((item) => item.type === 'notice')).toBe(false)
+    expect(refused.find((item) => item.type === 'tool_call')?.text).toContain(
+      'Not kept: There is room for 20',
+    )
+  })
+
   it('streams a sent prompt word by word through the normal turn events', async () => {
     const threadId = await newChat()
     const sent = await call(

@@ -629,10 +629,20 @@ export class DemoServer {
       {
         delay: this.#timing.toolMs,
         run: () => {
-          const { id: kept, projectPath } = this.#memories.save({
-            text: wish.text,
-            ...(wish.everywhere ? {} : { projectPath: thread.projectPath }),
-          })
+          let kept: ReturnType<DemoMemories['save']>
+          try {
+            kept = this.#memories.save({
+              text: wish.text,
+              ...(wish.everywhere ? {} : { projectPath: thread.projectPath }),
+            })
+          } catch (error) {
+            const why = (error as Error).message
+            this.#completeItem(thread, run, id, {
+              text: `${call}\nNot kept: ${why} Tell the person.`,
+            })
+            run.steps = this.#answerSteps(thread, run, `I could not keep that. ${why}`)
+            return
+          }
           this.#record(thread, {
             type: 'item.completed',
             item: {
@@ -641,11 +651,15 @@ export class DemoServer {
               type: 'notice',
               status: 'completed',
               text: `Remembered for ${wish.everywhere ? 'every' : 'this'} project: ${wish.text}`,
-              memory: { id: kept, text: wish.text, ...(projectPath ? { projectPath } : {}) },
+              memory: {
+                id: kept.id,
+                text: wish.text,
+                ...(kept.projectPath ? { projectPath: kept.projectPath } : {}),
+              },
               createdAt: this.#now(),
             },
           })
-          this.#completeItem(thread, run, id, { text: `${call}\n{"kept":{"id":${kept}}}` })
+          this.#completeItem(thread, run, id, { text: `${call}\n{"kept":{"id":${kept.id}}}` })
         },
       },
       ...this.#answerSteps(thread, run, 'I will keep to it from now on.'),
