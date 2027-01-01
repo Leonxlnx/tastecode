@@ -96,9 +96,9 @@ it('pairs in one press, renews expired codes and says where it works while liste
       pairing: { uri: 'tastecode://pair?test', expiresAt: Date.now() + 60000 },
     })
     expect(page.querySelector('.f-phone-qr')).toBeTruthy()
-    expect(page.querySelectorAll('.f-phone-steps li')).toHaveLength(3)
+    expect(page.querySelectorAll('.f-where-steps li')).toHaveLength(3)
     expect(page.textContent).not.toContain('192.168.1.15')
-    expect(page.textContent).toContain('the same Wi-Fi as this computerReady')
+    expect(page.textContent).toContain('Nothing to set upReady')
     // No Tailscale: the one line that says what to do is the button that goes there.
     const get = page.querySelector<HTMLButtonElement>('.f-set__go')!
     expect(get.textContent).toContain('sign in to the same account on both')

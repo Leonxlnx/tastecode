@@ -198,6 +198,20 @@ export const HandsetIcon = () => (
   </Solid>
 )
 
+/** A computer: its screen on its foot. */
+export const DeviceIcon = () => (
+  <Solid cut={<path d="M1.2 12.1h13.6" strokeWidth="1.2" />}>
+    <path d="M3.4 2h9.2c1.2 0 2.2 1 2.2 2.2v6.2c0 1.2-1 2.2-2.2 2.2H9.5l.3 1.2h.9a.6.6 0 0 1 0 1.2H5.3a.6.6 0 0 1 0-1.2h.9l.3-1.2H3.4a2.2 2.2 0 0 1-2.2-2.2V4.2C1.2 3 2.2 2 3.4 2Z" />
+  </Solid>
+)
+
+/** One address: a pin on a map. */
+export const PinIcon = () => (
+  <Solid cut={<path d="M8 6.6h.01" strokeWidth="3.6" />}>
+    <path d="M8 1.2a5.4 5.4 0 0 1 5.4 5.4c0 3.6-3.5 6.9-4.8 8a.9.9 0 0 1-1.2 0c-1.3-1.1-4.8-4.4-4.8-8A5.4 5.4 0 0 1 8 1.2Z" />
+  </Solid>
+)
+
 /** At home: the house, its door cut out. */
 export const HouseIcon = () => (
   <Solid cut={<path d="M8 14v-3.4" strokeWidth="2.4" strokeLinecap="butt" />}>
