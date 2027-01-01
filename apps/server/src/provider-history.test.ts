@@ -24,6 +24,7 @@ import { compactHistoryReplay } from './history-replay.js'
 import { orderProviderHistory } from './provider-history-order.js'
 import { createProjectListProjector, type ProjectListState } from './project-list.js'
 import { creatifyNote } from './creatify.js'
+import { pickedNote } from './picked.js'
 import { SUBAGENT_WAKE_END } from './subagent-broker.js'
 import {
   DESIGN_PHASE_MARKER,
@@ -3269,6 +3270,27 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     expect(shown('local-thread', turn('native', `${words}${note}`, 'Done'), typed(words))).toEqual(
       [],
     )
+  })
+
+  it('shows the user’s words without the note on the names picked in them', () => {
+    const names = 'Draw it with $pdf and @Figma'
+    const note = pickedNote([
+      { as: { marker: '$', name: 'pdf' }, skill: 'pdf' },
+      { as: { marker: '@', name: 'Figma' }, server: 'Figma' },
+    ])
+    const creatify = creatifyNote([
+      { name: 'cinetic', summary: 'motion design made in code', file: '/skills/cinetic/SKILL.md' },
+    ])
+    for (const behind of [note, `${creatify}${note}`]) {
+      expect(imported(`${names}${behind}`)).toEqual([
+        ['user', names],
+        ['assistant', 'pineapple'],
+      ])
+      // Sent here, it stands in the chat already: the provider's copy is no second message.
+      expect(
+        shown('local-thread', turn('native', `${names}${behind}`, 'Done'), typed(names)),
+      ).toEqual([])
+    }
   })
 
   it('takes off the earlier conversation a continued chat’s first prompt carried', () => {
