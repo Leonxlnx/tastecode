@@ -66,7 +66,7 @@ export function skillItem(skill: Skill): ResourceItem {
 }
 
 export function serverItem(server: Server, caps: Capabilities): ResourceItem {
-  const { can, detail, name } = serverOf(server, caps)
+  const { can, detail, kind, name } = serverOf(server, caps)
   const waits = server.auth?.status === 'sign_in_required'
   const failed = server.startup?.state === 'failed' ? server.startup.message : undefined
   const off = !server.enabled ? OFF : waits ? SIGN_IN : failed ? FAILED : undefined
@@ -89,7 +89,8 @@ export function serverItem(server: Server, caps: Capabilities): ResourceItem {
     scope: server.scope === 'project' ? 'Project' : 'Personal',
     ...(off ? { off } : {}),
     ...(fix ? { fix } : {}),
-    ...(detail ? { address: detail } : {}),
+    // A command's first word is no address, and would hide the mark its name is known by.
+    ...(kind === 'http' && detail ? { address: detail } : {}),
     // The tools of one that can't be used now can't be either.
     ...(off || server.tools.length === 0
       ? {}

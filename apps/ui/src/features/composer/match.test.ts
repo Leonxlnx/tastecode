@@ -120,6 +120,10 @@ describe('the rows', () => {
     // One more would be as well that row itself, and nothing is hidden by a last group.
     expect(fold(many(5), servers)).toBeNull()
     expect(fold(many(14), [])).toBeNull()
+    // The line that says how to get at the servers would be.
+    expect(
+      foldOf(pickRows(many(14), [], '', new Set()), 'Pick a project to use its MCP servers'),
+    ).toEqual({ at: 4, count: 10 })
   })
 
   it('narrow over all groups, the best match first, and its group with it', () => {

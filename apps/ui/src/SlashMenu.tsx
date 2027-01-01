@@ -434,7 +434,8 @@ export function SlashMenu({
         className="yl-slash__side"
         aria-hidden
         data-closing={!open || undefined}
-        data-empty={!lit || undefined}
+        // A row that says all there is to it needs no card that says it again.
+        data-empty={!lit || (lit.mark !== undefined && !lit.description) || undefined}
       >
         {lit && (
           <div className="yl-slash__side-in">

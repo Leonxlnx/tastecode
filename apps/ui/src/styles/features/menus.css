@@ -114,7 +114,7 @@
   display: inline-block;
   max-width: 100%;
   height: 20px;
-  margin: 0 1px;
+  margin: 1px;
   padding: 0 6px 0 4px;
   overflow: hidden;
   border-radius: calc(6px * var(--th-round, 1));
@@ -124,7 +124,7 @@
   font: 500 13px / 20px var(--font-ui);
   text-overflow: ellipsis;
   white-space: nowrap;
-  vertical-align: bottom;
+  vertical-align: top;
 }
 
 .yl-pick__mark {
@@ -147,8 +147,10 @@
   color: var(--nd-text-2);
 }
 
+/* With no height of its own either, or it would push the name off the words' line. */
 .yl-pick__quiet {
   font-size: 0;
+  line-height: 0;
 }
 
 /* What it is called, where its words say it another way: only drawn, so never copied along. */

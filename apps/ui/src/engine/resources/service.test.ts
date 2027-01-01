@@ -224,6 +224,14 @@ describe('a skill or a server as the box lists it', () => {
     expect(fixes({ startOAuth: false, remove: false })).toEqual([null, null, null, null])
   })
 
+  it('keeps the address a mark is known by, and takes no command for one', () => {
+    const [github] = SERVERS.servers
+    const at = (transport: object) =>
+      serverItem({ ...github!, transport } as typeof github & object, SERVERS.capabilities).address
+    expect(at({ type: 'http', url: 'https://mcp.linear.app/mcp' })).toContain('mcp.linear.app')
+    expect(at({ type: 'stdio', command: 'npx', args: ['@playwright/mcp'] })).toBeUndefined()
+  })
+
   it('keeps an id with a space one name in the words', () => {
     const [github] = SERVERS.servers
     const item = serverItem({ ...github!, id: 'Google Drive' }, SERVERS.capabilities)

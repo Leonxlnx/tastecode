@@ -111,14 +111,15 @@ function atRest(all: readonly Pick[], lately: readonly string[]): Row[] {
 }
 
 /** With nothing typed, a long list of skills would hide that there are servers too: where its
-    rest is folded into one row, and how many that are. null: all of them fit, or nothing
-    follows them. */
-export function foldOf(rows: readonly Row[]): { at: number; count: number } | null {
+    rest is folded into one row, and how many that are. `rest`: the line under the rows, which
+    says what is to be known of the servers. null: all of them fit, or nothing follows them. */
+export function foldOf(rows: readonly Row[], rest = ''): { at: number; count: number } | null {
   const from = rows.findIndex((row) => row.group === GROUPS.skill)
   const skills = rows.filter((row) => row.group === GROUPS.skill).length
   const first = rows[0]?.group === RECENT ? FIRST.few : FIRST.many
   // One more row is as well that skill itself.
-  if (skills <= first + 1 || !rows.some((row) => row.group === GROUPS.server)) return null
+  const follows = rest !== '' || rows.some((row) => row.group === GROUPS.server)
+  if (skills <= first + 1 || !follows) return null
   return { at: from + first, count: skills - first }
 }
 

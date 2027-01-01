@@ -121,7 +121,7 @@ export function useResourceMenu({
   // Nothing there at all, and nothing still coming.
   const bare = rows.length === 0 && !query && !rest
   const byId = new Map(rows.map((row) => [row.token, row]))
-  const fold = query || unfolded ? null : foldOf(rows)
+  const fold = query || unfolded ? null : foldOf(rows, rest)
   const drawn = rows.map((row) => toMenu(row, told?.token === row.token ? told : null))
   const list: MenuRow[] = bare
     ? ADD.map(({ id, name, icon: Icon }) => ({
