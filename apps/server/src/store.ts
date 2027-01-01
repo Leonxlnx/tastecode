@@ -44,6 +44,7 @@ import type {
   DomainEvent,
   Item,
   JsonValue,
+  Memory,
   ProfileStats,
   ProviderContextSettingsMap,
   ProviderId,
@@ -141,6 +142,8 @@ const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
 const SCHEDULES_SETTING = 'schedules'
 /** The user's saved prompts, as `SavedPrompts` keeps them. */
 const SAVED_PROMPTS_SETTING = 'saved-prompts'
+/** 'off' while agents are told no memory; they are, unless the person switched it off. */
+const MEMORY_SETTING = 'memory'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
 const SUBAGENT_RESTART_SETTING = 'subagent-continue-after-restart'
@@ -823,6 +826,18 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value TEXT NOT NULL
 );
 
+-- The sentences every agent is told (memories.ts). An id is never given twice: a line in a chat
+-- and the agents name a sentence by it. project_path NULL: every project. thread_id: the chat it
+-- was said in, for as long as there is one.
+CREATE TABLE IF NOT EXISTS memories (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  text         TEXT NOT NULL,
+  project_path TEXT,
+  thread_id    TEXT REFERENCES threads(id) ON DELETE SET NULL,
+  created_at   INTEGER NOT NULL,
+  changed_at   INTEGER NOT NULL
+);
+
 -- Provider accounts beyond the CLI's own. The default account gets a row only
 -- for a label or identity of its own. A managed account's folder is derived
 -- from the data folder, so only a folder the user brought is stored in home.
@@ -946,6 +961,14 @@ type MigrationRow = { name: string }
 /** Who spent a usage report, as its usage_events row recorded it. */
 type UsageOwner = { provider: string; account_id: string | null }
 type ProjectRow = { path: string; name: string; pinned: SqliteInteger; created_at: SqliteInteger }
+type MemoryRow = {
+  id: SqliteInteger
+  text: string
+  project_path: string | null
+  thread_id: string | null
+  created_at: SqliteInteger
+  changed_at: SqliteInteger
+}
 type ProviderAccountRow = {
   provider: ProviderId
   id: string
@@ -2529,6 +2552,9 @@ export class Store {
            WHERE project_path = ?`,
         )
         .run(checkout, projectPath, checkout)
+      this.#db
+        .prepare('UPDATE memories SET project_path = ? WHERE project_path = ?')
+        .run(projectPath, checkout)
       this.#db.prepare(`DELETE FROM projects WHERE path = ?`).run(checkout)
     })
     this.#threadCache.clear()
@@ -4789,6 +4815,65 @@ export class Store {
 
   setSavedPrompts(value: string): void {
     this.#writeAppSetting.run(SAVED_PROMPTS_SETTING, value)
+  }
+
+  /** What the person wants every agent to hold to, of every project, in the order it was kept. */
+  memories(): Memory[] {
+    return sqliteRows<MemoryRow>(this.#db.prepare('SELECT * FROM memories ORDER BY id')).map(
+      toMemory,
+    )
+  }
+
+  addMemory(memory: {
+    text: string
+    projectPath?: string | undefined
+    threadId?: string | undefined
+    at: number
+  }): Memory {
+    const { text, projectPath, threadId, at } = memory
+    return toMemory(
+      requiredSqliteRow<MemoryRow>(
+        this.#db.prepare(
+          `INSERT INTO memories (text, project_path, thread_id, created_at, changed_at)
+           VALUES (?, ?, ?, ?, ?) RETURNING *`,
+        ),
+        text,
+        projectPath ?? null,
+        threadId ?? null,
+        at,
+        at,
+      ),
+    )
+  }
+
+  /** Undefined when there is none of this id. */
+  changeMemory(
+    id: number,
+    change: { text: string; projectPath?: string | undefined; at: number },
+  ): Memory | undefined {
+    const row = sqliteRow<MemoryRow>(
+      this.#db.prepare(
+        'UPDATE memories SET text = ?, project_path = ?, changed_at = ? WHERE id = ? RETURNING *',
+      ),
+      change.text,
+      change.projectPath ?? null,
+      change.at,
+      id,
+    )
+    return row && toMemory(row)
+  }
+
+  /** Whether there was one. */
+  removeMemory(id: number): boolean {
+    return Number(this.#db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes) > 0
+  }
+
+  memoryOn(): boolean {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, MEMORY_SETTING)?.value !== 'off'
+  }
+
+  setMemoryOn(on: boolean): void {
+    this.#writeAppSetting.run(MEMORY_SETTING, on ? 'on' : 'off')
   }
 
   /** The last good model list per source, as `ModelListCache` serialized it. */
@@ -9830,6 +9915,17 @@ function toProject(row: ProjectRow): StoredProject {
     name: row.name,
     pinned: row.pinned === 1,
     createdAt: Number(row.created_at),
+  }
+}
+
+function toMemory(row: MemoryRow): Memory {
+  return {
+    id: Number(row.id),
+    text: row.text,
+    ...(row.project_path === null ? {} : { projectPath: row.project_path }),
+    ...(row.thread_id === null ? {} : { threadId: row.thread_id }),
+    createdAt: Number(row.created_at),
+    changedAt: Number(row.changed_at),
   }
 }
 

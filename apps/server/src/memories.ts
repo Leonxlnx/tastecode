@@ -1,0 +1,130 @@
+import { MEMORIES_MAX, type Memories, type Memory } from '@harness/contracts'
+import { holdsSecret } from './feedback-redact.js'
+import { folderKey } from './provider-history.js'
+import type { Store } from './store.js'
+
+const GONE = 'This one is not remembered any more.'
+
+export interface MemoryBookHost {
+  store: Pick<
+    Store,
+    'memories' | 'addMemory' | 'changeMemory' | 'removeMemory' | 'memoryOn' | 'setMemoryOn'
+  >
+  /** The path of the project a folder is, whatever its spelling; the folder itself when it is none. */
+  project(folder: string): string
+  /** Whether the folder of a project is not there any more, as far as anyone has looked. */
+  folderGone(projectPath: string): boolean
+  changed(memories: Memories): void
+}
+
+/**
+ * What the person wants every agent to hold to: short sentences, for one project or for every
+ * one. Agents are told all of them (memory-note.ts), which is why there is only so much room.
+ */
+export class MemoryBook {
+  readonly #host: MemoryBookHost
+
+  constructor(host: MemoryBookHost) {
+    this.#host = host
+  }
+
+  get on(): boolean {
+    return this.#host.store.memoryOn()
+  }
+
+  list(): Memories {
+    return {
+      on: this.on,
+      memories: this.#host.store.memories().map((memory) => ({
+        ...memory,
+        ...(memory.projectPath !== undefined && this.#host.folderGone(memory.projectPath)
+          ? { folderGone: true as const }
+          : {}),
+      })),
+    }
+  }
+
+  /** What holds in a project, in the order agents are told it: for every project first. */
+  of(projectPath: string): Memory[] {
+    if (!this.on) return []
+    const all = this.#host.store.memories()
+    const everywhere = all.filter((memory) => memory.projectPath === undefined)
+    if (everywhere.length === all.length) return all
+    const here = this.#key(projectPath)
+    return [
+      ...everywhere,
+      ...all.filter((one) => one.projectPath !== undefined && this.#key(one.projectPath) === here),
+    ]
+  }
+
+  /** Keeps a new one, or changes the one `id` names: its words, and the project it holds for. */
+  save(request: {
+    id?: number | undefined
+    text: string
+    projectPath?: string | undefined
+    /** The chat it was said in. */
+    threadId?: string | undefined
+  }): Memory {
+    const { id, text, threadId } = request
+    const { store, project } = this.#host
+    const all = store.memories()
+    const before = all.find((memory) => memory.id === id)
+    if (id !== undefined && !before) throw new Error(GONE)
+    if (id === undefined && !this.on) throw new Error('Memory is off. Turn it on first.')
+    if (holdsSecret(text))
+      throw new Error(
+        'This looks like a key or a password. Every agent would be told it, so it is not kept.',
+      )
+    const projectPath = request.projectPath === undefined ? undefined : project(request.projectPath)
+    const key = this.#key(projectPath)
+    const beside = all.filter((one) => one !== before && this.#key(one.projectPath) === key)
+    const same = before ? undefined : beside.find((memory) => memory.text === text)
+    if (same) return same
+    // One that stays where it is takes no more room, also where a merge brought in too many.
+    const stays = before !== undefined && this.#key(before.projectPath) === key
+    if (!stays && beside.length >= MEMORIES_MAX)
+      throw new Error(
+        key === undefined
+          ? `There is room for ${MEMORIES_MAX} that hold for every project. Remove one first.`
+          : `There is room for ${MEMORIES_MAX} in each project. Remove one first.`,
+      )
+    const at = Date.now()
+    const kept = before
+      ? store.changeMemory(before.id, { text, projectPath, at })
+      : store.addMemory({ text, projectPath, threadId, at })
+    if (!kept) throw new Error(GONE)
+    this.#tell()
+    return kept
+  }
+
+  remove(id: number): void {
+    if (this.#host.store.removeMemory(id)) this.#tell()
+  }
+
+  setOn(on: boolean): void {
+    if (on === this.on) return
+    this.#host.store.setMemoryOn(on)
+    this.#tell()
+  }
+
+  /** The folders they hold for, each once: someone has to look whether they are still there. */
+  folders(): string[] {
+    return [...new Set(this.#host.store.memories().flatMap(({ projectPath }) => projectPath ?? []))]
+  }
+
+  /** A folder went or came back. */
+  foldersChanged(): void {
+    if (this.folders().length > 0) this.#tell()
+  }
+
+  #tell(): void {
+    this.#host.changed(this.list())
+  }
+
+  /** What tells one project from another; undefined stands for every project. */
+  #key(folder: string): string
+  #key(folder: string | undefined): string | undefined
+  #key(folder: string | undefined): string | undefined {
+    return folder === undefined ? undefined : folderKey(this.#host.project(folder))
+  }
+}
