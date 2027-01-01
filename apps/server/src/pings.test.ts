@@ -7,7 +7,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentToolsEndpoint, type AgentToolsBroker } from './agent-tools-mcp.js'
 import { AppCommandCoordinator, AppCommandError } from './app-commands.js'
-import { asksToPing, PING_EVERY_MS, Pings, pingWords } from './pings.js'
+import { needsNoYes, PING_EVERY_MS, Pings, pingWords } from './pings.js'
 
 const wrote = (id: string): DomainEvent => ({
   type: 'item.completed',
@@ -186,17 +186,19 @@ describe('the windows a ping goes to', () => {
   })
 })
 
-it('asks nobody for a yes to the app’s own ping, and to nothing else', () => {
+it('asks nobody for a yes to the app’s own ping and memory, and to nothing else', () => {
   const ask = (reason: string, kind = 'permissions') =>
     ({ id: '1', kind, reason }) as ApprovalRequest
-  expect(asksToPing(ask('mcp__tastecode__ping_user\n{"message":"Hi"}'))).toBe(true)
-  expect(asksToPing(ask('tastecode.ping_user'))).toBe(true)
-  expect(asksToPing(ask('mcp__other__ping_user\n{}'))).toBe(false)
-  expect(asksToPing(ask('mcp__tastecode__start_thread\nmcp__tastecode__ping_user'))).toBe(false)
-  expect(asksToPing(ask('mcp__tastecode__ping_user', 'command'))).toBe(false)
+  expect(needsNoYes(ask('mcp__tastecode__ping_user\n{"message":"Hi"}'))).toBe(true)
+  expect(needsNoYes(ask('tastecode.ping_user'))).toBe(true)
+  expect(needsNoYes(ask('mcp__tastecode__remember\n{"text":"No em dashes"}'))).toBe(true)
+  expect(needsNoYes(ask('mcp__other__ping_user\n{}'))).toBe(false)
+  expect(needsNoYes(ask('mcp__memory__remember\n{}'))).toBe(false)
+  expect(needsNoYes(ask('mcp__tastecode__start_thread\nmcp__tastecode__ping_user'))).toBe(false)
+  expect(needsNoYes(ask('mcp__tastecode__ping_user', 'command'))).toBe(false)
   // A plan's words are the agent's own, and a yes to them lets it build.
   const plan = { ...ask('mcp__tastecode__ping_user\n1. Delete it'), path: 'Exit plan mode' }
-  expect(asksToPing(plan)).toBe(false)
+  expect(needsNoYes(plan)).toBe(false)
 })
 
 describe('the tool', () => {

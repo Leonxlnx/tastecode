@@ -238,7 +238,7 @@ import {
 } from './agent-tools-mcp.js'
 import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
 import { BROWSER_TURN_SITE, BrowserTurnGrants } from './browser-turn-grant.js'
-import { asksToPing, pingWords, type Ping, type PingAnswer } from './pings.js'
+import { needsNoYes, pingWords, type Ping, type PingAnswer } from './pings.js'
 import type { ComputerDriver } from './computer-use/driver.js'
 import type { ComputerUseIndicator } from './computer-use/indicator.js'
 import {
@@ -11607,9 +11607,10 @@ export class Orchestrator {
     // A further Browser step of a turn whose first Browser step the user allowed, on the same
     // site: answered here, without a card (browser-turn-grant.ts says what still asks).
     // A ping asks nobody: the question would call the person to ask whether they may be called.
+    // Nor does remember: it keeps only the words the person just typed, and the chat says so.
     if (
       event.type === 'approval.requested' &&
-      ((asksToPing(event.request) && this.#browserGrants.first(threadId, event.request.id)) ||
+      ((needsNoYes(event.request) && this.#browserGrants.first(threadId, event.request.id)) ||
         this.#browserGrants.covers(threadId, this.#activeTurnIds.get(threadId), event.request))
     ) {
       const id = event.request.id
