@@ -79,6 +79,27 @@ describe('a thought', () => {
     expect(host.querySelector('.yl-tl__thought')!.textContent).toBe('First the store.… and more')
   })
 
+  it('folds into the line of its stretch as soon as a step begins after it', () => {
+    const inSight = () =>
+      [...host.querySelectorAll('.yl-tl__row')]
+        .filter((one) => !one.closest('.yl-acc:not([data-open])'))
+        .map((one) => one.textContent)
+    const done = [read('r1'), read('r2'), thought('t5', { ms: 6000, text: 'So.' })]
+    draw(done, true)
+    expect(inSight()).toEqual(['Read 2 files', 'Thought for 6s'])
+    // It runs, and has a row of its own only once it takes a while.
+    const runs: Tool = { ...read('r3'), state: 'running', at: Date.now() }
+    draw([...done, runs], true)
+    expect(inSight()).toEqual(['Read 2 files'])
+    draw([...done, { ...runs, at: Date.now() - 9000 }], true)
+    expect(inSight()).toEqual(['Read 2 files', expect.stringMatching(/^Readr3\.ts/)])
+    // One step and the thought that led to it are one line as well.
+    draw([thought('t6', { ms: 3000, text: 'Hm.' }), read('r4'), { ...runs, id: 'r5' }], true)
+    expect(inSight()).toEqual(['Read 1 file'])
+    draw([thought('t7', { ms: 3000, text: 'Hm.' })], false)
+    expect(inSight()).toEqual(['Thought for 3s'])
+  })
+
   it('has no row without words, and none while thinking is hidden', () => {
     draw([thought('t3', { ms: 5000 }), read('r3')])
     expect(rows()).toEqual(['Read'])

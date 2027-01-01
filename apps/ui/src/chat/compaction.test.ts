@@ -220,6 +220,18 @@ describe('a compaction among the rows', () => {
     expect(lineAfter(going.rows, 0)).toBe('c')
   })
 
+  it('is part of the work where the agent did it by itself, in whatever words', () => {
+    // A saved chat of another app, in words the server does not use: no kind is known.
+    const own = notice('n', 'Context compacted')
+    const list = [user('u1', 'Go'), own, tool('s1'), text('w', 'One more look'), tool('s2')]
+    const { rows } = chatRowsOf([...list, text('a', 'All done'), end('t')])
+    expect(kinds(rows)).toEqual(['u1', 'work', 'a', 't'])
+    const [work] = rows.filter((row) => row.kind === 'work')
+    expect(kinds(work!.rows)).toEqual(['n', 'steps', 'w', 'steps'])
+    // The line of the turn stands under your message, not under the compaction.
+    expect(lineAfter(chatRowsOf(list, true).rows, 0)).toBe('u1')
+  })
+
   it('has no second line over one that failed', () => {
     const { rows } = chatRowsOf([user('c', '/compact'), end('t', { state: 'failed' })])
     expect(kinds(rows)).toEqual(['c', 't'])
