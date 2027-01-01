@@ -210,14 +210,21 @@ describe('where they are kept', () => {
 
   it('opens a database from before there were any', () => {
     const file = databaseFile()
-    new Store(file).close()
+    const before = new Store(file)
+    const chat = { projectPath: SITE, provider: 'codex' as const, title: 'Chat', pinned: false }
+    before.addThread({ ...chat, id: 'chat', createdAt: 1 })
+    before.close()
     const old = new DatabaseSync(file)
-    old.exec('DROP TABLE memories')
+    old.exec('DROP TABLE memories; ALTER TABLE threads DROP COLUMN memory_told')
     old.close()
     const store = new Store(file)
     cleanups.push(() => store.close())
     expect(store.memories()).toEqual([])
     expect(store.memoryOn()).toBe(true)
+    // Its chats were never told anything, and can be from now on.
+    expect(store.memoryTold('chat')).toBe('')
+    store.noteMemoryTold('chat', 'abc')
+    expect(store.memoryTold('chat')).toBe('abc')
   })
 
   it('outlives the chat it was said in, and its project on the list', () => {
