@@ -22,8 +22,7 @@ import { startWindowsScript, writeWindowsScript } from './windows-script.js'
  *
  * Such a window takes the front as it opens, and with it what the person types. Windows gives the
  * front back only once the window is hidden, and not at all when a program puts its hidden
- * console in front. Windows refuses a helper that asks for the front, but not the program the
- * person typed in last, so the helper asks the window that had the front to take it again.
+ * console in front. The helper itself may not give it, so the window that had it takes it again.
  *
  * Where Windows Terminal stands in for the console, its window is not the program's. The helper
  * hides it once every program in it is such a one, so never one with a tab of the person's.
@@ -68,6 +67,7 @@ public static class HiddenConsoles {
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint which);
   [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int how);
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
   [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr window, uint key, byte alpha, uint flags);
   [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int id);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
@@ -170,21 +170,28 @@ public static class HiddenConsoles {
     return marked ? '1' : ' ';
   }
 
-  // The last window in front that is not an agent's.
+  // The window that was in front before one of an agent's, or none if that is not certain.
   static IntPtr before = IntPtr.Zero;
 
-  static void Remember() {
+  static bool Ours(IntPtr window) {
+    return asked.ContainsKey(window) || terminals.Contains(window) || ClassOf(window) == Classic && IsAgents(window);
+  }
+
+  static void Remember(IntPtr window) {
     IntPtr now = GetForegroundWindow();
-    if (now == IntPtr.Zero || asked.ContainsKey(now) || terminals.Contains(now)) return;
-    if (ClassOf(now) != Classic || !IsAgents(now)) before = now;
+    if (now != IntPtr.Zero && !Ours(now)) before = now;
+    // It came to the front and has lost it again already.
+    else if (now != window && !Ours(window)) before = IntPtr.Zero;
   }
 
   /// Hides a window of an agent's. If it is in front, the window before it comes back.
   static void Hide(IntPtr window, uint what) {
     if (GetForegroundWindow() == window) {
-      // SC_HOTKEY: that window itself asks for the front. Windows lets it, unless the person has
-      // turned to another program.
-      if (IsWindowVisible(before)) PostMessageW(before, 0x112, (IntPtr)0xF150, before);
+      // SC_HOTKEY: that window takes the front itself. Not if it is busy now, or it would do so
+      // when the person has long turned to another one.
+      IntPtr unused;
+      if (IsWindowVisible(before) && SendMessageTimeoutW(before, 0, IntPtr.Zero, IntPtr.Zero, 2, 20, out unused) != IntPtr.Zero)
+        PostMessageW(before, 0x112, (IntPtr)0xF150, before);
       // Else Windows gives the front back, but only when a window goes that was shown.
       if (what == Front) ShowWindowAsync(window, 8);
     }
@@ -195,7 +202,7 @@ public static class HiddenConsoles {
     if (part != 0 || window == IntPtr.Zero) return;
     string kind = ClassOf(window);
     if (kind == Terminal && what != Created) Ask(window);
-    if (what == Front) Remember();
+    if (what == Front) Remember(window);
     // A window's id is given out again.
     if (what == Created && (kind == Classic || kind == Tab)) agents.Remove(window);
     if (kind != Classic || !IsAgents(window)) return;
@@ -222,11 +229,15 @@ public static class HiddenConsoles {
         all = IsAgents(shown) && all;
         return true;
       }, IntPtr.Zero);
+      bool known = any || --asked[window] <= 0;
+      if (known) asked.Remove(window);
       if (any && all) {
         Hide(window, Shown);
         if (!terminals.Contains(window)) terminals.Add(window);
-      } else if ((any || asked[window] == 1) && GetForegroundWindow() == window) before = window;
-      if (any || --asked[window] <= 0) asked.Remove(window);
+      } else if (known) {
+        if (any) terminals.Remove(window);
+        Remember(window);
+      }
     }
     foreach (IntPtr window in terminals.ToArray()) {
       if (asked.ContainsKey(window) || IsWindowVisible(window)) continue;
@@ -261,7 +272,7 @@ public static class HiddenConsoles {
       if ((kind == Classic || kind == Tab) && Started(ProcessOf(window)) < since) agents[window] = false;
       return true;
     }, IntPtr.Zero);
-    Remember();
+    Remember(IntPtr.Zero);
     EnumWindows(delegate(IntPtr window, IntPtr unused) {
       if (IsWindowVisible(window)) Seen(IntPtr.Zero, Shown, window, 0, 0, 0, 0);
       return true;
