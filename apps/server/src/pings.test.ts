@@ -34,6 +34,17 @@ describe('how often a chat pings', () => {
     await vi.advanceTimersByTimeAsync(20_000)
     await expect(pings.ping('a', { message: 'Two', why: 'ready' })).resolves.toEqual({
       outcome: 'later',
+
+  it('leave no markup to a system that would draw it, and are none where nothing is seen', () => {
+    expect(
+      pingWords('<b>Done</b><br/><a href="http://127.0.0.1:1">look</a> <img src="file:///x">'),
+    ).toBe('Done look')
+    expect(pingWords('Up <<b>img src="file:///x">')).toBe('Up')
+    expect(pingWords('<<b>b>'.repeat(600) + 'x').length).toBeLessThanOrEqual(160)
+    expect(pingWords('a < b, c > d, Map<string, number>')).toBe('a < b, c > d, Map<string, number>')
+    expect(pingWords('\u200b\u2060\ufeff')).toBe('')
+    expect(pingWords('\u{1f469}\u200d\u{1f4bb} done')).toBe('\u{1f469}\u200d\u{1f4bb} done')
+  })
       note: expect.stringContaining('in 40 s'),
     })
     await pings.ping('a', { message: 'Three', why: 'needs' })

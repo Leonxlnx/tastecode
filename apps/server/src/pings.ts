@@ -50,8 +50,16 @@ const WENT_OUT: ReadonlySet<PingOutcome> = new Set([
 
 /** A ping as plain words on one line, no longer than a notification shows. Nothing: it says none. */
 export function pingWords(message: string): string {
-  const line = message
-    .slice(0, 4_000)
+/** The tags some Linux desktops draw in a notification: a link or a picture there is no plain word. */
+const TAGS = /<\/?(?:a|b|br|code|div|em|font|i|img|li|p|pre|s|span|strong|u|ul)(?:\s[^<>]*)?\/?>/gi
+
+function withoutTags(text: string): string {
+  const plain = text.replace(TAGS, (tag) => (/^<\/?(?:br|div|li|p|ul)/i.test(tag) ? ' ' : ''))
+  // One taken out of another can leave a third.
+  return plain === text ? text : withoutTags(plain)
+}
+
+  const line = withoutTags(message.slice(0, 4_000))
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\*\*|__|~~|`/g, '')
     // Marks that turn the direction of text could make it read as something else.
@@ -60,6 +68,8 @@ export function pingWords(message: string): string {
     .trim()
   if (line.length <= PING_MAX) return line
   const cut = line.slice(0, PING_MAX - 1)
+  // Only marks nobody sees would be an empty notification.
+  if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(line)) return ''
   const space = cut.lastIndexOf(' ')
   // Whole words, and never half of a surrogate pair.
   const whole = space > PING_MAX / 2 ? cut.slice(0, space) : cut
