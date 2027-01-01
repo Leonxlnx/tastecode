@@ -293,8 +293,71 @@ describe('phone access', () => {
     }
   })
 
+  describe('turned on by the code button alone', () => {
+    const off = { enabled: false, listening: false }
+    const on = { enabled: true, listening: true }
+    /** The same computer after the app was closed. */
+    const restarted = async ({ access, state }: Harness) => {
+      await access.close()
+      const again = harness({ stored: state.value ?? '' })
+      await again.access.resume()
+      return again.access.status()
+    }
+
+    it('goes off again when the code is cancelled or runs out', async () => {
+      const cancelled = harness()
+      await cancelled.access.startPairing()
+      expect(await cancelled.access.cancelPairing()).toMatchObject(off)
+      expect(cancelled.changes.at(-1)).toMatchObject(off)
+      expect(await restarted(cancelled)).toMatchObject(off)
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const { access } = harness()
+        await access.startPairing()
+        vi.advanceTimersByTime(10 * 60_000)
+        await vi.waitFor(() => expect(access.status()).toMatchObject(off))
+        expect(access.status().pairingExpiresAt).toBeUndefined()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('is off at the next start when the app closes with the code still open', async () => {
+      const open = harness()
+      await open.access.startPairing()
+      expect(open.access.status()).toMatchObject(on)
+      expect(await restarted(open)).toMatchObject(off)
+    })
+
+    it('goes off when no code could be made', async () => {
+      const { access } = harness({ networkInterfaces: () => ({}) })
+      await expect(access.startPairing()).rejects.toThrow(/not on a network/)
+      expect(access.status()).toMatchObject(off)
+    })
+
+    it('stays on once a phone used the code, or the person turned it on', async () => {
+      const used = harness()
+      const { pairing, status } = await used.access.startPairing()
+      const { key, secret } = payloadOf(pairing.uri)
+      const phone = generateNoiseKeyPair()
+      await link(status.port, key, phone, { v: 1, name: 'Phone', pair: secret })
+      // Another code, unused this time: the phone keeps its way in.
+      await used.access.startPairing()
+      expect(await used.access.cancelPairing()).toMatchObject(on)
+      expect(JSON.parse(used.state.value ?? '')).toMatchObject({ enabled: true })
+
+      const chosen = harness()
+      await chosen.access.startPairing()
+      await chosen.access.setEnabled(true)
+      expect(await chosen.access.cancelPairing()).toMatchObject(on)
+      expect(await restarted(chosen)).toMatchObject(on)
+    })
+  })
+
   it('requires fresh key confirmation before registering a phone or spending a code', async () => {
     const { access, links } = harness()
+    await access.setEnabled(true)
     const { pairing, status } = await access.startPairing()
     const payload = payloadOf(pairing.uri)
     const phone = generateNoiseKeyPair()
@@ -660,7 +723,7 @@ describe('phone access in a build without it', () => {
     const listen = vi.spyOn(Server.prototype, 'listen')
     const { access, state, changes } = harness({ available: false, stored: leftOn })
 
-    expect(access.cancelPairing()).toMatchObject({ available: false, listening: false })
+    expect(await access.cancelPairing()).toMatchObject({ available: false, listening: false })
     expect(access.removeDevice('d1').devices).toEqual([])
     const off = await access.setEnabled(false)
     expect(off).toMatchObject({ available: false, enabled: false, listening: false })

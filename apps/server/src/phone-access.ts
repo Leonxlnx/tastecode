@@ -342,6 +342,11 @@ export class PhoneAccess {
   /** `before` is the code this one replaced because an address changed. */
   #pairing: { secretHash: Buffer; before?: Buffer; expiresAt: number } | undefined
   #pairingTimer: ReturnType<typeof setTimeout> | undefined
+  /**
+   * Access was off and is on for the open code alone. It is never saved as on, and goes off
+   * with the code unless a phone uses it or the person turns access on.
+   */
+  #onlyForCode = false
   #replays = new Map<string, PhoneReplay>()
   #links = new Map<string, Set<PhoneLinkSocket>>()
   #routes = new WeakMap<PhoneLinkSocket, 'lan' | 'tailscale'>()
@@ -485,6 +490,7 @@ export class PhoneAccess {
   async setEnabled(enabled: boolean): Promise<PhoneAccessStatus> {
     if (enabled) this.#requireAvailable()
     if (!enabled) {
+      this.#onlyForCode = false
       this.#state.enabled = false
       await this.#stop()
       this.#changed()
@@ -492,7 +498,8 @@ export class PhoneAccess {
       return this.status()
     }
     if (this.#dirty) this.#save()
-    if (this.#state.enabled !== enabled) {
+    if (!this.#state.enabled || this.#onlyForCode) {
+      this.#onlyForCode = false
       this.#state = { ...this.#state, enabled }
       this.#save()
     }
@@ -505,14 +512,23 @@ export class PhoneAccess {
     this.#requireAvailable()
     if (this.#dirty) this.#save()
     if (!this.#state.enabled) {
+      this.#onlyForCode = true
       this.#state = { ...this.#state, enabled: true }
-      this.#save()
     }
-    await this.#start()
-    if (!this.#listening) throw new Error(this.#error ?? 'Phone access could not start')
-    const hosts = this.hosts()
-    if (hosts.length === 0) {
-      throw new Error('This computer is not on a network. Connect it to your Wi-Fi and try again.')
+    let hosts: string[]
+    try {
+      await this.#start()
+      if (!this.#listening) throw new Error(this.#error ?? 'Phone access could not start')
+      hosts = this.hosts()
+      if (hosts.length === 0) {
+        throw new Error(
+          'This computer is not on a network. Connect it to your Wi-Fi and try again.',
+        )
+      }
+    } catch (error) {
+      // A code still on screen keeps what it has.
+      if (!this.#pairing) await this.#endPairing()
+      throw error
     }
     const secret = randomBytes(32).toString('base64url')
     const expiresAt = Date.now() + PAIRING_TTL_MS
@@ -521,7 +537,7 @@ export class PhoneAccess {
     const before = this.#pairing?.secretHash
     this.#pairing = { secretHash: digest(secret), ...(before ? { before } : {}), expiresAt }
     clearTimeout(this.#pairingTimer)
-    this.#pairingTimer = setTimeout(() => this.#closePairing(), PAIRING_TTL_MS)
+    this.#pairingTimer = setTimeout(() => void this.#endPairing(), PAIRING_TTL_MS)
     this.#pairingTimer.unref()
     const payload: PhonePairingPayload = {
       v: PHONE_LINK_VERSION,
@@ -536,9 +552,21 @@ export class PhoneAccess {
     return { status: this.status(), pairing: { uri: pairingUri(payload), expiresAt } }
   }
 
-  cancelPairing(): PhoneAccessStatus {
-    this.#closePairing()
+  async cancelPairing(): Promise<PhoneAccessStatus> {
+    await this.#endPairing()
     return this.status()
+  }
+
+  /** The code ends unused, and with it what was turned on for it alone. */
+  async #endPairing(): Promise<void> {
+    if (!this.#onlyForCode) {
+      this.#closePairing()
+      return
+    }
+    this.#onlyForCode = false
+    this.#state = { ...this.#state, enabled: false }
+    await this.#stop()
+    this.#changed()
   }
 
   #expire() {
@@ -686,8 +714,9 @@ export class PhoneAccess {
 
   #save(): void {
     this.#state = { ...this.#state, version: STATE_VERSION }
+    const enabled = this.#state.enabled && !this.#onlyForCode
     try {
-      this.#store.setPhoneAccessState(JSON.stringify(this.#state))
+      this.#store.setPhoneAccessState(JSON.stringify({ ...this.#state, enabled }))
       this.#dirty = false
     } catch {
       this.#dirty = true
@@ -994,6 +1023,7 @@ export class PhoneAccess {
       (sameSecret(pairing.secretHash, hello.pair) ||
         (pairing.before !== undefined && sameSecret(pairing.before, hello.pair)))
     if (known) {
+      if (validCode) this.#onlyForCode = false
       this.#updateDevice(known.id, { name, lastSeenAt: now })
       if (validCode) this.#closePairing()
       return { v, ok: true, deviceId: known.id, serverName: this.#name() }
@@ -1016,6 +1046,7 @@ export class PhoneAccess {
     this.#store.setPhoneAccessState(JSON.stringify(next))
     this.#state = next
     // One code pairs one phone.
+    this.#onlyForCode = false
     this.#pairing = undefined
     clearTimeout(this.#pairingTimer)
     return { v, ok: true, deviceId: device.id, serverName: this.#name() }

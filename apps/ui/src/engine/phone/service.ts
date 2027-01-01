@@ -9,9 +9,9 @@
  * paired; a code goes when the server's word no longer has it open. Two things the classic
  * left out: a code that runs out says so (`expired`), and a code another window replaced is
  * dropped here instead of being shown dead. A code carries this computer's addresses: when one
- * comes or goes while it is shown (Wi-Fi joined, Tailscale signed in) it is made anew in place. After an ask that fails, how phone access stands
- * is read again, because the server may have changed part of it (asking for a code turns
- * access on before it can fail).
+ * comes or goes while it is shown (Wi-Fi joined, Tailscale signed in) it is made anew in place.
+ * After an ask that fails, how phone access stands is read again, because the server may have
+ * changed part of it.
  */
 import type { ClientMessage, PhoneState } from '@yolren/contracts'
 import type { PhoneAccessStatus, ServerPairing } from '../core/dev-phone'
