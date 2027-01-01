@@ -150,10 +150,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [ui, server, rest]
-    name: tests ${{ matrix.part }}
+        include:
+          - { part: ui, shard: 1/2 }
+          - { part: ui, shard: 2/2 }
+          - { part: server, shard: 1/4 }
+          - { part: server, shard: 2/4 }
+          - { part: server, shard: 3/4 }
+          - { part: server, shard: 4/4 }
+          - { part: rest, shard: 1/1 }
+    name: tests ${{ matrix.part }} ${{ matrix.shard }}
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
@@ -167,11 +174,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
       - if: matrix.part == 'ui'
-        run: pnpm --filter "@harness/ui" test
+        run: pnpm --filter "@harness/ui" exec vitest run --shard=${{ matrix.shard }}
         env:
           VITEST_MAX_WORKERS: 2
       - if: matrix.part == 'server'
-        run: pnpm --filter "@harness/server" test
+        run: pnpm --filter "@harness/server" exec vitest run --testTimeout=20000 --shard=${{ matrix.shard }}
         env:
           VITEST_MAX_WORKERS: 2
       # Alone: it looks for windows that others would leave on the desktop.
