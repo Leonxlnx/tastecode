@@ -357,7 +357,7 @@ describe('Settings › Connections: adding one', () => {
       act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
       return page.querySelector('.yl-set__made')!.textContent
     }
-    const mine = (more: object) => [one('notion', { name: 'Notion', from: 'tastecode', ...more })]
+    const mine = (more: object) => [one('Notion', { from: 'tastecode', ...more })]
     const picksUp = 'Added Notion. Running chats pick it up once they finish what they’re on.'
     expect(said([])).toBe('Added Notion.')
     expect(said(mine({ state: 'starting' }))).toBe('Added Notion.')
@@ -369,6 +369,8 @@ describe('Settings › Connections: adding one', () => {
       'Added Notion, but it doesn’t work yet. Open it to see why.',
     )
     expect(said(mine({}))).toBe(picksUp)
+    // Once it runs, an agent may list it by the name it gives itself.
+    expect(said(mine({ name: 'Notion MCP' }))).toBe(picksUp)
     // An agent that lists none has nothing to say of it later.
     expect(said([], false)).toBe(picksUp)
   })

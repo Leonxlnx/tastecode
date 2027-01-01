@@ -18,7 +18,14 @@ import { AgentPicker } from '../features/mcp/AgentPicker'
 import { SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
 import { fromText, removeText, setText } from '../features/mcp/origin'
 import { KnownOnes, knownLeft } from '../features/mcp/known'
-import { addressIn, NOT_SIGNED_IN, HAS_FAILED, IS_OFF, SIGN_IN_FAILED } from '../engine/mcp/words'
+import {
+  addressIn,
+  HAS_FAILED,
+  idFor,
+  IS_OFF,
+  NOT_SIGNED_IN,
+  SIGN_IN_FAILED,
+} from '../engine/mcp/words'
 import {
   addServer,
   type McpDone,
@@ -596,7 +603,7 @@ export function McpServers({
       ? made
       : addedWords(
           made,
-          all.find((server) => server.from === 'tastecode' && server.name === made.name),
+          all.find((server) => server.from === 'tastecode' && server.id === idFor(made.name)),
           current ?? {},
         )
   const many = all.filter(waits).length > 3 && !all.every(waits)
