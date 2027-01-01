@@ -1,13 +1,14 @@
 import { useState, type ReactNode } from 'react'
 import { runningLook } from '../chats'
-import { CollapseIcon, FailedIcon, RunningIcon } from '../icons'
+import { RunningIcon } from '../icons'
 import { compactionWords, type Compaction } from './compaction'
 import { took } from './store'
 
 /**
- * A compaction in the column (compaction.ts): a mark and a few words in its middle, where the
- * chat's own notices stand, and nothing to copy or fork. The line that says it runs is the line
- * that says how it went: its words change where they stand.
+ * A compaction in the column (compaction.ts): a few words on the column's edge, in the look of the
+ * other lines of the agent's work, and nothing to copy or fork. Only while it runs does it have a
+ * mark, hung into the margin as the working line's is. The line that says it runs is the line that
+ * says how it went: its words change where they stand.
  */
 export function Compacting({
   chat,
@@ -26,22 +27,18 @@ export function Compacting({
   const [seen] = useState(live)
   return (
     <p
-      className="yl-note yl-compact"
+      className="yl-compact"
       data-item={item.id}
-      data-tone={item.state === 'failed' ? 'warn' : undefined}
+      data-state={item.state}
       data-seen={seen || undefined}
       data-live={live || undefined}
       title={item.keep ? `Asked to keep: ${item.keep}` : undefined}
     >
-      <span className="yl-compact__mark">
-        {live ? (
+      {live && (
+        <span className="yl-compact__mark">
           <RunningIcon {...runningLook(chat)} />
-        ) : item.state === 'failed' ? (
-          <FailedIcon size={14} />
-        ) : (
-          <CollapseIcon size={14} />
-        )}
-      </span>
+        </span>
+      )}
       <span key={item.state} className="yl-compact__words" role="status">
         {compactionWords(item, took)}
       </span>

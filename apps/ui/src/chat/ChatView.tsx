@@ -64,7 +64,7 @@ import { bringStep, stepAt } from './to-step'
 import { warmCode } from './highlight'
 import { useLast } from './last'
 import { NO_INTERNET, useOffline } from './offline'
-import { followEnd, PUT, type Follower } from './follow'
+import { followEnd, PUT, readFrom, type Follower } from './follow'
 import { Compacting } from './Compacting'
 import { Counts } from './Counts'
 import {
@@ -77,6 +77,7 @@ import {
   Steps,
   Turn,
   useOpen,
+  workedFor,
   UserMessage,
   Work,
   WrapBox,
@@ -116,7 +117,7 @@ import { ContinueRow } from './ErrorActions'
 import { markedAs, tryAgain } from './again'
 import { ComputerRow } from '../features/computer/ComputerRow'
 import { ChatFleetJobs } from '../features/fleet/FleetJobs'
-import { Earlier, useSight } from './Earlier'
+import { Earlier, leadToLine, useSight } from './Earlier'
 import {
   chatRowsKeeper,
   foldEarlier,
@@ -221,13 +222,19 @@ function Clock({ since }: { since: number }) {
  * not fit wraps onto a line that is never shown (CSS); the words on the first line are counted
  * and only those drawn. Measured when the words change (a step starts or ends; the caller keys
  * it by its text), when the line's width changes and when something comes in beside them or goes
- * ("Past its time limit"), never per streamed piece.
+ * ("Past its time limit", the steps: `beside`), never per streamed piece.
  */
-const DoingWords = memo(function DoingWords({ text }: { text: string }) {
+const DoingWords = memo(function DoingWords({ text, beside }: { text: string; beside: string }) {
   const words = text.split(' ')
   const box = useRef<HTMLSpanElement>(null)
   const [fit, setFit] = useState(words.length)
   const [pass, setPass] = useState(0)
+  const [had, setHad] = useState(beside)
+  if (had !== beside) {
+    setHad(beside)
+    setFit(words.length)
+    setPass(pass + 1)
+  }
   useLayoutEffect(() => {
     const kids = [...(box.current?.children ?? [])] as HTMLElement[]
     const top = kids[0]?.offsetTop ?? 0
@@ -284,10 +291,13 @@ function NowWords({
   doing: runs,
   word: between,
   since,
+  beside,
 }: {
   doing: string
   word: string
   since: number | undefined
+  /** What the line says of the steps, after the time. */
+  beside: string
 }) {
   const long = useRunsLong(since)
   const doing = long ? '' : runs
@@ -305,7 +315,11 @@ function NowWords({
   // `still`: a new word mid-turn (the agent's text arrived) swapped letter by letter, the old
   // word's letters flying out over the new one's: the line read "Th" doubled and blurred for
   // most of a second.
-  return words ? <DoingWords key={words} text={words} /> : <SwapText text={word} still />
+  return words ? (
+    <DoingWords key={words} text={words} beside={beside} />
+  ) : (
+    <SwapText text={word} still />
+  )
 }
 
 /** How long a command past its time limit may print nothing before the line says so. */
@@ -425,6 +439,7 @@ function WorkRowView({ row, chat, stood }: { row: Row; chat: string; stood?: boo
   const item = row.item
   if (item.kind === 'question') return <Question chat={chat} item={item} />
   if (item.kind === 'notice') return <Notice item={item} />
+  if (item.kind === 'compact') return <Compacting chat={chat} item={item} live={false} />
   if (item.kind !== 'text') return null
   if (stood) return <SayRow item={item} chat={chat} />
   return (
@@ -481,7 +496,7 @@ function factsOf(row: WorkRow) {
 }
 
 /** A finished turn's work. It folds up from what the reader had of the turn as it ended: what
-    had folded by then (`under`) stays away, and with that opened ("Earlier"), all of it
+    had folded by then (`under`) stays away, and with that opened (Earlier.tsx), all of it
     stands. Taken once: the next turn may begin while they still read here. */
 function WorkView({
   row,
@@ -579,6 +594,7 @@ const ChatRow = memo(function ChatRow({
   answer,
   folded,
   gather,
+  alone,
   under,
   keep,
 }: {
@@ -616,6 +632,8 @@ const ChatRow = memo(function ChatRow({
   /** A turn's work: it has just ended in front of the reader (Work folds it up). A turn's earlier
       work: the reader saw it done (Earlier). */
   gather: boolean
+  /** A turn's earlier work: what its line says, where the working line is not over it. */
+  alone: string | undefined
   /** With `gather`, a turn's work: what of it had folded for the reader as it ended. */
   under: EarlierRow | undefined
   /** Item to render immediately inside a long work row so KeepPlace can anchor on it. */
@@ -627,7 +645,7 @@ const ChatRow = memo(function ChatRow({
     return <WorkView row={row} chat={id} gather={gather} under={under} keep={keep} />
   if (row.kind === 'earlier')
     return (
-      <Earlier id={row.id} steps={row.steps} gather={gather} stood={rowViews(row.rows, id, true)}>
+      <Earlier id={row.id} head={alone} gather={gather} stood={rowViews(row.rows, id, true)}>
         {rowViews(row.rows, id)}
       </Earlier>
     )
@@ -940,6 +958,7 @@ export function ChatView({
     setFinding(true)
   }
   const scroller = useRef<HTMLDivElement>(null)
+  const turnLine = useRef<HTMLDivElement>(null)
   useLineGlide(column, nowAfter)
   useEffect(() => {
     if (!leaving) return
@@ -1354,13 +1373,32 @@ export function ChatView({
   if (working && nowAfter && lineFor !== nowAfter) setLineFor(nowAfter)
   if (!working && lineFor !== null && nowAfter !== lineFor) setLineFor(null)
   const lined = working || soon || nowAfter === lineFor
+  // The line says how many of its steps have folded, and opens to them: "Worked for" takes its
+  // place when the turn ends, with the same words in the same place (Earlier.tsx).
+  const earlier = line?.kind === 'earlier' ? line : undefined
+  const taken = earlier && earlier.steps > 0 ? stepsSaid(earlier.steps) : ''
+  const unfold = (fold: string) => {
+    const [box, el] = [scroller.current, turnLine.current]
+    const open = !opened.has(fold)
+    const leads = box && el && (open || readFrom(el))
+    folds.set(fold, open)
+    // What opens is read from its start, and nothing that comes in meanwhile takes it away.
+    if (!leads) return
+    follower.current?.hold(true)
+    leadToLine(box, el)
+  }
+  const stands = lined && nowAfter !== undefined
+  /** What the line of such work says where the turn has its card and no working line. */
+  const earlierHead = (did: string) =>
+    (!begun && lastEnd && lastEnd.ms > 0 ? workedFor({ ms: lastEnd.ms }, did) : did) ||
+    'Earlier work'
   const nowLine = lined ? (
-    <div key="now" className="yl-thread__now">
-      <div className="yl-now" role="status">
+    <div key="now" className="yl-thread__now" ref={turnLine}>
+      <div className="yl-now">
         <span className="yl-now__mark">
           {waiting ? <WaitingIcon /> : moves && <RunningIcon {...look} />}
         </span>
-        <span className="yl-now__doing">
+        <span className="yl-now__doing" role="status">
           {soon ? (
             'Going on in a moment'
           ) : waiting ? (
@@ -1370,6 +1408,7 @@ export function ChatView({
               doing={info?.doing ?? ''}
               word={word}
               since={namedSince(data.items, info?.doing ?? '')}
+              beside={taken}
             />
           )}
         </span>
@@ -1379,6 +1418,19 @@ export function ChatView({
         ) : info?.since && moves ? (
           <Clock since={info.since - worked} />
         ) : null}
+        {/* All of the line is its button (turn-story.css), but for Stop. */}
+        {earlier && (
+          <button
+            type="button"
+            className="yl-now__did"
+            aria-expanded={opened.has(earlier.id)}
+            aria-label={taken || 'Earlier work'}
+            onClick={() => unfold(earlier.id)}
+          >
+            {taken && `· ${taken}`}
+            <ChevronIcon className="yl-tl__chev" size={14} />
+          </button>
+        )}
         {working && !waiting && stops && overdue > 0 && (
           <Late limit={overdue} steps={awaited(data.items)} onStop={() => stopChat(id)} />
         )}
@@ -1446,6 +1498,7 @@ export function ChatView({
             ? row.end.id === lastTurn
             : row.kind === 'earlier' && row.turn === starts.length - 1 && moved)
         }
+        alone={row.kind === 'earlier' && !stands ? earlierHead(taken) : undefined}
         under={
           row.kind === 'work' && sawWorking === id && row.end.id === lastTurn ? under : undefined
         }

@@ -248,6 +248,10 @@ html[data-render='soft'] .yl-thread__scroll {
   margin: 0 auto;
   padding: 16px 0 28px;
   user-select: text;
+  /* The lines of the work stand 36 px apart, whatever they are: 28 px each, 8 px between those of
+     one stretch, and the column's gap less 3 px on both sides between others. */
+  --yl-line-gap: 8px;
+  --yl-line-in: 3px;
 }
 
 .yl-thread__col button {
@@ -445,7 +449,7 @@ html[data-render='soft'] .yl-thread__scroll {
   flex: none;
   /* In the column under the message being answered, as high as the turn's own line that takes its
      place when the turn ends. */
-  margin: -2px 0;
+  margin: calc(0px - var(--yl-line-in, 2px)) 0;
   animation: yl-step-in 220ms ease-out backwards;
   container: yl-now / inline-size scroll-state;
 }
@@ -681,7 +685,7 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* A turn the agent began by itself (a command it waited for has ended) has no message to stand
    apart with: its line keeps clear of the time and Copy that come up under the answer before it. */
-.yl-thread__col > * + * > .yl-work:first-child {
+.yl-thread__col > * + * > :is(.yl-work, .yl-thread__now):first-child {
   margin-top: 10px;
 }
 
@@ -1404,14 +1408,18 @@ html[data-render='soft'] .yl-thread__scroll {
   text-decoration-color: currentColor;
 }
 
+/* Each of its rows has the room over it that stands between two lines (--yl-line-gap), which goes
+   with the row as it folds; the box takes back what the first one has too much. With no row in
+   sight (a step that has just begun) it takes no room in the chat's column at all. */
 .yl-steps {
   display: flex;
   flex-direction: column;
-  margin: -2px -8px;
+  margin: calc(0px - var(--yl-line-in, 2px) - var(--yl-line-gap, 1px)) -8px
+    calc(0px - var(--yl-line-in, 2px));
 }
 
-:where(.yl-steps > .yl-acc > .yl-acc__inner) > .yl-tl {
-  margin-bottom: 1px;
+:where(.yl-steps > .yl-acc > .yl-acc__inner) > :is(.yl-tl, .yl-steps__sum) {
+  margin-top: var(--yl-line-gap, 1px);
 }
 
 /* A long list (LongRows.tsx) in boxes of about 20 rows, laid out as the rows alone would be. */
@@ -2286,7 +2294,13 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-work {
   display: flex;
   flex-direction: column;
-  margin: -2px -8px;
+  margin: calc(0px - var(--yl-line-in, 2px)) -8px;
+}
+
+/* While the turn goes on the working line is its line (Earlier.tsx), and what opens or folds up
+   stands right under that. With nothing in sight it takes no room. */
+.yl-work[data-under] {
+  margin-top: calc(var(--yl-line-in, 2px) - 14px);
 }
 
 /* What folds up in front of the reader keeps the look and the gaps it had in the column. */
@@ -2294,7 +2308,7 @@ html[data-render='soft'] .yl-thread__scroll {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 12px 8px 2px;
+  padding: 11px 8px 3px;
 }
 
 /* Already there when the work folds, or back in a long list: no step comes in again. */
@@ -2364,37 +2378,46 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--yl-warn);
 }
 
-/* A compaction (Compacting.tsx): a notice with a mark. It keeps its line from the moment it runs
-   until it says how it went; the words come in where the others stood. */
+/* A compaction (Compacting.tsx): one of the lines of the work, on the column's edge like them. It
+   keeps its line from the moment it runs until it says how it went; the words come in where the
+   others stood. Only while it runs has it a mark, in the margin as the working line has. */
 .yl-compact {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
+  gap: 8px;
   min-height: 28px;
+  margin: calc(0px - var(--yl-line-in, 2px)) 0;
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.yl-compact:is([data-live], [data-state='failed']) {
+  color: var(--nd-text-2);
 }
 
 .yl-compact__mark {
+  position: absolute;
+  top: 50%;
+  left: -24px;
   display: grid;
-  flex: none;
   place-items: center;
   width: 16px;
   height: 16px;
+  color: var(--nd-text);
+  translate: 0 -50%;
 }
 
 .yl-compact__words {
   min-width: 0;
 }
 
-.yl-compact .yl-now__time {
-  color: inherit;
-}
-
 .yl-compact[data-seen] {
   animation: yl-step-in 220ms ease-out backwards;
 }
 
-.yl-compact[data-seen]:not([data-live]) :is(.yl-compact__words, .yl-compact__mark > svg) {
+.yl-compact[data-seen]:not([data-live]) .yl-compact__words {
   animation: yl-fade 200ms ease-out backwards;
 }
 

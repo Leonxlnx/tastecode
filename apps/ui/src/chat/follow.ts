@@ -135,8 +135,9 @@ export type Follower = {
   toEnd: (anyway?: boolean) => void
   /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
       scroll away from it does. What was opened there closed again, the view can be back at the
-      end without a scroll: then it follows it again. */
-  hold: () => void
+      end without a scroll: then it follows it again. `up`: the view goes up from there now, and
+      however near the end it still is, only a way back down ends this. */
+  hold: (up?: boolean) => void
   /** The rows are in the column again, for the block that stood in their place while the chat's
       tab was further back. Some are as tall as they were only a moment later (a turn's files are
       read again), and the view the browser pulls up meanwhile was not scrolled by the reader: one
@@ -422,6 +423,7 @@ export function followEnd(
     const far = end() - box.scrollTop
     if (!held || far >= NEAR) return
     held = false
+    away = false
     stuck = true
     at = put = Math.round(box.scrollTop)
     forget()
@@ -527,11 +529,12 @@ export function followEnd(
   place(end())
   return {
     toEnd,
-    hold: () => {
+    hold: (up = false) => {
       box.dispatchEvent(new Event(PUT))
       stuck = false
       held = true
-      away = false
+      away = up
+      seen = box.scrollTop
       forget()
       sent = false
       walks.held = false
