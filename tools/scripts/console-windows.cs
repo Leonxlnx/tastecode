@@ -150,6 +150,8 @@ static class ConsoleWindows
     [DllImport("kernel32.dll")]
     static extern uint WaitForSingleObject(IntPtr handle, uint ms);
     [DllImport("kernel32.dll")]
+    static extern bool TerminateProcess(IntPtr process, uint code);
+    [DllImport("kernel32.dll")]
     static extern bool GetExitCodeProcess(IntPtr process, out uint code);
     [DllImport("kernel32.dll")]
     static extern bool CloseHandle(IntPtr handle);
@@ -170,7 +172,10 @@ static class ConsoleWindows
             case "tab": return Tab(int.Parse(args[1]), args[2], self);
             case "terminal": Console.WriteLine((long)Open("CASCADIA_HOSTING_WINDOW_CLASS", Framed)); Stay(120000); return 0;
             case "grab": return Grab(int.Parse(args[1]), args[2]);
-            case "front": return Front(args[1], args[2] == "busy", args[3], CommandLine(args, 4));
+            case "front":
+                Front(args[1], args[2] == "busy", args[3], CommandLine(args, 4));
+                // Windows still calls the windows of a program that ends, and .NET is gone by then.
+                return TerminateProcess((IntPtr)(-1), 0) ? 0 : 1;
             case "launch": return Launch(args[1], CommandLine(args, 2));
             case "watch": return Watch(args[1], args[2]);
             case "desktop": return OnDesktop(args[1], int.Parse(args[2]), CommandLine(args, 3));
@@ -265,7 +270,7 @@ static class ConsoleWindows
         return keys == before + 1;
     }
 
-    static int Front(string report, bool busy, string program, string arguments)
+    static void Front(string report, bool busy, string program, string arguments)
     {
         IntPtr other = IntPtr.Zero, mine = IntPtr.Zero;
         Thread second = new Thread(delegate() { other = Place("another window of the person", 500); Stay(120000); });
@@ -279,7 +284,7 @@ static class ConsoleWindows
         if (GetForegroundWindow() != mine || !Press())
         {
             File.WriteAllText(report, "no front here");
-            return 0;
+            return;
         }
 
         bool opened = false, pressed = false, ended = false;
@@ -331,7 +336,6 @@ static class ConsoleWindows
             app.WaitForExit(20000);
         }
         GC.KeepAlive(seen);
-        return 0;
     }
 
     static int Tab(int ms, string file, string self)

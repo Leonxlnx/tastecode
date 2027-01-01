@@ -278,7 +278,6 @@ process.exit(0)
       if (opened === 'no front here') skip('this runner gives no window the front')
       const grabbed = front('typing', 'grab', 1)
       const left = front('busy', 'after', 1)
-      console.log(JSON.stringify({ opened, grabbed, left }))
       expect(opened).toMatch(/^\d+ ms away, then in front: the window$/)
       // Measured here: 2 to 8 ms for each of the eight, and 28 to 42 ms when Windows gives it back.
       expect(Number.parseInt(opened)).toBeLessThan(160)
