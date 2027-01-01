@@ -9,9 +9,9 @@ const asked = vi.hoisted(() => vi.fn())
 vi.mock('./resources', () => ({ askResources: asked }))
 
 const drawn = vi.fn()
-function Box({ words }: { words: string }) {
+function Box({ words, agent = 'codex' }: { words: string; agent?: string }) {
   const field = useRef<HTMLDivElement>(null)
-  useBoxPicks({ field, box: words, cwd: 'E:/p', agent: 'codex', account: '', drawn })
+  useBoxPicks({ field, box: words, cwd: 'E:/p', agent, account: '', drawn })
   return (
     <div
       ref={(el) => {
@@ -70,4 +70,37 @@ it('asks for names pasted in, not for every letter typed', async () => {
   // As another program types it, by voice say.
   say('insertText', 'hello @nobody-listed')
   expect(kinds()).toHaveLength(4)
+})
+
+it('waits with words that were typed until the box is written in again, for Undo’s sake', async () => {
+  await act(async () => root.render(<Box words="" />))
+  const box = field()
+  box.tabIndex = 0
+  box.textContent = 'ask @later now'
+  box.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', bubbles: true }))
+  const servers = (...names: string[]) => ({
+    cwd: 'E:/p',
+    agent: 'codex',
+    kind: 'servers' as const,
+    items: names.map((id) => ({ id, name: id, token: `@${id}`, description: '', scope: '' })),
+  })
+  await act(async () => learn(servers('later')))
+  expect(box.querySelector('.yl-inline')).toBeNull()
+  box.focus()
+  await vi.waitFor(() => expect(box.querySelector('.yl-inline')).not.toBeNull())
+  // Gone again, while it is written in.
+  await act(async () => learn(servers('other')))
+  expect(box.querySelector('.yl-inline')).toBeNull()
+  expect(box.textContent).toBe('ask @later now')
+})
+
+it('asks whether a name known from elsewhere is there for this chat', async () => {
+  const look = { id: 'else', name: 'else', token: '$else', description: '', scope: '' }
+  learn({ cwd: 'E:/other', agent: 'claude', kind: 'skills', items: [look] })
+  // Nobody has read the skills of this agent in this project yet.
+  await act(async () => root.render(<Box words="use $else here" agent="pi" />))
+  expect(field().querySelector('.yl-inline')).not.toBeNull()
+  expect(kinds()).toEqual(['skills', 'servers'])
+  await act(async () => learn({ cwd: 'E:/p', agent: 'pi', kind: 'skills', items: [] }))
+  expect(field().querySelector('.yl-inline')).toBeNull()
 })

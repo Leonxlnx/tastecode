@@ -107,7 +107,7 @@ import {
   type PhoneLinkSocket,
 } from './phone-access.js'
 import { phoneSnapshot } from './phone-transport.js'
-import { retirePhoneHeaders, savePhoneServer } from './settings-phone.js'
+import { retirePhoneHeaders, savePhoneServer, switchedOn } from './settings-phone.js'
 import { inventoryId, phoneResult } from './push-alerts-phone.js'
 import {
   readCredential,
@@ -2635,8 +2635,13 @@ export function startServer(
 
       case 'mcp.remove': {
         const p = parseParams(method, params)
-        orchestrator.removeMcpServer(p.provider, p.projectPath, await serverIdFor(p, p.serverId))
-        retirePhoneHeaders(replacedServer)
+        const serverId = await serverIdFor(p, p.serverId)
+        const on = replacedServer && switchedOn(replacedServer)
+        if (on) orchestrator.updateMcpServer(p.provider, p.projectPath, on)
+        else {
+          orchestrator.removeMcpServer(p.provider, p.projectPath, serverId)
+          retirePhoneHeaders(replacedServer)
+        }
         return {}
       }
 

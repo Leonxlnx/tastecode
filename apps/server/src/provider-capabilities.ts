@@ -31,11 +31,12 @@ export type ProviderControlCapabilities = Readonly<{
   /** The provider lists the skills it loads itself (server-internal). */
   nativeSkills: boolean
   /**
-   * `$name` in a message reaches the agent as one of its own skills: the agent reads it itself
-   * (Codex), or its adapter turns it into the command the agent knows it by (ACP). The others
-   * are told what the name is (picked.ts; server-internal).
+   * Which `$name` of a message reaches the agent as one of its own skills: `all` where the agent
+   * reads them itself (Codex), `first` where the adapter turns the first one that is a word by
+   * itself into the command the agent knows it by (ACP, skillMentionAsCommand). What the others
+   * are is told (picked.ts; server-internal).
    */
-  readsSkillNames?: boolean
+  readsSkillNames?: 'all' | 'first'
   /**
    * The provider's CLI loads Agent Skills from `.agents/skills` in the project
    * and the home folder. Only a capture of the CLI reading them turns this on.
@@ -145,7 +146,7 @@ export const PROVIDER_CAPABILITIES = {
     // TasteCode's project servers go to session/new; HTTP servers bridge over stdio when needed.
     managedMcp: true,
     agentTools: true,
-    readsSkillNames: true,
+    readsSkillNames: 'first',
     nativeModels: true,
     account: true,
     signOut: true,
@@ -201,7 +202,7 @@ export const PROVIDER_CAPABILITIES = {
     signInReadAtStart: true,
     agentTools: true,
     nativeSkills: true,
-    readsSkillNames: true,
+    readsSkillNames: 'all',
     agentsSkillsDir: true,
     // skills/extraRoots/set exists, but nothing shows it stays out of ~/.codex.
     defaultSkillsPlugin: false,

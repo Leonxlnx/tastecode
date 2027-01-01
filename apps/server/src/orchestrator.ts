@@ -1,6 +1,16 @@
 import { isDesignBriefAttachment } from '@harness/design-agent/attachment'
 import { isCreatifyAttachment } from './creatify.js'
-import { pickedNames, pickedNote, pickedServer, pickedSkill, type Picked } from './picked.js'
+import {
+  namesRunAsCommand,
+  pickedCommand,
+  pickedNames,
+  pickedNote,
+  pickedServer,
+  pickedSkill,
+  readAsSkillName,
+  type Picked,
+  type PickedName,
+} from './picked.js'
 import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import {
   ApprovalModeSchema,
@@ -9457,11 +9467,6 @@ export class Orchestrator {
   }
 
   /**
-   * Whether `text` starts with a command the chat's provider lists, the list
-   * the slash menu offers. Text that only looks like one, or a list that
-   * cannot be read, leaves the turn an ordinary prompt.
-   */
-  /**
    * What the names picked in a message are (picked.ts), as the note behind it. A list that
    * can't be read, or takes too long, leaves the message as written: it is never held up by one.
    */
@@ -9487,20 +9492,29 @@ export class Orchestrator {
     }
     const skillNames = names.filter((one) => one.marker === '$')
     const serverNames = names.filter((one) => one.marker === '@')
-    const reads = PROVIDER_CAPABILITIES[provider].readsSkillNames === true
+    const reads = PROVIDER_CAPABILITIES[provider].readsSkillNames
     const bundled = this.#bundledSkills().skills
-    // An agent that reads `$name` itself needs to be told only of the skills that come with the
-    // app, and its own list is read only where one of those could be meant.
-    const asks = reads ? skillNames.filter((one) => pickedSkill(one, bundled)) : skillNames
+    const ownNames = skillNames.filter((one) => !pickedSkill(one, bundled))
+    // Those an adapter may run as a command; one of them, the first the agent has.
+    const mayRun = reads === 'first' ? namesRunAsCommand(text, skillNames) : []
+    // An agent that gets a `$name` as its own skill needs to be told only of the skills that
+    // come with the app, and lists are read only where a name could need telling.
+    const reached = (one: PickedName) =>
+      reads === 'all'
+        ? readAsSkillName(one)
+        : mayRun.length === 1 && ownNames.length === 1 && mayRun[0] === ownNames[0]
+    const asks = skillNames.filter((one) => !ownNames.includes(one) || !reached(one))
     const [listed, servers] = await Promise.all([
       asks.length ? soon(this.listSkills(provider, projectPath, accountId)) : undefined,
       serverNames.length ? soon(this.listMcpServers(provider, projectPath, accountId)) : undefined,
     ])
     const skills = listed?.skills ?? bundled
     const commands =
-      !reads && asks.some((one) => !pickedSkill(one, skills))
+      reads !== 'all' && asks.some((one) => !pickedSkill(one, skills))
         ? await soon(this.listCommands(provider, projectPath, entry.thread.id))
         : undefined
+    const commandOf = (as: PickedName) => pickedCommand(as, commands?.commands ?? [])
+    const runs = mayRun.find(commandOf)
     const picked = names.flatMap((as): Picked[] => {
       if (as.marker === '@') {
         const server = pickedServer(as, servers?.servers ?? [])
@@ -9509,21 +9523,23 @@ export class Orchestrator {
       if (!asks.includes(as)) return []
       const skill = pickedSkill(as, skills)
       if (skill) {
-        if (reads && !isDefaultSkillId(skill.id)) return []
+        if (reads === 'all' && reached(as) && !isDefaultSkillId(skill.id)) return []
         const file =
           skill.source.type === 'folder' ? path.join(skill.source.path, 'SKILL.md') : undefined
         return [{ as, skill: skill.name, ...(file ? { file } : {}) }]
       }
       // A skill only the agent lists, as a command: a plugin's, or one of its account's.
-      const command = commands?.commands.find(
-        (one) =>
-          one.kind === 'skill' && (one.name === as.name || one.aliases?.includes(as.name) === true),
-      )
+      const command = as === runs ? undefined : commandOf(as)
       return command ? [{ as, skill: command.name }] : []
     })
     return pickedNote(picked)
   }
 
+  /**
+   * Whether `text` starts with a command the chat's provider lists, the list
+   * the slash menu offers. Text that only looks like one, or a list that
+   * cannot be read, leaves the turn an ordinary prompt.
+   */
   async #isProviderCommand(
     threadId: string,
     entry: AttachedThreadRuntime,

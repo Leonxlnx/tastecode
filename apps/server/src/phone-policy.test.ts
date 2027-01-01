@@ -358,6 +358,34 @@ it('only accepts computer-selected commands and HTTPS servers', async () => {
   expect(state.handled.join(' ')).not.toContain(marker)
 })
 
+it('turns a server added here on from the phone, with what it runs kept', async () => {
+  const { ask } = await paired()
+  const scope = { provider: 'codex', projectPath: os.tmpdir() }
+  state.projects.push({ path: scope.projectPath })
+  const entry = { scope: 'project', enabled: false, tools: [], resources: [] }
+  const transport = { type: 'http', url: 'https://mcp.example.invalid/mcp' }
+  vi.spyOn(Orchestrator.prototype, 'listMcpServers').mockResolvedValue({
+    capabilities: {},
+    servers: [
+      { ...entry, id: 'notion', displayName: 'Notion', added: true, transport },
+      // One of the agent's own, hidden in this project: the entry is only that mark.
+      { ...entry, id: 'theirs' },
+      { ...entry, id: 'mine', enabled: true, added: true, transport },
+    ],
+  } as never)
+  const list = (await ask('mcp.list', scope)).result as { servers: { id: string }[] }
+  // What "Turn On for This Project" and "Remove" send.
+  for (const { id } of list.servers)
+    expect(await ask('mcp.remove', { ...scope, serverId: id })).toHaveProperty('result')
+  expect(state.handled.filter((row) => row.startsWith('mcp.'))).toEqual([
+    'mcp.update(' +
+      JSON.stringify({ id: 'notion', enabled: true, displayName: 'Notion', transport }) +
+      ')',
+    'mcp.remove(theirs)',
+    'mcp.remove(mine)',
+  ])
+})
+
 it('allows a live person to set Until and stops checks by device', async () => {
   const { ask, host, phone } = await paired()
   const params = { threadId: 't', command: 'test' }

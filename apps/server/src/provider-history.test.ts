@@ -24,6 +24,7 @@ import { compactHistoryReplay } from './history-replay.js'
 import { orderProviderHistory } from './provider-history-order.js'
 import { createProjectListProjector, type ProjectListState } from './project-list.js'
 import { creatifyNote } from './creatify.js'
+import { pickedNote } from './picked.js'
 import { SUBAGENT_WAKE_END } from './subagent-broker.js'
 import {
   DESIGN_PHASE_MARKER,
@@ -3269,6 +3270,20 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     expect(shown('local-thread', turn('native', `${words}${note}`, 'Done'), typed(words))).toEqual(
       [],
     )
+  })
+
+  it('shows and matches the user’s words without the note that says what they picked', () => {
+    const note = pickedNote([{ as: { marker: '@', name: 'linear' }, server: 'linear' }])
+    const creative = creatifyNote([
+      { name: 'cinetic', summary: 'motion design made in code', file: '/skills/cinetic/SKILL.md' },
+    ])
+    for (const behind of [note, `${creative}${note}`]) {
+      expect(imported(`${words}${behind}`)[0]).toEqual(['user', words])
+      // Run here, the chat has the prompt already: the provider's copy may not come in again.
+      expect(
+        shown('local-thread', turn('native', `${words}${behind}`, 'Done'), typed(words)),
+      ).toEqual([])
+    }
   })
 
   it('takes off the earlier conversation a continued chat’s first prompt carried', () => {

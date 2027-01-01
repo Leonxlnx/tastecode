@@ -3,7 +3,7 @@
  * stands for in a message (tokens.ts): so a draft, an edit and a sent message draw `$pdf` or
  * `@linear` as the chip it was picked as. Known are those of every list read since the window
  * opened (resources.ts) and the ones sent lately, which are kept over a restart and also stand
- * first in the menu.
+ * first in the menu. In the box only what its chat has counts, as soon as that is read.
  */
 import { useSyncExternalStore } from 'react'
 import type { ResourceItem, ResourceList } from '@yolren/contracts'
@@ -18,6 +18,9 @@ export type Look = { kind: PickKind; name: string; about?: string; address?: str
 
 /** One the menu lists. `of`: the server whose tool it is. */
 export type Pick = ResourceItem & { kind: PickKind; of?: string }
+
+/** Whose names a box's are: of the agent, its account and the project its message goes to. */
+export type Whose = { cwd: string | null; agent: string; account: string }
 
 const KEY = 'yolren.picks'
 /** At most this many are kept; the oldest go first. */
@@ -35,13 +38,18 @@ const isKept = (one: unknown): one is Kept => {
 }
 
 /** The latest first. */
-let lately: Kept[] = read()
+let lately: Kept[] = kept()
 const listed = new Map<string, Look>()
+/** The same by whose they are, for each list read, and those only the agent's commands name. */
+const read = new Map<string, Map<string, Look>>()
+const named = new Map<string, Map<string, Look>>()
+const placeOf = (kind: ResourceList['kind'], { cwd, agent, account }: Whose) =>
+  [kind, agent, cwd ?? '', account].join('\0')
 const listeners = new Set<() => void>()
 /** Grows with every change, for what is drawn from it. */
 let version = 0
 
-function read(): Kept[] {
+function kept(): Kept[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]')
     return Array.isArray(saved) ? saved.filter(isKept).slice(0, MOST) : []
@@ -80,35 +88,65 @@ const lookFor = ({ kind, name, description, address, of }: Pick): Look => ({
   ...(of ? { of } : {}),
 })
 
-/** What a list read from the engine can be known by. */
-export function learn(list: ResourceList) {
+const alike = (one: ReadonlyMap<string, Look> | undefined, now: ReadonlyMap<string, Look>) =>
+  [...now].every(([token, look]) => {
+    const was = one?.get(token)
+    return was?.name === look.name && was.about === look.about
+  })
+
+/** What a list read from the engine can be known by. `part`: skills only the agent's commands
+    name, which stand beside its list. */
+export function learn(list: ResourceList, part = false) {
   const kind = list.kind === 'skills' ? 'skill' : 'server'
-  let changed = false
-  const add = (pick: Pick) => {
-    const was = listed.get(pick.token)
-    if (was?.name === pick.name && was.about === (pick.description || undefined)) return
-    listed.set(pick.token, lookFor(pick))
-    changed = true
-  }
+  const now = new Map<string, Look>()
+  // One listed twice is the first of them, as in the menu.
+  const add = (pick: Pick) => now.has(pick.token) || now.set(pick.token, lookFor(pick))
   for (const item of list.items) {
-    // One listed twice is the first of them, as in the menu.
-    if (list.items.find((one) => one.token === item.token) !== item) continue
     add({ ...item, kind })
     for (const tool of toolsOf(item)) add(tool)
   }
-  if (changed) tell()
+  const place = placeOf(list.kind, { ...list, account: list.account ?? '' })
+  const lists = part ? named : read
+  const was = lists.get(place)
+  // One still coming, or that couldn't be read, doesn't say what there is not.
+  const whole = part || (!list.loading && !list.failed)
+  if (alike(listed, now) && (!whole || (was?.size === now.size && alike(was, now)))) return
+  if (whole) lists.set(place, now)
+  for (const [token, look] of now) listed.set(token, look)
+  tell()
 }
 
-/** What a token in some words stands for; undefined: nothing known, so it is only words. */
-export function lookOf(token: string): Look | undefined {
-  return listed.get(token) ?? lately.find((one) => one.token === token)
+const kindOf = (token: string) => (token[0] === '$' ? 'skills' : 'servers')
+
+/** Whether the list a token would be in was read for a box. */
+export const isRead = (token: string, whose: Whose): boolean =>
+  (kindOf(token) === 'servers' && !whose.cwd) || read.has(placeOf(kindOf(token), whose))
+
+/**
+ * What a token in some words stands for; undefined: nothing known, so it is only words.
+ * `whose`: in a box, where a name that its agent or project doesn't have is only words too.
+ */
+export function lookOf(token: string, whose?: Whose): Look | undefined {
+  const anywhere = () => listed.get(token) ?? lately.find((one) => one.token === token)
+  if (!whose) return anywhere()
+  const kind = kindOf(token)
+  // Servers are a project's.
+  if (kind === 'servers' && !whose.cwd) return undefined
+  const place = placeOf(kind, whose)
+  const here = read.get(place)
+  const look = here?.get(token) ?? named.get(place)?.get(token)
+  if (look || !here) return look ?? anywhere()
+  // A server that hasn't started yet doesn't say which tools it has.
+  return [...here.keys()].some((one) => token.startsWith(`${one.replace(/"$/, '')}:`))
+    ? anywhere()
+    : undefined
 }
 
 /** The picks in a text, each where it stands. */
-export function picksIn(text: string): { token: string; at: number; look: Look }[] {
+export function picksIn(text: string, whose?: Whose): { token: string; at: number; look: Look }[] {
   return tokensIn(text).flatMap(({ token, at }) => {
     for (const one of spellings(token)) {
-      const look = lookOf(one)
+      const look = lookOf(one, whose)
       if (look) return [{ token: one, at, look }]
     }
     return []
@@ -116,8 +154,8 @@ export function picksIn(text: string): { token: string; at: number; look: Look }
 }
 
 /** The picks a sent message names are the ones used last. */
-export function used(text: string) {
-  const now = picksIn(text).map(({ token, look }) => ({ token, ...look }))
+export function used(text: string, whose?: Whose) {
+  const now = picksIn(text, whose).map(({ token, look }) => ({ token, ...look }))
   if (now.length === 0) return
   const fresh = now.filter((one, at) => now.findIndex((other) => other.token === one.token) === at)
   lately = [
