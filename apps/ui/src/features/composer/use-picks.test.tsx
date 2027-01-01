@@ -95,7 +95,7 @@ it('waits with words that were typed until the box is written in again, for Undo
   expect(box.textContent).toBe('ask @later now')
 })
 
-it('leaves the caret where it stood when Undo takes a chip back, and nothing selected', async () => {
+it('leaves the caret where it stood when Undo takes a chip back and Redo brings it', async () => {
   const item = { id: 'pdf', name: 'pdf', token: '$pdf', description: '', scope: 'Personal' }
   learn({ cwd: 'E:/p', agent: 'codex', kind: 'skills', items: [item] })
   await act(async () => root.render(<Box words="" />))
@@ -114,22 +114,29 @@ it('leaves the caret where it stood when Undo takes a chip back, and nothing sel
   drawPicks(box)
   document.execCommand = was
   expect(box.querySelectorAll('.yl-inline')).toHaveLength(2)
-  /** As the browser takes a step back: what it went in over is there again, and selected. */
-  const undo = (change: () => void) => {
-    const say = (type: string) =>
-      box.dispatchEvent(new InputEvent(type, { inputType: 'historyUndo', bubbles: true }))
-    say('beforeinput')
+  const step = (inputType: string, change: () => void) => {
+    box.dispatchEvent(new InputEvent('beforeinput', { inputType, bubbles: true }))
     change()
-    say('input')
+    box.dispatchEvent(new InputEvent('input', { inputType, bubbles: true }))
   }
-  undo(() => {
+  // As the browser takes a step back: what it went in over is there again, and selected.
+  const drawn = [...box.childNodes]
+  step('historyUndo', () => {
     box.textContent = 'use $pdf and $pdf on it'
     getSelection()!.setBaseAndExtent(box.firstChild!, 4, box.firstChild!, 17)
   })
   expect(getSelection()!.isCollapsed).toBe(true)
   expect(getSelection()!.focusOffset).toBe(20)
-  // A step of its own before that is the browser's to put back.
-  undo(() => getSelection()!.setBaseAndExtent(box.firstChild!, 0, box.firstChild!, 3))
+  step('historyRedo', () => {
+    box.replaceChildren(...drawn)
+    getSelection()!.collapse(box, 4)
+  })
+  expect(getSelection()!.focusNode).toBe(box.lastChild)
+  expect(getSelection()!.focusOffset).toBe(3)
+  // What a person had selected is the browser's to put back.
+  step('historyUndo', () =>
+    getSelection()!.setBaseAndExtent(box.firstChild!, 0, box.firstChild!, 3),
+  )
   expect(getSelection()!.toString()).toBe('use')
 })
 

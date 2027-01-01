@@ -221,11 +221,13 @@ const caretTo = (box: HTMLElement, at: number) =>
 const stoodAt = new WeakMap<Element, number>()
 
 /** Undo takes chips back to words and selects all that they went in over, so the next letter
-    typed would take its place: the caret goes back to where it stood. `before`: the chips there
-    were before Undo. */
-export function afterUndo(box: HTMLElement, before: readonly Element[]) {
-  const gone = before.find((chip) => stoodAt.has(chip) && !box.contains(chip))
-  if (gone) caretTo(box, stoodAt.get(gone)!)
+    typed would take its place, and Redo leaves the caret right behind the last of them: it goes
+    back to where it stood. `before`: the chips there were before that (`type`). */
+export function afterHistory(box: HTMLElement, type: string, before: readonly Element[]) {
+  const now = [...box.querySelectorAll('.yl-inline')]
+  const [had, has] = type === 'historyUndo' ? [before, now] : [now, before]
+  const moved = had.find((chip) => stoodAt.has(chip) && !has.includes(chip))
+  if (moved) caretTo(box, stoodAt.get(moved)!)
 }
 
 /**

@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { wordsOfBox } from '../drafts/kept'
 import { selectionIn } from '../../message'
 import { isInserting } from './insert'
-import { afterUndo, drawPicks, dropPicks, putInWhole } from './pick-chip'
+import { afterHistory, drawPicks, dropPicks, putInWhole } from './pick-chip'
 import { isRead, picksIn, usePicks } from './picks'
 import { askResources } from './resources'
 import { tokensIn } from './tokens'
@@ -73,16 +73,19 @@ export function useBoxPicks({
     }
   }, [field, key, known, cwd, agent, account])
 
-  // Undo (afterUndo) says which chips it took back only by those that were there before it.
+  // Undo and Redo (afterHistory) say what they did to the chips only by those there before.
   useEffect(() => {
     const box = field.current
     if (!box) return
     let before: Element[] = []
-    const onBefore = (e: InputEvent) => {
-      before = e.inputType === 'historyUndo' ? [...box.querySelectorAll('.yl-inline')] : []
+    const isStep = (type: string) => type === 'historyUndo' || type === 'historyRedo'
+    const onBefore = ({ inputType }: InputEvent) => {
+      if (isStep(inputType)) before = [...box.querySelectorAll('.yl-inline')]
     }
     const onInput = (e: Event) => {
-      if ((e as InputEvent).inputType === 'historyUndo') afterUndo(box, before)
+      const { inputType } = e as InputEvent
+      if (isStep(inputType)) afterHistory(box, inputType, before)
+      before = []
     }
     box.addEventListener('beforeinput', onBefore)
     box.addEventListener('input', onInput)
