@@ -35,7 +35,7 @@
 
 .f-where {
   position: absolute;
-  top: 22px;
+  top: 24px;
   left: 31px;
   display: flex;
   gap: 5px;
@@ -43,7 +43,7 @@
   box-sizing: border-box;
   min-width: 0;
   max-width: calc(100% - 35px);
-  height: 18px;
+  height: 17px;
   padding: 0 4px;
   border-radius: 6px;
   corner-shape: squircle;
@@ -54,10 +54,11 @@
   --yl-hover: rgb(var(--yl-fg) / 7%);
 }
 
-/* More to hit than is seen, down to the row's edge; the name above it opens the chat. */
+/* More to hit than is seen, down to the row's edge. Not upwards: the row's middle, where a press
+   goes that means the chat, is over it. */
 .f-where::after {
   position: absolute;
-  inset: -1px -8px -4px -6px;
+  inset: 0 -6px -3px;
   content: '';
 }
 
@@ -105,12 +106,12 @@
 /* A project's name changed here, over the line it stands on. */
 .f-where-name {
   position: absolute;
-  top: 21px;
+  top: 23px;
   right: 8px;
   left: 30px;
   box-sizing: border-box;
   min-width: 0;
-  height: 20px;
+  height: 19px;
   margin: 0;
   padding: 0 5px;
   border: 0;

@@ -96,7 +96,7 @@ it('says how old a chat is in a letter or two in every view: a day’s name woul
   vi.spyOn(store, 'useChats').mockReturnValue([{ ...chat('a'), created: at, updated: at }])
   const words = () => {
     render(list())
-    const row = document.querySelector('.yl-crow')!.textContent
+    const row = document.querySelector('.yl-crow__main')!.textContent
     cleanup()
     return row
   }

@@ -1935,10 +1935,11 @@ export function ChatList({
   // A folder just opened, or dropped again: its project comes into sight, wherever it stands.
   const shownProject = useRef(toShow.n)
   // One with no heading now is where its pinned chat is.
+  const abovePin = pins.find((chat) => chat.project === toShow.id)
   const shownAs = sections.some((one) => one.key === `project:${toShow.id}`)
     ? `project:${toShow.id}`
-    : pins.find((chat) => chat.project === toShow.id && projectOf.has(toShow.id))
-      ? `chat:${pins.find((chat) => chat.project === toShow.id)!.id}`
+    : abovePin
+      ? `chat:${abovePin.id}`
       : null
   useEffect(() => {
     if (shownProject.current === toShow.n || !shownAs) return
