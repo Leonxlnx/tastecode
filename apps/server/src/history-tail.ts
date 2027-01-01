@@ -488,8 +488,10 @@ class PageReader {
   }
 
   /** The tasks as the newest prompt found them, where that was before the page: the window leaves
-      out of the list what was finished by then. */
+      out of the list what was finished by then. Most chats have no tasks: nothing is read for them. */
   async #tasksAtPrompt(cut: number, opening: HistoryEntry | undefined): Promise<HistoryEntry[]> {
+    const end = this.#snapshotSeq + 1
+    if (!this.source.historyStateIn(this.threadId, 'plan.updated', 0, end)) return []
     const prompt = (await this.#newestPrompt()) ?? opening
     const plan = prompt && this.source.historyStateIn(this.threadId, 'plan.updated', 0, prompt.seq)
     const onPage = this.#rows.slice(0, cut + 1).some(({ seq }) => seq === plan?.seq)

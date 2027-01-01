@@ -573,6 +573,36 @@ describe('a page read from the end of the log', () => {
     store.close()
   })
 
+  it('reads nothing before the page for a chat whose agent keeps no tasks', async () => {
+    const store = newStore()
+    const turns = (from: number, more: (turn: string) => DomainEvent[] = () => []) => {
+      for (let index = from; index < from + 60; index += 1) {
+        const turn = `own-${index}`
+        store.appendBatchWithSerializedEvents(
+          [started(turn), reply(`reply-${index}`, turn), ...more(turn), completed(turn)].map(
+            (event) => ({ threadId: THREAD, event }),
+          ),
+        )
+      }
+    }
+    store.append(THREAD, prompt('only', 'own-0'))
+    turns(0)
+    const reads = vi.spyOn(store, 'historyRowsFrom')
+    const before = async () => {
+      reads.mockClear()
+      const page = await newestPage(store, 10)
+      const first = page.events.find(({ event }) => event.type === 'turn.started')!.seq!
+      return reads.mock.calls.filter(([, , range]) => range.before <= first).length
+    }
+    expect(await before()).toBe(0)
+    // With tasks the prompt is looked for, to know which of them it found finished.
+    turns(60, (turn) => [
+      { type: 'plan.updated', turnId: turn, steps: [{ text: 'Now', status: 'running' }] },
+    ])
+    expect(await before()).toBeGreaterThan(0)
+    store.close()
+  })
+
   it('carries the context reading the rows before the page end with', async () => {
     const store = newStore()
     const append = (events: DomainEvent[]) =>
