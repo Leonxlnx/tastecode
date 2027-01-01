@@ -241,18 +241,20 @@ function ThisDevice({ fleet, issue }: { fleet: FleetState; issue: string }) {
           near={fleet.addresses.some((one) => !tailnet(one) && !loopback(one))}
           away={fleet.addresses.some(tailnet)}
           other="the other computer"
+          asks
         />
       )}
     </>
   )
 }
 
-const incomingIds = (fleet: FleetState) =>
-  fleet.peers.filter((peer) => peer.direction === 'incoming').map((peer) => peer.id)
+/** One linking of a device to this one: linked again, it is the same device, but later. */
+const linking = (peer: FleetPeer) =>
+  peer.direction === 'incoming' ? `${peer.id} ${peer.linkedAt ?? ''}` : ''
 
 function Invite({ fleet }: { fleet: FleetState }) {
   const { busy, error, run, fail } = useFleetDo()
-  /** The code, only ever here, with the devices that were linked before it. */
+  /** The code, only ever here, with what was linked before it. */
   const [invite, setInvite] = useState<{
     code: string
     before: string[]
@@ -265,7 +267,9 @@ function Invite({ fleet }: { fleet: FleetState }) {
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
   const joined =
     invite &&
-    fleet.peers.find((peer) => peer.direction === 'incoming' && !invite.before.includes(peer.id))
+    fleet.peers.find(
+      (peer) => peer.direction === 'incoming' && !invite.before.includes(linking(peer)),
+    )
   if (joined) {
     setInvite(null)
     setNews(`Linked with ${joined.name}`)
@@ -282,7 +286,7 @@ function Invite({ fleet }: { fleet: FleetState }) {
   useEffect(() => {
     if (!invite || at === '' || invite.at === at) return
     setInvite({ ...invite, at })
-    void fleetAction({ op: 'invite' }).then(
+    void fleetAction({ op: 'invite', again: true }).then(
       ({ code }) => setInvite((now) => now && { ...now, code: code ?? now.code }),
       // The one shown still works at the addresses that stayed.
       () => {},
@@ -307,7 +311,7 @@ function Invite({ fleet }: { fleet: FleetState }) {
               if (answer.code)
                 setInvite({
                   code: answer.code,
-                  before: incomingIds(answer.state),
+                  before: answer.state.peers.map(linking),
                   until: Date.now() + CODE_MINUTES * 60_000,
                   at,
                 })

@@ -20,6 +20,12 @@ export function inRange(address: string, base: string, bits: number): boolean {
   return (ipv4Number(address) & mask) >>> 0 === (ipv4Number(base) & mask) >>> 0
 }
 
+/** The name a computer answers to on its local network, whatever address it has there. */
+export function localName(hostname = os.hostname()): string | undefined {
+  const name = hostname.replace(/\.local$/i, '')
+  return /^[A-Za-z0-9-]{1,63}$/.test(name) ? `${name}.local` : undefined
+}
+
 /** Tailscale's range, which is also the one carriers use behind their own routers. */
 export function isTailnet(address: string): boolean {
   return isIPv4(address) && inRange(address, '100.64.0.0', 10)
@@ -41,11 +47,19 @@ function isTailscale(name: string, entry: NetworkInterfaceInfo): boolean {
   )
 }
 
-/** Networks between this computer and machines that only exist inside it. */
-const VIRTUAL =
-  /^(vEthernet|VirtualBox|VMware|vmnet|vboxnet|docker|br-|bridge1\d\d|veth|virbr|podman)/i
+/**
+ * Networks between this computer and machines that only exist inside it: nobody else is there.
+ * In the exact letters: Linux' veth is not Windows' vEthernet.
+ */
+const INSIDE =
+  /^(VirtualBox|VMware|vmnet|vboxnet|docker|br-[\da-f]{12}$|veth|virbr|podman|cni|flannel|lxcbr|lxdbr|vEthernet \((WSL|Default Switch|DockerNAT|nat\)))/
+/** Mostly such a network too, but it can be this computer's own line, lent to them or shared. */
+const MAYBE_INSIDE = /^(vEthernet|br-|bridge1\d\d)/i
 
-/** The local network first, then the tailnet; networks that only exist in here come last. */
+/**
+ * The local network first, then the tailnet, and what may only exist in here last. What surely
+ * does is left out: with the Wi-Fi off it would pass for a network others can be on.
+ */
 export function reachableAddresses(
   interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = os.networkInterfaces(),
 ): ReachableAddress[] {
@@ -56,10 +70,11 @@ export function reachableAddresses(
   for (const [name, entries] of Object.entries(interfaces)) {
     for (const entry of entries ?? []) {
       if (entry.internal || entry.family !== 'IPv4' || seen.has(entry.address)) continue
+      if (INSIDE.test(name)) continue
       seen.add(entry.address)
       if (isTailscale(name, entry)) tailnet.push({ host: entry.address, kind: 'tailscale' })
       else if (isPrivateLan(entry.address))
-        (VIRTUAL.test(name) ? inside : lan).push({ host: entry.address, kind: 'lan' })
+        (MAYBE_INSIDE.test(name) ? inside : lan).push({ host: entry.address, kind: 'lan' })
     }
   }
   return [...lan, ...tailnet, ...inside]

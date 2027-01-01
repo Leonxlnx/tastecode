@@ -47,7 +47,9 @@ requires the same base commit on both computers. You select which edits to send.
 ## Network and startup
 
 The host is reached at every private address it has: its local network and Tailscale. It goes
-along when one comes or goes, and a linked desktop learns the new ones with the next answer.
+along when one comes or goes, and a linked desktop learns the new ones with the next answer. On
+the same local network it also finds the host by its name (`<hostname>.local`) when no address it
+knows answers, where the system can look such names up.
 It never listens on a public address. If only loopback is available at the first start, a
 second machine cannot reach the host. Use `--listen` with a private IP of the host to be
 reached at that one alone, and `--listen auto` to go back to all of them. A host set up with

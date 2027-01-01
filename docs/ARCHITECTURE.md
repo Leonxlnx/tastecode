@@ -153,11 +153,12 @@ to the usual folder). Dropping everything that starts with `HARNESS_`.
 **A paired phone is one more client of the same protocol, reached directly over the local
 network or a tailnet, with every frame encrypted end to end.** Every build offers it and none starts it: access is off
 until a person turns it on or asks for a code in Settings › Phone, and an "on" that an older build
-stored for developers only reads as off. `HARNESS_PHONE_ACCESS=0` takes it out of a build: then
+stored for developers only reads as off. Turned on by asking for a code, it goes off again with a
+code no phone used. `HARNESS_PHONE_ACCESS=0` takes it out of a build: then
 nothing can open the phone listener (resuming, turning access on and pairing all refuse with
 "Phone access is not part of this build."), `phone.status` answers `available: false`, and the
-desktop hides Settings › Phone. Once on, a second listener (`HARNESS_PHONE_PORT`, default 4317;
-`HARNESS_PHONE_HOST` binds it to one address, for tests) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
+desktop hides Settings › Phone. Once on, a second listener (`HARNESS_PHONE_PORT`, default 4317, or one of the
+next three when that is taken and no phone knows it yet; `HARNESS_PHONE_HOST` binds it to one address, for tests) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
 (100.64.0.0/10) addresses only, refuses any request carrying an `Origin` header (no page can
 reach it), and speaks nothing but a **Noise IK** handshake (`Noise_IK_25519_AESGCM_SHA256`,
 prologue `tastecode-link/1`) until the phone has proved its key. The pairing code is a

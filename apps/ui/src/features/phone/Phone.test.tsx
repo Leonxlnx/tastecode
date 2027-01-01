@@ -13,6 +13,7 @@ vi.mock('../../host', () => ({
   request: () => new Promise(() => {}),
   revealEntry: () => {},
 }))
+vi.mock('../../system', async (original) => ({ ...(await original<object>()), WINDOWS: true }))
 vi.mock('../../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./phone', async (original) => ({
   ...(await original<object>()),
@@ -87,6 +88,9 @@ it('pairs in one press, renews expired codes and says where it works while liste
     expect(page.querySelectorAll('button')).toHaveLength(1)
     const pair = page.querySelector('button')!
     expect(pair.textContent).toBe('Show code')
+    // Nobody can get the app by themselves yet, and that is said before anything is turned on.
+    const honest = 'It isn’t in the App Store yet.'
+    expect(page.textContent).toContain(honest)
     act(() => pair.click())
     expect(fake.send).toHaveBeenLastCalledWith({ type: 'phone.pair' })
     show({
@@ -97,6 +101,9 @@ it('pairs in one press, renews expired codes and says where it works while liste
     })
     expect(page.querySelector('.f-phone-qr')).toBeTruthy()
     expect(page.querySelectorAll('.f-where-steps li')).toHaveLength(3)
+    // Beside the code only: once on the page is enough.
+    expect(page.textContent?.split('If Windows asks')).toHaveLength(2)
+    expect(page.textContent).toContain(honest)
     expect(page.textContent).not.toContain('192.168.1.15')
     expect(page.textContent).toContain('Nothing to set upReady')
     // No Tailscale: the one line that says what to do is the button that goes there.

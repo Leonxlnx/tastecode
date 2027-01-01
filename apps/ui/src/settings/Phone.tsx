@@ -4,9 +4,10 @@
  *
  * - With no phone yet there is one row: it turns phone access on and unfolds the code where it
  *   stands, with the three things to do on the phone. The moment a phone pairs, the code gives
- *   way to its name; one that runs out offers a new one in its place.
- * - The switch comes once there is something to switch off, and not beside the first code. Only a press may enable access or
- *   ask for a pairing link; opening this page never does.
+ *   way to its name; one that runs out offers a new one in its place. A code nobody used
+ *   leaves access as it was before: off.
+ * - The switch comes once there is something to switch off, and not beside the first code. Only
+ *   a press may enable access or ask for a pairing link; opening this page never does.
  * - Where it works: on the same Wi-Fi and anywhere else (WhereItWorks.tsx, as in Devices).
  *
  * The state is the engine's (features/phone/phone.ts). Until the server
@@ -30,7 +31,6 @@ import {
 import { modulePixels, qrPath } from '../features/phone/qr'
 import { CopyIcon, PlusIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
-import { MAC, WINDOWS } from '../system'
 import { PRODUCT_NAME } from '../product'
 import { Heading, PageTop, Toggle } from '../Settings'
 import { Acts } from './Acts'
@@ -38,7 +38,7 @@ import { useEscapeCloses } from './escape'
 import { Form, InPlace, Title } from './Form'
 import { SettingRow } from './parts'
 import { HandsetIcon } from './RowIcons'
-import { WhereItWorks } from './WhereItWorks'
+import { ALLOW_IT, WhereItWorks } from './WhereItWorks'
 import '../styles/features/phone.css'
 import { copyText } from '../clipboard'
 
@@ -80,6 +80,12 @@ export function Phone() {
     <>
       <PageTop title="Phone access" />
       <Phones phone={phone} />
+      {/* Said before the first code and beside it, until the store has the app. */}
+      {phone.devices.length === 0 && (
+        <p className="yl-set__hint yl-set__hint--after">
+          You need the {PRODUCT_NAME} app on your iPhone. It isn’t in the App Store yet.
+        </p>
+      )}
       {(phone.devices.length > 0 || (phone.enabled && !phone.pairing)) && <Access phone={phone} />}
       {phone.listening && (
         <WhereItWorks
@@ -428,12 +434,7 @@ function Code({
           <li>Tap Scan Code</li>
           <li>Point the camera at this code</li>
         </ol>
-        {(WINDOWS || MAC) && (
-          <p className="f-phone-about">
-            If {WINDOWS ? 'Windows' : 'your Mac'} asks whether {PRODUCT_NAME} may use the network,
-            choose Allow.
-          </p>
-        )}
+        {ALLOW_IT && <p className="f-phone-about">{ALLOW_IT}</p>}
         <p className="yl-ghsign__wait">
           <RunningIcon kind="chase" />
           <span>
