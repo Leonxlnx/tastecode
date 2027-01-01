@@ -198,8 +198,12 @@
 }
 
 .yl-vis__tile .yl-vis__stat > .yl-vis__spark {
+  flex: none;
   margin-top: auto;
-  padding-top: 14px;
+}
+
+.yl-vis__tile .yl-vis__stat > :has(+ .yl-vis__spark) {
+  margin-bottom: 14px;
 }
 
 .yl-vis__tile > .yl-vis__do {
@@ -213,6 +217,13 @@
 }
 
 .yl-vis__tile .yl-vis__check > .yl-vis__name {
+  white-space: normal;
+}
+
+.yl-vis__tile .yl-vis__check > .yl-vis__note {
+  flex: none;
+  max-width: 55%;
+  text-align: right;
   white-space: normal;
 }
 
