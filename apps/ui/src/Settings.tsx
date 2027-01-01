@@ -33,11 +33,13 @@ import { Devices } from './settings/Devices'
 import { GitHub } from './settings/GitHub'
 import { GoRow, Heading, Nothing, Pick, SettingRow, Sign, ToolsPlace } from './settings/parts'
 import { usePhone } from './features/phone/phone'
+import { useMemories } from './features/memories/memories'
 import { Phone } from './settings/Phone'
 import { NewChats } from './settings/NewChats'
 import { Notifications } from './settings/Notifications'
 import { SavedPrompts } from './settings/SavedPrompts'
 import { Schedules } from './settings/Schedules'
+import { Memories } from './settings/Memories'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
 import { Usage, usageAvailable } from './settings/Usage'
@@ -115,6 +117,7 @@ export const SETTINGS_SECTION_IDS = [
   'appearance',
   'accounts',
   'agents',
+  'memory',
   'import',
   'models',
   'usage',
@@ -139,6 +142,7 @@ const SECTIONS: Section[] = [
   { id: 'appearance', label: 'Appearance' },
   { id: 'accounts', label: 'Accounts' },
   { id: 'agents', label: 'Agents' },
+  { id: 'memory', label: 'Memory' },
   { id: 'models', label: 'Models' },
   { id: 'connections', label: 'Connections' },
   { id: 'skills', label: 'Skills' },
@@ -167,7 +171,7 @@ const topOf = (id: SettingsSection) => PART_OF[id] ?? id
 /** What the sidebar lists, and at its foot the one page that sets nothing. */
 const GROUPS: { title: string; pages: SettingsSection[] }[] = [
   { title: 'Preferences', pages: ['general', 'appearance', 'shortcuts'] },
-  { title: 'Workspace', pages: ['accounts', 'agents', 'usage', 'schedules'] },
+  { title: 'Workspace', pages: ['accounts', 'agents', 'memory', 'usage', 'schedules'] },
   { title: 'Integrations', pages: ['github', host.engine ? 'devices' : 'phone'] },
 ]
 const LAST: SettingsSection = 'about'
@@ -638,8 +642,13 @@ export function Settings({
   }
   // A build without phone access has no page about it.
   const phone = usePhone()
-  const sections =
-    phone.known && !phone.available ? SECTIONS.filter((one) => one.id !== 'phone') : SECTIONS
+  // Nor one about memory where the server keeps none.
+  const memory = useMemories()
+  const without = [
+    ...(phone.known && !phone.available ? ['phone'] : []),
+    ...(memory.known && !memory.available ? ['memory'] : []),
+  ]
+  const sections = without.length ? SECTIONS.filter((one) => !without.includes(one.id)) : SECTIONS
   const { agents } = useAgents()
   const top = topOf(section)
   // Its models, connections and skills are asked for without saying whose: the last agent's looked at,
@@ -895,6 +904,7 @@ export function Settings({
                               onSetUp={setUp}
                             />
                           )}
+                          {section === 'memory' && <Memories />}
                           {section === 'import' && <ImportChats />}
                           {section === 'usage' && <Usage />}
                           {section === 'github' && <GitHub />}

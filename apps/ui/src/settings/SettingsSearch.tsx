@@ -147,6 +147,14 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     },
     { label: 'Let agents use this computer', words: 'computer use screen mouse keyboard control' },
   ],
+  memory: [
+    {
+      label: 'Memory',
+      words: 'memories remember remembered always never from now on rules preferences instructions',
+    },
+    { label: 'Use memory', words: 'remember turn on off switch agents keep' },
+    { label: 'New memory', words: 'add remember sentence rule every project' },
+  ],
   import: [
     {
       label: 'Import chats',
