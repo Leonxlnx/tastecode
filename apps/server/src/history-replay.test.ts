@@ -184,6 +184,56 @@ describe('history replay compaction', () => {
     ])
   })
 
+  it('keeps the tasks as the newest prompt found them, so what was finished by then stays out', () => {
+    const turn = (id: string): DomainEvent => ({
+      type: 'turn.started',
+      turn: { id, threadId: 'thread-1', status: 'running', createdAt: 1 },
+    })
+    const prompt = (id: string, turnId: string): DomainEvent => ({
+      type: 'item.completed',
+      item: { ...item(id, id, 'completed'), turnId, role: 'user' },
+    })
+    const plan = (turnId: string, done: number, of: number): DomainEvent => ({
+      type: 'plan.updated',
+      turnId,
+      steps: Array.from({ length: of }, (_, at) => ({
+        text: `Task ${at}`,
+        status: at < done ? 'done' : at === done ? 'running' : 'pending',
+      })),
+    })
+    const history = entries([
+      turn('turn-1'),
+      prompt('first', 'turn-1'),
+      plan('turn-1', 1, 4),
+      plan('turn-1', 3, 4),
+      { type: 'turn.completed', turnId: 'turn-1', status: 'completed', completedAt: 2 },
+      turn('turn-2'),
+      prompt('second', 'turn-2'),
+      plan('turn-2', 3, 5),
+      plan('turn-2', 4, 5),
+      // The agent went on by itself.
+      { type: 'turn.completed', turnId: 'turn-2', status: 'completed', completedAt: 3 },
+      turn('turn-3'),
+      plan('turn-3', 4, 6),
+      plan('turn-3', 5, 6),
+    ])
+    const compacted = compactHistoryReplay(history)
+    expect(
+      compacted.flatMap(({ event }) =>
+        event.type === 'plan.updated' ? [`${event.turnId}: ${event.steps.length}`] : [],
+      ),
+    ).toEqual(['turn-1: 4', 'turn-3: 6'])
+    for (const log of [history, compacted]) {
+      const chat = new ChatMirror({ cwd: '/repo', setup: {} as never })
+      chat.replay(log)
+      expect(chat.info.tasks.map(({ text, state }) => `${text} ${state}`)).toEqual([
+        'Task 3 done',
+        'Task 4 done',
+        'Task 5 running',
+      ])
+    }
+  })
+
   it('leaves delta-first recovery sequences exact', () => {
     const tail = entries([
       { type: 'item.delta', turnId: 'turn-1', itemId: 'late', textDelta: 'first' },

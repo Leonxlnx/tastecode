@@ -17,6 +17,7 @@ import {
   compactOrderedReplay,
   countsTokens,
   historyItemId,
+  isPrompt,
 } from './history-replay.js'
 import { shortenEvent, shortenWholeItem } from './history-shorten.js'
 import { orderedTurnId } from './provider-history-order.js'
@@ -479,7 +480,18 @@ class PageReader {
     // The page covers the log to its end, whatever its last row was folded into.
     if (newest) events[events.length - 1] = { ...newest, seq: this.#snapshotSeq }
     await this.pause()
-    return this.#answer(cut, cut ? [...this.#carried(cut.row), ...events] : events, opening)
+    if (!cut) return this.#answer(cut, events, opening)
+    const before = [...this.#tasksAtPrompt(cut.row, opening), ...this.#carried(cut.row)]
+    return this.#answer(cut, [...before, ...events], opening)
+  }
+
+  /** The tasks as the newest prompt found them, where that was before the page: the window leaves
+      out of the list what was finished by then. */
+  #tasksAtPrompt(cut: number, opening: HistoryEntry | undefined): HistoryEntry[] {
+    const prompt = this.#rows.find(({ event }) => isPrompt(event)) ?? opening
+    const plan = prompt && this.source.historyStateIn(this.threadId, 'plan.updated', 0, prompt.seq)
+    const onPage = this.#rows.slice(0, cut + 1).some(({ seq }) => seq === plan?.seq)
+    return plan && !onPage ? [plan] : []
   }
 
   async #older(cut: Cut | undefined, continued: string | undefined): Promise<HistoryPage> {
@@ -559,7 +571,7 @@ class PageReader {
       for (const row of rows) {
         const { event } = row
         if (event.type === 'turn.started' && event.turn.id === turn) started ??= row
-        else if (isPrompt(event, turn)) opening ??= row
+        else if (isPrompt(event) && historyTurnKey(event) === turn) opening ??= row
       }
       if (started && opening) break
     }
@@ -732,14 +744,5 @@ function isStep(event: DomainEvent): boolean {
   return (
     (event.type === 'item.started' || event.type === 'item.completed') &&
     event.item.type !== 'notice'
-  )
-}
-
-function isPrompt(event: DomainEvent, turn: string): boolean {
-  return (
-    (event.type === 'item.completed' || event.type === 'item.started') &&
-    event.item.type === 'message' &&
-    event.item.role === 'user' &&
-    event.item.turnId === turn
   )
 }

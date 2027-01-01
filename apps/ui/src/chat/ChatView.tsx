@@ -26,7 +26,7 @@ import {
   type RefObject,
 } from 'react'
 import { isVoiceMessage } from '@harness/contracts/voice-message'
-import type { ChatFile, ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
+import type { ChatFile, ChatHunk, ChatInfo, ChatItem } from '@yolren/contracts'
 import { PickedWords } from '../features/composer/pick-chip'
 import { VoiceChip } from '../features/voice/VoiceMessage'
 import { Composer } from '../Composer'
@@ -59,7 +59,7 @@ import { GoesOn } from './GoesOn'
 import { canStop } from './background-words'
 import { useHeldChat } from './heldChat'
 import { FindLeaves, whenFindLeft } from './folds'
-import { TaskList, taskAt } from './TaskList'
+import { TasksCard } from './TaskList'
 import { bringStep, stepAt } from './to-step'
 import { warmCode } from './highlight'
 import { useLast } from './last'
@@ -373,7 +373,6 @@ function Late({ limit, steps, onStop }: { limit: number; steps: ChatItem[]; onSt
 /** The most a browser's timer can wait (ms). */
 const LONGEST_WAIT = 2 ** 31 - 1
 
-const TASKS_KEY = 'yolren.chat.tasks'
 const MAC = navigator.userAgent.includes('Mac')
 const INFO_KEYS = MAC ? '⌘I' : 'Ctrl I'
 const CHANGES_KEYS = MAC ? '⇧⌘D' : 'Ctrl Shift D'
@@ -390,38 +389,6 @@ const px = (value: string) => parseFloat(value) || 0
 
 /** Where Ctrl+F is not this chat's: the right panel and sheets have their own. */
 const OWN_FIND = '.yl-panel, dialog, [role="dialog"]'
-
-function Tasks({ tasks }: { tasks: ChatTask[] }) {
-  const [open, setOpen] = useState(() => localStorage.getItem(TASKS_KEY) !== 'folded')
-  const done = tasks.filter((task) => task.state === 'done').length
-  const current = tasks[taskAt(tasks)]
-  return (
-    <section className="yl-plan" aria-label="Tasks">
-      <button
-        className="yl-plan__head yl-hov"
-        aria-expanded={open}
-        onClick={() => {
-          localStorage.setItem(TASKS_KEY, open ? 'folded' : 'open')
-          setOpen(!open)
-        }}
-      >
-        <span className="yl-plan__title">Tasks</span>
-        <span className="yl-plan__count">
-          {done} of {tasks.length}
-        </span>
-        <span className="yl-plan__current" data-shown={(!open && current) || undefined}>
-          {current?.text}
-        </span>
-        <ChevronIcon className="yl-tl__chev" size={14} />
-      </button>
-      <div className="yl-acc" data-open={open || undefined} inert={!open}>
-        <div className="yl-acc__inner">
-          <TaskList tasks={tasks} shown={open} />
-        </div>
-      </div>
-    </section>
-  )
-}
 
 const queueKey = (item: ChatItem) => item.id
 const rowKey = (row: ChatRowOf) => (row.kind === 'item' ? row.item.id : row.id)
@@ -887,6 +854,7 @@ export function ChatView({
   )
   useEffect(warmCode, [])
   const tasks = info?.tasks ?? []
+  const tasksShown = useLast(tasks)
   const tasksKey = JSON.stringify(tasks)
   const [turnTasks, setTurnTasks] = useState({ working, key: tasksKey, touched: false })
   if (turnTasks.working !== working || turnTasks.key !== tasksKey)
@@ -911,7 +879,7 @@ export function ChatView({
     const timer = setTimeout(() => setLingering(false), 1600)
     return () => clearTimeout(timer)
   }, [lingering])
-  const plan = (working && fresh) || lingering
+  const plan = tasks.length > 0 && ((working && fresh) || lingering)
   const offline = useOffline(info?.setup.agent, data.loaded ? data.items : null)
   const between = nowWord(data.items, thoughts)
   const word = offline && between !== 'Writing' ? NO_INTERNET : between
@@ -1734,7 +1702,7 @@ export function ChatView({
         </div>
         <div className="yl-acc yl-thread__plan" data-open={plan || undefined} inert={!plan}>
           <div className="yl-acc__inner">
-            <Tasks tasks={tasks} />
+            <TasksCard tasks={tasksShown} busy={working} />
           </div>
         </div>
         <ContinueRow chat={summary} info={info} items={data.items} onSay={say} onOpen={onFork} />
