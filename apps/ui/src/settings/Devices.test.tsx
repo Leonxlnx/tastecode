@@ -23,6 +23,7 @@ vi.mock('../host', () => ({
   request: () => new Promise(() => {}),
   revealEntry: () => {},
 }))
+vi.mock('../system', async (original) => ({ ...(await original<object>()), WINDOWS: true }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../features/fleet/store', () => ({
   useFleet: () => fake.fleet,
@@ -207,6 +208,7 @@ describe('Settings › Devices: hosting', () => {
   it('says where it works, and the one thing to do where it doesn’t', async () => {
     await draw(hosting({ auto: true, addresses: ['192.168.1.4', '100.80.1.2'] }))
     expect(text()).toContain('They see it as Studio')
+    expect(text()).toContain('If Windows asks whether Syntax may use the network, choose Allow.')
     expect([...el.querySelectorAll('.f-where-state')].map((one) => one.textContent)).toEqual([
       'Ready',
       'Ready',

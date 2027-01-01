@@ -241,6 +241,7 @@ function ThisDevice({ fleet, issue }: { fleet: FleetState; issue: string }) {
           near={fleet.addresses.some((one) => !tailnet(one) && !loopback(one))}
           away={fleet.addresses.some(tailnet)}
           other="the other computer"
+          asks
         />
       )}
     </>
