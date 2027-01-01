@@ -1004,7 +1004,8 @@ describe('turns that moving an imported chat hid', () => {
       store.returnHiddenImportsOf('another chat'),
     ])
     expect(shown(store)).toEqual(both('one', 'two', 'three'))
-    expect(returned.mock.calls).toEqual([[CHAT]])
+    // On a slow disk each of the two brings a part of it back, and says so.
+    expect(new Set(returned.mock.calls.flat())).toEqual(new Set([CHAT]))
     expect(unsearched(location)).toBe('[]')
   })
 
