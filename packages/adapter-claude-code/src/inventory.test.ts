@@ -312,6 +312,7 @@ describe('Claude Code MCP servers', () => {
       signOut: true,
       reconnect: true,
       removeInherited: true,
+      keepsKeys: true,
     })
   })
 })

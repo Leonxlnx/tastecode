@@ -9,6 +9,7 @@ import {
   mcpShellEnvironmentConfig,
   mcpStartupInventory,
   prepareMcpConfig,
+  withoutMcpKeys,
 } from './mcp.js'
 import { ListMcpServerStatusResponseSchema } from './schemas.js'
 
@@ -90,6 +91,32 @@ const startupFrames: McpServerStatusUpdatedNotification[] = [
     failureReason: null,
   },
 ]
+
+describe('a key for an MCP server', () => {
+  it('is neither in what Codex is told nor in what its commands or its log can show', () => {
+    const key = 'example-key-0123456789'
+    const { servers, environment } = prepareMcpConfig(
+      [
+        {
+          id: 'syntax-github',
+          enabled: true,
+          transport: {
+            type: 'http',
+            url: 'https://api.example.test/mcp/',
+            headers: { Authorization: { source: 'credential', credentialRef: 'ref' } },
+          },
+        },
+      ],
+      { ref: `Bearer ${key}` },
+    )
+    expect(CODEX_MCP_CAPABILITIES.keepsKeys).toBe(true)
+    expect(JSON.stringify(servers)).not.toContain(key)
+    expect(Object.values(mcpShellEnvironmentConfig(environment))).toEqual([''])
+    expect(withoutMcpKeys(`401 for Bearer ${key}, token=${key}`, environment)).toBe(
+      '401 for [REDACTED], token=[REDACTED]',
+    )
+  })
+})
 
 describe('Codex MCP inventory', () => {
   it('maps captured tools, resources and startup failures into the shared contract', () => {

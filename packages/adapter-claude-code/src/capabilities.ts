@@ -25,6 +25,9 @@ export const CLAUDE_MCP_CAPABILITIES: McpCapabilities = {
   signOut: true,
   reconnect: true,
   removeInherited: true,
+  // A key goes over the control channel only (mcp.ts): never on the command line, in a file or in
+  // the environment that the commands the model runs inherit.
+  keepsKeys: true,
 }
 
 /** Keep unsupported provider operations out of saved project configuration too. */

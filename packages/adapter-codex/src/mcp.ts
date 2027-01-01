@@ -130,6 +130,17 @@ export function mcpShellEnvironmentConfig(
   )
 }
 
+/** Takes the keys out of what Codex writes to its log, with and without the `Bearer` before them. */
+export function withoutMcpKeys(text: string, environment: NodeJS.ProcessEnv): string {
+  for (const value of Object.values(environment)) {
+    if (!value) continue
+    text = text.replaceAll(value, '[REDACTED]')
+    const key = value.slice(value.lastIndexOf(' ') + 1)
+    if (key.length >= 8) text = text.replaceAll(key, '[REDACTED]')
+  }
+  return text
+}
+
 function auth(status: ParsedMcpServerStatus['authStatus']): McpAuth {
   switch (status) {
     case 'unknown':

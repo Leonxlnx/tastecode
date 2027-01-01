@@ -60,6 +60,7 @@ import {
   mapMcpStartupStatus,
   mcpShellEnvironmentConfig,
   prepareMcpConfig,
+  withoutMcpKeys,
 } from './mcp.js'
 import { copyCodexThread } from './session-copy.js'
 import { mapSkillList } from './skills.js'
@@ -1028,7 +1029,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
 
     let initializing = true
     let startupStderr = ''
-    rpc.onStderr((text) => {
+    rpc.onStderr((chunk) => {
+      const text = withoutMcpKeys(chunk, this.#mcpEnvironment)
       if (this.#threadStartSilences.size > 0 && this.#rpc === rpc) this.#heardWhileStarting()
       if (initializing) startupStderr = (startupStderr + text).slice(-STARTUP_STDERR_CHARS)
       this.emit('log', text.trimEnd())

@@ -50,6 +50,26 @@ describe('Claude project MCP config', () => {
     })
   })
 
+  it('takes the key of a header out of a log, with and without the word before it', () => {
+    const key = `canary-${crypto.randomUUID()}`
+    const { secrets } = prepareClaudeMcpServers(
+      [
+        {
+          id: 'syntax-github',
+          enabled: true,
+          transport: {
+            type: 'http',
+            url: 'https://example.test/mcp',
+            headers: { Authorization: { source: 'credential', credentialRef: 'ref' } },
+          },
+        },
+      ],
+      { ref: `Bearer ${key}` },
+    )
+    const redactor = new ClaudeMcpRedactor(secrets)
+    expect(redactor.redact(`401 for Bearer ${key}, token=${key}`)).not.toContain(key)
+  })
+
   it('rejects missing, empty, or inherited credentials', () => {
     const servers: McpServerConfig[] = [
       {

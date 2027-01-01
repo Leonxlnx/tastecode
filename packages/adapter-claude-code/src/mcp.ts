@@ -94,7 +94,14 @@ export function prepareClaudeMcpServers(
     )
   return {
     servers: prepared,
-    secrets: [...secrets],
+    // A log may show the key of `Bearer <key>` without the word before it.
+    secrets: [
+      ...secrets,
+      ...[...secrets].flatMap((secret) => {
+        const key = secret.slice(secret.lastIndexOf(' ') + 1)
+        return key !== secret && key.length >= 8 ? [key] : []
+      }),
+    ],
   }
 }
 

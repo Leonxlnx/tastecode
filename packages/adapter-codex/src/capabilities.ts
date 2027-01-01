@@ -44,4 +44,7 @@ export const CODEX_MCP_CAPABILITIES: McpCapabilities = {
   // `codex mcp logout` and `codex mcp remove`; the app-server offers neither.
   signOut: true,
   removeInherited: true,
+  // A header's key is an environment variable that the commands the model runs see empty
+  // (prepareMcpConfig, mcpShellEnvironmentConfig).
+  keepsKeys: true,
 }
