@@ -22,7 +22,7 @@ vi.mock('./host', () => ({
     },
   },
 }))
-const { useAccountOut } = await import('./agents')
+const { agentsNow, useAccountOut } = await import('./agents')
 
 const FULL: AgentLimit = {
   id: 'five_hour',
@@ -50,7 +50,8 @@ const roster = async (limits: AgentLimit[]) => {
   }
   await act(async () => {
     fake.hear!({ type: 'agents.state', agents: [agent], complete: true } as unknown as HostMessage)
-    await new Promise((done) => setTimeout(done))
+    // Drawn once the agents' marks are in.
+    await vi.waitFor(() => expect(agentsNow().agents).toEqual([agent]))
   })
 }
 const reads = () => fake.send.mock.calls.filter(([message]) => message.type === 'agents.readLimits')
