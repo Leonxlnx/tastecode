@@ -66,6 +66,39 @@ describe('a window of glass', () => {
     expect([root.dataset['glass'], sheet(), kept()]).toEqual([undefined, '', null])
   })
 
+  it('changes the window only when the closed page is on the screen, or nothing is drawn', async () => {
+    const { setGlass } = await fresh({ on: true, can: 'yes' })
+    const frames: (() => void)[] = []
+    const draw = async () => {
+      for (const one of frames.splice(0)) one()
+      await new Promise((done) => setTimeout(done))
+    }
+    vi.stubGlobal('requestAnimationFrame', (run: () => void) => frames.push(run))
+    const page = document.createElement('div')
+    page.className = 'nd'
+    let finish!: () => void
+    const finished = new Promise<void>((done) => (finish = done))
+    page.getAnimations = () => [{ finished } as unknown as Animation]
+    document.body.append(page)
+    const closing = setGlass(false)
+    await draw()
+    await draw()
+    expect([root.dataset['glass'], set.mock.calls.length]).toEqual(['leaving', 0])
+    finish()
+    await draw()
+    await draw()
+    expect(set).not.toHaveBeenCalled()
+    await draw()
+    await closing
+    expect(set).toHaveBeenLastCalledWith(false, 'leaving')
+
+    // A window that is hidden meanwhile gets no frames.
+    await setGlass(true)
+    await setGlass(false)
+    expect(set).toHaveBeenLastCalledWith(false, 'leaving')
+    page.remove()
+  })
+
   it('ends on the last of two quick choices', async () => {
     const { setGlass, glassNow } = await fresh({ on: true, can: 'yes' })
     const first = setGlass(false)

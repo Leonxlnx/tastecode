@@ -21,8 +21,8 @@ const ANYTHING: Tone = { bright: 255, dark: 0, busy: 0, mean: [128, 128, 128] }
 
 const SHEET_KEY = 'yolren.glass.sheet'
 const SHEET_ID = 'yl-glass'
-/** As long as the ground takes to close (styles/features/glass.css); only then the window changes. */
-const LEAVES_MS = 240
+/** The window changes at the latest now, also where nothing is drawn. */
+const LEAVES_AT_MOST_MS = 1000
 
 const NONE: WindowGlass = { on: false, can: 'no' }
 let glass = NONE
@@ -93,6 +93,18 @@ function hear(next: WindowGlass) {
   draw()
 }
 
+const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()))
+
+/** Until the ground is closed (styles/features/glass.css) and on the screen: on a busy computer that is
+ * well after its time, and a window that changes before shows a frame with nothing behind the page. */
+async function closed() {
+  await frame()
+  const ground = document.querySelector('.nd')
+  await Promise.allSettled((ground?.getAnimations?.() ?? []).map((one) => one.finished))
+  await frame()
+  await frame()
+}
+
 let asked = 0
 /** The window first and then the page, or the page first and then the window: never a hole between. */
 export async function setGlass(on: boolean): Promise<void> {
@@ -102,7 +114,7 @@ export async function setGlass(on: boolean): Promise<void> {
   tell({ ...glass, on })
   if (!on && document.documentElement.dataset['glass'] === '') {
     document.documentElement.dataset['glass'] = 'leaving'
-    await new Promise((done) => setTimeout(done, LEAVES_MS))
+    await Promise.race([closed(), new Promise((done) => setTimeout(done, LEAVES_AT_MOST_MS))])
     if (mine !== asked) return
   }
   const now = await bridge.set(on)
