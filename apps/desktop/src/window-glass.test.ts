@@ -30,16 +30,17 @@ function setup(system: Pick<WindowGlassHost, 'platform' | 'systemVersion'>, kept
   let plain = false
   const save = vi.fn()
   const tell = vi.fn()
+  const ground = vi.fn(() => GROUND)
   const glass = createWindowGlass({
     ...system,
     plainOnly: () => plain,
-    ground: () => GROUND,
+    ground,
     window: () => fake.window,
     load: () => kept,
     save,
     tell,
   })
-  return { ...fake, glass, save, tell, plainOnly: (now: boolean) => (plain = now) }
+  return { ...fake, glass, save, tell, ground, plainOnly: (now: boolean) => (plain = now) }
 }
 
 describe('the main window as glass', () => {
@@ -65,6 +66,17 @@ describe('the main window as glass', () => {
     mac.glass.made(mac.window)
     expect(mac.asked).toEqual([])
   })
+
+  it.each([WINDOWS, MAC])(
+    'puts the kept look in place before it is made, glass or not',
+    (system) => {
+      for (const kept of [true, false]) {
+        const { glass, ground } = setup(system, kept)
+        glass.options()
+        expect(ground).toHaveBeenCalled()
+      }
+    },
+  )
 
   it('makes a plain window on a Mac so that it can become glass, and shows nothing of that', () => {
     const { glass, window, asked } = setup(MAC, false)

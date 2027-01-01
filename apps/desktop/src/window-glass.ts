@@ -14,7 +14,8 @@ import {
  * - The window's colour is also the page's base: it has to be clear while the window is glass and the
  *   page's ground again after, and `setBackgroundMaterial('none')` turns it white on its own.
  * - On macOS a window is drawn opaque for good unless it was made with vibrancy. So there every main
- *   window is made with it, and a plain one gives it back at once, before it is ever shown.
+ *   window is made with it, and a plain one gives it back at once, before it is ever shown. Compared
+ *   on macOS 26: neither its pixels nor its cost differ from those of a window made without.
  */
 export type WindowGlass = { on: boolean; can: 'yes' | 'off' | 'no' }
 
@@ -31,7 +32,7 @@ export type WindowGlassHost = {
   systemVersion: string
   /** Transparency is switched off in the system's settings, or the person needs strong contrast. */
   plainOnly: () => boolean
-  /** The ground of the page, for a window that is not glass. */
+  /** The ground of the page, for a window that is not glass. Asked first, it puts the kept look in place. */
   ground: () => string
   window: () => GlassWindow | undefined
   /** What was kept of the choice, and keeps it. */
@@ -87,9 +88,12 @@ export function createWindowGlass(host: WindowGlassHost) {
     /** What the main window is made with. */
     options(): WindowBackdropOptions & { backgroundColor: string } {
       clear = shown()
+      // Asked for glass too: the system draws it light or dark by the look that is kept, and it stands
+      // there alone until the page has loaded.
+      const ground = host.ground()
       return {
         ...(clear || support === 'vibrancy' ? windowBackdropOptions(host.platform, support) : {}),
-        backgroundColor: colour(),
+        backgroundColor: clear ? SEE_THROUGH_BACKGROUND : ground,
       }
     },
     /** Called with the window `options` made, before it is shown. */

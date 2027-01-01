@@ -32,7 +32,7 @@ vi.mock('../../Settings', async () => {
 
 const { BackgroundSetting } = await import('./BackgroundSetting')
 const { PictureError } = await import('./picture')
-const { backdropView, kindOf, removeBackdrop } = await import('./store')
+const { backdropView, kindOf, removeOwn, takeOut } = await import('./store')
 const READY = {
   blob: new Blob(['x'], { type: 'image/webp' }),
   dataUrl: 'data:image/webp;base64,eA==',
@@ -56,7 +56,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => {
     root.unmount()
-    removeBackdrop()
+    removeOwn()
+    takeOut()
   })
   page.remove()
 })
