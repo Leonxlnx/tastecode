@@ -110,6 +110,19 @@ describe('the row as it is measured', () => {
     expect(measureRow(row)).toEqual({ ...long, model: 460 })
   })
 
+  it('takes the logo before the model in with the arrows: they go together', () => {
+    rects()
+    const row = rowOf(true)
+    const without = measureRow(row)!
+    row
+      .querySelector('.yl-chat__part--model')!
+      .insertAdjacentHTML('afterbegin', '<span class="yl-logo" data-w="15"></span>')
+    const fit = measureRow(row)!
+    expect(fit.tight).toBe(without.tight + 21)
+    expect(fit.name).toBe(without.name)
+    expect(fit.level).toBe(without.level)
+  })
+
   it('says how wide the effort is up to its mode’s name', () => {
     rects()
     expect(measureRow(rowOf(true))?.short).toBe(63)

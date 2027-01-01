@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { limitGroups, limitName, limitWords, shortLimit } from './limit-words'
+import { limitGroups, limitName, limitWords, shortLimit, windowLength } from './limit-words'
 
 describe('the words of a limit', () => {
   it('finds the window and the family in every label an agent gives', () => {
@@ -51,6 +51,22 @@ describe('the words of a limit', () => {
     })
     // No window in it: a word that only looks like one is part of the name.
     expect(limitWords('Birthday')).toEqual({ family: '', window: 'Birthday' })
+  })
+
+  it('knows how long a window runs, where its label says one', () => {
+    const hours = (label: string) => (windowLength(label) ?? 0) / 3_600_000
+    expect(
+      [
+        '5 hours',
+        '5-hour limit',
+        'Current session',
+        'Opus weekly',
+        'Daily',
+        '3 days',
+        'Monthly',
+      ].map(hours),
+    ).toEqual([5, 5, 5, 168, 24, 72, 720])
+    expect(windowLength('Included')).toBeUndefined()
   })
 
   it('reads as a sentence', () => {

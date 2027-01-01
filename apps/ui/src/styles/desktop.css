@@ -2160,6 +2160,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   min-width: calc(17px + min(40px, var(--yl-w-model, 40px)) + clamp(0px, var(--yl-roomy), 17px));
 }
 
+.yl-chat__model > .yl-chat__part--model:has(> .yl-logo) {
+  min-width: calc(17px + min(40px, var(--yl-w-model, 40px)) + clamp(0px, var(--yl-roomy), 38px));
+}
+
+/* Whose model it is. It goes with the arrows, the button's gap before the name with it. */
+.yl-chat__part--model > .yl-logo {
+  width: clamp(0px, var(--yl-roomy), 15px);
+  margin-right: clamp(-3px, var(--yl-roomy), 3px);
+}
+
 .yl-chat__model > .nd-effort-trigger {
   flex: 0 1 auto;
   min-width: calc(16px + min(16px, var(--yl-w-effort, 16px)));

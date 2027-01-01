@@ -37,6 +37,22 @@ export function limitWords(label: string): LimitWords {
   return { family: '', window: said || label }
 }
 
+const HOUR = 3_600_000
+const LENGTHS: Record<string, number> = {
+  Session: 5 * HOUR,
+  Daily: 24 * HOUR,
+  Weekly: 168 * HOUR,
+  Monthly: 720 * HOUR,
+}
+
+/** How long the window of a limit runs, in ms; undefined where its label names none. */
+export function windowLength(label: string): number | undefined {
+  const { window } = limitWords(label)
+  const counted = /^(\d+)([hd])$/.exec(window)
+  if (counted) return Number(counted[1]) * (counted[2] === 'd' ? 24 * HOUR : HOUR) || undefined
+  return LENGTHS[window]
+}
+
 const small = (word: string) =>
   (/^[A-Z][a-z]/.test(word) ? word[0]!.toLowerCase() : word[0]!) + word.slice(1)
 

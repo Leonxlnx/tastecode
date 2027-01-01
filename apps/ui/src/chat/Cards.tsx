@@ -3,8 +3,8 @@ import type { Agent, ChatSetup } from '@yolren/contracts'
 import {
   accountOf,
   limitName,
+  logoFor,
   nameOf,
-  resets,
   resetsLeft,
   shortNameOf,
   tightest,
@@ -14,7 +14,8 @@ import {
 } from '../agents'
 import { AccountMenu } from '../features/accounts/AccountMenu'
 import { roomThere, setupThere, useElsewhere } from '../features/accounts/elsewhere'
-import { LimitIcon } from '../icons'
+import { LogoDots } from '../features/limit/LogoDots'
+import { windowLength } from '../engine/agents/limit-words'
 import { ResetButton } from '../ResetButton'
 import { ResetInAgent } from '../ResetInAgent'
 import { PRODUCT_NAME } from '../product'
@@ -56,8 +57,43 @@ export function CutCard({
   )
 }
 
+/** What is left until then, the letters small: "3h 24m", "2d 5h", "12m". */
+function Left({ ms }: { ms: number }) {
+  const mins = Math.max(1, Math.round(ms / 60_000))
+  const hours = Math.floor(mins / 60)
+  const parts: [number, string][] =
+    hours >= 24
+      ? [
+          [Math.floor(hours / 24), 'd'],
+          [hours % 24, 'h'],
+        ]
+      : [
+          [hours, 'h'],
+          [mins % 60, 'm'],
+        ]
+  return (
+    <p className="yl-limitc__left" aria-hidden>
+      {parts
+        .filter(([count]) => count > 0)
+        .map(([count, unit]) => (
+          <span key={unit}>
+            {count}
+            <small>{unit}</small>
+          </span>
+        ))}
+    </p>
+  )
+}
+
+/** "at 10:45 AM", "Monday 10:45 AM". */
+function backAt(at: number, now: number) {
+  const words = when(at, now)
+  return /^\d+:/.test(words) ? `at ${words}` : words
+}
+
 /**
- * A turn stopped at its account's limit (the designer's newer card): what the account says,
+ * A turn stopped at its account's limit: how long until it is back, large, and the agent's logo of
+ * dots that fills up until then (LogoDots.tsx); what the account says,
  * and the ways forward, each only by the person's click:
  *
  * - "Continue in <account>": this chat, now, on another signed-in account of the same agent that
@@ -93,7 +129,7 @@ export function LimitCard({
   const now = useNow(armed ? 5_000 : 30_000)
   const agent = agents.find((one) => one.id === agentId)
   const account = agent ? accountOf(agent, chosen ?? agent.active) : undefined
-  const full = account ? tightest(account) : undefined
+  const full = account ? tightest(account, now) : undefined
   const out = account?.standing === 'held' || account?.standing === 'spent'
   // After a restart the limits are not read yet: an armed turn still says when it goes.
   const unread = account?.standing === 'unknown'
@@ -103,6 +139,9 @@ export function LimitCard({
   // The one with room whose turn it is (accountRoom.ts): offered by name, never taken by itself.
   const next = others[0]
   const there = next ? undefined : roomThere(elsewhere)
+  const length = full && windowLength(full.label)
+  // How much of the window has gone by: the logo is whole again when the account is.
+  const done = waiting ? (length ? 1 - (back - now) / length : 0) : out ? 0 : 1
   const nextFull = next ? tightest(next, now) : there && tightest(there.account, now)
   const switcher = useRef<HTMLButtonElement>(null)
   const [choosing, setChoosing] = useState<{ fromKeys: boolean } | null>(null)
@@ -129,18 +168,16 @@ export function LimitCard({
   return (
     <section className="yl-wrap yl-limitc" aria-label="Limit reached">
       <div className="yl-wrap__card yl-limitc__card">
-        <span className="yl-limitc__mark" aria-hidden>
-          <LimitIcon size={16} />
-        </span>
         <div className="yl-limitc__words">
+          {waiting && <Left ms={back - now} />}
           <p className="yl-resume__title">
             {who} reached its {limitName(full?.label)}
           </p>
           <p className="yl-resume__line">
             {waiting
               ? armed
-                ? `${resets(back, now)}. The turn carries on by itself then.`
-                : `${resets(back, now)}.`
+                ? `The turn carries on by itself ${backAt(back, now)}.`
+                : `Back ${backAt(back, now)}.`
               : out
                 ? 'Its limit hasn’t reset yet.'
                 : 'It’s back now, so the turn can carry on.'}
@@ -150,6 +187,7 @@ export function LimitCard({
               : ''}
           </p>
         </div>
+        {agent && <LogoDots src={logoFor(agent)} done={done} />}
       </div>
       <div className="yl-wrap__tray">
         <button

@@ -2164,7 +2164,7 @@ html[data-render='soft'] .yl-thread__scroll {
    this small line), and stay up under the newest turn, where a copy is most often wanted. */
 .yl-turn:is(:hover, :focus-within) .yl-turn__acts,
 .yl-thread__col > :hover > .yl-turn .yl-turn__acts,
-.yl-thread__col > :last-child > .yl-turn .yl-turn__acts {
+.yl-thread__col > :is(:last-child, :has(+ :is(.f-goeson, .yl-resume))) > .yl-turn .yl-turn__acts {
   opacity: 1;
   pointer-events: auto;
 }
@@ -5338,8 +5338,7 @@ html[data-render='soft'] .yl-thread__scroll {
   }
 }
 
-.yl-resume__card,
-.yl-limitc__card {
+.yl-resume__card {
   padding: 13px 16px 14px;
 }
 
@@ -5362,27 +5361,62 @@ html[data-render='soft'] .yl-thread__scroll {
   font-weight: 400;
 }
 
-.yl-limitc__card {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+.yl-limitc {
+  container: yl-limitc / inline-size;
 }
 
-.yl-limitc__mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  margin-top: 2px;
-  border-radius: 10px;
-  corner-shape: squircle;
-  background: rgb(var(--yl-warn-rgb) / 12%);
-  color: var(--yl-warn-2);
+/* The words stand at its foot, the logo at its right, as far from that edge as from top and foot. */
+.yl-limitc__card {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 14px 20px 14px 18px;
 }
 
 .yl-limitc__words {
+  flex: 1;
   min-width: 0;
+  padding-bottom: 3px;
+}
+
+.yl-limitc__left {
+  display: flex;
+  gap: 0.24em;
+  margin: 0 0 8px -1px;
+  color: var(--nd-text);
+  font: 560 34px / 40px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+
+.yl-limitc__left small {
+  margin-left: 0.08em;
+  font-size: 0.5em;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.yl-limitc .f-logodots {
+  flex: none;
+}
+
+@container yl-limitc (width < 460px) {
+  .yl-limitc__card {
+    gap: 14px;
+    padding-right: 16px;
+  }
+
+  .yl-limitc .f-logodots {
+    width: 84px;
+    height: 84px;
+  }
+}
+
+@container yl-limitc (width < 320px) {
+  .yl-limitc .f-logodots {
+    display: none;
+  }
 }
 
 /* It begins with a button, which stands as far from this side as the last one from the other. */
@@ -5732,19 +5766,25 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* An earlier answer's Copy and Fork take no room of their own (they come up under the pointer,
    over the gap before the next turn), so every turn ends the same distance from the next prompt.
-   The newest turn keeps its row, where they always show. */
-.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] {
+   The newest turn keeps its row, where they always show, also over what still runs (goes-on.css). */
+.yl-thread__col > :not(:last-child, :has(+ :is(.f-goeson, .yl-resume))) > .yl-turn[data-folded] {
   align-items: flex-start;
   height: 0;
   margin-bottom: 4px;
   overflow: visible;
 }
 
-.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] .yl-turn__acts {
+.yl-thread__col
+  > :not(:last-child, :has(+ :is(.f-goeson, .yl-resume)))
+  > .yl-turn[data-folded]
+  .yl-turn__acts {
   margin-top: 0;
 }
 
-.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] > .yl-said-at {
+.yl-thread__col
+  > :not(:last-child, :has(+ :is(.f-goeson, .yl-resume)))
+  > .yl-turn[data-folded]
+  > .yl-said-at {
   margin-top: 4px;
 }
 

@@ -2007,6 +2007,8 @@ export function Composer({
                 setPicker((open) => (open ? null : { fromKeys }))
               }}
             >
+              {/* Whose model it is, at a glance. */}
+              {inUse.name && runner && <ProviderLogo src={logoFor(runner)} />}
               {/* A chat brought in may not say which model it had. A new one has none until the
                   agents are known: nothing to choose yet. */}
               <SwapText text={inUse.name || (chatRead && roster.complete ? 'Choose model' : '')} />
