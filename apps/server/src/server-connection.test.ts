@@ -1197,10 +1197,15 @@ describe('attached images', () => {
       const socket = new WebSocket(`ws://127.0.0.1:${port}`)
       try {
         await once(socket, 'message')
-        const reply = once(socket, 'message')
+        // The server tells every client of changes too, and one of those can come before the answer.
+        const reply = new Promise<{ result?: { path?: string } }>((done) =>
+          socket.on('message', (message) => {
+            const said = JSON.parse(String(message))
+            if (said.id === 'ask') done(said)
+          }),
+        )
         socket.send(JSON.stringify({ id: 'ask', method, params }))
-        const [message] = await reply
-        return JSON.parse(String(message)) as { result?: { path?: string } }
+        return await reply
       } finally {
         socket.terminate()
       }
