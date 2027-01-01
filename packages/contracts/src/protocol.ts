@@ -528,7 +528,14 @@ export type McpResourceTemplate = z.infer<typeof McpResourceTemplateSchema>
 
 /** A project entry either hides an inherited server or defines its replacement. */
 export const McpServerConfigSchema = z.discriminatedUnion('enabled', [
-  z.object({ id: z.string().min(1), enabled: z.literal(false) }),
+  z.object({
+    id: z.string().min(1),
+    enabled: z.literal(false),
+    /** One added in TasteCode that is switched off keeps what it runs, to be switched on again.
+        Absent: one of the provider's own, hidden in this project. */
+    displayName: z.string().min(1).optional(),
+    transport: McpTransportSchema.optional(),
+  }),
   z.object({
     id: z.string().min(1),
     enabled: z.literal(true),
@@ -550,6 +557,8 @@ export const McpServerSchema = z.object({
    */
   origin: McpServerOriginSchema.optional(),
   enabled: z.boolean(),
+  /** Added in TasteCode, which keeps what it runs: `mcp.update` switches it off and on. */
+  added: z.boolean().optional(),
   /** A phone can replace HTTP settings without receiving the original address or secrets. */
   httpEditable: z.boolean().optional(),
   configuredHeaders: z.number().int().nonnegative().optional(),
