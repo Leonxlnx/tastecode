@@ -549,9 +549,10 @@ from the notes if it is not seen working before the release.
   installed app, no real sign-ins. Claude API errors: the tests follow the SDK's type
   definitions, not a captured frame from a real refused request.
 - Console windows of agents on Windows (2027-01-01): measured with stand-in agents on a hidden
-  desktop, never with a real agent, and Windows Terminal as the default terminal only with a
-  stand-in for its window. The console takes the focus for an instant before it is gone, and a
-  window of Windows Terminal is seen for about a fifth of a second.
+  desktop, never with a real agent. On GitHub's Windows desktop a console has the focus for 2 to
+  10 ms before the window in front gets it back, 28 to 49 ms if a key is pressed in just that
+  moment. Where Windows Terminal is the default terminal its window is not hidden reliably: in 10
+  of 16 runs with the real one it stayed, as Windows did not say which program it shows.
 - Added after #2856 merged (dev `49cf5ba88`): pop-up windows. Electron runs of the PR only; no
   real sign-in through a pop-up, no installed app, no macOS or Linux.
 
