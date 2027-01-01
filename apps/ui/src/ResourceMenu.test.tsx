@@ -196,7 +196,7 @@ describe('$', () => {
     /** As the chat box, drawn again whenever more names are known. */
     function Chat({ cwd, about }: { cwd: string; about: string }) {
       usePicks()
-      const commands = [{ name: 'ship', description: about, skill: true }]
+      const commands: ChatCommand[] = [{ name: 'ship', description: about, skill: true }]
       const place = () => document.createRange()
       useResourceMenu({ field: box, form: box, cwd, agent: 'claude', commands, place })
       return null
