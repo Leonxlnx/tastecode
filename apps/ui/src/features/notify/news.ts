@@ -37,6 +37,8 @@ export type NewsWatch = {
   stopped(chat: string): void
   /** The chat's agent calls its person now (ping.ts): a note of its own, until the chat was seen. */
   pinged(chat: string): void
+  /** It reached nobody: an end it kept back is told after all. */
+  unpinged(chat: string): void
 }
 
 const helping = (chat: ChatSummary) => (chat.background?.agents ?? 0) > 0
@@ -60,6 +62,8 @@ export function watchNews(deps: {
   const told = new Map<string, NewsKind | 'ping'>()
   /** When each chat's agent called its person last, until the chat was seen. */
   const pings = new Map<string, number>()
+  /** Ends that were not told because of a ping, and whether they were late. */
+  const kept = new Map<string, boolean>()
   /** The asks each chat had: one that comes back after a reconnect is no new one. */
   const asked = new Map<string, Set<string>>()
   /** Chats whose turn ended while helpers went on. "Finished" is owed once those are done, with
@@ -71,6 +75,11 @@ export function watchNews(deps: {
   const drop = (id: string) => {
     clearTimeout(coming.get(id)?.timer)
     coming.delete(id)
+  }
+
+  const endPing = (id: string) => {
+    pings.delete(id)
+    kept.delete(id)
   }
 
   function come(id: string, kind: NewsKind, late = false) {
@@ -85,7 +94,8 @@ export function watchNews(deps: {
     const chat = deps.chat(id)
     const still = chat && holds(chat, kind, late)
     if (!chat || !still || deps.watched(id)) return
-    if (still === 'done' && Date.now() - (pings.get(id) ?? -Infinity) < PING_HOLDS_MS) return
+    if (still === 'done' && Date.now() - (pings.get(id) ?? -Infinity) < PING_HOLDS_MS)
+      return void kept.set(id, late)
     told.set(id, still)
     deps.tell({ chat, kind: still })
   }
@@ -142,7 +152,7 @@ export function watchNews(deps: {
         kind === 'needs' ? !needsYou(chat) : kind !== 'ping' && chat.state === 'running'
       if (goesOn || (old?.unread && !chat.unread)) {
         told.delete(id)
-        pings.delete(id)
+        endPing(id)
         deps.over(id)
       }
     }
@@ -194,21 +204,27 @@ export function watchNews(deps: {
         owed.delete(id)
         asked.delete(id)
         stops.delete(id)
-        pings.delete(id)
+        endPing(id)
         if (told.delete(id)) deps.over(id)
       }
     },
     seen(id, opened = false) {
       drop(id)
-      pings.delete(id)
+      endPing(id)
       // Opened, also one told before the app was started again goes from the system's list.
       if (told.delete(id) || opened) deps.over(id)
     },
     stopped: (id) => void stops.set(id, Date.now()),
     pinged(id) {
-      if (coming.get(id)?.kind === 'done') drop(id)
+      // An end on its way finds the ping and stays back (`say`).
       pings.set(id, Date.now())
       told.set(id, 'ping')
+    },
+    unpinged(id) {
+      if (told.get(id) === 'ping') told.delete(id)
+      const late = kept.get(id)
+      endPing(id)
+      if (late !== undefined) say(id, 'done', late)
     },
   }
 }

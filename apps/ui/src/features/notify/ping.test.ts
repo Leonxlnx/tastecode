@@ -2,10 +2,16 @@
 import type { ChatSummary, SentNote } from '@yolren/contracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const store = { watched: false, chats: [] as ChatSummary[], pinged: [] as string[] }
+const store = {
+  watched: false,
+  chats: [] as ChatSummary[],
+  pinged: [] as string[],
+  unpinged: [] as string[],
+}
 vi.mock('../../chat/store', () => ({
   chatWatched: () => store.watched,
   pinged: (id: string) => store.pinged.push(id),
+  unpinged: (id: string) => store.unpinged.push(id),
   toldChats: () => store.chats,
 }))
 const test = vi.fn(async (): Promise<SentNote> => came)
@@ -31,6 +37,7 @@ beforeEach(() => {
   store.watched = false
   store.chats = [{ id: 'a', title: 'Fix the login' } as ChatSummary]
   store.pinged = []
+  store.unpinged = []
   came = { sent: true, state: 'on' }
   test.mockClear()
   front(false)
@@ -77,6 +84,18 @@ describe('a ping', () => {
     // Who only wants what needs them hears both.
     setNotifyLevel('needs-you')
     await expect(ping('a', ready)).resolves.toBe('shown')
+  })
+
+  it('leaves the place to other news where nobody can have seen it', async () => {
+    await ping('a', ready)
+    came = { sent: true, state: 'quiet' }
+    await ping('a', ready)
+    expect(store.unpinged).toEqual([])
+    came = { sent: false, state: 'on' }
+    await expect(ping('a', ready)).resolves.toBe('failed')
+    came = { sent: false, state: 'app-off' }
+    await expect(ping('a', ready)).resolves.toBe('blocked')
+    expect(store.unpinged).toEqual(['a', 'a'])
   })
 
   it.each([

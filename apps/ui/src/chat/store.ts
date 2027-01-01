@@ -196,6 +196,8 @@ const news = isMainWindow()
   : undefined
 /** A chat's agent calls its person (features/notify/ping.ts). */
 export const pinged = (id: string) => news?.pinged(id)
+/** That call reached nobody. */
+export const unpinged = (id: string) => news?.unpinged(id)
 /** Opened, a side chat has no more to tell, nor what was told of it before a restart. */
 onSideShown((id) => {
   if (watching(id)) news?.seen(id, true)

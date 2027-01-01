@@ -264,6 +264,38 @@ describe('an agent that calls its person', () => {
     expect(told).toEqual([])
   })
 
+  it('leaves the end to be told where the ping reached nobody', () => {
+    list(chat('running'))
+    news.pinged('a')
+    list(chat('idle'))
+    wait()
+    expect(told).toEqual([])
+    news.unpinged('a')
+    expect(told).toEqual(['a done'])
+    // Also one that ends after that.
+    news.seen('a')
+    list(chat('running'))
+    news.pinged('a')
+    news.unpinged('a')
+    list(chat('idle'))
+    wait()
+    expect(told).toEqual(['a done', 'a done'])
+    // Seen meanwhile, or at work again: there is nothing to tell.
+    list(chat('running'))
+    news.pinged('a')
+    list(chat('idle'))
+    wait()
+    news.seen('a')
+    news.unpinged('a')
+    list(chat('running'))
+    news.pinged('a')
+    list(chat('idle'))
+    wait()
+    list(chat('running'))
+    news.unpinged('a')
+    expect(told).toEqual(['a done', 'a done'])
+  })
+
   it('is over once the chat was seen, here or elsewhere', () => {
     list(chat('running'))
     news.pinged('a')

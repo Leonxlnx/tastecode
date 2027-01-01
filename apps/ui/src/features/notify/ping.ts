@@ -4,7 +4,7 @@
  * how often; here it is what the person chose, and where they are.
  */
 import type { PingOutcome, PingWhy } from '@harness/contracts'
-import { chatWatched, pinged, toldChats } from '../../chat/store'
+import { chatWatched, pinged, toldChats, unpinged } from '../../chat/store'
 import { isMuted } from '../sidebar/muted'
 import { chatOfThread } from '../fleet/WorkflowThread'
 import { notifyAbout } from './choices'
@@ -36,5 +36,7 @@ export async function ping(
   pinged(chat.id)
   const body = why === 'needs' ? `Needs you: ${text}` : text
   const came = await sendUrgent({ ...noteOf(chat), kind: why === 'needs' ? 'needs' : 'ping', body })
-  return came === 'here' ? 'window' : outcomeOf(came)
+  const outcome = came === 'here' ? 'window' : outcomeOf(came)
+  if (outcome === 'failed' || outcome === 'blocked') unpinged(chat.id)
+  return outcome
 }
