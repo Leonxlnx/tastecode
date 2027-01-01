@@ -1,8 +1,9 @@
 import { agentMethods } from './agent-settings.js'
 import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { connect, createServer, Server, type AddressInfo } from 'node:net'
+import { connect, createServer, Server, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -699,6 +700,44 @@ describe('phone access', () => {
       ].join('\r\n'),
     )
     expect(await answer).toMatch(/^HTTP\/1\.1 403 /)
+  })
+
+  it('keeps no large message of a sender that has proven no key', async () => {
+    const { access } = harness()
+    await access.setEnabled(true)
+    const socket = connect(access.status().port, '127.0.0.1')
+    const closed = new Promise<void>((resolve) => socket.on('close', () => resolve()))
+    socket.on('error', () => undefined)
+    await once(socket, 'connect')
+    const key = randomBytes(16).toString('base64')
+    socket.write(
+      `GET /link HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
+        `Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${key}\r\n\r\n`,
+    )
+    await once(socket, 'data')
+    // A frame announced with 60 MB, and only the start of it: nothing ever says it is whole.
+    const header = Buffer.alloc(14)
+    header[0] = 0x82
+    header[1] = 0x80 | 127
+    header.writeBigUInt64BE(60_000_000n, 2)
+    socket.write(header)
+    socket.write(Buffer.alloc(256 * 1_024))
+    await closed
+  }, 5_000)
+
+  it('takes a long message of a paired phone whole', async () => {
+    const { access, links } = harness()
+    const { pairing, status } = await access.startPairing()
+    const { key, secret } = payloadOf(pairing.uri)
+    const linked = await link(status.port, key, generateNoiseKeyPair(), {
+      v: 1,
+      name: 'Phone',
+      pair: secret,
+    })
+    const heard = new Promise<string>((resolve) => links[0]!.onMessage(resolve))
+    const picture = 'p'.repeat(2_000_000)
+    linked.socket.send(linked.session.send.encrypt(Buffer.from(picture)))
+    expect((await heard).length).toBe(picture.length)
   })
 
   it('closes a removed phone and does not let it back in', async () => {

@@ -62,6 +62,8 @@ const STATE_VERSION = 2
 const PAIRING_TTL_MS = 10 * 60 * 1_000
 const HANDSHAKE_TIMEOUT_MS = 30_000
 const MAX_HANDSHAKE_BYTES = 4_096
+/** All a sender may cost before it has proven a key; its two messages are far smaller. */
+const MAX_UNPROVEN_BYTES = 65_536
 const MAX_PENDING_HANDSHAKES = 32
 const FAILED_HANDSHAKES_PER_MINUTE = 30
 const PING_INTERVAL_MS = 20_000
@@ -949,6 +951,16 @@ export class PhoneAccess {
       ws.close(1008)
     }
     const timer = setTimeout(reject, HANDSHAKE_TIMEOUT_MS)
+    // `ws` keeps a message until it is whole, up to the size a paired phone may send. Counted
+    // as it comes in, also while a refused connection is closing, nobody else can fill memory.
+    let received = 0
+    const count = (chunk: Buffer) => {
+      received += chunk.length
+      if (received <= MAX_UNPROVEN_BYTES) return
+      reject()
+      ws.terminate()
+    }
+    request.socket.on('data', count)
     ws.on('error', reject)
     ws.on('close', () => settle())
     ws.once('message', (data, isBinary) => {
@@ -1020,6 +1032,7 @@ export class PhoneAccess {
           }
           settle()
           ws.off('error', reject)
+          request.socket.off('data', count)
           // A long upload may hide a pong. Count partial TCP reads only after admission.
           const progress = () => this.#alive.set(ws, true)
           request.socket.on('data', progress)
