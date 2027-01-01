@@ -631,6 +631,8 @@ export class DemoServer {
         run: () => {
           let kept: ReturnType<DemoMemories['save']>
           try {
+            if (!wish.everywhere && this.#project(thread.projectPath).chat)
+              throw new Error('This chat belongs to no project.')
             kept = this.#memories.save({
               text: wish.text,
               ...(wish.everywhere ? {} : { projectPath: thread.projectPath }),

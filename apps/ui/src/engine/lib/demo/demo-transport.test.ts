@@ -93,6 +93,26 @@ describe('DemoTransport', () => {
     )
   })
 
+  it('keeps nothing for a project in a chat that has none', async () => {
+    const { path } = await call(transport.request('projects.createChatFolder', {}))
+    const { threadId: chat } = await call(
+      transport.request('thread.start', { provider: 'claude-code', workspacePath: path }),
+    )
+    const ask = async (text: string) => {
+      await call(transport.request('thread.sendTurn', { threadId: chat, text }))
+      await vi.advanceTimersByTimeAsync(5_000)
+      return events.flatMap(({ threadId, event }) =>
+        threadId === chat && event.type === 'item.completed' && event.item.memory
+          ? [event.item.text]
+          : [],
+      )
+    }
+    expect(await ask('Remember: no em dashes')).toEqual([])
+    expect(await ask('Remember: in every project, no em dashes')).toEqual([
+      'Remembered for every project: No em dashes',
+    ])
+  })
+
   it('streams a sent prompt word by word through the normal turn events', async () => {
     const threadId = await newChat()
     const sent = await call(
