@@ -45,26 +45,26 @@ export function compactOrderedReplay(
   let lastContextUsage = -1
   /** Each turn's last change: the card of an ended turn reads its own (the window's mirror). */
   const lastDiffs = new Map<string, number>()
+  // How the tasks stand now: told in the last turn, or before one the agent began by itself, which
+  // goes on with them (the window's mirror). As the newest prompt found them they stay as well: the
+  // window leaves out of the list what was finished by then.
   let lastPlan = -1
-  // The tasks as the newest prompt found them stay beside how they stand now: the window leaves
-  // out of the list what was finished by then.
-  let newestPlan = -1
   let planAtPrompt = -1
 
   for (let index = 0; index < entries.length; index += 1) {
     const event = entries[index]!.event
     if (event.type === 'turn.started') {
-      lastPlan = -1
+      if (older) lastPlan = -1
     } else if (event.type === 'usage.updated') {
       lastUsage = index
       if (carriesContextWindow(event)) lastContextUsage = index
     } else if (event.type === 'diff.updated') lastDiffs.set(event.turnId, index)
-    else if (event.type === 'plan.updated') lastPlan = newestPlan = index
+    else if (event.type === 'plan.updated') lastPlan = index
 
     const itemId = historyItemId(event)
     if (itemId !== undefined && !firstItemEvent.has(itemId)) {
       firstItemEvent.set(itemId, { index, type: event.type })
-      if (!older && isPrompt(event)) planAtPrompt = newestPlan
+      if (!older && isPrompt(event)) planAtPrompt = lastPlan
     }
   }
 

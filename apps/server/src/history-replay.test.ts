@@ -232,6 +232,19 @@ describe('history replay compaction', () => {
         'Task 5 running',
       ])
     }
+
+    // And it goes on by itself once more, with no change of its list yet.
+    const onward = entries([
+      ...history.map(({ event }) => event),
+      { type: 'turn.completed', turnId: 'turn-3', status: 'completed', completedAt: 4 },
+      turn('turn-4'),
+      { type: 'item.completed', item: { ...item('on', 'on', 'completed'), turnId: 'turn-4' } },
+    ])
+    for (const log of [onward, compactHistoryReplay(onward)]) {
+      const chat = new ChatMirror({ cwd: '/repo', setup: {} as never })
+      chat.replay(log)
+      expect(chat.info.tasks.at(-1)).toEqual({ text: 'Task 5', state: 'running' })
+    }
   })
 
   it('leaves delta-first recovery sequences exact', () => {
