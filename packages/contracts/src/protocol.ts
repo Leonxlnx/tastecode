@@ -285,6 +285,12 @@ const HttpUrlSchema = z
   .url()
   .refine((value) => /^https?:\/\//i.test(value), 'expected an HTTP or HTTPS URL')
 
+/** Scheme, host and port and nothing else: a path or a query can carry a key. */
+const HttpOriginSchema = HttpUrlSchema.refine(
+  (value) => URL.canParse(value) && new URL(value).origin === value,
+  'expected only scheme, host and port',
+)
+
 const LoopbackPreviewUrlSchema = z.url().refine((value) => {
   const url = new URL(value)
   return url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port !== ''
@@ -560,6 +566,19 @@ export const McpServerSchema = z.object({
   enabled: z.boolean(),
   /** Added in TasteCode, which keeps what it runs: `mcp.update` switches it off and on. */
   added: z.boolean().optional(),
+  /**
+   * Added for every project (`mcp.saveShared`), which also switches it off and on. `scope` is
+   * `project` and `added` is true, as for one added in the project, so an older client shows it
+   * as such. Its key is missing on this computer when `auth` says `sign_in_required` by `bearer`.
+   */
+  shared: z.boolean().optional(),
+  /**
+   * Where the server answers, without path or query: those can carry a key, which is why the
+   * transport of a provider's own server is not told. For telling which service it is.
+   */
+  address: HttpOriginSchema.optional(),
+  /** The page where the person connects or manages it, for one `mcp.startOAuth` cannot sign in to. */
+  connectUrl: HttpUrlSchema.optional(),
   /** A phone can replace HTTP settings without receiving the original address or secrets. */
   httpEditable: z.boolean().optional(),
   configuredHeaders: z.number().int().nonnegative().optional(),
@@ -588,6 +607,63 @@ export const McpServerSchema = z.object({
 })
 export type McpServer = z.infer<typeof McpServerSchema>
 
+/**
+ * A service the provider can bring from the person's account with its maker, and that is not
+ * among the servers it listed.
+ */
+export const McpOfferSchema = z.object({
+  name: z.string().min(1).max(200),
+  address: HttpOriginSchema.optional(),
+  connectUrl: HttpUrlSchema,
+  /** The provider cannot say whether it is connected already. Absent: it is not. */
+  unsure: z.literal(true).optional(),
+  /** What is missing first: nobody is signed in, or the sign-in has no plan that brings services. */
+  needs: z.enum(['signIn', 'plan']).optional(),
+})
+export type McpOffer = z.infer<typeof McpOfferSchema>
+
+/** How the id of a server added for every project begins. No other server may take such an id. */
+export const SHARED_MCP_ID_PREFIX = 'syntax-'
+
+/** Whose chats get a server added for every project. */
+export const McpAudienceSchema = z.object({
+  provider: ProviderIdSchema,
+  /** `default` is the provider's own folder. Absent: every account of the provider. */
+  accountId: AccountIdSchema.optional(),
+})
+export type McpAudience = z.infer<typeof McpAudienceSchema>
+
+/** A server added for every project. It carries no header or environment: a key goes beside it. */
+export const SharedMcpServerSchema = z.object({
+  id: z.string().regex(/^syntax-[a-z0-9-]{1,40}$/, 'expected an id that starts with "syntax-"'),
+  displayName: z.string().min(1).max(64).optional(),
+  enabled: z.boolean(),
+  /**
+   * Empty for a server with a sign-in: no chat hears of it until `mcp.startOAuth` ended well, and
+   * then the server adds that provider's account itself.
+   */
+  for: z.array(McpAudienceSchema).max(200),
+  transport: z.discriminatedUnion('type', [
+    z.object({ type: z.literal('http'), url: HttpUrlSchema }).strict(),
+    z
+      .object({
+        type: z.literal('stdio'),
+        command: z.string().min(1),
+        args: z.array(z.string()).optional(),
+      })
+      .strict(),
+  ]),
+})
+export type SharedMcpServer = z.infer<typeof SharedMcpServerSchema>
+
+/** A key for a server, as the header it is sent in. It goes one way: no answer or push has it. */
+export const McpKeySchema = z.object({
+  header: z.string().regex(/^[A-Za-z0-9-]{1,128}$/, 'expected a header name'),
+  /** The whole value of the header, such as `Bearer ...`. */
+  value: z.string().min(1).max(1024),
+})
+export type McpKey = z.infer<typeof McpKeySchema>
+
 export const McpCapabilitiesSchema = z.object({
   inventory: z.boolean(),
   add: z.boolean(),
@@ -610,6 +686,11 @@ export const McpCapabilitiesSchema = z.object({
    * configuration, for every project. Absent means it cannot.
    */
   removeInherited: z.boolean().optional(),
+  /**
+   * A key handed over with a server stays out of reach of the commands the model runs. Absent:
+   * not known, so `mcp.saveShared` refuses a key for this provider.
+   */
+  keepsKeys: z.boolean().optional(),
 })
 export type McpCapabilities = z.infer<typeof McpCapabilitiesSchema>
 
@@ -1823,10 +1904,16 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       accountId: AccountIdSchema.optional(),
+      /**
+       * Ask the provider itself: neither a running chat nor an earlier list answers. `loading`
+       * until it did. Older servers ignore it.
+       */
+      fresh: z.boolean().optional(),
     }),
     result: z.object({
       capabilities: McpCapabilitiesSchema,
       servers: z.array(McpServerSchema),
+      offers: z.array(McpOfferSchema).max(1000).optional(),
       /**
        * The provider is still collecting its servers, so an empty or partial
        * list is not final. An `mcp.changed` push follows when it settles.
@@ -1879,6 +1966,27 @@ export const methods = {
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
     }),
+    result: z.object({}),
+  },
+  /**
+   * Adds a server for every project, or replaces what it runs. Those in `for` get it beside those
+   * who have it already: a client that has not read every provider's list must not take it from
+   * one. Running chats take it up once they are idle.
+   *
+   * Refused: a key for a provider without `keepsKeys`, and another address for a server that keeps
+   * the key it has.
+   */
+  'mcp.saveShared': {
+    params: z.object({
+      server: SharedMcpServerSchema,
+      /** Goes to the system's key store. Absent: the one the server has stays. */
+      key: McpKeySchema.optional(),
+    }),
+    result: z.object({}),
+  },
+  /** Also deletes its key; an error that says so when the key store still has it. */
+  'mcp.removeShared': {
+    params: z.object({ serverId: z.string().min(1) }),
     result: z.object({}),
   },
   'mcp.reload': {

@@ -14,6 +14,7 @@ import {
   ErrorCode,
   FEEDBACK_MESSAGE_MAX,
   McpCapabilitiesSchema,
+  McpOfferSchema,
   McpServerConfigSchema,
   McpServerSchema,
   McpStartupStatusSchema,
@@ -34,6 +35,7 @@ import {
   UsageHistoryResultSchema,
   type ProviderLimit,
   type ProviderLimitSource,
+  SHARED_MCP_ID_PREFIX,
 } from './protocol.js'
 
 describe('agent browser tools', () => {
@@ -2375,6 +2377,100 @@ describe('MCP inventory state contracts', () => {
       loading: true,
     })
     expect(result.safeParse({ capabilities, servers: [], loading: 1 }).success).toBe(false)
+  })
+})
+
+describe('MCP servers for every project', () => {
+  const row = { id: 'x', scope: 'global', enabled: true, tools: [], resources: [] }
+  const capabilities = {
+    inventory: true,
+    add: true,
+    update: true,
+    remove: true,
+    reload: false,
+    startOAuth: true,
+    cancelOAuth: true,
+  }
+  const save = methods['mcp.saveShared'].params
+  const github = {
+    id: 'syntax-github',
+    displayName: 'GitHub',
+    enabled: true,
+    for: [{ provider: 'claude-code' }, { provider: 'codex', accountId: 'work-2' }],
+    transport: { type: 'http', url: 'https://api.example.test/mcp/' },
+  }
+  const withServer = (change: object) => save.safeParse({ server: { ...github, ...change } })
+
+  it('leaves an answer from before as it was', () => {
+    const old = { capabilities, servers: [{ ...row, resourceTemplates: [] }] }
+    expect(methods['mcp.list'].result.parse(old)).toEqual(old)
+    const ask = { provider: 'codex', projectPath: '/repo' }
+    expect(methods['mcp.list'].params.parse(ask)).toEqual(ask)
+    expect(methods['mcp.list'].params.parse({ ...ask, fresh: true }).fresh).toBe(true)
+  })
+
+  it('tells an address without what could carry a key', () => {
+    const address = (value: string) =>
+      McpServerSchema.safeParse({ ...row, resourceTemplates: [], address: value }).success
+    expect(address('https://mcp.example.test')).toBe(true)
+    expect(address('http://127.0.0.1:4000')).toBe(true)
+    for (const more of [
+      'https://mcp.example.test/',
+      'https://mcp.example.test/s/secret',
+      'https://mcp.example.test?key=secret',
+      'https://name:secret@mcp.example.test',
+      'file:///tmp',
+    ])
+      expect(address(more), more).toBe(false)
+  })
+
+  it('offers what an account can bring, with the page to connect it on', () => {
+    const offer = { name: 'Mail', connectUrl: 'https://example.test/connectors', unsure: true }
+    const answer = { capabilities: { ...capabilities, keepsKeys: true }, servers: [] }
+    expect(methods['mcp.list'].result.parse({ ...answer, offers: [offer] })).toEqual({
+      ...answer,
+      offers: [offer],
+    })
+    const needs = { name: 'Mail', connectUrl: 'https://example.test', needs: 'plan' }
+    expect(McpOfferSchema.safeParse(needs).success).toBe(true)
+    expect(McpOfferSchema.safeParse({ name: 'Mail' }).success).toBe(false)
+  })
+
+  it('saves a server for named agents and accounts, by an id of its own kind', () => {
+    expect(save.parse({ server: github })).toEqual({ server: github })
+    expect(withServer({ for: [] }).success).toBe(true)
+    expect(
+      withServer({ transport: { type: 'stdio', command: 'npx', args: ['-y', 'x'] } }).success,
+    ).toBe(true)
+    expect(github.id.startsWith(SHARED_MCP_ID_PREFIX)).toBe(true)
+    for (const id of [
+      'github',
+      'syntax-',
+      'syntax-GitHub',
+      'syntax-a b',
+      `syntax-${'a'.repeat(41)}`,
+    ])
+      expect(withServer({ id }).success, id).toBe(false)
+  })
+
+  it('takes a key beside the server only, and never one in its headers or environment', () => {
+    const literal = { source: 'literal', value: 'secret' }
+    const url = 'https://api.example.test/mcp/'
+    expect(
+      withServer({ transport: { type: 'http', url, headers: { Authorization: literal } } }).success,
+    ).toBe(false)
+    expect(
+      withServer({ transport: { type: 'stdio', command: 'npx', environment: { KEY: literal } } })
+        .success,
+    ).toBe(false)
+    const key = (header: string, value: string) =>
+      save.safeParse({ server: github, key: { header, value } }).success
+    expect(key('Authorization', 'Bearer a')).toBe(true)
+    expect(key('Authorization', 'a'.repeat(1024))).toBe(true)
+    expect(key('Authorization', 'a'.repeat(1025))).toBe(false)
+    expect(key('Authorization', '')).toBe(false)
+    expect(key('Two Words', 'a')).toBe(false)
+    expect(methods['mcp.saveShared'].result.parse({ key: 'secret' })).toEqual({})
   })
 })
 
