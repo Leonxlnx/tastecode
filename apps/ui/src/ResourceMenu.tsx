@@ -189,10 +189,16 @@ export function useResourceMenu({
         }),
   }
 
+  // Told once for each change of them. Another box may describe the same name otherwise (another
+  // project, or a list it read a moment earlier): two that answered each other would never end.
+  const named = useRef('')
   useEffect(() => {
-    if (also.length > 0)
-      learn({ cwd: cwd ?? '', agent, account, kind: 'skills', items: also }, true)
-  })
+    if (also.length === 0) return
+    const now = JSON.stringify([cwd, agent, account, also])
+    if (named.current === now) return
+    named.current = now
+    learn({ cwd: cwd ?? '', agent, account, kind: 'skills', items: also }, true)
+  }, [also, cwd, agent, account])
 
   const ask = (again = false) => {
     askResources('skills', cwd ?? '', agent, account, again)
