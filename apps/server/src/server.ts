@@ -1394,7 +1394,10 @@ export function startServer(
   // chats: reading those takes minutes on some computers.
   startWork.add('tidying worktrees', () => orchestrator.recoverWorktrees())
   startWork.add('taking checkouts off the project list', () => {
-    if (unlistCheckoutProjects(store)) announceListChange()
+    if (!unlistCheckoutProjects(store)) return
+    announceListChange()
+    // What was remembered for such a checkout holds for its project now.
+    memories.foldersChanged()
   })
   // Turns that moving an imported chat to another provider hid in builds up to 0.5.1. Before
   // the saved chats are read, which goes by the same rows, and before replaced ones are removed.

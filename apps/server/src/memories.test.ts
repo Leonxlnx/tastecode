@@ -72,6 +72,34 @@ describe('what the person wants every agent to hold to', () => {
     expect(memories.save({ text: 'Two.', projectPath: otherwise }).projectPath).toBe(SITE)
   })
 
+  it.runIf(process.platform === 'win32')(
+    'lists them under the path the project has now, also once it was added anew otherwise',
+    () => {
+      const { store, memories } = book()
+      const lower = `${SITE[0]!.toLowerCase()}${SITE.slice(1)}`
+      store.addProject(SITE)
+      memories.save({ text: 'Tabs here.', projectPath: SITE })
+      store.removeProject(SITE)
+      store.addProject(lower)
+      expect(memories.list().memories).toMatchObject([{ projectPath: lower }])
+    },
+  )
+
+  it('looks each folder up once, however many sentences hold for it', () => {
+    const { store } = book()
+    const looked: string[] = []
+    const memories = new MemoryBook({
+      store,
+      project: (folder) => (looked.push(folder), folder),
+      folderGone: () => false,
+      changed: () => {},
+    })
+    for (const text of ['One.', 'Two.', 'Three.'])
+      for (const projectPath of [SITE, SHOP]) store.addMemory({ text, projectPath, at: 1 })
+    expect(memories.of(SITE)).toHaveLength(3)
+    expect(looked.sort()).toEqual([SHOP, SITE].sort())
+  })
+
   it('has room for so many in each project and for every one, and never keeps one twice', () => {
     const { memories, told } = book()
     for (let at = 0; at < MEMORIES_MAX; at += 1) memories.save({ text: `E${at}` })
@@ -110,6 +138,10 @@ describe('what the person wants every agent to hold to', () => {
       'Use ghp_abcdefghijklmnopqrstuvwxyz0123456789 for pushes',
       'AKIAIOSFODNN7EXAMPLE is the account',
       'password: hunter2',
+      'Passwort: hunter2',
+      'Mot de passe : hunter2',
+      'pwd=hunter',
+      'My PIN is 4821',
       'The password for staging is hunter22',
       'api_key=abc',
       'Connect with postgres://me:hunter2@db.example.com/app',
@@ -131,6 +163,10 @@ describe('what the person wants every agent to hold to', () => {
     for (const text of [
       'Never commit secrets or passwords',
       'Use bearer tokens for the API',
+      'Das Passwort steht in .env, zeig es nie',
+      'Passwort: niemals in ein Log schreiben',
+      'The max token count is 200000',
+      'Pin TypeScript, it is 5.9.3',
       'Always run src/app.test.ts first',
       'Our docs are at https://docs.example.com/guide/v2',
       'We use createOpenCodeHistorySourceForTests here',
@@ -138,10 +174,6 @@ describe('what the person wants every agent to hold to', () => {
       expect(memories.save({ text }).text).toBe(text)
   })
 
-      'Passwort: hunter2',
-      'Mot de passe : hunter2',
-      'pwd=hunter',
-      'My PIN is 4821',
   it('says which project’s folder is gone', () => {
     const { memories, told, gone } = book()
     memories.foldersChanged()
@@ -163,10 +195,6 @@ describe('where they are kept', () => {
     const { id } = first.addMemory({ text: 'One', at: 1 })
     first.removeMemory(id)
     first.setMemoryOn(false)
-      'Das Passwort steht in .env, zeig es nie',
-      'Passwort: niemals in ein Log schreiben',
-      'The max token count is 200000',
-      'Pin TypeScript, it is 5.9.3',
     first.close()
     const again = new Store(file)
     cleanups.push(() => again.close())
@@ -211,17 +239,6 @@ describe('where they are kept', () => {
     expect(store.memories()[0]!.threadId).toBeUndefined()
   })
 
-  it('goes with a checkout that turns out to be a project’s', () => {
-    const store = new Store(':memory:')
-    const checkout = path.resolve('/work/checkouts/site-1')
-    store.addProject(SITE)
-    store.addProject(checkout)
-    store.addMemory({ text: 'Tabs here.', projectPath: checkout, at: 1 })
-    store.addMemory({ text: 'No em dashes.', at: 1 })
-    store.mergeCheckoutProject(checkout, SITE)
-    expect(store.memories().map((one) => one.projectPath)).toEqual([SITE, undefined])
-  })
-})
   it('names no chat that was deleted the way the window deletes one', () => {
     const store = new Store(':memory:')
     const chat = { projectPath: SITE, provider: 'codex' as const, title: 'Chat', pinned: false }
@@ -233,3 +250,14 @@ describe('where they are kept', () => {
     expect(store.memories().map((one) => one.threadId)).toEqual([undefined, 'other'])
   })
 
+  it('goes with a checkout that turns out to be a project’s', () => {
+    const store = new Store(':memory:')
+    const checkout = path.resolve('/work/checkouts/site-1')
+    store.addProject(SITE)
+    store.addProject(checkout)
+    store.addMemory({ text: 'Tabs here.', projectPath: checkout, at: 1 })
+    store.addMemory({ text: 'No em dashes.', at: 1 })
+    store.mergeCheckoutProject(checkout, SITE)
+    expect(store.memories().map((one) => one.projectPath)).toEqual([SITE, undefined])
+  })
+})

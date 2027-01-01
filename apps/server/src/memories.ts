@@ -38,14 +38,16 @@ export class MemoryBook {
   }
 
   list(): Memories {
+    const project = this.#projects()
     return {
       on: this.on,
-      memories: this.#host.store.memories().map((memory) => ({
-        ...memory,
-        ...(memory.projectPath !== undefined && this.#host.folderGone(memory.projectPath)
-          ? { folderGone: true as const }
-          : {}),
-      })),
+      memories: this.#host.store.memories().map((memory) => {
+        if (memory.projectPath === undefined) return memory
+        // As the project is called now: it can have been added anew in another spelling.
+        const projectPath = project(memory.projectPath)
+        const gone = this.#host.folderGone(projectPath)
+        return { ...memory, projectPath, ...(gone ? { folderGone: true as const } : {}) }
+      }),
     }
   }
 
@@ -55,10 +57,13 @@ export class MemoryBook {
     const all = this.#host.store.memories()
     const everywhere = all.filter((memory) => memory.projectPath === undefined)
     if (everywhere.length === all.length) return all
-    const here = this.#key(projectPath)
+    const project = this.#projects()
+    const here = folderKey(project(projectPath))
     return [
       ...everywhere,
-      ...all.filter((one) => one.projectPath !== undefined && this.#key(one.projectPath) === here),
+      ...all.filter(
+        (one) => one.projectPath !== undefined && folderKey(project(one.projectPath)) === here,
+      ),
     ]
   }
 
@@ -71,7 +76,11 @@ export class MemoryBook {
     threadId?: string | undefined
   }): Memory {
     const { id, text, threadId } = request
-    const { store, project } = this.#host
+    const { store } = this.#host
+    const project = this.#projects()
+    /** What tells one project from another; undefined stands for every project. */
+    const keyOf = (folder: string | undefined) =>
+      folder === undefined ? undefined : folderKey(project(folder))
     const all = store.memories()
     const before = all.find((memory) => memory.id === id)
     if (id !== undefined && !before) throw new MemoryRefusedError(GONE)
@@ -82,12 +91,12 @@ export class MemoryBook {
         'This looks like a key or a password. Every agent would be told it, so it is not kept.',
       )
     const projectPath = request.projectPath === undefined ? undefined : project(request.projectPath)
-    const key = this.#key(projectPath)
-    const beside = all.filter((one) => one !== before && this.#key(one.projectPath) === key)
+    const key = keyOf(projectPath)
+    const beside = all.filter((one) => one !== before && keyOf(one.projectPath) === key)
     const same = before ? undefined : beside.find((memory) => memory.text === text)
     if (same) return same
     // One that stays where it is takes no more room, also where a merge brought in too many.
-    const stays = before !== undefined && this.#key(before.projectPath) === key
+    const stays = before !== undefined && keyOf(before.projectPath) === key
     if (!stays && beside.length >= MEMORIES_MAX)
       throw new MemoryRefusedError(
         key === undefined
@@ -127,10 +136,14 @@ export class MemoryBook {
     this.#host.changed(this.list())
   }
 
-  /** What tells one project from another; undefined stands for every project. */
-  #key(folder: string): string
-  #key(folder: string | undefined): string | undefined
-  #key(folder: string | undefined): string | undefined {
-    return folder === undefined ? undefined : folderKey(this.#host.project(folder))
+  /** The project of a folder, looked up once for as long as one answer takes: it can cost a look
+      at every project, and this is asked for every message. */
+  #projects(): (folder: string) => string {
+    const known = new Map<string, string>()
+    return (folder) => {
+      const project = known.get(folder) ?? this.#host.project(folder)
+      known.set(folder, project)
+      return project
+    }
   }
 }
