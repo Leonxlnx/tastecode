@@ -1472,7 +1472,12 @@ export function ChatView({
     const own = rows.slice(at, starts[turn + 1] ?? rows.length)
     const folded = own.some((row) => row.kind === 'work')
     return (
-      <div key={key} data-turn={key} style={{ display: 'contents' }}>
+      <div
+        key={key}
+        data-turn={key}
+        data-newest={turn === starts.length - 1 || undefined}
+        style={{ display: 'contents' }}
+      >
         {[
           nowAfter === TURN_TOP && turn === starts.length - 1 ? nowLine : null,
           ...own.flatMap((row) => drawRow(row, folded)),
