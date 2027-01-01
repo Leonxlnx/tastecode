@@ -123,6 +123,8 @@ const MOVING_MS = 400
 const UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home'])
 /** How long a turn of the wheel upwards that moved nothing keeps the view from following. */
 const UNMOVED_MS = 200
+/** By then what `hold` was for is done: the view is where it was put, what opened there is open. */
+const PUT_MS = 700
 
 /** Whether something between `el` and `box` (a long output, a code block) scrolls up first. */
 function takesUp(el: EventTarget | null, box: HTMLElement): boolean {
@@ -135,8 +137,9 @@ export type Follower = {
   toEnd: (anyway?: boolean) => void
   /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
       scroll away from it does. What was opened there closed again, the view can be back at the
-      end without a scroll: then it follows it again. `up`: the view goes up from there now, and
-      however near the end it still is, only a way back down ends this. */
+      end without a scroll, and a chat that fits in the view has nowhere to scroll to: once all is
+      in place it follows the end again if it is there. `up`: the view goes up from there now, and
+      however near the end it still is meanwhile, only a way back down ends this. */
   hold: (up?: boolean) => void
   /** The rows are in the column again, for the block that stood in their place while the chat's
       tab was further back. Some are as tall as they were only a moment later (a turn's files are
@@ -170,6 +173,7 @@ export function followEnd(
   // Not following since `hold`, and the frame it looks in whether the view is at the end again.
   let held = false
   let settling = 0
+  let placed = 0
   // The reader turned the wheel (or pressed a key) upwards: not following until they come back
   // down to the end. A smooth scroll starts with a pixel or two, less than the follower's own
   // step, and the follower's next step ended it: the first turns of the wheel did nothing.
@@ -368,6 +372,7 @@ export function followEnd(
       // Back down at the end: it follows again.
       if (down && far < NEAR) {
         away = false
+        held = false
         stuck = true
         put = Math.round(seen)
         forget()
@@ -540,6 +545,8 @@ export function followEnd(
       walks.held = false
       cancelAnimationFrame(frame)
       frame = 0
+      clearTimeout(placed)
+      placed = window.setTimeout(settle, PUT_MS)
     },
     redrawn: () => {
       // As wide as another tab's panel left it meanwhile. React is still at it: the turn window
@@ -560,6 +567,7 @@ export function followEnd(
       box.removeEventListener('pointerdown', onTouch)
       window.removeEventListener('resize', onMoving)
       clearTimeout(unmoved)
+      clearTimeout(placed)
       cancelAnimationFrame(frame)
       cancelAnimationFrame(settling)
     },
