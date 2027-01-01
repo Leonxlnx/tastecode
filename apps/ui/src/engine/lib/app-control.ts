@@ -1,10 +1,11 @@
 import { AppCommandSchema, type AppCommand, type AppResult } from '@harness/contracts'
 
 /**
- * The agent tools `app_read`, `app_change` and `theme_use` end in a window: the server sends `app.command`,
- * the window's settings answer it. The page registers what answers (features/appctl); the engine
- * hands each command over and sends the answer back. Until a page answers, the window does not
- * say it can (`clientCapabilities`), so the server never waits on a window that cannot.
+ * The agent tools `app_read`, `app_change`, `theme_use` and `ping_user` end in a window: the server
+ * sends `app.command`, the window answers it. The page registers what answers
+ * (features/appctl); the engine hands each command over and sends the answer back. Until a page
+ * answers, the window does not say it can (`clientCapabilities`), so the server never waits on a
+ * window that cannot.
  */
 export type AppAnswerer = (
   command: AppCommand,

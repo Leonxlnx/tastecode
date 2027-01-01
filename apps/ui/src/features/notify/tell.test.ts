@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const notify = vi.fn()
 const seen = vi.fn()
+const openSettings = vi.fn()
 let state: NotificationState
 let front: (on: boolean) => void
 
@@ -21,12 +22,14 @@ beforeEach(() => {
   localStorage.clear()
   notify.mockClear()
   seen.mockClear()
+  openSettings.mockClear()
   state = 'on'
   window.yolren = {
     notify,
     notifications: {
       seen,
       state: async () => state,
+      openSettings,
       onFront: (listener: (on: boolean) => void) => (front = listener),
     },
   } as unknown as NonNullable<typeof window.yolren>
@@ -109,34 +112,92 @@ describe('the words', () => {
   })
 })
 
+describe('one that needs you', () => {
+  it('is told to the system as urgent, one that is done is not', async () => {
+    const { tellNote } = await start()
+    front(false)
+    tellNote({ ...note, tag: 'b', kind: 'needs', body: 'Needs you' })
+    tellNote(note)
+    tellNote({ ...note, tag: 'c', kind: 'failed' })
+    expect(notify.mock.calls.map(([one]) => (one as { urgent?: boolean }).urgent)).toEqual([
+      true,
+      undefined,
+      undefined,
+    ])
+  })
+})
+
 describe('a system that holds them back', () => {
-  it('is told of once, in the window, when you are back in it', async () => {
+  const asks = { ...note, kind: 'needs' } as const
+  const settle = () => vi.advanceTimersByTimeAsync(10)
+
+  it('is told of once you are back in the window, with the way to the system’s page', async () => {
     const { tellNote, notesHere } = await start()
     state = 'quiet'
     front(false)
-    tellNote(note)
-    await vi.runAllTimersAsync()
+    tellNote(asks)
+    await settle()
     expect(notesHere()).toEqual([])
     front(true)
-    expect(notesHere()).toMatchObject([
-      { tag: 'at:general', body: 'Do not disturb is on: you missed a notification' },
-    ])
-    const { dropHere } = await import('./here')
-    dropHere('at:general')
-    front(false)
-    vi.advanceTimersByTime(3_600_000)
-    tellNote({ ...note, body: 'Another.' })
-    await vi.runAllTimersAsync()
-    front(true)
-    expect(notesHere()).toEqual([])
+    await settle()
+    const [held] = notesHere()
+    expect(held).toMatchObject({
+      tag: 'at:general',
+      title: 'Do not disturb is on',
+      body: 'You missed a notification',
+    })
+    held!.action!.act()
+    expect(openSettings).toHaveBeenCalledOnce()
   })
 
-  it('is no matter while nothing is held back', async () => {
+  it('is not told of again for the same reason until that one was gone', async () => {
     const { tellNote, notesHere } = await start()
+    const { dropHere } = await import('./here')
+    let n = 0
+    const missed = async () => {
+      dropHere('at:general')
+      front(false)
+      tellNote({ ...asks, body: `Ask ${n++}` })
+      await settle()
+      front(true)
+      await settle()
+      return notesHere()
+        .filter(({ tag }) => tag === 'at:general')
+        .map(({ title }) => title)
+    }
+    state = 'quiet'
+    expect(await missed()).toEqual(['Do not disturb is on'])
+    expect(await missed()).toEqual([])
+    // Another reason is news.
+    state = 'app-off'
+    expect(await missed()).toHaveLength(1)
+    // It was solved, and came back.
+    state = 'on'
+    expect(await missed()).toEqual([])
+    state = 'quiet'
+    expect(await missed()).toEqual(['Do not disturb is on'])
+  })
+
+  it('is no matter for a chat that is done, nor where urgent ones come up, nor once it is over', async () => {
+    const { tellNote, notesHere } = await start()
+    const back = async () => {
+      await settle()
+      front(true)
+      await settle()
+      front(false)
+      return notesHere()
+    }
     front(false)
+    state = 'quiet'
     tellNote(note)
-    await vi.runAllTimersAsync()
-    front(true)
-    expect(notesHere()).toEqual([])
+    expect(await back()).toEqual([])
+    state = 'urgent-only'
+    tellNote({ ...asks, body: 'One' })
+    expect(await back()).toEqual([])
+    state = 'quiet'
+    tellNote({ ...asks, body: 'Two' })
+    await settle()
+    state = 'on'
+    expect(await back()).toEqual([])
   })
 })

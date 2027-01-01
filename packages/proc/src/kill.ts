@@ -19,7 +19,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { programFile, systemProgram } from './locate.js'
-import { withoutOwnVariables } from './own-environment.js'
+import { HIDDEN_CONSOLE, withoutOwnVariables } from './own-environment.js'
 
 export type KillableProcess = Pick<ChildProcess, 'exitCode' | 'signalCode' | 'pid' | 'kill'>
 
@@ -53,7 +53,8 @@ export type OwnedSpawnOptions = SpawnOptions & {
  *
  * On Windows it gets a console without a window, which everything it starts shares, unless
  * the caller says `windowsHide: false`. It is never detached there: a detached program has no
- * console, so each console program it starts would open a black window of its own.
+ * console, so each console program it starts would open a black window of its own. What it starts
+ * can still detach itself; `HIDDEN_CONSOLE` says of such a window that it is not the person's.
  *
  * What this process knows about itself, such as its data folder and port, is not handed on
  * (own-environment.ts), whether `env` is given or not. Only an `ownProgram` gets it.
@@ -76,10 +77,12 @@ export function spawnOwned(
   const { keepGroupAfterExit, runsPastExit, ownProgram, ...spawnOptions } = options
   const cwd = typeof spawnOptions.cwd === 'string' ? spawnOptions.cwd : undefined
   const program = programFile(command, spawnOptions.env, cwd)
+  const env = withoutOwnVariables(spawnOptions.env)
+  if (process.platform === 'win32') env[HIDDEN_CONSOLE] ??= '1'
   const child = spawn(program, args, {
     windowsHide: true,
     ...spawnOptions,
-    ...(ownProgram ? {} : { env: withoutOwnVariables(spawnOptions.env) }),
+    ...(ownProgram ? {} : { env }),
     detached: process.platform !== 'win32',
   })
   outliveErrors(child)

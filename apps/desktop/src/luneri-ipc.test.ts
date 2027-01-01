@@ -229,7 +229,7 @@ describe('registerLuneriIpc', () => {
 
   it('says what the system does with notifications, tries one and forgets seen ones', async () => {
     const allowed = setup(true)
-    const note = { title: 'a', body: 'b', tag: '' }
+    const note = { title: 'a', body: 'b', tag: '', urgent: true }
     expect(await allowed.call(LUNERI_CHANNELS.notificationState, true)).toBe('quiet')
     expect(allowed.deps.notificationState).toHaveBeenLastCalledWith(true)
     expect(await allowed.call(LUNERI_CHANNELS.notificationTest, note)).toEqual({

@@ -43,10 +43,18 @@ export function summary(all: Tool[], among = false) {
   const n = (kind: ChatToolKind | 'list') =>
     tools.filter((tool) => kindOf(tool) === kind && !made(tool) && !plan(tool)).length
   const wrote = tools.filter((tool) => tool.tool === 'edit' && made(tool)).length
+  const titled = (title: string) => (tool: Tool) => tool.tool === 'other' && tool.title === title
+  const asks = titled(TOOL.question)
+  // One that went out: only its answer says so (apps/server/src/pings.ts).
+  const pings = (tool: Tool) =>
+    titled(TOOL.ping)(tool) &&
+    tool.state === 'done' &&
+    !!tool.output &&
+    !tool.output.startsWith('Not sent')
   const others = tools.filter(
-    (tool) => tool.tool === 'other' && !plan(tool) && !isPoll(tool) && tool.title !== TOOL.question,
+    (tool) => tool.tool === 'other' && !plan(tool) && !isPoll(tool) && !asks(tool) && !pings(tool),
   ).length
-  const asked = tools.filter((tool) => tool.tool === 'other' && tool.title === TOOL.question).length
+  const asked = tools.filter(asks).length
   // A file edited in five steps is one edited file.
   const edited = new Set(
     tools
@@ -85,6 +93,7 @@ export function summary(all: Tool[], among = false) {
     began(lone, 'subagent'),
     began(flows, 'workflow'),
     tools.some(plan) && 'wrote the plan',
+    tools.some(pings) && 'pinged you',
     asked && `asked you ${asked === 1 ? 'a question' : plural(asked, 'question')}`,
     // A look at work under way is no work: it is said only of steps that are nothing else.
     others && `used ${plural(others, 'other tool')}`,

@@ -5,6 +5,7 @@ import { takeFeedbackConfig } from './feedback-config.js'
 import { takeEdition } from './provider-edition.js'
 import { desktopMessage } from './desktop-message.js'
 import { takeAfterCrash } from './go-on-after-crash.js'
+import { hideConsolesOfAgents } from './hidden-consoles.js'
 import { keepServing } from './keep-serving.js'
 import { startPulse } from './pulse.js'
 import { DEFAULT_PORT, startServer } from './server.js'
@@ -32,6 +33,7 @@ const afterCrash = takeAfterCrash(process.env)
 // A `separate-sign-ins` folder in the data folder: every agent signs in inside it, before
 // anything reads a tool's home (signed-out-start.ts).
 enterSignedOutStart(dataFolder(process.env))
+hideConsolesOfAgents(dataFolder(process.env))
 
 // Electron utility processes expose their private parent channel separately
 // from Node's child_process IPC channel.

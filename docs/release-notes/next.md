@@ -144,8 +144,10 @@ pasted into the release body of v0.6.0.
   behind the window shine softly through the sidebar (Windows 11 and macOS). Choose the font for
   code. Reset puts the whole page back, with Undo.
 - **Notifications that arrive.** Syntax tells you inside the window when another chat is done or
-  needs you. Settings says when Windows or macOS holds notifications back, and leads you to the
-  right page. Choose what you hear about: done, needs you, errors, with a sound or without.
+  needs you. An agent can ping you when something is ready or it needs you. On Windows 11, a ping
+  or a question also comes up while Do not disturb is on, once you allow it. If your system still
+  keeps one back, Syntax tells you and opens the right page. Choose what you hear about: done,
+  needs you, errors, with a sound or without.
 - **Skills that come with Syntax.** tasteskill is now 2.6.0 (design-taste-frontend, for
   websites) and cinetic 3.0.0: the cinetic Remotion kit (needs Node 22 and ffmpeg) and the new
   cinetic-studio, for launch films and motion graphics with their music and sound (its tools
@@ -252,6 +254,8 @@ pasted into the release body of v0.6.0.
   and Nix or one of your own.
 - Agents, terminals and scripts no longer get Syntax's own variables, such as its data folder and
   its port.
+- On Windows, black console windows no longer pop up while agents work, also when an agent's
+  background script starts programs of its own. Ask an agent to open a terminal, and it shows.
 - Searching a very large history for a common word no longer holds up everything else.
 - Claude's plans go by their new names: Ultra, which was Max 20x, and Max, which was Max 5x.
 - Usage knows what GPT-6.3 Astra and the Gemini 4 models cost, and that GPT-5.6 Sol is back at its
@@ -546,6 +550,10 @@ from the notes if it is not seen working before the release.
   macOS has no driver. The agent's own browser session: Electron runs of the PR only, no
   installed app, no real sign-ins. Claude API errors: the tests follow the SDK's type
   definitions, not a captured frame from a real refused request.
+- Console windows of agents on Windows (2027-01-01): measured with stand-in agents on a hidden
+  desktop, never with a real agent, and Windows Terminal as the default terminal only with a
+  stand-in for its window. The console takes the focus for an instant before it is gone, and a
+  window of Windows Terminal is seen for about a fifth of a second.
 - Added after #2856 merged (dev `49cf5ba88`): pop-up windows. Electron runs of the PR only; no
   real sign-in through a pop-up, no installed app, no macOS or Linux.
 
@@ -661,6 +669,7 @@ from the notes if it is not seen working before the release.
 | Very long Codex sessions; the known problem about them                  | tester feedback, 2026-12-30; `packages/adapter-codex/src/history.ts`                       |
 | Going back, moving and side chats in very long chats                    | tester feedback, 2026-12-30; `apps/server/src/orchestrator.ts`                             |
 | Syntax's own variables                                                  | tester feedback, 2026-12-30; `packages/proc/src/own-environment.ts`                        |
+| Console windows of agents on Windows                                    | owner feedback, 2027-01-01; `apps/server/src/hidden-consoles.ts`                           |
 | Chats that go on after a crash or an update; Update now                 | tester feedback, 2026-12-30; `apps/server/src/go-on-after-crash.ts`                        |
 | Commands and tools in plain words; right to left; what is known wrong   | tester feedback, 2026-12-30; `apps/ui/src/chat`                                            |
 | Subagents and background tasks                                          | tester feedback, 2026-12-30; `apps/ui/src/panel/Agents.tsx`, `Tasks.tsx`                   |
@@ -681,6 +690,7 @@ from the notes if it is not seen working before the release.
 | Forms on one sheet; rows with a gap                                     | round of 2026-12-31; `apps/ui/src/settings/Form.tsx`                                       |
 | Your own look                                                           | round of 2026-12-31; `apps/ui/src/features/looks`, `features/backdrop`                     |
 | Notifications that arrive                                               | round of 2026-12-31; `apps/ui/src/features/notify`                                         |
+| Pings, and what comes up during Do not disturb                          | round of 2027-01-01; `apps/server/src/pings.ts`, `apps/desktop/src/system-notes.ts`        |
 | Several chats at once; renaming; dropped folders                        | round of 2026-12-31; `apps/ui/src/features/sidebar`                                        |
 | Running work as a card; names of commands                               | round of 2027-01-01; `apps/ui/src/chat`, `features/work/commands.ts`                       |
 | The limit card in dots; going on with another agent                     | round of 2027-01-01; `apps/ui/src/features/limit`, `chat/Cards.tsx`                        |

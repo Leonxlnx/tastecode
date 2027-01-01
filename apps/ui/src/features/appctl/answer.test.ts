@@ -197,6 +197,19 @@ describe('the step of a theme', () => {
   })
 })
 
+describe('the step of a ping', () => {
+  it('says what it was, by the app’s tool and by one of an agent’s own', () => {
+    for (const name of ['mcp__tastecode__ping_user', 'tastecode.ping_user', 'ping_user']) {
+      const text = `${name}\n{"message":"The build is up."}`
+      const item = { id: 'i', type: 'tool_call', status: 'completed', text } as never
+      expect(toolRow('r', item, '')).toMatchObject({
+        title: 'Send you a ping',
+        detail: 'The build is up.',
+      })
+    }
+  })
+})
+
 describe('the step of a change', () => {
   const item = (output: string, status: 'completed' | 'failed' = 'completed') =>
     ({

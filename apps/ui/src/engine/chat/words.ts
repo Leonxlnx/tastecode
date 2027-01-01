@@ -77,6 +77,8 @@ export const TOOL = {
   themeRead: 'Read the themes',
   themeWrite: 'Wrote a theme',
   themeUse: 'Changed the theme',
+  /** The agent calls you: the app's own ping_user, or a tool of the agent's that does the same. New. */
+  ping: 'Send you a ping',
   plan: 'Plan',
   /** An automatic reviewer deciding on a risky step. Classic client: "Auto-review" (ui/approval-modes.ts). */
   review: 'Auto-review',
@@ -101,6 +103,7 @@ const DOING: Record<string, string | ((on: string) => string)> = {
   [TOOL.skill]: 'Using the skill',
   [TOOL.agent]: 'Subagent:',
   [TOOL.workflow]: 'Workflow:',
+  [TOOL.ping]: 'Pinging you:',
   [TOOL.startThread]: (on) => `Starting a new chat · ${on}`,
   [TOOL.browserOpen]: (on) => `Opening ${on} in the Browser`,
   [TOOL.browserClick]: (on) => `Clicking ${on} in the Browser`,

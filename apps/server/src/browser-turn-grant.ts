@@ -134,6 +134,14 @@ export class BrowserTurnGrants {
     return false
   }
 
+  /** Another ask that needs no card, a ping's: true the first time, as an ask that comes back is
+      shown (see above). */
+  first(threadId: string, approvalId: string): boolean {
+    if (this.#covered.get(approvalId) === threadId) return false
+    this.#covered.set(approvalId, threadId)
+    return true
+  }
+
   /** The site a yes to this waiting card would allow for the rest of its turn, if any. */
   scope(approvalId: string): BrowserCardScope | undefined {
     const site = this.#asks.get(approvalId)?.site

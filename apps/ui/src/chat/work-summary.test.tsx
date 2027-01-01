@@ -86,6 +86,18 @@ describe("a group of steps' closed header", () => {
     )
   })
 
+  it('says that you were pinged, where the ping went out', () => {
+    const ping = { tool: 'other', title: 'Send you a ping' } as const
+    const sent = row({ ...ping, output: 'The user has it on their screen as a notification.' })
+    expect(summary([sent, sent])).toBe('Pinged you')
+    const held = row({ ...ping, output: 'Not sent: the user muted this chat. Say it in the chat.' })
+    expect(summary([held])).toBe('Used 1 other tool')
+    // Nobody saw a call that broke, and of one without an answer nothing is known.
+    const broke = row({ ...ping, state: 'failed', output: 'The window did not answer.' })
+    expect(summary([broke])).not.toContain('inged you')
+    expect(summary([row(ping)])).toBe('Used 1 other tool')
+  })
+
   it('says how many of the subagents failed, and calls a workflow a workflow', () => {
     const agent = (over: Partial<Tool> = {}) => row({ tool: 'agent', title: 'Subagent', ...over })
     expect(summary([agent(), agent(), agent({ state: 'failed' })])).toBe(

@@ -19,7 +19,8 @@ const BUDGET = {
       turn is folded away. */
   replyStyle: 1_167,
   replyFirst: 230,
-  aboutApp: 933,
+  /** Grew on purpose (1 Jan), on Windows only: a console window stays hidden unless asked for. */
+  aboutApp: process.platform === 'win32' ? 1_065 : 933,
   /** Grew on purpose (19 Dec): what makes a good visual, a "better" per stat, a unit per delta, the form kind and mermaid for diagrams. */
   visualFormat: 2_385,
   subagent: 388,
@@ -29,6 +30,8 @@ const BUDGET = {
   catalogShipped: 351,
   /** Grew on purpose (24 Dec): a sub-agent's own checkout and message_agent. */
   toolsAgent: 4_422,
+  /** ping_user, which every chat of the user's gets and no sub-agent. */
+  toolPing: 600,
   /** The schedule tools, which only the desktop app's own server offers. */
   toolsSchedules: 6_601,
   /** What keeps a sentence the person wants to hold from now on: every chat of theirs has it. */
@@ -87,12 +90,14 @@ async function toolsList(
     computer = false,
     schedules = false,
     devices = false,
+    ping = false,
     memory = false,
   }: {
     browser?: boolean
     computer?: boolean
     schedules?: boolean
     devices?: boolean
+    ping?: boolean
     memory?: boolean
   } = {},
 ): Promise<string> {
@@ -121,6 +126,7 @@ async function toolsList(
         }
       : undefined,
     async () => ({}),
+    ping ? async () => ({ outcome: 'shown', note: '' }) : undefined,
     memory ? { remember: async () => ({}) } : undefined,
   )
   try {
@@ -177,6 +183,7 @@ async function snapshot(root: string) {
     catalog: catalog.catalog,
     creatify: catalog.creatify,
     toolsAgent: await toolsList(modules),
+    toolsPing: await toolsList(modules, { ping: true }),
     toolsSchedules: await toolsList(modules, { schedules: true }),
     toolsMemory: await toolsList(modules, { memory: true }),
     toolsDevices: await toolsList(modules, { devices: true }),
@@ -199,6 +206,7 @@ describe('what Syntax adds to every agent session', () => {
     expect(catalogLines).toHaveLength(2)
     for (const line of catalogLines) expect(line.length).toBeLessThanOrEqual(BUDGET.catalogPerSkill)
     expect(added.toolsAgent.length).toBeLessThanOrEqual(BUDGET.toolsAgent)
+    expect(added.toolsPing.length - added.toolsAgent.length).toBeLessThanOrEqual(BUDGET.toolPing)
     expect(added.toolsSchedules.length).toBeLessThanOrEqual(BUDGET.toolsSchedules)
     expect(added.toolsMemory.length).toBeLessThanOrEqual(BUDGET.toolsMemory)
     expect(added.toolsDevices.length).toBeLessThanOrEqual(BUDGET.toolsDevices)

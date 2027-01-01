@@ -27,6 +27,7 @@ import {
   readHostConfig,
   saveHostConfig,
 } from './headless-profile.js'
+import { hideConsolesOfAgents } from './hidden-consoles.js'
 import { Orchestrator } from './orchestrator.js'
 import { takeEdition } from './provider-edition.js'
 import { KEEP_DROPPED_ENV } from './run-keep.js'
@@ -208,6 +209,7 @@ async function serve(folder: string, args: string[], interactive: boolean) {
     }
     reapOrphanedProcessesSync(folder)
     enableOwnedProcessTracking(folder)
+    hideConsolesOfAgents(folder)
     // Keep an agent runtime entirely out of a check-only installation until first use.
     const providers = await headlessProviders()
     const worker = new FleetService({

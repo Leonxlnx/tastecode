@@ -159,7 +159,7 @@ describe('keeping what the person said', () => {
     const { tools } = chat('always use tabs')
     const broker = {} as AgentToolsBroker
     const none = undefined
-    const endpoint = new AgentToolsEndpoint(broker, none, none, none, none, none, none, tools)
+    const endpoint = new AgentToolsEndpoint(broker, none, none, none, none, none, none, none, tools)
     try {
       const url = await endpoint.url()
       const ask = async (subagent: boolean, method: string, params = {}) => {

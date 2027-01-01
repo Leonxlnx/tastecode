@@ -3,69 +3,27 @@
  * try. While the system holds them back (Do not disturb, or notifications switched off there) a
  * line over it all says so, and leads to the system's own page.
  */
-import type { NotificationState } from '@yolren/contracts'
 import { setNotifyAbout, useNotifyAbout } from '../features/notify/choices'
 import { useHeldBack } from '../features/notify/held'
 import { setNotifySound, useNotifySound } from '../features/notify/sound'
 import {
   canOpenNotificationSettings,
   openNotificationSettings,
-  type Tried,
+  type SentNote,
 } from '../features/notify/system'
+import { heldWords, MAC_NOTES, SYSTEM } from '../features/notify/words'
 import { Fold } from '../Fold'
-import { PRODUCT_NAME } from '../product'
 import { Toggle } from '../Settings'
-import { WINDOWS } from '../system'
 import { Heading, SettingRow } from './parts'
 import { AsksIcon, BellOffIcon, DoneIcon, ErrorIcon, SoundIcon, TryIcon } from './RowIcons'
 
-const MAC = navigator.userAgent.includes('Mac')
-const SYSTEM = !canOpenNotificationSettings()
-  ? 'Your browser'
-  : WINDOWS
-    ? 'Windows'
-    : MAC
-      ? 'macOS'
-      : 'The system'
-
-/** What holds them back, and what that means; nothing where nothing does, or nobody can say. */
-export function heldWords(
-  state: NotificationState,
-  system = SYSTEM,
-): { label: string; info: string } | null {
-  switch (state) {
-    case 'quiet':
-      return {
-        label: 'Do not disturb is on',
-        info: `${system} puts notifications in its list, without a sound`,
-      }
-    case 'list-only':
-      return {
-        label: `${system} keeps notifications off the screen`,
-        info: 'They only show in its list',
-      }
-    case 'app-off':
-      return {
-        label: `${system} blocks notifications from ${PRODUCT_NAME}`,
-        info: 'Allow them there to see any',
-      }
-    case 'all-off':
-      return {
-        label: `${system} has all notifications switched off`,
-        info: 'Switch them on there to see any',
-      }
-    case 'unasked':
-      return {
-        label: `${system} hasn’t allowed notifications yet`,
-        info: 'Send a test, then choose Allow',
-      }
-    default:
-      return null
-  }
-}
-
 /** What came of the test. */
-export function triedWords({ sent, state }: Tried, system = SYSTEM, mac = MAC): string {
+export function triedWords(
+  { sent, state, waits }: SentNote,
+  system = SYSTEM,
+  mac = MAC_NOTES,
+): string {
+  if (waits) return 'It shows once no agent uses the computer.'
   if (state === 'app-off' || state === 'all-off') return `Not shown: ${system} blocks it.`
   if (state === 'unasked') return `Choose Allow when ${system} asks, then send it again.`
   if (!sent) return 'It could not be sent.'

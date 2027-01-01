@@ -1,10 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { PRODUCT_NAME } from '@harness/contracts'
-import { spawnOwned } from '@harness/proc'
+import { startWindowsScript, writeWindowsScript } from '../windows-script.js'
 import { ComputerDriverError, type ComputerDriver, type MouseButton } from './driver.js'
 import type { KeyCombo, Point, Size } from './geometry.js'
 import { WINDOWS_HELPER_SCRIPT } from './windows-helper.js'
@@ -63,39 +60,6 @@ type Helper = {
   fail: (error: Error) => void
   pending: Map<number, { resolve: (answer: Answer) => void; reject: (error: Error) => void }>
   ended: boolean
-}
-
-/** Windows PowerShell 5.1 from the system folder, never whatever "powershell" PATH finds first. */
-export function windowsPowerShell(): string {
-  const root = process.env['SystemRoot'] || process.env['windir'] || 'C:\\Windows'
-  return path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-}
-
-function startPowerShell(scriptPath: string): HelperProcess {
-  return spawnOwned(
-    windowsPowerShell(),
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-    { stdio: ['pipe', 'pipe', 'pipe'] },
-  )
-}
-
-/** The script under a name that changes with its text, so an older one is never run. */
-function writeScript(helperDir: string): string {
-  const digest = createHash('sha256').update(WINDOWS_HELPER_SCRIPT).digest('hex').slice(0, 12)
-  const file = path.join(helperDir, `computer-helper-${digest}.ps1`)
-  // A BOM, or Windows PowerShell 5.1 reads the file in the ANSI code page.
-  const text = `\uFEFF${WINDOWS_HELPER_SCRIPT}`
-  let current: string | undefined
-  try {
-    current = readFileSync(file, 'utf8')
-  } catch {
-    current = undefined
-  }
-  if (current !== text) {
-    mkdirSync(helperDir, { recursive: true })
-    writeFileSync(file, text, 'utf8')
-  }
-  return file
 }
 
 /** Non-ASCII as \u escapes: the helper reads stdin in the console's code page. */
@@ -229,8 +193,13 @@ export class WindowsComputerDriver implements ComputerDriver {
 
   #ensure(): Helper {
     if (this.#helper && !this.#helper.ended) return this.#helper
-    const script = writeScript(this.#options.helperDir)
-    const child = (this.#options.start ?? startPowerShell)(script)
+    const script = writeWindowsScript(
+      this.#options.helperDir,
+      'computer-helper',
+      WINDOWS_HELPER_SCRIPT,
+    )
+    const start: (scriptPath: string) => HelperProcess = this.#options.start ?? startWindowsScript
+    const child = start(script)
     let markReady!: () => void
     let failReady!: (error: Error) => void
     const ready = new Promise<void>((resolve, reject) => {

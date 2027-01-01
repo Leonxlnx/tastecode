@@ -66,6 +66,7 @@ import { projectScripts } from './terminal-scripts.js'
 import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
 import { AppCommandCoordinator } from './app-commands.js'
+import { Pings } from './pings.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
 import { limitWindowFull } from './limit-reset.js'
 import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
@@ -523,6 +524,8 @@ export function startServer(
   const appCommands = new AppCommandCoordinator<ClientSocket>((socket, command) =>
     push.send(socket, 'app.command', command),
   )
+  // An agent calls its person: the app's own tool ping_user, or one of the agent's own.
+  const pings = new Pings((threadId, ping) => appCommands.ping(threadId, ping))
 
   // A port clash is the most likely startup failure — a previous run that did
   // not shut down cleanly. An unhandled 'error' event crashes the process with
@@ -660,6 +663,7 @@ export function startServer(
       }
       if (event.type === 'turn.started') phoneRequests.newTurn(threadId)
       noteScheduledTurn(threadId, event)
+      pings.heard(threadId, event)
       if (serializedEvent === undefined) {
         push.broadcast('thread.event', { threadId, event, seq })
       } else {
@@ -669,6 +673,7 @@ export function startServer(
     onSideEvent: (threadId, event, seq, serializedEvent) => {
       if (event.type === 'item.delta') streamQuiet.noteDelta()
       if (event.type === 'turn.started') phoneRequests.newTurn(threadId)
+      pings.heard(threadId, event)
       if (serializedEvent === undefined) {
         push.broadcast('sideChat.event', { threadId, event, seq })
       } else {
@@ -695,6 +700,7 @@ export function startServer(
       change: (caller, change, signal) => appCommands.change(caller.threadId, change, signal),
       themes: createThemeTools(themes, appCommands),
     },
+    ping: (threadId, ping) => pings.ping(threadId, ping),
     ...(deviceWindow && !options.deviceWorker
       ? {
           fleetTools: {
@@ -4553,6 +4559,7 @@ export function startServer(
       const windowsClosed = new Promise<void>((resolve) => wss.close(() => resolve()))
       for (const socket of wss.clients) socket.terminate()
       alerts.close()
+      pings.close()
       await phoneAccess.close().catch(() => undefined)
       simulatorProxy.close()
       simulatorMcp.clear()

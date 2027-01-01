@@ -75,9 +75,40 @@ export const AppWindowStateSchema = z.object({
 })
 export type AppWindowState = z.infer<typeof AppWindowStateSchema>
 
+/** The most characters of a ping: what a notification shows of it. */
+export const PING_MAX = 160
+
+/**
+ * Why an agent pings its person (`ping_user`): something they wait for is `ready`, or the agent
+ * `needs` them to go on.
+ */
+export const PingWhySchema = z.enum(['ready', 'needs'])
+export type PingWhy = z.infer<typeof PingWhySchema>
+
+/**
+ * What became of a ping. It reached the person: `shown` by the system, or in the `window`, which
+ * is in front on another chat. Not on the screen yet: `listed`, the system keeps notifications
+ * back (Do not disturb) and has it in its list; `waiting`, it comes up once no agent uses the
+ * computer. `sent`: to a system that doesn't say. Not sent: the person is `watching` this chat,
+ * has notifications `off` or this chat `muted`, the system has them `blocked`, or it `failed`.
+ */
+export const PingOutcomeSchema = z.enum([
+  'shown',
+  'window',
+  'listed',
+  'waiting',
+  'sent',
+  'watching',
+  'off',
+  'muted',
+  'blocked',
+  'failed',
+])
+export type PingOutcome = z.infer<typeof PingOutcomeSchema>
+
 const commandBase = { commandId: z.string().uuid(), threadId: z.string().min(1) }
 
-/** Sent to one window: read its state, change one setting, or use a theme. */
+/** Sent to one window: read its state, change one setting, use a theme, or ping its person. */
 export const AppCommandSchema = z.discriminatedUnion('action', [
   z.object({ ...commandBase, action: z.literal('read') }),
   z.object({ ...commandBase, action: z.literal('change'), change: AppSettingChangeSchema }),
@@ -91,6 +122,12 @@ export const AppCommandSchema = z.discriminatedUnion('action', [
     theme: ThemeIdSchema,
     look: ThemeLookSchema.optional(),
     show: z.boolean(),
+  }),
+  z.object({
+    ...commandBase,
+    action: z.literal('ping'),
+    text: z.string().min(1).max(PING_MAX),
+    why: PingWhySchema,
   }),
 ])
 export type AppCommand = z.infer<typeof AppCommandSchema>
@@ -120,6 +157,8 @@ export const AppResultSchema = z.discriminatedUnion('ok', [
         problems: z.array(ThemeProblemSchema).max(20).optional(),
       })
       .optional(),
+    /** A ping: what became of it. */
+    ping: PingOutcomeSchema.optional(),
   }),
   z.object({ commandId: z.string().uuid(), ok: z.literal(false), error: z.string().max(500) }),
 ])

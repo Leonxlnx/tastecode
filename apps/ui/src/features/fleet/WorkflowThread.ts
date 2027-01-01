@@ -13,3 +13,16 @@ export function threadOfChat(chat: string): string {
     return chat
   }
 }
+
+/** The other way: which of these chats the server's thread is. */
+export function chatOfThread<T extends { id: string }>(
+  thread: string,
+  chats: readonly T[],
+): T | undefined {
+  try {
+    const local = createLocal(localStorage)
+    return chats.find(({ id }) => (local.aliased(id) ?? id) === thread)
+  } catch {
+    return chats.find(({ id }) => id === thread)
+  }
+}

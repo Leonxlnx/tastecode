@@ -2,7 +2,8 @@
  * Holds the app's OS notifications back while an agent uses the computer. Windows draws a
  * notification in its own process, so the cover over the app's windows in the agent's
  * screenshots does not reach it, and a notification names a chat. Held ones show, in order,
- * as soon as the computer is free again (at most the newest MOST_HELD); one closed meanwhile\n * never shows.
+ * as soon as the computer is free again (at most the newest MOST_HELD); one closed meanwhile
+ * never shows.
  */
 export type HeldNotification = { close: () => void }
 
@@ -21,6 +22,11 @@ export const MOST_HELD = 20
 export class ToastHold {
   #held = false
   #queue: Entry[] = []
+
+  /** Whether one shown now would wait. */
+  get held(): boolean {
+    return this.#held
+  }
 
   /** True while the computer-use pill is up. */
   setHeld(held: boolean): void {

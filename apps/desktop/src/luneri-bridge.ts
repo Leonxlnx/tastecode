@@ -7,6 +7,7 @@ import {
   OPEN_TAB_MESSAGE,
 } from './luneri-channels.js'
 import { isLuneriKeyChord, isLuneriPageCommand, type LuneriKeyChord } from './luneri-menu.js'
+import type { LuneriNote, SentNote } from './luneri-ipc.js'
 import type { NotificationState } from './notification-state.js'
 import type { WindowGlass } from './window-glass.js'
 
@@ -33,18 +34,13 @@ export type LuneriBridge = {
   pictureOf?(file: File): Promise<string | null>
   popOut(): void
   setPinned(pinned: boolean): void
-  notify(note: { title: string; body: string; tag: string; silent?: boolean }): void
+  notify(note: LuneriNote): void
   onNotificationClick(listener: (tag: string) => void): void
   onNotificationSound?(listener: () => void): void
   notifications?: {
     seen(tags: string[]): void
     state(fresh?: boolean): Promise<NotificationState>
-    test(note: {
-      title: string
-      body: string
-      tag: string
-      silent?: boolean
-    }): Promise<{ sent: boolean; state: NotificationState }>
+    test(note: LuneriNote): Promise<SentNote>
     openSettings(): void
     onFront(listener: (front: boolean) => void): void
   }
@@ -205,11 +201,7 @@ export function createLuneriBridge(): LuneriBridge {
       seen: (tags) => ipcRenderer.send(C.notificationsSeen, tags),
       state: async (fresh) =>
         (await ipcRenderer.invoke(C.notificationState, fresh === true)) as NotificationState,
-      test: async (note) =>
-        (await ipcRenderer.invoke(C.notificationTest, note)) as {
-          sent: boolean
-          state: NotificationState
-        },
+      test: async (note) => (await ipcRenderer.invoke(C.notificationTest, note)) as SentNote,
       openSettings: () => ipcRenderer.send(C.notificationSettings),
       onFront: (listener) => {
         frontListeners.add(listener)

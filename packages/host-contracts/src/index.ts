@@ -987,15 +987,28 @@ export type WindowGlass = { on: boolean; can: 'yes' | 'off' | 'no' }
 
 /**
  * What the system does with this app's notifications now: it shows them (`on`), or why not.
- * `quiet`: Do not disturb is on, they go to its list without a word. `list-only`: they always go
- * there, showing them is off for this app. `app-off`, `all-off`: switched off for this app, or for
- * every app. `unasked`: the person has not answered yet whether it may (macOS). `unknown`: the
- * system doesn't say.
+ * `quiet`: Do not disturb is on, they go to its list without a word. `urgent-only`: it is on, and
+ * lets the urgent ones through (`SystemNote.urgent`). `list-only`: they always go there, showing
+ * them is off for this app. `app-off`, `all-off`: switched off for this app, or for every app.
+ * `unasked`: the person has not answered yet whether it may (macOS). `unknown`: the system doesn't
+ * say.
  */
 export type NotificationState =
-  'on' | 'quiet' | 'list-only' | 'app-off' | 'all-off' | 'unasked' | 'unknown'
+  'on' | 'quiet' | 'urgent-only' | 'list-only' | 'app-off' | 'all-off' | 'unasked' | 'unknown'
 
-export type SystemNote = { title: string; body: string; tag: string; silent?: boolean }
+/** `silent`: without the sound the system plays with a notification. `urgent`: the person is
+    needed, or waits for it; Windows shows it also while Do not disturb is on, once they allowed
+    that. Elsewhere it is like any other. */
+export type SystemNote = {
+  title: string
+  body: string
+  tag: string
+  silent?: boolean
+  urgent?: boolean
+}
+
+/** What came of a notification. `waits`: an agent uses the computer, it comes up after that. */
+export type SentNote = { sent: boolean; state: NotificationState; waits?: true }
 
 /** What something dropped on the window is. `folder`: its whole path (what a shortcut or a link
     leads to counts as dropped itself). Else why there is none: it is a file, it isn't there (any
@@ -1025,8 +1038,7 @@ export type DesktopBridge = {
   pictureOf?(file: File): Promise<string | null>
   popOut(): void
   setPinned(pinned: boolean): void
-  /** `silent`: without the sound the system plays with a notification. */
-  notify(note: { title: string; body: string; tag: string; silent?: boolean }): void
+  notify(note: SystemNote): void
   onNotificationClick(listener: (tag: string) => void): void
   /** A notification that isn't silent came up on a desktop that plays no sound of its own with
       one (Linux): the page plays it. */
@@ -1038,8 +1050,8 @@ export type DesktopBridge = {
     seen(tags: string[]): void
     /** `fresh`: asked anew, not what was heard a moment ago. */
     state(fresh?: boolean): Promise<NotificationState>
-    /** Shows one and says what came of it. */
-    test(note: SystemNote): Promise<{ sent: boolean; state: NotificationState }>
+    /** Shows one and says what came of it: one to try, or an agent’s ping. */
+    test(note: SystemNote): Promise<SentNote>
     /** Opens the system's own page about them. */
     openSettings(): void
     /** Whether the window is in front of you: it has the focus (a web page inside it, too) and the

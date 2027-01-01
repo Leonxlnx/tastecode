@@ -4980,6 +4980,24 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >An agent can ping you (ping_user)
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >a notification named by the chat, in one plain line: something is ready, or the
+                  agent needs you. A press opens the chat; with the window in front on another chat
+                  it comes up inside it. At most one a minute for each chat, the newest waiting its
+                  turn until you were back in it; none while you look at that chat, for a muted
+                  chat, with notifications off, or from a subagent. The agent is told what became of
+                  it. Claude Code's own PushNotification does the same. On Windows 11, pings,
+                  questions and approvals come up during Do not disturb once allowed; a chat that is
+                  done does not</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Every chat is told what the app is
                 <span class="ui ui-na">server or adapter</span>
                 <span class="d"
@@ -4989,7 +5007,24 @@
                   Terminal and Browser tabs with the element note and Critique, computer use when
                   on, the four modes (theirs to choose), Side chats, Waiting, schedules, skills, MCP
                   servers and subagents; it tells the agent to name them when they help and not to
-                  describe the app unasked; side work nobody writes to leaves it out</span
+                  describe the app unasked; side work nobody writes to leaves it out; on Windows one
+                  more line on how to start a console window the person asked to see</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >No console window of an agent pops up on Windows
+                <span class="ui ui-na">server or adapter</span>
+                <span class="d"
+                  >for every agent alike, also behind a script it detached, start, Start-Process or
+                  CREATE_NEW_CONSOLE, and after the agent ended: a helper started with the first
+                  agent, with or without the desktop app, hides the console windows of what the app
+                  started; it leaves alone windows that are not consoles, a console opened from a
+                  window on the screen, the person's own terminals, and a program started with
+                  SYNTAX_HIDDEN_CONSOLE=0</span
                 ></span
               ></label
             >
@@ -7499,7 +7534,8 @@
                   >Settings › General › Notifications: When a chat is done, needs you or hits an
                   error, each on or off; Play a sound; Send a test, which says what came of it; and
                   a line with Open while the system holds notifications back (Do not disturb, or
-                  switched off for the app)</span
+                  switched off for the app). When one that needs you was held back, the window says
+                  so once, with a button to the system's page; again only after it was solved</span
                 ></span
               ></label
             >

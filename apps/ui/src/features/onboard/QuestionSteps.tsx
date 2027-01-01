@@ -5,7 +5,7 @@ import { PRODUCT_NAME } from '../../product'
 import { setThemeChoice, useThemeChoice, type ThemeChoice } from '../../theme'
 import { setTint, TINTS, useTint, wornBy } from '../agentset/tint'
 import { notifyLevel, setNotifyLevel, type NotifyLevel } from '../notify/choices'
-import { testNotification, type Tried } from '../notify/system'
+import { testNotification, type SentNote } from '../notify/system'
 import { BellIcon } from '../sidebar/icons'
 import { Rows, type Row } from './Rows'
 import { onward, type StepMoves, type StepView } from './view'
@@ -157,7 +157,7 @@ const LEVELS: readonly (Row & { id: NotifyLevel })[] = [
 ]
 
 /** Why nothing was seen of the one it just sent. */
-const missing = ({ sent, state }: Tried) =>
+const missing = ({ sent, state }: SentNote) =>
   state === 'quiet'
     ? 'Do not disturb is on, so they stay quiet'
     : !sent || state === 'app-off' || state === 'all-off'
@@ -166,7 +166,7 @@ const missing = ({ sent, state }: Tried) =>
 
 export function useNotifyStep(moves: StepMoves): StepView {
   const [level, setLevel] = useState(notifyLevel)
-  const [tried, setTried] = useState<Tried | null>(null)
+  const [tried, setTried] = useState<SentNote | null>(null)
   const why = tried && missing(tried)
   return {
     word: 'Notifications',

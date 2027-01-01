@@ -223,6 +223,8 @@ function ownToolWords(
       return words('other', TOOL.computerKey, oneLine(str(fields['keys']), 60))
     case 'computer_scroll':
       return words('other', TOOL.computerScroll, point)
+    case 'ping_user':
+      return words('other', TOOL.ping, oneLine(str(fields['message']), 160))
     case 'app_read':
       return words('read', TOOL.appRead)
     case 'app_change':
@@ -499,6 +501,8 @@ export function describe(
       return { tool: 'other', title: TOOL.plan, ...some(oneLine(str(fields['plan']), 120)) }
     case 'TodoWrite':
       return { tool: 'other', title: TOOL.todos }
+    case 'ping_user':
+      return { tool: 'other', title: TOOL.ping, ...some(oneLine(str(fields['message']), 160)) }
     case 'plan_file':
       return { tool: 'other', title: TOOL.planFile, ...some(baseName(str(fields['file_path']))) }
   }
