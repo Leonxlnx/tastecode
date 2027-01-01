@@ -33,6 +33,34 @@ describe('the names in a text', () => {
     expect(found('read @src/app.ts and $HOME/notes and @docs\\a.md')).toEqual([])
   })
 
+  it('leaves a file alone whose path begins like a name', () => {
+    expect(
+      found('open @playwright-report/index.html, @linear.app/x and @docs:a\\b with @linear-'),
+    ).toEqual(['@linear-'])
+  })
+
+  it('leaves code alone, where $pdf is a variable', () => {
+    const code = [
+      'function bill(array $rows, $pdf) {',
+      '  $pdf = new FPDF();',
+      '  foreach ($rows as $row) $pdf->Cell(40, 10, $row);',
+      '  log($pdf, $rows);',
+      '  $pdf->Output();',
+      '  return $pdf;',
+      '}',
+    ].join('\n')
+    const known = (text: string) => found(text).filter((name) => !name.startsWith('$row'))
+    expect(known(code)).toEqual([])
+    // What is asked around it is still the person's.
+    expect(known(`Use $pdf to explain this:\n${code}\nThen ask @linear`)).toEqual([
+      '$pdf',
+      '@linear',
+    ])
+    expect(found('Why is this empty?\n```\necho $pdf @linear\n```\nAsk @docs')).toEqual(['@docs'])
+    expect(found('Is `echo $pdf` right, $pdf?')).toEqual(['$pdf'])
+    expect(found('```\necho $pdf')).toEqual([])
+  })
+
   it('lose the end of the sentence they stand at', () => {
     expect(spellings('@linear.')).toEqual(['@linear.', '@linear'])
     expect(spellings('@linear')).toEqual(['@linear'])

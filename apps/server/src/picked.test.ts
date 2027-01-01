@@ -39,6 +39,34 @@ describe('pickedNames', () => {
   it('names each once', () => {
     expect(names('$pdf then $pdf')).toEqual(['$pdf'])
   })
+  it('leaves a file alone whose path begins like a name', () => {
+    expect(
+      names('open @playwright-report/index.html, @linear.app/x and @docs:a\\b with @linear-'),
+    ).toEqual(['@linear-'])
+  })
+
+  it('leaves code alone, where $pdf is a variable', () => {
+    const code = [
+      'function bill(array $rows, $pdf) {',
+      '  $pdf = new FPDF();',
+      '  foreach ($rows as $row) $pdf->Cell(40, 10, $row);',
+      '  log($pdf, $rows);',
+      '  $pdf->Output();',
+      '  return $pdf;',
+      '}',
+    ].join('\n')
+    const known = (text: string) => names(text).filter((name) => !name.startsWith('$row'))
+    expect(known(code)).toEqual([])
+    // What is asked around it is still the person's.
+    expect(known(`Use $pdf to explain this:\n${code}\nThen ask @linear`)).toEqual([
+      '$pdf',
+      '@linear',
+    ])
+    expect(names('Why is this empty?\n```\necho $pdf @linear\n```\nAsk @docs')).toEqual(['@docs'])
+    expect(names('Is `echo $pdf` right, $pdf?')).toEqual(['$pdf'])
+    expect(names('```\necho $pdf')).toEqual([])
+  })
+
 
   it('reads a long paste in no time', () => {
     const log = '$ @ '.repeat(100_000)
