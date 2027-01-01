@@ -104,24 +104,24 @@ const turn = (n: number): ChatItem[] => [
   { id: `turn${n}`, kind: 'turn', state: 'done', ms: 1000, files: [] } as unknown as ChatItem,
 ]
 
+const CHAT = {
+  id: 'c1',
+  title: 'A chat',
+  cwd: '',
+  agent: 'codex' as const,
+  created: 0,
+  updated: 0,
+  state: 'running' as const,
+  unread: false,
+}
+
 let root: Root | null = null
 
 beforeEach(async () => {
   drawn.clear()
   await tell({
     type: 'chat.list',
-    chats: [
-      {
-        id: 'c1',
-        title: 'A chat',
-        cwd: '',
-        agent: 'codex',
-        created: 0,
-        updated: 0,
-        state: 'running',
-        unread: false,
-      },
-    ],
+    chats: [CHAT],
   } satisfies Partial<HostMessage> as unknown as HostMessage)
   await tell({
     type: 'chat.history',
@@ -230,6 +230,47 @@ describe('the chat column while an answer streams', () => {
     expect(card().hasAttribute('data-open')).toBe(false)
     expect(card().querySelector('.yl-plan__now')!.textContent).toBe('Write it')
     expect(scroll.hasAttribute('data-stacked')).toBe(false)
+  })
+  it('has the tasks of a turn under way again as you come back to its chat', async () => {
+    const tasks = (chat: string) =>
+      tell({
+        type: 'chat.events',
+        chat,
+        events: [{ info: { tasks: [{ text: 'Write it', state: 'running' }] } }],
+      })
+    const open = () => document.querySelector('.yl-thread__plan')!.hasAttribute('data-open')
+    const view = (key: string) =>
+      act(() =>
+        root!.render(
+          <ChatView
+            key={key}
+            id="c1"
+            onInfo={() => {}}
+            onChanges={() => {}}
+            onNew={() => {}}
+            onFork={() => {}}
+          />,
+        ),
+      )
+    await tasks('c1')
+    expect(open()).toBe(true)
+    await view('again')
+    expect(open()).toBe(true)
+    // The turn over, they fold away; what was left of them is not the next turn's.
+    vi.useFakeTimers()
+    try {
+      const state = (now: string) => tell({ type: 'chat.list', chats: [{ ...CHAT, state: now }] })
+      await state('idle')
+      await act(async () => vi.advanceTimersByTime(2000))
+      expect(open()).toBe(false)
+      await state('running')
+      expect(open()).toBe(false)
+      // Told again, word for word: the agent went on by itself and is on it still.
+      await tasks('c1')
+      expect(open()).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
   it('drops the words that do not fit whole, the last one shown ending in an ellipsis', async () => {
     // happy-dom lays nothing out: the fourth word on and every later one wrap to the hidden line.

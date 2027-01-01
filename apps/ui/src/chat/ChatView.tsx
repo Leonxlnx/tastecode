@@ -372,6 +372,7 @@ function Late({ limit, steps, onStop }: { limit: number; steps: ChatItem[]; onSt
 /** The most a browser's timer can wait (ms). */
 const LONGEST_WAIT = 2 ** 31 - 1
 
+const NO_TASKS: ChatInfo['tasks'] = []
 const MAC = navigator.userAgent.includes('Mac')
 const INFO_KEYS = MAC ? '⌘I' : 'Ctrl I'
 const CHANGES_KEYS = MAC ? '⇧⌘D' : 'Ctrl Shift D'
@@ -862,19 +863,18 @@ export function ChatView({
         : `${queued.length > 1 ? `${queued.length} messages wait` : 'Waits'} until you send again`,
   )
   useEffect(warmCode, [])
-  const tasks = info?.tasks ?? []
+  const tasks = info?.tasks ?? NO_TASKS
   const tasksShown = useLast(tasks)
-  const tasksKey = JSON.stringify(tasks)
-  const [turnTasks, setTurnTasks] = useState({ working, key: tasksKey, touched: false })
-  if (turnTasks.working !== working || turnTasks.key !== tasksKey)
+  // Told anew is another list (engine/chat/mirror.ts), also where it says the same as before. A
+  // chat opened in the middle of a turn has that turn's.
+  const [turnTasks, setTurnTasks] = useState({ working, tasks, touched: working })
+  if (turnTasks.working !== working || turnTasks.tasks !== tasks)
     setTurnTasks({
       working,
-      key: tasksKey,
+      tasks,
       touched: !working
         ? turnTasks.touched
-        : turnTasks.working
-          ? turnTasks.touched || turnTasks.key !== tasksKey
-          : turnTasks.key !== tasksKey,
+        : (turnTasks.working && turnTasks.touched) || turnTasks.tasks !== tasks,
     })
   const fresh = tasks.length > 0 && turnTasks.touched
   const [lingering, setLingering] = useState(false)
