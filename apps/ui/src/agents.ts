@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { Agent, AgentAccount, AgentId, AgentLimit, ClientMessage } from '@yolren/contracts'
 import { markOf } from './brands'
 import { limitName } from './engine/agents/limit-words'
-import { isElapsed, planLimits } from './engine/agents/limits'
+import { accountUnread, isElapsed, planLimits } from './engine/agents/limits'
 import { markUrl, warmMarks } from './engine/agents/logos'
 import { agentOrder } from './features/agentset/order'
 import { placeTag } from './features/notify/places'
@@ -125,17 +125,28 @@ export const useAgentsSay = (ask: (agents: Agents) => boolean) =>
  * Whether the agent's account (none: the one in use) is full by its readings (`held` or
  * `spent`), asked only where `ask` holds. A yes/no, so a turn that asks re-renders only when
  * the answer changes, not on every roster the engine sends.
+ *
+ * Limits nobody has read since the app started are asked for here: some agents' are read only
+ * where they show, and a turn that stopped at its limit before a restart would look like any
+ * other that failed.
  */
 export function useAccountOut(
   agent: AgentId | undefined,
   account: string | undefined,
   ask: boolean,
 ) {
+  const unread = useSyncExternalStore(subscribe, () => {
+    const found = ask ? state.agents.find((one) => one.id === agent) : undefined
+    const own = found?.accounts.find((one) => one.id === (account ?? found.active))
+    return found && own && accountUnread(found, own) ? own.id : undefined
+  })
+  useEffect(() => {
+    if (agent && unread !== undefined) readLimits(agent, unread)
+  }, [agent, unread])
   return useSyncExternalStore(subscribe, () => {
     if (!ask || !agent) return false
     const found = state.agents.find((one) => one.id === agent)
-    const own = found?.accounts.find((one) => one.id === (account ?? found.active))
-    return own?.signedIn === true && (own.standing === 'held' || own.standing === 'spent')
+    return out(found?.accounts.find((one) => one.id === (account ?? found.active)))
   })
 }
 
