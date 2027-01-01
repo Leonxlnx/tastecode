@@ -21,7 +21,10 @@ vi.mock('./windows-script.js', () => ({
   writeWindowsScript: () => 'helper.ps1',
 }))
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
 
 function helper() {
   const child = new EventEmitter() as ChildProcessWithoutNullStreams
@@ -67,6 +70,25 @@ describe('the helper that hides the console windows of agents', () => {
     failed.agentStarts()
     failed.agentStarts()
     expect(fails).toHaveBeenCalledOnce()
+  })
+
+  it('comes back by itself when an agent ended it, but not when it cannot stay', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const start = vi.fn(helper)
+    new HiddenConsoles(start).agentStarts()
+    const works = (index: number) => start.mock.results[index]!.value.stdout.emit('data', 'ready')
+    const ends = (index: number) => start.mock.results[index]!.value.emit('close', 1)
+    works(0)
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    ends(0)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(start).toHaveBeenCalledTimes(2)
+    works(1)
+    await vi.advanceTimersByTimeAsync(5_000)
+    ends(1)
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    expect(start).toHaveBeenCalledTimes(2)
   })
 
   it('lets a server without the desktop app end beside it', () => {

@@ -268,9 +268,13 @@ export function startHiddenConsoles(folder: string): ChildProcessWithoutNullStre
   return startWindowsScript(script, [String(process.pid)])
 }
 
+/** A helper that worked this long is started again at once when it ends, so never in a circle. */
+const WORKED_MS = 60_000
+
 /**
  * The helper of a server: started with its first agent, beside it and never waited for. It then
  * stays, since a program an agent left running can open a window long after the agent ended.
+ * An agent may end it, as with `taskkill /im powershell.exe`, while many chats go on.
  */
 export class HiddenConsoles {
   readonly #start: () => ChildProcessWithoutNullStreams
@@ -284,6 +288,7 @@ export class HiddenConsoles {
   agentStarts(): void {
     if (this.#running || !this.#works) return
     this.#running = true
+    const since = performance.now()
     let ready = false
     let said = ''
     const ended = (why: string) => {
@@ -292,6 +297,8 @@ export class HiddenConsoles {
       // Where it cannot run, such as with PowerShell forbidden, the next agent need not ask again.
       this.#works = ready
       console.error(`[server] console windows of agents are no longer hidden: ${why}`)
+      if (ready && performance.now() - since >= WORKED_MS)
+        setTimeout(() => this.agentStarts(), 1_000).unref()
     }
     try {
       const helper = this.#start()
