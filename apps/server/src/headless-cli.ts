@@ -27,6 +27,9 @@ export async function runHeadlessCli(
   const accessToken = takeAccessToken(env)
   // Agents inherit this process's environment, whichever one the caller passed.
   takeAccessToken(process.env)
+  const { dataFolder } = await import('@harness/proc/data-folder')
+  const { hideConsolesOfAgents } = await import('./hidden-consoles.js')
+  hideConsolesOfAgents(dataFolder(process.env))
   const { startServer } = await import('./server.js')
   const server = startServer({
     port: options.port,

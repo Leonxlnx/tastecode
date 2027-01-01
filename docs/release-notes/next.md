@@ -252,6 +252,8 @@ pasted into the release body of v0.6.0.
   and Nix or one of your own.
 - Agents, terminals and scripts no longer get Syntax's own variables, such as its data folder and
   its port.
+- On Windows, black console windows no longer pop up while agents work, also when an agent's
+  background script starts programs of its own. Ask an agent to open a terminal, and it shows.
 - Searching a very large history for a common word no longer holds up everything else.
 - Claude's plans go by their new names: Ultra, which was Max 20x, and Max, which was Max 5x.
 - Usage knows what GPT-6.3 Astra and the Gemini 4 models cost, and that GPT-5.6 Sol is back at its
@@ -546,6 +548,10 @@ from the notes if it is not seen working before the release.
   macOS has no driver. The agent's own browser session: Electron runs of the PR only, no
   installed app, no real sign-ins. Claude API errors: the tests follow the SDK's type
   definitions, not a captured frame from a real refused request.
+- Console windows of agents on Windows (2027-01-01): measured with stand-in agents on a hidden
+  desktop, never with a real agent, and Windows Terminal as the default terminal only with a
+  stand-in for its window. The console takes the focus for an instant before it is gone, and a
+  window of Windows Terminal is seen for about a fifth of a second.
 - Added after #2856 merged (dev `49cf5ba88`): pop-up windows. Electron runs of the PR only; no
   real sign-in through a pop-up, no installed app, no macOS or Linux.
 
@@ -661,6 +667,7 @@ from the notes if it is not seen working before the release.
 | Very long Codex sessions; the known problem about them                  | tester feedback, 2026-12-30; `packages/adapter-codex/src/history.ts`                       |
 | Going back, moving and side chats in very long chats                    | tester feedback, 2026-12-30; `apps/server/src/orchestrator.ts`                             |
 | Syntax's own variables                                                  | tester feedback, 2026-12-30; `packages/proc/src/own-environment.ts`                        |
+| Console windows of agents on Windows                                    | owner feedback, 2027-01-01; `apps/server/src/hidden-consoles.ts`                           |
 | Chats that go on after a crash or an update; Update now                 | tester feedback, 2026-12-30; `apps/server/src/go-on-after-crash.ts`                        |
 | Commands and tools in plain words; right to left; what is known wrong   | tester feedback, 2026-12-30; `apps/ui/src/chat`                                            |
 | Subagents and background tasks                                          | tester feedback, 2026-12-30; `apps/ui/src/panel/Agents.tsx`, `Tasks.tsx`                   |

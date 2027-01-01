@@ -19,7 +19,8 @@ const BUDGET = {
       turn is folded away. */
   replyStyle: 1_167,
   replyFirst: 230,
-  aboutApp: 933,
+  /** Grew on purpose (1 Jan), on Windows only: a console window stays hidden unless asked for. */
+  aboutApp: process.platform === 'win32' ? 1_065 : 933,
   /** Grew on purpose (19 Dec): what makes a good visual, a "better" per stat, a unit per delta, the form kind and mermaid for diagrams. */
   visualFormat: 2_385,
   subagent: 388,

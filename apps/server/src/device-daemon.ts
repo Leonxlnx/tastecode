@@ -10,6 +10,7 @@ import { dataFolder } from '@harness/proc/data-folder'
 import { surviveClosedOutput } from '@harness/proc/output'
 import { DeviceHostError, readDeviceSetup } from './device-daemon-setup.js'
 import { FEEDBACK_CONFIG_ENV, FEEDBACK_KEY_ENV, FEEDBACK_URL_ENV } from './feedback-config.js'
+import { hideConsolesOfAgents } from './hidden-consoles.js'
 import { PHONE_ACCESS_ENV } from './phone-access.js'
 import { takeEdition } from './provider-edition.js'
 import { takeAccessToken } from './server-config.js'
@@ -109,6 +110,7 @@ async function host(): Promise<void> {
   for (const level of ['debug', 'error', 'info', 'log', 'warn'] as const)
     console[level] = () => undefined
   enterSignedOutStart(folder, process.env, () => undefined)
+  hideConsolesOfAgents(folder)
 
   const { startServer } = await import('./server.js')
   const options = {

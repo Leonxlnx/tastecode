@@ -40,9 +40,18 @@ export const OWN_VARIABLES: readonly string[] = [
   'TASTECODE_FEEDBACK_URL',
 ]
 
+/**
+ * Windows only: `1` in every program the app starts without a window, and so in all that those
+ * start in turn, also once the one between them has ended. A console window that one of them
+ * opens is kept out of sight by it (apps/server/src/hidden-consoles.ts); a program started with
+ * `0` shows its own.
+ */
+export const HIDDEN_CONSOLE = 'SYNTAX_HIDDEN_CONSOLE'
+
 // PWD is not ours, but the shell sets it to its data folder for the server, and for a program
-// started in another folder it is wrong whoever set it.
-const NOT_HANDED_ON = new Set([...OWN_VARIABLES, 'PWD'])
+// started in another folder it is wrong whoever set it. HIDDEN_CONSOLE is there when an agent of
+// another copy started this one; what the person starts here is not the agent's.
+const NOT_HANDED_ON = new Set([...OWN_VARIABLES, HIDDEN_CONSOLE, 'PWD'])
 
 /**
  * `env` for a program that is not a part of this app: without the variables above that it only
