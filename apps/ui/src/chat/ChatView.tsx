@@ -879,15 +879,12 @@ export function ChatView({
   // Told anew is another list (engine/chat/mirror.ts), also where it says the same as before. A
   // chat opened in the middle of a turn has that turn's.
   const [turnTasks, setTurnTasks] = useState({ working, tasks, touched: working })
-  if (turnTasks.working !== working || turnTasks.tasks !== tasks)
-    setTurnTasks({
-      working,
-      tasks,
-      touched: !working
-        ? turnTasks.touched
-        : (turnTasks.working && turnTasks.touched) || turnTasks.tasks !== tasks,
-    })
-  const fresh = tasks.length > 0 && turnTasks.touched
+  let touched = turnTasks.touched
+  if (turnTasks.working !== working || turnTasks.tasks !== tasks) {
+    if (working) touched = (turnTasks.working && touched) || turnTasks.tasks !== tasks
+    setTurnTasks({ working, tasks, touched })
+  }
+  const fresh = tasks.length > 0 && touched
   const [lingering, setLingering] = useState(false)
   const [planShown, setPlanShown] = useState(working && fresh)
   if (planShown !== (working && fresh)) {
