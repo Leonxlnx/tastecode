@@ -1465,6 +1465,30 @@ describe('a picked skill or MCP server', () => {
     expect(field.textContent!.trim()).toBe('ask')
   })
 
+  it('is out of the way of what is typed while it leaves', async () => {
+    await act(async () => list('servers', '@linear'))
+    await draw()
+    await type('ask @linear now')
+    const behind = document.createRange()
+    behind.setStartAfter(chips()[0]!)
+    behind.collapse(true)
+    getSelection()!.removeAllRanges()
+    getSelection()!.addRange(behind)
+    let folded = () => {}
+    const still = Element.prototype.animate
+    Element.prototype.animate = () =>
+      ({ finished: new Promise<void>((done) => (folded = done)), cancel() {} }) as never
+    await press('Backspace')
+    expect(names()).toEqual(['@linear'])
+    await press('x')
+    expect(names()).toEqual([])
+    document.execCommand('insertText', false, 'x')
+    folded()
+    await wait()
+    Element.prototype.animate = still
+    expect(field.textContent).toBe('ask xnow')
+  })
+
   it('is a chip again in a draft that comes back, also when it is known only later', async () => {
     await draw()
     await type('ask @figma about it')
