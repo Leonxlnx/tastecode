@@ -209,6 +209,9 @@ describe('a name that is being written on a row', () => {
     write('My better shop')
     const before = field()
     const group = row('runs').parentElement
+    // The pointer is elsewhere, which lets the rows go to their places.
+    const out = new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })
+    await act(async () => all('.yl-chats')[0]!.dispatchEvent(out))
     await act(async () => server.before.forEach((hear) => hear()))
     server.chats = chats('idle')
     await draw()
