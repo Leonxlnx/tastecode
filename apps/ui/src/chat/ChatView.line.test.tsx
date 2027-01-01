@@ -34,7 +34,6 @@ const view = vi.hoisted(() => ({ reading: false }))
 vi.mock('./follow', async (original) => ({
   ...(await original<typeof import('./follow')>()),
   readFrom: () => view.reading,
-  readsRun: () => view.reading,
 }))
 
 const { ChatView } = await import('./ChatView')
@@ -402,30 +401,15 @@ describe('where the working line stands', () => {
     afterEach(() => void vi.useRealTimers())
 
     it('leaves the last words of a turn you stop where they are, with nothing put over them', async () => {
-      const stop = () =>
-        event({ item: ended(`turn:read${++turns}`, { state: 'stopped' }) }).then(() =>
-          state('idle'),
-        )
       await history([asked('u1', 'Fix it'), ...stretches(0, 3)])
       await draw()
       await pass(1000)
       expect(rows()).toEqual(['u1', 'line', 'work', 'x2', 'steps'])
-      await stop()
+      await event({ item: ended(`turn:read${++turns}`, { state: 'stopped' }) })
+      await state('idle')
       expect(rows()).toEqual(['u1', 'work', 'x2', 'turn'])
       expect(page.querySelector('.yl-work')!.hasAttribute('data-open')).toBe(false)
-      // Scrolled up into the steps it did last, you read on in them.
-      await state('running')
-      await event(...[asked('u2', 'Go on'), ...stretches(3, 3)].map((item) => ({ item })))
-      await pass(1000)
-      view.reading = true
-      await stop()
-      await pass(2000)
-      expect(page.querySelector('.yl-work__stood [data-run="t5"]')).not.toBeNull()
-      const opens = () => page.querySelectorAll('.yl-work[data-open]').length
-      expect(opens()).toBe(1)
-      view.reading = false
-      await pass(2000)
-      expect(opens()).toBe(0)
+      expect(page.querySelector('.yl-work__stood')).toBeNull()
     })
 
     it('keeps every row you had, until the view is back at the end', async () => {

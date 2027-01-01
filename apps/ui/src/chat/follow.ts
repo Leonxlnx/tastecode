@@ -86,15 +86,6 @@ export function readFrom(el: Element): boolean {
       return !view.follows() && el.getBoundingClientRect().top < box.getBoundingClientRect().bottom
   return false
 }
-/** The same of a stretch of steps in a chat's column, by its first step: asked while it still
-    stands there. */
-export function readsRun(run: string): boolean {
-  for (const [box] of followers) {
-    const el = box.querySelector(`[data-run="${CSS.escape(run)}"]`)
-    if (el) return readFrom(el)
-  }
-  return false
-}
 /** Whether the reader has something in the column `el` in hand that would be gone once it folds:
     text they marked, or a step or a stretch they opened there. Until it has left the view at
     the top. */

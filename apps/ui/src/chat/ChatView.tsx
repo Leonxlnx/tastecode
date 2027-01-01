@@ -64,7 +64,7 @@ import { bringStep, stepAt } from './to-step'
 import { warmCode } from './highlight'
 import { useLast } from './last'
 import { NO_INTERNET, useOffline } from './offline'
-import { followEnd, PUT, readFrom, readsRun, type Follower } from './follow'
+import { followEnd, PUT, readFrom, type Follower } from './follow'
 import { Compacting } from './Compacting'
 import { Counts } from './Counts'
 import {
@@ -530,12 +530,9 @@ function WorkView({
   const [pinned, setPinned] = useState(keep)
   if (keep && pinned !== keep) setPinned(keep)
   // What stood under the turn's last words leaves from there: put over them to fold up with the rest,
-  // it pushed them down for a moment. Whoever reads in it has it until they are back at the end.
+  // it pushed them down for a moment.
   const after = afterWords(row)
-  const [reads] = useState(
-    () => gather && [...after].some((one) => one.kind === 'steps' && readsRun(one.id)),
-  )
-  const stood = row.rows.filter((one) => !away.has(rowKey(one)) && (reads || !after.has(one)))
+  const stood = row.rows.filter((one) => !away.has(rowKey(one)) && !after.has(one))
   const kept = keepChunkOf(row.rows, pinned)
   return (
     <Work
