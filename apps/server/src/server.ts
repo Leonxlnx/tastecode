@@ -520,9 +520,6 @@ export function startServer(
   )
   // An agent calls its person: the app's own tool ping_user, or one of the agent's own.
   const pings = new Pings((threadId, ping) => appCommands.ping(threadId, ping))
-  const userWrote = (threadId: string, event: DomainEvent) => {
-    if (event.type === 'item.completed' && event.item.role === 'user') pings.answered(threadId)
-  }
 
   // A port clash is the most likely startup failure — a previous run that did
   // not shut down cleanly. An unhandled 'error' event crashes the process with
@@ -654,7 +651,7 @@ export function startServer(
       }
       if (event.type === 'turn.started') phoneRequests.newTurn(threadId)
       noteScheduledTurn(threadId, event)
-      userWrote(threadId, event)
+      pings.heard(threadId, event)
       if (serializedEvent === undefined) {
         push.broadcast('thread.event', { threadId, event, seq })
       } else {
@@ -664,7 +661,7 @@ export function startServer(
     onSideEvent: (threadId, event, seq, serializedEvent) => {
       if (event.type === 'item.delta') streamQuiet.noteDelta()
       if (event.type === 'turn.started') phoneRequests.newTurn(threadId)
-      userWrote(threadId, event)
+      pings.heard(threadId, event)
       if (serializedEvent === undefined) {
         push.broadcast('sideChat.event', { threadId, event, seq })
       } else {

@@ -1,8 +1,27 @@
-import type { ApprovalRequest, PingOutcome } from '@harness/contracts'
+import {
+  UNTIL_PROMPT_PREFIX,
+  type ApprovalRequest,
+  type DomainEvent,
+  type PingOutcome,
+} from '@harness/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentToolsEndpoint, type AgentToolsBroker } from './agent-tools-mcp.js'
 import { AppCommandCoordinator, AppCommandError } from './app-commands.js'
 import { asksToPing, PING_EVERY_MS, Pings, pingWords } from './pings.js'
+
+const wrote = (id: string): DomainEvent => ({
+  type: 'item.completed',
+  item: {
+    id,
+    turnId: 't',
+    type: 'message',
+    role: 'user',
+    status: 'completed',
+    text: 'Go on',
+    createdAt: 1,
+  },
+})
+const ended = { type: 'turn.completed', turnId: 't', status: 'interrupted' } as const
 
 describe('the words of a ping', () => {
   it('are plain text on one line, no longer than a notification shows', () => {
@@ -14,6 +33,17 @@ describe('the words of a ping', () => {
     expect(long.length).toBeLessThanOrEqual(160)
     expect(long).toMatch(/word…$/)
     expect(pingWords(' \n ** ')).toBe('')
+  })
+
+  it('leave no markup to a system that would draw it, and are none where nothing is seen', () => {
+    expect(
+      pingWords('<b>Done</b><br/><a href="http://127.0.0.1:1">look</a> <img src="file:///x">'),
+    ).toBe('Done look')
+    expect(pingWords('Up <<b>img src="file:///x">')).toBe('Up')
+    expect(pingWords('<<b>b>'.repeat(600) + 'x').length).toBeLessThanOrEqual(160)
+    expect(pingWords('a < b, c > d, Map<string, number>')).toBe('a < b, c > d, Map<string, number>')
+    expect(pingWords('\u200b\u2060\ufeff')).toBe('')
+    expect(pingWords('\u{1f469}\u200d\u{1f4bb} done')).toBe('\u{1f469}\u200d\u{1f4bb} done')
   })
 })
 
@@ -34,17 +64,6 @@ describe('how often a chat pings', () => {
     await vi.advanceTimersByTimeAsync(20_000)
     await expect(pings.ping('a', { message: 'Two', why: 'ready' })).resolves.toEqual({
       outcome: 'later',
-
-  it('leave no markup to a system that would draw it, and are none where nothing is seen', () => {
-    expect(
-      pingWords('<b>Done</b><br/><a href="http://127.0.0.1:1">look</a> <img src="file:///x">'),
-    ).toBe('Done look')
-    expect(pingWords('Up <<b>img src="file:///x">')).toBe('Up')
-    expect(pingWords('<<b>b>'.repeat(600) + 'x').length).toBeLessThanOrEqual(160)
-    expect(pingWords('a < b, c > d, Map<string, number>')).toBe('a < b, c > d, Map<string, number>')
-    expect(pingWords('\u200b\u2060\ufeff')).toBe('')
-    expect(pingWords('\u{1f469}\u200d\u{1f4bb} done')).toBe('\u{1f469}\u200d\u{1f4bb} done')
-  })
       note: expect.stringContaining('in 40 s'),
     })
     await pings.ping('a', { message: 'Three', why: 'needs' })
@@ -86,11 +105,47 @@ describe('how often a chat pings', () => {
     const { deliver, pings } = start()
     await pings.ping('a', { message: 'One', why: 'ready' })
     await pings.ping('a', { message: 'Two', why: 'ready' })
-    pings.answered('a')
+    pings.heard('a', wrote('local:1'))
     await vi.advanceTimersByTimeAsync(PING_EVERY_MS)
     expect(deliver).toHaveBeenCalledOnce()
     await pings.ping('a', { message: 'Three', why: 'ready' })
     expect(deliver).toHaveBeenCalledTimes(2)
+  })
+
+  it('is not started anew by a prompt the app sends on by itself', async () => {
+    const { deliver, pings } = start()
+    await pings.ping('a', { message: 'One', why: 'ready' })
+    await pings.ping('a', { message: 'Two', why: 'ready' })
+    pings.heard('a', wrote(`${UNTIL_PROMPT_PREFIX}1`))
+    await pings.ping('a', { message: 'Three', why: 'ready' })
+    expect(deliver).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(PING_EVERY_MS)
+    expect(deliver).toHaveBeenLastCalledWith('a', { text: 'Three', why: 'ready' })
+  })
+
+  it.each<[string, DomainEvent, number]>([
+    ['stopped the turn', { ...ended, stoppedByUser: true }, 1],
+    ['answered a question', { type: 'user_input.resolved', id: 'q' }, 1],
+    ['did nothing, and the turn ended', ended, 2],
+    ['let a question wait', { type: 'user_input.resolved', id: 'q', by: 'wait' }, 2],
+  ])('calls nobody later who %s, and keeps to its minute', async (_what, event, calls) => {
+    const { deliver, pings } = start()
+    await pings.ping('a', { message: 'One', why: 'ready' })
+    await pings.ping('a', { message: 'Two', why: 'needs' })
+    pings.heard('a', event)
+    await vi.advanceTimersByTimeAsync(PING_EVERY_MS / 2)
+    await vi.advanceTimersByTimeAsync(PING_EVERY_MS / 2)
+    expect(deliver).toHaveBeenCalledTimes(calls)
+  })
+
+  it('still holds right after a stop', async () => {
+    const { deliver, pings } = start()
+    await pings.ping('a', { message: 'One', why: 'ready' })
+    pings.heard('a', { ...ended, stoppedByUser: true })
+    await expect(pings.ping('a', { message: 'Two', why: 'ready' })).resolves.toMatchObject({
+      outcome: 'later',
+    })
+    expect(deliver).toHaveBeenCalledOnce()
   })
 })
 
@@ -139,6 +194,9 @@ it('asks nobody for a yes to the app’s own ping, and to nothing else', () => {
   expect(asksToPing(ask('mcp__other__ping_user\n{}'))).toBe(false)
   expect(asksToPing(ask('mcp__tastecode__start_thread\nmcp__tastecode__ping_user'))).toBe(false)
   expect(asksToPing(ask('mcp__tastecode__ping_user', 'command'))).toBe(false)
+  // A plan's words are the agent's own, and a yes to them lets it build.
+  const plan = { ...ask('mcp__tastecode__ping_user\n1. Delete it'), path: 'Exit plan mode' }
+  expect(asksToPing(plan)).toBe(false)
 })
 
 describe('the tool', () => {
@@ -195,6 +253,3 @@ describe('the tool', () => {
     expect(ping).not.toHaveBeenCalled()
   })
 })
-  // A plan's words are the agent's own, and a yes to them lets it build.
-  const plan = { ...ask('mcp__tastecode__ping_user\n1. Delete it'), path: 'Exit plan mode' }
-  expect(asksToPing(plan)).toBe(false)

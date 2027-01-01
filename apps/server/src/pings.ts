@@ -1,7 +1,9 @@
 import {
   PING_MAX,
   PRODUCT_NAME,
+  UNTIL_PROMPT_PREFIX,
   type ApprovalRequest,
+  type DomainEvent,
   type PingOutcome,
   type PingWhy,
 } from '@harness/contracts'
@@ -48,8 +50,6 @@ const WENT_OUT: ReadonlySet<PingOutcome> = new Set([
   'blocked',
 ])
 
-/** A ping as plain words on one line, no longer than a notification shows. Nothing: it says none. */
-export function pingWords(message: string): string {
 /** The tags some Linux desktops draw in a notification: a link or a picture there is no plain word. */
 const TAGS = /<\/?(?:a|b|br|code|div|em|font|i|img|li|p|pre|s|span|strong|u|ul)(?:\s[^<>]*)?\/?>/gi
 
@@ -59,6 +59,8 @@ function withoutTags(text: string): string {
   return plain === text ? text : withoutTags(plain)
 }
 
+/** A ping as plain words on one line, no longer than a notification shows. Nothing: it says none. */
+export function pingWords(message: string): string {
   const line = withoutTags(message.slice(0, 4_000))
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\*\*|__|~~|`/g, '')
@@ -66,10 +68,10 @@ function withoutTags(text: string): string {
     .replace(/[\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/[\p{Cc}\s]+/gu, ' ')
     .trim()
-  if (line.length <= PING_MAX) return line
-  const cut = line.slice(0, PING_MAX - 1)
   // Only marks nobody sees would be an empty notification.
   if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(line)) return ''
+  if (line.length <= PING_MAX) return line
+  const cut = line.slice(0, PING_MAX - 1)
   const space = cut.lastIndexOf(' ')
   // Whole words, and never half of a surrogate pair.
   const whole = space > PING_MAX / 2 ? cut.slice(0, space) : cut
@@ -79,7 +81,8 @@ function withoutTags(text: string): string {
 /** The app's own tool, in each form an engine names it. */
 const PING_TOOL = /^(?:mcp__tastecode__|tastecode[._])ping_user$/
 
-/** Whether an agent asks for a yes to ping: its person would be called to say they may be. */
+/** Whether an agent asks for a yes to ping: its person would be called to say they may be. An ask
+    with a `path` is about that, and its reason may be the agent's own words (a plan). */
 export const asksToPing = (request: ApprovalRequest): boolean =>
   request.kind === 'permissions' &&
   request.path === undefined &&
@@ -125,17 +128,32 @@ export class Pings {
       before.next = { text, why, timer }
       return {
         outcome: 'later',
-        note: `Not sent yet: at most one ping a minute. It goes out in ${Math.ceil(left / 1000)} s, unless the user writes here first.`,
+        note: `Not sent yet: at most one ping a minute. It goes out in ${Math.ceil(left / 1000)} s, unless the user writes, answers or stops you here first.`,
       }
     }
     const outcome = await this.#send(threadId, text, why)
     return { outcome, note: NOTES[outcome] }
   }
 
-  /** The person wrote in this chat: what still waits is old, and the next one may go at once. */
-  answered(threadId: string): void {
-    clearTimeout(this.#chats.get(threadId)?.next?.timer)
-    this.#chats.delete(threadId)
+  /**
+   * Each event of a chat. Once its person was there, a ping that still waits is old: they wrote
+   * (then the next one may go at once), pressed Stop, or answered a question. What the app sends
+   * on by itself (a chat that works until a check passes) is no word of theirs.
+   */
+  heard(threadId: string, event: DomainEvent): void {
+    const wrote =
+      event.type === 'item.completed' &&
+      event.item.role === 'user' &&
+      !event.item.id.startsWith(UNTIL_PROMPT_PREFIX)
+    const there =
+      (event.type === 'turn.completed' && event.stoppedByUser) ||
+      (event.type === 'user_input.resolved' && !event.by)
+    if (!wrote && !there) return
+    const chat = this.#chats.get(threadId)
+    if (!chat) return
+    clearTimeout(chat.next?.timer)
+    chat.next = undefined
+    if (wrote) this.#chats.delete(threadId)
   }
 
   close(): void {
