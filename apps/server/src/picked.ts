@@ -15,6 +15,9 @@ export type PickedName = { marker: '$' | '@'; name: string }
 const NAMES =
   /(?<=^|[\s([{])[$@](?:"[^"\n]{1,200}"(?![\p{L}\p{N}_\\/])|[\p{L}\p{N}_][\p{L}\p{N}_.:-]*(?![\p{L}\p{N}_.:\-\\/]))/gu
 
+/** An amount of money and no more ("$10.50", "$5k"): "$3d-scenes" is a name. */
+const PRICE = /^\$\d[\d.:-]*(?:[kmb]n?[.:-]*)?$/i
+
 /** Code between backticks; a block that is still open goes to the end. */
 const CODE = /```[^]*?(?:```|$)|`[^`\n]+`/g
 /** What follows a `$name` that is a variable: `->`, `[`, `(`, or a value it is given. */
@@ -59,8 +62,7 @@ export function pickedNames(text: string): PickedName[] {
   for (const { token } of outsideCode(text, hits)) {
     const marker = token[0] as '$' | '@'
     const name = token[1] === '"' ? token.slice(2, -1) : token.slice(1)
-    // A price ("$10"), not a name.
-    if (marker === '$' && /^\d/.test(name)) continue
+    if (PRICE.test(token)) continue
     found.set(`${marker}${name}`, { marker, name })
   }
   return [...found.values()]
