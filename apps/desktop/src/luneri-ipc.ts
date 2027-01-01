@@ -368,14 +368,15 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
  * whether it is in full screen. After each load and on every change.
  */
 export function reportLuneriFrame(window: BrowserWindow): void {
-  const send = () => {
+  const send = (full?: boolean) => {
     if (window.isDestroyed()) return
     window.webContents.send(C.maximized, window.isMaximized())
-    window.webContents.send(C.fullScreen, window.isFullScreen())
+    window.webContents.send(C.fullScreen, full ?? window.isFullScreen())
   }
-  window.on('maximize', send)
-  window.on('unmaximize', send)
-  window.on('enter-full-screen', send)
-  window.on('leave-full-screen', send)
-  window.webContents.on('did-finish-load', send)
+  window.on('maximize', () => send())
+  window.on('unmaximize', () => send())
+  // While Windows tells of these two, `isFullScreen()` still answers with how it was before.
+  window.on('enter-full-screen', () => send(true))
+  window.on('leave-full-screen', () => send(false))
+  window.webContents.on('did-finish-load', () => send())
 }
