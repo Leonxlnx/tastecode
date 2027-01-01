@@ -143,12 +143,14 @@ button.f-note__open:hover::before {
   -webkit-line-clamp: 2;
 }
 
-/* What there is to do about it, under its words. */
-.f-note__act {
+/* What there is to do about it, under its words, on the ground the buttons of Settings have. */
+.f-note .f-note__act {
   position: relative;
   grid-column: 2;
   justify-self: start;
   margin-top: 8px;
+  background: rgb(var(--yl-fg) / 6%);
+  color: var(--nd-text);
 }
 
 .f-note__close {
