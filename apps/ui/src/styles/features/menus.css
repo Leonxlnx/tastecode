@@ -7,8 +7,8 @@
   transform-origin: var(--yl-from, 24px) 0;
 }
 
-/* Skills and servers in their groups: room to see that there are both. */
-.yl-slash[data-tall] .yl-slash__list {
+/* As many rows as before the headings took their place among them. */
+.yl-slash__list:not(.yl-mention__list) {
   max-height: 330px;
 }
 

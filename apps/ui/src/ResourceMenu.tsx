@@ -156,7 +156,6 @@ export function useResourceMenu({
     label: 'Skills and MCP servers',
     none: 'No skills or MCP servers yet',
     width: WIDTH,
-    tall: true,
     ...(bare
       ? { rest: 'A skill or an MCP server you add can be handed to the agent here.' }
       : rest

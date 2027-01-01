@@ -120,8 +120,6 @@ export type MenuKind = {
   /** Under the rows: what is still missing from them. */
   rest?: string
   width?: number
-  /** Its groups want more rows than the commands. */
-  tall?: boolean
   /** The card's foot: what Enter does with one, and whose it is. */
   does: (row: MenuRow) => string
   whose: (row: MenuRow, agent?: string) => string
@@ -356,7 +354,6 @@ export function SlashMenu({
         role="listbox"
         id={id}
         aria-label={kind.label}
-        data-tall={kind.tall || undefined}
         data-closing={!open || undefined}
         onMouseDown={(e) => e.preventDefault()}
       >
