@@ -89,10 +89,10 @@ it('waits with it while someone is at its Undo, and not once the page is left', 
 
 it('makes room before it keeps a new one', () => {
   act(() => memories.removeWithUndo(3, () => false))
-  act(() => memories.saveMemory({ text: 'Use pnpm.', project: undefined }))
+  act(() => memories.saveMemory({ text: 'Use pnpm.', project: 'E:/site' }))
   expect(sent()).toEqual([
     { type: 'memories.remove', memory: 3 },
-    { type: 'memories.save', memory: { text: 'Use pnpm.' } },
+    { type: 'memories.save', memory: { text: 'Use pnpm.', project: 'E:/site' } },
   ])
 })
 
@@ -109,4 +109,30 @@ it('leads to a project once', () => {
   act(() => memories.showMemoryOf('E:/app'))
   expect(memories.takeMemoryAsked()?.project).toBe('E:/app')
   expect(memories.takeMemoryAsked()).toBeUndefined()
+})
+
+it('leaves one alone that is removed again after that failed, whatever else is told', () => {
+  const failed = { what: 'remove' as const, id: 2, why: 'The database is busy.' }
+  act(() => memories.removeWithUndo(2, () => false))
+  act(() => memories.finishRemoving())
+  tell({ failed })
+  act(() => memories.removeWithUndo(2, () => false))
+  // Another window kept one meanwhile: what failed last is still said with it.
+  tell({ failed, list: [...LIST, { id: 4, text: 'Use pnpm.' }] })
+  expect(seen.two).toBeUndefined()
+  act(() => memories.undoRemoving(2))
+  expect(seen.two).toBe('No em dashes.')
+})
+
+it('ends no Undo but that of what would stand beside the one it keeps', () => {
+  act(() => memories.removeWithUndo(3, () => false))
+  act(() => memories.saveMemory({ id: 2, text: 'No dashes.', project: 'E:/app' }))
+  act(() => memories.saveMemory({ text: 'Use pnpm.', project: 'E:/app' }))
+  act(() => memories.undoRemoving(3))
+  expect(sent().map(({ type }) => type)).toEqual(['memories.save', 'memories.save'])
+  expect(seen.leaving).not.toContain(3)
+  // In one place two can't have the same words: the one that goes is gone first.
+  act(() => memories.removeWithUndo(3, () => false))
+  act(() => memories.saveMemory({ text: 'Calm words.', project: 'E:/site' }))
+  expect(sent()[2]).toEqual({ type: 'memories.remove', memory: 3 })
 })

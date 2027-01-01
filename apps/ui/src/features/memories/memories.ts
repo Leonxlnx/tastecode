@@ -49,8 +49,9 @@ if (host.engine) {
     if (message.type !== 'memories.state') return
     const { failed } = message.memories
     let { leaving } = state
-    // It is there still: its row comes back, with why.
-    if (failed?.what === 'remove' && failed.id !== undefined && leaving.has(failed.id))
+    // It is there still: its row comes back, with why. Removed once more since, it is asked for again
+    // only when its Undo is over.
+    if (failed?.what === 'remove' && failed.id !== undefined && !undoable.has(failed.id))
       leaving = without(leaving, failed.id)
     // `failed` and `saving` are absent once they are over.
     state = { ...message.memories, leaving }
@@ -96,9 +97,11 @@ export const switchMemory = (on: boolean) => host.send({ type: 'memories.switch'
 
 /** `project` absent: for every project. */
 export function saveMemory(memory: { id?: number; text: string; project?: string | undefined }) {
-  // What is on its way out makes room first.
-  finishRemoving()
   const { project, ...rest } = memory
+  const before = memory.id === undefined ? undefined : byId.get(memory.id)
+  // What is on its way out in that place makes room first, and can't be found there as the same words.
+  if (!before || before.project !== project)
+    for (const one of state.list) if (one.project === project && undoable.has(one.id)) tell(one.id)
   host.send({
     type: 'memories.save',
     memory: { ...rest, ...(project === undefined ? {} : { project }) },
