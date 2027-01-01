@@ -222,7 +222,7 @@ export function Memories() {
               about={
                 on
                   ? 'Say “from now on” in a chat, or write it above.'
-                  : 'Turn memory on to have agents remember something.'
+                  : 'Turn memory on to add something.'
               }
             />
           </div>
