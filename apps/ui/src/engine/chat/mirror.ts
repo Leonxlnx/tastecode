@@ -73,6 +73,7 @@ import {
 import { isPoll, sawNothing } from './known-tools'
 import { servedPage } from './served'
 import { keptThought, THOUGHT_MAX, THOUGHT_MS, thoughtAbout } from './thoughts'
+import { ToDo } from './to-do'
 import {
   allowedBy,
   ALWAYS,
@@ -366,6 +367,8 @@ export class ChatMirror {
   private inside: string | undefined
   /** That turn's prompt, shown above everything until the page with its own place is read. */
   private above: string[] = []
+  /** Which of the agent's tasks are about your newest message. */
+  private readonly toDo = new ToDo()
   /** The turns that ended with the files their steps changed, the agent having told none. */
   private readonly countedBySteps = new Set<string>()
 
@@ -545,9 +548,15 @@ export class ChatMirror {
         if (ended && RESTART_NOTICES.has(event.message)) this.cutOff(ended)
         else this.failed(event.message, seq)
         break
-      case 'plan.updated':
-        this.tell({ tasks: event.steps.map((step) => ({ text: step.text, state: step.status })) })
+      case 'plan.updated': {
+        const tasks = event.steps.map((step) => ({ text: step.text, state: step.status }))
+        // Before all else in a log: the list as the newest message found it (apps/server,
+        // history-tail.ts). It is of a turn that isn't here.
+        if (this.quiet && !this.turn && this.items.length === this.above.length)
+          this.toDo.stood(tasks)
+        else this.tell({ tasks: this.toDo.told(tasks) })
         break
+      }
       case 'usage.updated':
         this.used(event.usage)
         break
@@ -872,6 +881,12 @@ export class ChatMirror {
 
   /** A message of yours: in place of the one shown when it was sent, if it was sent here. */
   private said(item: Item): void {
+    // Once, as it is first heard of: what was finished by then was about the messages before it.
+    if (!this.devs.has(item.id)) {
+      this.toDo.asked()
+      if (this.info.tasks.some((task) => task.state === 'done'))
+        this.tell({ tasks: this.info.tasks.filter((task) => task.state !== 'done') })
+    }
     // One that waited goes where the server says it: after what the agent did meanwhile.
     if (this.waiting.has(item.id)) this.toEnd(item.id)
     const shown = this.rowAt(item.id)
