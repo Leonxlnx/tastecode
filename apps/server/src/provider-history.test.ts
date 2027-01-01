@@ -24,6 +24,7 @@ import { compactHistoryReplay } from './history-replay.js'
 import { orderProviderHistory } from './provider-history-order.js'
 import { createProjectListProjector, type ProjectListState } from './project-list.js'
 import { creatifyNote } from './creatify.js'
+import { memoryNote } from './memory-note.js'
 import { pickedNote } from './picked.js'
 import { SUBAGENT_WAKE_END } from './subagent-broker.js'
 import {
@@ -3272,12 +3273,20 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     )
   })
 
-  it('shows and matches the user’s words without the note that says what they picked', () => {
+  it('shows and matches the user’s words without the notes that say what they picked and keep', () => {
     const note = pickedNote([{ as: { marker: '@', name: 'linear' }, server: 'linear' }])
     const creative = creatifyNote([
       { name: 'cinetic', summary: 'motion design made in code', file: '/skills/cinetic/SKILL.md' },
     ])
-    for (const behind of [note, `${creative}${note}`]) {
+    const remembered = memoryNote([{ id: 1, text: 'No dashes', createdAt: 1, changedAt: 1 }], {
+      canKeep: true,
+    })
+    for (const behind of [
+      note,
+      `${creative}${note}`,
+      remembered,
+      `${creative}${note}${remembered}`,
+    ]) {
       expect(imported(`${words}${behind}`)[0]).toEqual(['user', words])
       // Run here, the chat has the prompt already: the provider's copy may not come in again.
       expect(

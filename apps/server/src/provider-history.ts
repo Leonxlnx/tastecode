@@ -17,6 +17,7 @@ import { checkoutOwner } from './checkout-owner.js'
 import { isBackgroundWorkspace } from './background-workspace.js'
 import { settleTimes, type SavedMoment } from './estimated-times.js'
 import { withoutCreatifyNote } from './creatify.js'
+import { withoutMemoryNote } from './memory-note.js'
 import { withoutPickedNote } from './picked.js'
 import { withKeptPictures } from './imported-pictures.js'
 import {
@@ -2251,8 +2252,9 @@ function shownWords(text: string): string {
   // The Design follow-up envelope, matched by its whole text.
   const followUp = startingText(words, DESIGN_FOLLOW_UP_NOTICES)
   if (followUp !== undefined) words = words.slice(followUp.length)
-  // What the names picked in it are, and before it the creative skills note of Creatify.
-  words = withoutCreatifyNote(withoutPickedNote(words))
+  // What the person wants remembered; before it what the names picked in it are, and before that
+  // the creative skills note of Creatify.
+  words = withoutCreatifyNote(withoutPickedNote(withoutMemoryNote(words)))
   return designContinuationRequest(words) ?? words
 }
 
@@ -2314,9 +2316,9 @@ function promptTexts(right: Item): Array<string | undefined> {
     const start = text.indexOf(marker)
     if (start !== -1) text = text.slice(start + marker.length)
   }
-  // The same for what stands behind the words: what the names picked in them are, and before
-  // it the creative skills note of a prompt sent with Creatify on.
-  if (text !== undefined) text = withoutCreatifyNote(withoutPickedNote(text))
+  // The same for what stands behind the words: what the person wants remembered; before it what
+  // the names picked in them are, and the creative skills note of a prompt sent with Creatify on.
+  if (text !== undefined) text = withoutCreatifyNote(withoutPickedNote(withoutMemoryNote(text)))
   return [right.text, text]
 }
 
