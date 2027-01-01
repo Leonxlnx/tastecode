@@ -223,6 +223,23 @@ describe('$', () => {
     expect(sheet()!.textContent).toContain('No skill or MCP server by that name')
   })
 
+  it('stays closed at a sentence’s end, though a description ends with the same name', async () => {
+    lists.skills = [
+      item('$pdf', { description: 'Works with PDF.' }),
+      item('$sheets', { description: 'Makes tables and saves them as a PDF.' }),
+    ]
+    await type('send it as $pdf.')
+    expect(sheet()).toBeNull()
+    // Enter goes on to the box, which sends.
+    expect(await press('Enter')).toBe(false)
+    expect(field().textContent).toBe('send it as $pdf.')
+    // A name that goes on from there is still found.
+    lists.skills = [item('$pdf'), item('$pdf.tools')]
+    await type('send it as $pdf')
+    await type('send it as $pdf.')
+    expect(rows()).toEqual(['pdf.tools'])
+  })
+
   it('leaves a typed @ to the files', async () => {
     await type('look at @git')
     expect(sheet()).toBeNull()
