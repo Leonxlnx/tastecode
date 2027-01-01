@@ -40,7 +40,7 @@ describe('the window as glass', () => {
 
   it('writes the time as strong as the name on every lit row', () => {
     const lit = rules.find(({ name }) =>
-      name.endsWith('.yl-crow:is([data-current], [data-chosen])'),
+      name.endsWith('.yl-crow:is(:hover, [data-current], [data-chosen])'),
     )
     expect(lit?.body).toContain('--nd-text-3: var(--nd-text);')
   })
