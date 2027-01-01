@@ -3476,16 +3476,12 @@ describe('default skills', () => {
     })
 
     it('tells Codex what a name is that only the app puts in quotes', async () => {
-      const spaced = { ...own, name: 'my skill' }
-      const { orchestrator, sessions, project } = await skillsHarness({
-        codex: {
-          listSkills: async () => ({
-            capabilities: { inventory: true, configure: false, install: false },
-            skills: [own, spaced],
-            errors: [],
-          }),
-        },
-      })
+      const spaced = { ...own, id: '/home/skills/my/SKILL.md', name: 'my skill' }
+      const listed = vi
+        .spyOn(QuietCodexControl.prototype, 'listSkills')
+        .mockResolvedValue({ skills: [own, spaced], errors: [] })
+      onTestFinished(() => listed.mockRestore())
+      const { orchestrator, sessions, project } = await skillsHarness()
       try {
         const thread = await orchestrator.startThread('codex', project)
         await orchestrator.sendTurn(thread.id, 'Run $"my skill" and $pdf')
