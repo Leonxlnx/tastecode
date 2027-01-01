@@ -38,6 +38,14 @@ check signing for both targets, Push Notifications for the app and Keychain acce
 for both. Repeat prebuild after plugin or app configuration changes. Repeat
 `pod install` after adding native source files. Rebuild after Swift changes.
 
+## Run the tests
+
+Run `pnpm install` and `pnpm build` in the repository root, then `npm test` here.
+`src/link/computer.test.ts` starts a real server in a temporary folder on `127.0.0.1` and
+drives it with this app's own link code. Its agent is a stand-in: the test refuses to start
+any other program and never opens the system's store of secrets. Keep it that way, because a
+server finds the agents installed on the computer it runs on and uses their sign-ins.
+
 ## Use a separate test computer
 
 Use a second Mac or Windows PC with the same revision and local changes, or a packaged
