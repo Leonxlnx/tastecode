@@ -2,6 +2,7 @@
 import type { ResourceItem } from '@yolren/contracts'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { partsOf } from '../../message'
 
 const item = (token: string, extra: Partial<ResourceItem> = {}): ResourceItem => ({
   id: token.slice(1),
@@ -231,6 +232,27 @@ describe('the chips in the box', () => {
       '@github',
     ])
     expect(box.querySelectorAll('.yl-inline .yl-inline__lead')).toHaveLength(9)
+  })
+
+  it('leave lines that are elements of their own as they are', () => {
+    picks.learn(list('skills', item('$pdf')))
+    const line = (...inside: (string | Node)[]) => {
+      const div = document.createElement('div')
+      div.append(...inside)
+      return div
+    }
+    const box = boxWith('$pdf one')
+    const br = () => document.createElement('br')
+    box.append(line('then $pdf'), line(br()), line('$pdf = 1;', br(), '$pdf->end()'))
+    caretIn(box.lastChild!.lastChild!, 3)
+    const written = partsOf(box)
+    chips.drawPicks(box)
+    // In the last line it is a variable, as in the message that will be sent.
+    expect(named(box)).toEqual(['$pdf', '$pdf'])
+    expect(partsOf(box)).toEqual(written)
+    expect(box.querySelectorAll('div, br')).toHaveLength(5)
+    const caret = getSelection()!.getRangeAt(0)
+    expect([caret.startContainer.textContent, caret.startOffset]).toEqual(['$pdf->end()', 3])
   })
 
   it('leave what is selected selected', () => {

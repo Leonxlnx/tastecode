@@ -190,7 +190,7 @@ export function useResourceMenu({
   }
 
   useEffect(() => {
-    if (typing && also.length > 0)
+    if (also.length > 0)
       learn({ cwd: cwd ?? '', agent, account, kind: 'skills', items: also }, true)
   })
 

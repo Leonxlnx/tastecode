@@ -160,20 +160,39 @@ const inChip = (node: Node) => node.parentElement?.closest('.yl-inline') != null
 /** A piece of the box's text and how many characters stand before it. */
 type Piece = { text: Text; from: number }
 
-/** What is written in a box: a chip is its words and a line break one character, so a place in
-    it stays the same number while words become chips. */
-function readBox(box: HTMLElement): { words: string; pieces: Piece[] } {
-  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+/** A place in the box, as a selection names it. */
+type Place = { node: Node; at: number }
+
+/** What is written in a box, as `partsOf` reads it: a chip is its words, and a line break or a
+    line of its own one character. So a place in it, `places` as how many characters are before
+    them, stays the same number while words become chips. */
+function readBox(box: HTMLElement, places: readonly Place[] = []) {
   const pieces: Piece[] = []
+  const offsets = places.map(() => 0)
   let words = ''
-  while (walker.nextNode()) {
-    const node = walker.currentNode
-    if (node instanceof Text) {
-      pieces.push({ text: node, from: words.length })
-      words += node.data
-    } else if (node.nodeName === 'BR') words += '\n'
+  const mark = (node: Node, from: number, to: number) =>
+    places.forEach((place, nth) => {
+      if (place.node === node && place.at >= from && place.at <= to)
+        offsets[nth] = words.length + place.at - from
+    })
+  const walk = (parent: Node, chip: boolean) => {
+    parent.childNodes.forEach((child, nth) => {
+      mark(parent, nth, nth)
+      if (child instanceof Text) {
+        mark(child, 0, child.length)
+        pieces.push({ text: child, from: words.length })
+        words += child.data
+      } else if (child.nodeName === 'BR') words += '\n'
+      else if (child instanceof Element) {
+        const own = chip || child.classList.contains('yl-inline')
+        if (!own && words && !words.endsWith('\n')) words += '\n'
+        walk(child, own)
+      }
+    })
+    mark(parent, parent.childNodes.length, parent.childNodes.length)
   }
-  return { words, pieces }
+  walk(box, false)
+  return { words, pieces, offsets }
 }
 
 /** Where some characters of the box stand in it, outside of its chips; null: nowhere. */
@@ -189,15 +208,6 @@ function rangeAt(pieces: readonly Piece[], from: number, to: number): Range | nu
   range.setStart(start.text, Math.max(0, from - start.from))
   range.setEnd(end.text, Math.max(0, to - end.from))
   return range
-}
-
-/** How many characters stand in the box before a place in it. */
-function offsetOf(box: HTMLElement, node: Node, at: number): number {
-  const before = document.createRange()
-  before.selectNodeContents(box)
-  before.setEnd(node, at)
-  const breaks = [...box.querySelectorAll('br')].filter((one) => before.intersectsNode(one))
-  return before.toString().length + breaks.length
 }
 
 const escaped = (text: string) =>
@@ -236,7 +246,7 @@ function setChips(box: HTMLElement, range: Range, put: readonly (string | HTMLEl
 /** Puts a pick from the menu in the box over `range`, a space behind it, and the caret there. */
 export function insertPick(box: HTMLElement, range: Range, token: string) {
   const look = lookOf(token)
-  const at = offsetOf(box, range.startContainer, range.startOffset)
+  const [at = 0] = readBox(box, [{ node: range.startContainer, at: range.startOffset }]).offsets
   if (look && setChips(box, range, [chipOf(token, look), ' '])) {
     const behind = at + token.length + 1
     const caret = rangeAt(readBox(box).pieces, behind, behind)
@@ -254,8 +264,10 @@ function keepSelection(box: HTMLElement) {
   const selection = getSelection()
   if (!selection || !selectionIn(box)) return null
   const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
-  const from = offsetOf(box, anchorNode!, anchorOffset)
-  const to = offsetOf(box, focusNode!, focusOffset)
+  const [from = 0, to = 0] = readBox(box, [
+    { node: anchorNode!, at: anchorOffset },
+    { node: focusNode!, at: focusOffset },
+  ]).offsets
   return {
     caret: from === to ? from : null,
     putBack(more = 0) {
@@ -295,6 +307,10 @@ export function dropPicks(box: HTMLElement, whose: Whose) {
   selected?.putBack()
 }
 
+/** Each goes in by itself, and the browser takes its time over it: a text with names on more
+    lines than that, each an element of its own, stays words. (A paste is one piece of text.) */
+const MOST_RUNS = 40
+
 /**
  * Draws the picks a box's words name as chips, of those that are there for its chat (`whose`).
  * The one the caret stands in, or right behind, is still being typed and stays words, unless
@@ -315,7 +331,7 @@ export function drawPicks(box: HTMLElement, whole = false, whose?: Whose) {
   let edge = 0
   for (const { text, from } of pieces) {
     const end = from + text.length
-    // A chip, or a line break that is an element, goes between two runs.
+    // A chip goes between two runs, and so does a line that is an element of its own.
     if (inChip(text) || from !== edge) open = false
     edge = end
     while (next < found.length && found[next]!.at < from) next += 1
@@ -333,7 +349,7 @@ export function drawPicks(box: HTMLElement, whole = false, whose?: Whose) {
       open = true
     }
   }
-  if (runs.length === 0) return
+  if (runs.length === 0 || runs.length > MOST_RUNS) return
   for (const { at, end, put } of runs.toReversed()) {
     // A caret right behind a chip at the very end can't be seen in every browser.
     if (end === words.length) put.push(' ')
