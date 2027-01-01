@@ -138,6 +138,10 @@ describe('what the person wants every agent to hold to', () => {
       expect(memories.save({ text }).text).toBe(text)
   })
 
+      'Passwort: hunter2',
+      'Mot de passe : hunter2',
+      'pwd=hunter',
+      'My PIN is 4821',
   it('says which project’s folder is gone', () => {
     const { memories, told, gone } = book()
     memories.foldersChanged()
@@ -159,6 +163,10 @@ describe('where they are kept', () => {
     const { id } = first.addMemory({ text: 'One', at: 1 })
     first.removeMemory(id)
     first.setMemoryOn(false)
+      'Das Passwort steht in .env, zeig es nie',
+      'Passwort: niemals in ein Log schreiben',
+      'The max token count is 200000',
+      'Pin TypeScript, it is 5.9.3',
     first.close()
     const again = new Store(file)
     cleanups.push(() => again.close())
