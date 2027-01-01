@@ -139,6 +139,8 @@ export const FleetStateSchema = z.object({
       id,
       name: title,
       direction: z.enum(['incoming', 'outgoing']),
+      /** When it was linked, or linked again with a new code: a known device keeps its id then. */
+      linkedAt: z.number().optional(),
       online: z.boolean(),
       lastSeen: z.number().optional(),
       targets: z.array(FleetTargetSchema),
@@ -162,7 +164,11 @@ export const FleetActionSchema = z.discriminatedUnion('op', [
     auto: z.boolean().optional(),
   }),
   z.object({ op: z.literal('disable') }),
-  z.object({ op: z.literal('invite') }),
+  z.object({
+    op: z.literal('invite'),
+    /** The code already shown, with the addresses of now. Without it every invite is a new code. */
+    again: z.boolean().optional(),
+  }),
   z.object({ op: z.literal('cancelInvite') }),
   z.object({ op: z.literal('pair'), code: z.string().trim().min(1).max(4096) }),
   z.object({ op: z.literal('forget'), peerId: id }),
