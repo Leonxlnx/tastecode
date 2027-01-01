@@ -156,6 +156,11 @@ export function picksIn(
   })
 }
 
+/** Whether what is typed up to the caret is a whole name and what ends a sentence ("use
+    @linear."). A longer name may go on from it, but until it does nothing is looked for. */
+export const endsSentence = (typed: string, whose?: Whose): boolean =>
+  /[.:]$/.test(typed) && spellings(typed).some((token) => lookOf(token, whose) !== undefined)
+
 /** The picks a sent message names are the ones used last. */
 export function used(text: string, whose?: Whose) {
   const now = picksIn(text, whose).map(({ token, look }) => ({ token, ...look }))

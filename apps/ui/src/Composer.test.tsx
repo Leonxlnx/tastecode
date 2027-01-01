@@ -1450,6 +1450,22 @@ describe('a picked skill or MCP server', () => {
     expect(names()).toEqual([])
   })
 
+  it('is sent with the full stop behind it, not turned into a file of a like name', async () => {
+    await act(async () => list('servers', '@src'))
+    await draw()
+    const files = () => document.querySelector('.yl-mention:not([data-closing])')
+    await type('write it down in @app.')
+    expect(files()?.textContent).toContain('app.ts')
+    await type('write it down in @src.')
+    expect(files()).toBeNull()
+    // A file whose name goes on from there is still found.
+    await type('write it down in @src.ts')
+    expect(files()).not.toBeNull()
+    await type('write it down in @src.')
+    await press('Enter')
+    expect(said()).toEqual(['write it down in @src.'])
+  })
+
   it('is taken out whole with Backspace', async () => {
     await act(async () => list('servers', '@linear'))
     await draw()
