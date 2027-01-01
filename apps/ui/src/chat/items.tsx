@@ -921,8 +921,10 @@ export function Work({
   children: ReactNode
 }) {
   const [opened, setOpened] = useOpen(id)
-  // Once per turn: drawn again later (scrolled back into the page), it is simply folded.
-  const [gathering, setGathering] = useState(() => gather && !gathered.has(id))
+  // Once per turn: drawn again later (scrolled back into the page), it is simply folded. Nothing
+  // folds where nothing stood any more: its empty room opened and shut over the answer.
+  const gone = Array.isArray(stood) && stood.length === 0
+  const [gathering, setGathering] = useState(() => gather && !gone && !gathered.has(id))
   const searching = useContext(Folds)?.searching
   const [whole, setWhole] = useState(!gathering || !stood)
   if (!whole && (opened || searching)) setWhole(true)

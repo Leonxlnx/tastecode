@@ -132,6 +132,17 @@ describe("a finished turn's work", () => {
     expect(host.querySelector('.yl-work')!.hasAttribute('data-open')).toBe(false)
   })
 
+  it('takes no room as it ends where all of it had folded before', () => {
+    act(() =>
+      root.render(
+        <Work id="work:turn3b" end={end} gather stood={[]}>
+          <p>step</p>
+        </Work>,
+      ),
+    )
+    expect(host.querySelector('.yl-work')!.hasAttribute('data-open')).toBe(false)
+  })
+
   it('folds only once the view rests at the end of the turn', async () => {
     view.gliding = true
     act(() =>
