@@ -82,6 +82,11 @@ const SAID: [RegExp, (at: string, command: boolean) => string | undefined][] = [
   ],
 ]
 
+/** A report that is no more than the system's own name for what the sentence before it says:
+    after it, it only said the same again, in words for programmers. */
+const SAYS_NO_MORE =
+  /^(?:.*: )?(?:spawn .+ ENOENT|program not found|getaddrinfo (?:ENOTFOUND|EAI_AGAIN) \S+|connect ECONNREFUSED \S+|fetch failed)$/i
+
 /** Why a server didn't start: what it means first, then what was reported, for whoever can do
     something with it. */
 export function failedWords(
@@ -98,5 +103,6 @@ export function failedWords(
         ? SAID.flatMap(([like, words]) => (like.test(said) ? (words(at, command) ?? []) : []))[0]
         : undefined
   if (!plain) return said
+  if (SAYS_NO_MORE.test(said)) return plain
   return `${plain} It said: ${said}`
 }
