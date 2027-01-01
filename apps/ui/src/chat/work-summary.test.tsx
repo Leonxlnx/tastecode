@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { summary, type Tool } from './items'
+import type { Tool } from './items'
+import { summary } from './work-summary'
 
 const row = (over: Partial<Tool> & Pick<Tool, 'tool' | 'title'>): Tool => ({
   id: Math.random().toString(36),
