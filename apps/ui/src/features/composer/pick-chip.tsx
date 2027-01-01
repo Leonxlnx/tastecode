@@ -320,12 +320,13 @@ export function drawPicks(box: HTMLElement, whole = false, whose?: Whose) {
   const plain = box.textContent ?? ''
   if (!plain.includes('$') && !plain.includes('@')) return
   const { words, pieces } = readBox(box)
+  const found = picksIn(words, whose)
+  if (found.length === 0) return
   const selected = keepSelection(box)
   const caret = selected?.caret ?? null
   /** Those with nothing but words between them go in together: many would take seconds one by
       one, and as many presses to undo. */
   const runs: { at: number; end: number; put: (string | HTMLElement)[] }[] = []
-  const found = picksIn(words, whose)
   let next = 0
   let open = false
   let edge = 0
