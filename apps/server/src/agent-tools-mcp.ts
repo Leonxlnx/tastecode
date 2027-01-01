@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { z } from 'zod'
 import {
   AppSettingChangeSchema,
+  PING_MAX,
   PRODUCT_NAME,
   ThemeIdSchema,
   ThemeLookSchema,
@@ -12,6 +13,7 @@ import {
 import { AppCommandError, type AppAnswer } from './app-commands.js'
 import type { BrowserAnswer, BrowserRequest } from './browser-commands.js'
 import { BrowserCommandError } from './browser-commands.js'
+import { pingWords, type Ping } from './pings.js'
 import type { ComputerAnswer, ComputerRequest } from './computer-use/broker.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
 import type { ThemeTools } from './theme-tools.js'
@@ -72,6 +74,15 @@ type StartThreadTool = (
   args: StartThreadArgs,
   signal: AbortSignal,
 ) => Promise<unknown>
+
+const PingArgsSchema = z.strictObject({
+  message: z
+    .string()
+    .refine((message) => pingWords(message) !== '', 'say in one short line what it is about'),
+  why: z.enum(['ready', 'needs_user']),
+})
+/** Calls the chat's person, and says what became of it (pings.ts). */
+type PingTool = (caller: AgentToolsCaller, ping: Ping) => Promise<unknown>
 
 export const MessageAgentArgsSchema = z.object({
   agent_id: z.string().min(1),
@@ -250,6 +261,23 @@ const THREAD_TOOL = {
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+} as const
+
+/** As `THREAD_TOOL`, not among TOOLS: a sub-agent's word goes to the chat that started it. */
+const PING_TOOL = {
+  name: 'ping_user',
+  description:
+    'Call the user back with a system notification named by this chat, when what they wait for is ready or you cannot go on without them. One short plain line, at most one a minute. The answer says whether they can see it. The end of a turn is told without it.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      message: { type: 'string', maxLength: PING_MAX },
+      why: { type: 'string', enum: ['ready', 'needs_user'] },
+    },
+    required: ['message', 'why'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 } as const
 
 const TOOLS = [
@@ -815,6 +843,7 @@ export class AgentToolsEndpoint {
   #schedules: ScheduleToolsBroker | undefined
   #fleet: FleetToolsBroker | undefined
   #startThread: StartThreadTool | undefined
+  #ping: PingTool | undefined
 
   /**
    * Without a browser broker the browser tools are not offered at all; the computer tools
@@ -829,6 +858,7 @@ export class AgentToolsEndpoint {
     schedules?: ScheduleToolsBroker,
     fleet?: FleetToolsBroker,
     startThread?: StartThreadTool,
+    ping?: PingTool,
   ) {
     this.#broker = broker
     this.#browser = browser
@@ -837,6 +867,7 @@ export class AgentToolsEndpoint {
     this.#schedules = schedules
     this.#fleet = fleet
     this.#startThread = startThread
+    this.#ping = ping
   }
 
   /** The endpoint's URL, listening on first use. */
@@ -1015,7 +1046,7 @@ export class AgentToolsEndpoint {
           protocolVersion: protocolVersion ?? PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'tastecode-agents', version: '1.0.0' },
-          instructions: `Use start_agent for subagents that report back.${this.#startThread && !subagent ? ' Only use start_thread when the user asks for a new independent chat.' : ''} Read the plan limits ${PRODUCT_NAME} holds.`,
+          instructions: `Use start_agent for subagents that report back.${this.#startThread && !subagent ? ' Only use start_thread when the user asks for a new independent chat.' : ''}${this.#ping && !subagent ? ' Use ping_user to call the user back when you need them or what they wait for is ready.' : ''} Read the plan limits ${PRODUCT_NAME} holds.`,
         })
       }
       case 'ping':
@@ -1025,6 +1056,7 @@ export class AgentToolsEndpoint {
           tools: [
             ...TOOLS,
             ...(this.#startThread && !subagent ? [THREAD_TOOL] : []),
+            ...(this.#ping && !subagent ? [PING_TOOL] : []),
             ...(this.#browser && !subagent ? BROWSER_TOOLS : []),
             ...(this.#computer?.offered() && !subagent ? COMPUTER_TOOLS : []),
             ...(this.#app && !subagent ? APP_TOOLS : []),
@@ -1082,6 +1114,10 @@ export class AgentToolsEndpoint {
     if (fleetTool && this.#fleet) {
       if (caller === 'unbound') return toolError('This chat is still starting. Try again shortly.')
       return this.#useFleet(this.#fleet, fleetTool.name, caller, input)
+    }
+    if (this.#ping && name === PING_TOOL.name) {
+      if (caller === 'unbound') return toolError('This chat is still starting. Try again shortly.')
+      return this.#pingUser(this.#ping, caller, input)
     }
     const tool =
       this.#startThread && name === THREAD_TOOL.name
@@ -1257,6 +1293,18 @@ export class AgentToolsEndpoint {
       if (error instanceof z.ZodError) return invalidArguments(error)
       if (error instanceof AgentToolError) return toolError(error.message)
       return toolError('The schedule tool failed. Try again, or tell the user about Settings.')
+    }
+  }
+
+  async #pingUser(ping: PingTool, caller: AgentToolsCaller, input: unknown): Promise<ToolResult> {
+    try {
+      const { message, why } = PingArgsSchema.parse(input)
+      const answer = await ping(caller, { message, why: why === 'ready' ? 'ready' : 'needs' })
+      return { content: [{ type: 'text', text: JSON.stringify(answer) }] }
+    } catch (error) {
+      if (error instanceof z.ZodError) return invalidArguments(error)
+      if (error instanceof AppCommandError) return toolError(error.message)
+      return toolError('The ping did not go out. Say it in the chat.')
     }
   }
 

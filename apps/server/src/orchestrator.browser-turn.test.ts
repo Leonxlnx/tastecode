@@ -21,6 +21,11 @@ class FakeSession implements AgentSession {
   answered: Array<[string, string]> = []
   /** What the agent does with an answer. */
   onAnswer?: (approvalId: string) => void
+  /** The agent called its person with a tool of its own. */
+  ping: (message: string) => void = () => {}
+  onPing(listener: (message: string) => void): void {
+    this.ping = listener
+  }
   #listeners: Array<(event: DomainEvent) => void> = []
   emit(event: DomainEvent): void {
     for (const listener of this.#listeners) listener(event)
@@ -55,6 +60,7 @@ async function chatInAskFirst() {
   const started: StartOptions[] = []
   const events: DomainEvent[] = []
   const browser: StandInBrowser = { page: 'https://example.com/a' }
+  const pings: string[] = []
   const runtimeFor = (provider: ProviderId): ProviderRuntime => ({
     async start(workspacePath, options) {
       started.push(options)
@@ -85,6 +91,10 @@ async function chatInAskFirst() {
         await browser.hold
         return { ok: true, url: browser.page } as never
       },
+    },
+    ping: async (threadId, { message, why }) => {
+      pings.push(`${threadId === chat.id} ${why} ${message}`)
+      return { outcome: 'shown', note: '' }
     },
     onLog: () => {},
     onLogin: () => {},
@@ -168,8 +178,23 @@ async function chatInAskFirst() {
     cards,
     reasons,
     settle,
+    pings,
   }
 }
+
+describe('a ping', () => {
+  it('goes out without a card, by the app’s tool and by one of the agent’s own', async () => {
+    const c = await chatInAskFirst()
+    const ask = c.ask('ping_user', { message: 'Which one?', why: 'needs_user' })
+    await c.settle()
+    expect(c.cards()).toEqual([])
+    expect(c.session.answered).toEqual([[ask, 'approve']])
+    await c.step('ping_user', { message: 'Which one?', why: 'needs_user' })
+    c.session.ping('The build is up.')
+    c.session.ping(' ')
+    expect(c.pings).toEqual(['true needs Which one?', 'true ready The build is up.'])
+  })
+})
 
 describe('one Browser card per turn', { timeout: 30_000 }, () => {
   it('lets the open card cover the next looking steps on its site', async () => {

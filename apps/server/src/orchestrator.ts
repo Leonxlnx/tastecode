@@ -229,6 +229,7 @@ import {
 } from './agent-tools-mcp.js'
 import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
 import { BROWSER_TURN_SITE, BrowserTurnGrants } from './browser-turn-grant.js'
+import { asksToPing, pingWords, type Ping, type PingAnswer } from './pings.js'
 import type { ComputerDriver } from './computer-use/driver.js'
 import type { ComputerUseIndicator } from './computer-use/indicator.js'
 import {
@@ -1153,6 +1154,7 @@ export class Orchestrator {
   #onLimitsChanged: (source: ProviderLimitSource) => void
   #onModelsChanged: (provider: ProviderId, agent: string | undefined, accountId?: AccountId) => void
   #onModelSwitched: (threadId: string, model: string) => void
+  #ping: ((threadId: string, ping: Ping) => Promise<PingAnswer>) | undefined
   #onLifecycle: (threadId: string, lifecycle: ThreadLifecycle) => void
   #onLifecycleScheduleChanged: (hint?: LifecycleScheduleHint) => void
   #inboxProjections = new Map<string, InboxProjection>()
@@ -1227,6 +1229,8 @@ export class Orchestrator {
       browserTools?: BrowserToolsBroker
       /** Reads and changes the app's look settings in a window; without it the app tools are not offered. */
       appTools?: AppToolsBroker
+      /** Calls a chat's person; without it agents have no ping. */
+      ping?: (threadId: string, ping: Ping) => Promise<PingAnswer>
       /** This computer's screen and input; without it computer use is not available. */
       computerDriver?: ComputerDriver
       /** What an agent is told when there is no driver; a general line when absent. */
@@ -1523,8 +1527,10 @@ export class Orchestrator {
           handlers.scheduleTools,
           handlers.fleetTools && this.#fleetToolsOfChats(handlers.fleetTools),
           (caller, args, signal) => this.#startIndependentThread(caller.threadId, args, signal),
+          handlers.ping && ((caller, ping) => handlers.ping!(caller.threadId, ping)),
         )
       : undefined
+    this.#ping = handlers.ping
     this.#onQueue = handlers.onQueue ?? (() => {})
     const runCheck = handlers.runUntilCheck ?? runUntilCheck
     this.#untilWrite = new LatestWrite({
@@ -11431,9 +11437,11 @@ export class Orchestrator {
     this.#watchHandoverTurn(threadId, event)
     // A further Browser step of a turn whose first Browser step the user allowed, on the same
     // site: answered here, without a card (browser-turn-grant.ts says what still asks).
+    // A ping asks nobody: the question would call the person to ask whether they may be called.
     if (
       event.type === 'approval.requested' &&
-      this.#browserGrants.covers(threadId, this.#activeTurnIds.get(threadId), event.request)
+      (asksToPing(event.request) ||
+        this.#browserGrants.covers(threadId, this.#activeTurnIds.get(threadId), event.request))
     ) {
       const id = event.request.id
       this.#grantedAsks.add(id)
@@ -11912,6 +11920,15 @@ export class Orchestrator {
     })
     session.onSignedOut?.(() => {
       if (this.#threads.get(thread.id)?.session === session) this.#signInRefused(thread.id)
+    })
+    session.onPing?.((message) => {
+      // A sub-agent reports to the chat that started it.
+      if (this.#threads.get(thread.id)?.session !== session || this.#subagentParents.has(thread.id))
+        return
+      if (pingWords(message))
+        void this.#ping?.(thread.id, { message, why: 'ready' }).catch((error: unknown) =>
+          this.#onLog(`[ping] ${errorMessage(error)}`),
+        )
     })
     session.onModelSwitched?.((model) => {
       const stored = this.#store.thread(thread.id)

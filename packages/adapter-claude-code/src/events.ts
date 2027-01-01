@@ -66,6 +66,10 @@ const SHELL_TOOLS = new Set(['Bash', 'PowerShell'])
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
 /** The call that ends plan mode, carrying the plan. */
 export const PLAN_TOOL = 'ExitPlanMode'
+/** Claude Code's own way to call its person: a notification of its terminal, or of its phone app. */
+export const PING_TOOL = 'PushNotification'
+/** The call a ping is sent as, whichever tool it came from. */
+export const PING_CALL = 'ping_user'
 
 /**
  * Translate one envelope into domain events.
@@ -248,6 +252,14 @@ export function toolUseItemFields(
         : {}),
     }
   }
+  if (name === PING_TOOL) {
+    const { message } = input
+    return {
+      type: 'tool_call',
+      text:
+        typeof message === 'string' ? `${PING_CALL}\n${JSON.stringify({ message })}` : PING_CALL,
+    }
+  }
   const argumentLine = Object.keys(input).length ? JSON.stringify(input) : undefined
   return { type: 'tool_call', text: argumentLine ? `${name}\n${argumentLine}` : name }
 }
@@ -265,6 +277,8 @@ export function shownResult(call: Item | undefined, output: string, failed?: boo
   const name = (call.text ?? '').split('\n', 1)[0]
   if (name === 'AskUserQuestion' && /^Your questions? (has|have) been answered/.test(output))
     return ''
+  // Whether Claude Code's own push went out; the app's notification is another.
+  if (name === PING_CALL) return ''
   if (name === 'Skill') return output.replace(/^Launching skill: .*(\n|$)/, '').trim()
   return output
 }

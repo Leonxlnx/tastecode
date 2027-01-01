@@ -29,6 +29,8 @@ const BUDGET = {
   catalogShipped: 351,
   /** Grew on purpose (24 Dec): a sub-agent's own checkout and message_agent. */
   toolsAgent: 4_422,
+  /** ping_user, which every chat of the user's gets and no sub-agent. */
+  toolPing: 600,
   /** The schedule tools, which only the desktop app's own server offers. */
   toolsSchedules: 6_601,
   /** The device tools, only for a chat of the user's with a paired device to send work to. */
@@ -85,7 +87,14 @@ async function toolsList(
     computer = false,
     schedules = false,
     devices = false,
-  }: { browser?: boolean; computer?: boolean; schedules?: boolean; devices?: boolean } = {},
+    ping = false,
+  }: {
+    browser?: boolean
+    computer?: boolean
+    schedules?: boolean
+    devices?: boolean
+    ping?: boolean
+  } = {},
 ): Promise<string> {
   const broker = {
     listModels: async () => ({}),
@@ -112,6 +121,7 @@ async function toolsList(
         }
       : undefined,
     async () => ({}),
+    ping ? async () => ({}) : undefined,
   )
   try {
     const url = await endpoint.url()
@@ -167,6 +177,7 @@ async function snapshot(root: string) {
     catalog: catalog.catalog,
     creatify: catalog.creatify,
     toolsAgent: await toolsList(modules),
+    toolsPing: await toolsList(modules, { ping: true }),
     toolsSchedules: await toolsList(modules, { schedules: true }),
     toolsDevices: await toolsList(modules, { devices: true }),
     toolsBrowser: await toolsList(modules, { browser: true }),
@@ -188,6 +199,7 @@ describe('what Syntax adds to every agent session', () => {
     expect(catalogLines).toHaveLength(2)
     for (const line of catalogLines) expect(line.length).toBeLessThanOrEqual(BUDGET.catalogPerSkill)
     expect(added.toolsAgent.length).toBeLessThanOrEqual(BUDGET.toolsAgent)
+    expect(added.toolsPing.length - added.toolsAgent.length).toBeLessThanOrEqual(BUDGET.toolPing)
     expect(added.toolsSchedules.length).toBeLessThanOrEqual(BUDGET.toolsSchedules)
     expect(added.toolsDevices.length).toBeLessThanOrEqual(BUDGET.toolsDevices)
     expect(added.toolsBrowser.length).toBeLessThanOrEqual(BUDGET.toolsBrowser)

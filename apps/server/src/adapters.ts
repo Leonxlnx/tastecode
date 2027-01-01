@@ -246,6 +246,9 @@ export interface AgentSession {
    * refusal. The id is the agent's own; family and generation find it in the model list.
    */
   onModelSwitched?(listener: (model: SwitchedModel) => void): void
+  /** The agent called its person with a tool of its own, in these words (pings.ts). Never a
+      sub-agent's call, nor one that was not allowed. */
+  onPing?(listener: (message: string) => void): void
   respondToApproval(approvalId: string, decision: ApprovalDecision): void
   respondToUserInput?(requestId: string, answers: Record<string, string[]>): void
   /**
@@ -1296,6 +1299,7 @@ function claudeRuntime(
     onDisconnected: (listener) => adapter.onDisconnected(listener),
     onSignedOut: (listener) => adapter.on('signedOut', listener),
     onModelSwitched: (listener) => adapter.on('modelSwitched', listener),
+    onPing: (listener) => adapter.on('ping', listener),
     dispose: () => adapter.dispose(),
     on: (event: 'event' | 'log', listener: never) => adapter.on(event, listener),
   })
