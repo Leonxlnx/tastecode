@@ -1838,8 +1838,12 @@ the sender looks up the same job. A host that restarts during a step records an 
 outcome and waits for a human to check it. A retry uses the original input.
 
 **Desktop hosting.** Only the desktop window with this launch's token can manage devices. Hosting is
-off by default. Choose a private network address under Settings → Devices and make a
-single-use invitation. It lasts ten minutes. Pairing grants access in one direction. The
+off by default. Turned on under Settings → Devices, it listens on every private address this
+computer has (local network and tailnet, never a public one), looks again every four seconds
+and follows the ones that come and go; an invitation and every answer carry them, so a linked
+computer tries the local one first, the next 250 ms later, and sends its question only over
+the connection that proved the host's key. A host set up with one chosen address keeps it.
+A single-use invitation lasts ten minutes. Pairing grants access in one direction. The
 host grants each action separately for one peer and project. The transport uses the existing
 Noise IK implementation with a separate identity in the OS credential store, a distinct
 protocol identifier and its own listener. The peer can list shared actions, submit one,

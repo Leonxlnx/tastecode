@@ -53,6 +53,8 @@ export type FleetOptions = {
   controlPort?: () => number
   file: string
   keys: DeviceLinkOptions['keys']
+  /** Where other devices can reach this one; its own private addresses unless a test says so. */
+  addresses?: () => string[]
   name?: string
   projects: () => FleetState['projects']
   execute: (options: {
@@ -115,6 +117,7 @@ export class FleetService {
       write: (value) => this.#db.write('links', value),
       label: this.#name,
       keys: options.keys,
+      ...(options.addresses ? { addresses: options.addresses } : {}),
       onChange: () => this.#changed(),
       onRequest: async (id, request) => this.#receive(id, request),
     })
@@ -122,7 +125,7 @@ export class FleetService {
   get listening() {
     return this.#link.status().enabled
   }
-  async start(bind?: { address: string; port: number }) {
+  async start(bind?: { address: string; port: number; auto?: boolean | undefined }) {
     // Never run an unconfirmed side effect a second time after a worker crash.
     for (const run of this.#db.runs)
       for (const step of run.steps) {
@@ -135,7 +138,7 @@ export class FleetService {
           )
       }
     try {
-      if (bind) await this.#link.listen(bind.address, bind.port)
+      if (bind) await this.#link.listen(bind.auto ? 'auto' : bind.address, bind.port)
       else await this.#link.resume()
     } catch (e) {
       if (bind) throw e
@@ -203,8 +206,8 @@ export class FleetService {
       : peers
   }
   status(): FleetState {
-    const { address, port, enabled } = this.#link.status()
-    const addresses = Object.values(os.networkInterfaces()).flatMap(
+    const { address, port, enabled, auto, addresses } = this.#link.status()
+    const own = Object.values(os.networkInterfaces()).flatMap(
       (entries) => entries?.map((e) => e.address).filter(isDeviceAddress) ?? [],
     )
     return {
@@ -212,7 +215,9 @@ export class FleetService {
       enabled,
       address,
       port,
-      addresses: [...new Set(['127.0.0.1', ...addresses])],
+      // On every address: the ones it is reached at now. Otherwise the ones to choose from.
+      addresses: auto ? addresses : [...new Set(['127.0.0.1', ...own])],
+      ...(auto ? { auto } : {}),
       peers: this.#destinations(),
       projects: this.options.projects().map(({ path, name }) => ({ path, name })),
       shares: this.#db.shares,
@@ -309,7 +314,7 @@ export class FleetService {
     const answer: Omit<FleetAnswer, 'state'> = {}
     switch (action.op) {
       case 'listen':
-        await this.#link.listen(action.address, action.port)
+        await this.#link.listen(action.auto ? 'auto' : action.address, action.port)
         this.#fault = undefined
         break
       case 'disable':

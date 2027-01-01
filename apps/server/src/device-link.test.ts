@@ -23,6 +23,7 @@ import {
   type DeviceLinkOptions,
 } from './device-link.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseKeyPair } from './phone-noise.js'
+import { ADDRESS_CHECK_MS } from './reachable.js'
 
 type Disk = { state: string | undefined; key: string | undefined; keyWrites: number }
 type Device = { link: DeviceLink; disk: Disk; changes: () => number }
@@ -353,6 +354,132 @@ describe('device link recovery', () => {
       finish('answered')
       await expect(settled).resolves.toBe(outcome)
     }
+  })
+})
+
+describe('a device on every address it has', () => {
+  // Two addresses every computer has; on a real one they are its Wi-Fi and its tailnet.
+  const WIFI = '127.0.0.1'
+  const TAILNET = '::1'
+
+  function roaming(addresses: string[], options: Parameters<typeof device>[1] = {}) {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const at = { now: addresses }
+    const host = device('Office PC', { addresses: () => at.now, ...options })
+    const move = async (to: string[]) => {
+      at.now = to
+      vi.advanceTimersByTime(ADDRESS_CHECK_MS)
+      await vi.waitFor(() => expect(host.link.status().addresses).toEqual(to))
+    }
+    return { ...host, at, move }
+  }
+
+  it('is reached at each, and goes along as they come and go', async () => {
+    const pc = roaming([WIFI])
+    await pc.link.listen('auto', 0)
+    expect(pc.link.status()).toMatchObject({ enabled: true, auto: true, addresses: [WIFI] })
+    const mac = device('Studio Mac')
+    await mac.link.pair(pc.link.invite())
+    const { id } = peerOf(mac, 'outgoing')
+    const { port } = pc.link.status()
+
+    await pc.move([WIFI, TAILNET])
+    expect(pc.link.status().port).toBe(port)
+    // The answer over the old address tells of the new one.
+    await expect(mac.link.request(id, 1)).resolves.toEqual({ from: 'Office PC', request: 1 })
+    await pc.move([TAILNET])
+    await expect(mac.link.request(id, 2)).resolves.toEqual({ from: 'Office PC', request: 2 })
+
+    // No network at all is not "off": it is back with the network.
+    await pc.move([])
+    expect(pc.link.status()).toMatchObject({ enabled: true, auto: true, addresses: [], port })
+    expect(() => pc.link.invite()).toThrow(/not on a network/i)
+    await expect(mac.link.request(id, 3)).rejects.toMatchObject({ code: 'unreachable' })
+    await pc.move([TAILNET])
+    await expect(mac.link.request(id, 4)).resolves.toEqual({ from: 'Office PC', request: 4 })
+  })
+
+  it('keeps an open question going while another address comes and goes', async () => {
+    let answer = (_value: string) => {}
+    const pc = roaming([WIFI], { onRequest: () => new Promise((resolve) => (answer = resolve)) })
+    await pc.link.listen('auto', 0)
+    const mac = device('Studio Mac')
+    await mac.link.pair(pc.link.invite())
+    const asked = mac.link.request(peerOf(mac, 'outgoing').id, 'build')
+    await vi.waitFor(() => expect(answer.length).toBe(1))
+    await pc.move([WIFI, TAILNET])
+    await pc.move([WIFI])
+    answer('done')
+    await expect(asked).resolves.toBe('done')
+  })
+
+  it('asks over one address only, however many lead there', async () => {
+    const onRequest = vi.fn(async () => 'ok')
+    const pc = roaming([WIFI, TAILNET], { onRequest })
+    await pc.link.listen('auto', 0)
+    const mac = device('Studio Mac')
+    await mac.link.pair(pc.link.invite())
+    for (let index = 0; index < 20; index += 1) {
+      await mac.link.request(peerOf(mac, 'outgoing').id, index)
+    }
+    expect(onRequest).toHaveBeenCalledTimes(20)
+  })
+
+  it('makes the same code again with an address that came, and a new one otherwise', async () => {
+    const pc = roaming([WIFI])
+    await pc.link.listen('auto', 0)
+    const first = decodeInvite(pc.link.invite())
+    await pc.move([WIFI, TAILNET])
+    const again = decodeInvite(pc.link.invite())
+    expect(again).toEqual({ ...first, also: [TAILNET] })
+    expect(decodeInvite(pc.link.invite()).secret).not.toBe(first.secret)
+  })
+
+  it('stays on over a restart without a network, and off once turned off', async () => {
+    const pc = roaming([WIFI, TAILNET])
+    await pc.link.listen('auto', 0)
+    const { port } = pc.link.status()
+    await pc.link.close()
+    // A version from before this reads its first address.
+    expect(JSON.parse(pc.disk.state!)).toMatchObject({ enabled: true, address: WIFI, port })
+
+    const again = roaming([], { disk: pc.disk })
+    await again.link.resume()
+    expect(again.link.status()).toMatchObject({ enabled: true, auto: true, addresses: [] })
+    await again.move([WIFI])
+    expect(again.link.status()).toMatchObject({ address: WIFI, port })
+
+    await again.link.disable()
+    again.at.now = [WIFI, TAILNET]
+    vi.advanceTimersByTime(ADDRESS_CHECK_MS * 2)
+    expect(again.link.status()).toMatchObject({ enabled: false, addresses: [] })
+    expect(again.link.status().auto).toBeUndefined()
+  })
+
+  it('goes from one address to all and back on the same port', async () => {
+    const pc = roaming([WIFI, TAILNET])
+    await pc.link.listen(WIFI, 0)
+    const { port } = pc.link.status()
+    await pc.link.listen('auto', port)
+    expect(pc.link.status()).toMatchObject({ auto: true, addresses: [WIFI, TAILNET], port })
+    await pc.link.listen(WIFI, port)
+    expect(pc.link.status()).toMatchObject({ addresses: [WIFI], port })
+    expect(pc.link.status().auto).toBeUndefined()
+  })
+
+  it('takes the next port when its own is taken, but never once devices know it', async () => {
+    const other = device('Another app')
+    await other.link.listen(WIFI, 0)
+    const { port } = other.link.status()
+    const pc = roaming([WIFI])
+    await pc.link.listen('auto', port)
+    const mine = pc.link.status().port
+    expect(mine).toBeGreaterThan(port)
+    await device('Studio Mac').link.pair(pc.link.invite())
+    await pc.link.disable()
+    await expect(pc.link.listen('auto', port)).rejects.toThrow(/already in use/i)
+    await pc.link.listen('auto', mine)
+    expect(pc.link.status().port).toBe(mine)
   })
 })
 
