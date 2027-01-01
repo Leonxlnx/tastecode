@@ -85,7 +85,13 @@ export type DeviceLinkStatus = {
   /** Present while it listens on every private address; `addresses` are the ones it has now. */
   auto?: true
   addresses: string[]
-  peers: Array<{ id: string; name: string; direction: StoredPeer['direction'] }>
+  peers: Array<{
+    id: string
+    name: string
+    direction: StoredPeer['direction']
+    /** Also set again when a known device uses a new code; it keeps its id then. */
+    linkedAt: number
+  }>
 }
 
 export type DeviceLinkOptions = {
@@ -120,9 +126,9 @@ export type DeviceLink = {
   listen(address: string, port: number): Promise<void>
   /** Stops accepting connections. Paired devices are kept, and `request` still works. */
   disable(): Promise<void>
-  /** A code that lets one device send requests here. Replaces the previous one, unless that one
-      only lacks an address this device has by now: then it is the same code, with it. */
-  invite(): string
+  /** A code that lets one device send requests here. Replaces the previous one. With `again` it
+      is the previous one while that is good, with the addresses this device has by now. */
+  invite(again?: boolean): string
   cancelInvite(): void
   /** Uses another device's code, so that this one may send requests to it. */
   pair(code: string): Promise<void>
@@ -163,7 +169,7 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
   let listeners: Listener[] = []
   /** Set while it listens on `auto`, even with no network to listen on. */
   let watch: ReturnType<typeof setInterval> | undefined
-  let openInvite: { secret: string; at: string; expiresAt: number } | undefined
+  let openInvite: { secret: string; expiresAt: number } | undefined
   let closed = false
   /** Listening changes run one after another. */
   let listening: Promise<unknown> = Promise.resolve()
@@ -595,7 +601,12 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
       port: listeners[0]?.port ?? state.port,
       ...(watch ? { auto: true as const } : {}),
       addresses: heldAddresses(),
-      peers: state.peers.map(({ id, name, direction }) => ({ id, name, direction })),
+      peers: state.peers.map(({ id, name, direction, pairedAt }) => ({
+        id,
+        name,
+        direction,
+        linkedAt: pairedAt,
+      })),
     }),
 
     listen: (address, port) =>
@@ -637,7 +648,7 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
         }
       }),
 
-    invite() {
+    invite(again = false) {
       requireOpen()
       const [address, ...also] = heldAddresses()
       if (address === undefined) {
@@ -648,12 +659,10 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
             : 'Turn on device access before inviting a device',
         )
       }
-      const at = heldAddresses().join()
-      if (!openInvite || openInvite.expiresAt <= Date.now() || openInvite.at === at) {
+      if (!again || !openInvite || openInvite.expiresAt <= Date.now()) {
         const secret = randomBytes(32).toString('base64url')
-        openInvite = { secret, at, expiresAt: Date.now() + DEVICE_INVITE_TTL_MS }
+        openInvite = { secret, expiresAt: Date.now() + DEVICE_INVITE_TTL_MS }
       }
-      openInvite.at = at
       return encodeInvite({
         address,
         port: listeners[0]?.port ?? state.port,

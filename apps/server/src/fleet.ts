@@ -324,7 +324,7 @@ export class FleetService {
         this.#fault = undefined
         break
       case 'invite':
-        answer.code = this.#link.invite()
+        answer.code = this.#link.invite(action.again)
         break
       case 'cancelInvite':
         this.#link.cancelInvite()

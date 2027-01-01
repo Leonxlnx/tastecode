@@ -266,6 +266,18 @@ describe('Settings › Devices: the invitation', () => {
     expect(text()).toContain('Linked with Mini')
   })
 
+  it('drops it as well when a known device is linked again', async () => {
+    const known = (linkedAt: number) => hosting({ peers: [peer({ linkedAt })] })
+    await draw(known(1))
+    fake.answer = { code: 'secret-code' }
+    await press('Invite a device')
+    await draw(known(1))
+    expect(text()).toContain('secret-code')
+    await draw(known(2))
+    expect(text()).not.toContain('secret-code')
+    expect(text()).toContain(`Linked with ${peer().name}`)
+  })
+
   it('has today’s addresses in the code it shows, as one comes and goes', async () => {
     vi.useFakeTimers()
     await draw(hosting({ auto: true, addresses: ['192.168.1.4'] }))
@@ -276,7 +288,7 @@ describe('Settings › Devices: the invitation', () => {
     await draw(hosting({ auto: true, addresses: ['192.168.1.4', '100.80.1.2'] }))
     await act(async () => {})
     expect(text()).toContain('and-away')
-    expect(fake.sent).toEqual([{ op: 'invite' }, { op: 'invite' }])
+    expect(fake.sent).toEqual([{ op: 'invite' }, { op: 'invite', again: true }])
     // It is the same code to the server, so it ends when the first one would have.
     await act(async () => vi.advanceTimersByTime(60_000))
     expect(text()).not.toContain('and-away')

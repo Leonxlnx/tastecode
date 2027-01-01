@@ -106,10 +106,10 @@ describe('device link', () => {
     const onRequest = vi.fn(async (_peerId: string, request: unknown) => ({ got: request }))
     const { pc, mac, pcId, macId } = await pairedDevices({ onRequest })
     expect(pc.link.status().peers).toEqual([
-      { id: macId, name: 'Studio Mac', direction: 'incoming' },
+      { id: macId, name: 'Studio Mac', direction: 'incoming', linkedAt: expect.any(Number) },
     ])
     expect(mac.link.status().peers).toEqual([
-      { id: pcId, name: 'Office PC', direction: 'outgoing' },
+      { id: pcId, name: 'Office PC', direction: 'outgoing', linkedAt: expect.any(Number) },
     ])
     // Turning access on, then the pairing.
     expect(pc.changes()).toBe(2)
@@ -261,9 +261,13 @@ describe('device invites', () => {
     await pc.link.listen('127.0.0.1', 0)
     expect(pc.link.status().port).not.toBe(before)
     await expect(mac.link.request(pcId, 1)).rejects.toMatchObject({ code: 'unreachable' })
+    const first = peerOf(pc, 'incoming').linkedAt
+    await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(first))
     await mac.link.pair(pc.link.invite())
     expect(peerOf(mac, 'outgoing').id).toBe(pcId)
     expect(pc.link.status().peers.map((peer) => peer.id)).toEqual([macId])
+    // The only sign that the code was used.
+    expect(peerOf(pc, 'incoming').linkedAt).toBeGreaterThan(first)
     await expect(mac.link.request(pcId, 1)).resolves.toMatchObject({ request: 1 })
   })
 })
@@ -502,14 +506,23 @@ describe('a device on every address it has', () => {
     expect(onRequest).toHaveBeenCalledTimes(20)
   })
 
-  it('makes the same code again with an address that came, and a new one otherwise', async () => {
+  it('makes the same code again with an address that came only when asked to', async () => {
     const pc = roaming([WIFI])
     await pc.link.listen('auto', 0)
     const first = decodeInvite(pc.link.invite())
     await pc.move([WIFI, TAILNET])
-    const again = decodeInvite(pc.link.invite())
+    const again = decodeInvite(pc.link.invite(true))
     expect(again).toEqual({ ...first, also: [TAILNET] })
-    expect(decodeInvite(pc.link.invite()).secret).not.toBe(first.secret)
+    // Somebody who wants a code gets a new one, with its full time, also after a network change.
+    await pc.move([WIFI])
+    const fresh = pc.link.invite()
+    expect(decodeInvite(fresh).secret).not.toBe(first.secret)
+    const mac = device('Studio Mac')
+    await expect(mac.link.pair(encodeInvite(first))).rejects.toMatchObject({
+      code: 'invite_invalid',
+    })
+    await mac.link.pair(fresh)
+    expect(decodeInvite(pc.link.invite(true)).secret).not.toBe(decodeInvite(fresh).secret)
   })
 
   it('stays on over a restart without a network, and off once turned off', async () => {
