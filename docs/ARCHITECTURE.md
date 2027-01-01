@@ -316,8 +316,7 @@ stay on the device. Android can bundle the shared code but lacks both native mod
 
 **Shared transcript.** `apps/mobile/src/view/steps.ts` imports tool rows, step wording,
 file changes and word differences from `apps/ui/src/engine/chat` and `apps/ui/src/chat`.
-The phone's `didWhat` still computes the work summary locally. Its test compares the result
-with the desktop's `summary` in `chat/items.tsx`. Metro watches the UI and contracts source
+The line over a run of steps is the desktop's too (`chat/work-summary.ts`). Metro watches the UI and contracts source
 folders. For imports from the UI it resolves relative JavaScript paths to TypeScript, maps
 the product name to the contracts source and uses `src/view/engine-dev.ts` for the two tool
 helpers so the app does not load all protocol schemas.
