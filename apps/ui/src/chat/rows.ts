@@ -34,6 +34,9 @@ export type WorkRow = {
       got, the last words of a turn that ended without any): drawn as before, between the work
       and the answer. */
   kept: Row[]
+  /** Those last words, where the turn ended without an answer: what came after them in `from` stood
+      under them. */
+  words: Row | undefined
 }
 
 /** What a turn under way (or one that was cut off) did before its newest stretch, folded into
@@ -516,6 +519,7 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
     from: inner,
     answers,
     kept,
+    words,
   }
   works.set(end, row)
   // Should the agent go on by itself, the line over this work then is the same one.

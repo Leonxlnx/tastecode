@@ -387,6 +387,72 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('goes on following a chat that fits in the view after something was opened in it', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      for (const shut of [false, true]) {
+        const { box, inner, size } = scroller(300, 500)
+        const follower = followEnd(box, inner)
+        // Nothing scrolls, neither as it opens nor as it is closed again.
+        for (const tall of shut ? [420, 300] : [420]) {
+          follower.hold(true)
+          size.tall = tall
+          layout()
+          for (let i = 0; i < 4; i++) frame()
+          vi.advanceTimersByTime(1000)
+        }
+        size.tall = 530
+        layout()
+        for (let i = 0; i < 60; i++) frame()
+        expect(size.top, String(shut)).toBe(30)
+        follower.stop()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stays at the start of what was opened when that reaches past the view', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { box, inner, size } = scroller(300, 500)
+      const follower = followEnd(box, inner)
+      follower.hold(true)
+      size.tall = 900
+      layout()
+      vi.advanceTimersByTime(1000)
+      size.tall = 930
+      layout()
+      for (let i = 0; i < 60; i++) frame()
+      expect(size.top).toBe(0)
+      follower.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves the reader where they went after coming back to the end from what was opened', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    follower.hold(true)
+    size.top = 300
+    box.dispatchEvent(new Event('scroll'))
+    size.top = 500
+    box.dispatchEvent(new Event('scroll'))
+    // Up again by a little, and a line above folds away: that is no way back to the end.
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -30 }))
+    size.top = 460
+    box.dispatchEvent(new Event('scroll'))
+    size.tall = 990
+    layout()
+    for (let i = 0; i < 4; i++) frame()
+    size.tall = 1020
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(460)
+    follower.stop()
+  })
+
   it('stays at the end when a card is measured at its shorter height before it walks there', () => {
     const { box, inner, size } = scroller(1000, 500)
     const follower = followEnd(box, inner)

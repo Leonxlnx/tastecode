@@ -473,6 +473,10 @@ function renamed(opened: ReadonlySet<string>, was: string, is: string): Readonly
   return next
 }
 
+/** What a turn that ended without an answer did after its last words, which stay in sight. */
+const afterWords = (row: WorkRow) =>
+  new Set(row.words ? row.from.slice(row.from.indexOf(row.words)) : [])
+
 /** A finished turn's work. It folds up from what the reader had of the turn as it ended: what
     had folded by then (`under`) stays away. Taken once: the next turn may begin while they still
     read here. */
@@ -492,7 +496,10 @@ function WorkView({
   const [away] = useState(() => new Set(under?.rows.map(rowKey)))
   const [pinned, setPinned] = useState(keep)
   if (keep && pinned !== keep) setPinned(keep)
-  const stood = row.rows.filter((one) => !away.has(rowKey(one)))
+  // What stood under the turn's last words leaves from there: put over them to fold up with the rest,
+  // it pushed them down for a moment.
+  const after = afterWords(row)
+  const stood = row.rows.filter((one) => !away.has(rowKey(one)) && !after.has(one))
   const kept = keepChunkOf(row.rows, pinned)
   return (
     <Work

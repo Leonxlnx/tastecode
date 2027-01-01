@@ -257,6 +257,23 @@ describe('where the working line stands', () => {
     }
   })
 
+  it('has the steps, and opens to them, while it waits for you and before it goes on', async () => {
+    const line = () => page.querySelector('.yl-now')!.textContent
+    const did = () => page.querySelector<HTMLElement>('.yl-now__did')!
+    const work = [asked('u1', 'Fix it'), said('x1', 'The rows.'), step('t1'), said('x2', 'On.')]
+    await state('waiting')
+    await history(work)
+    await draw()
+    expect(line()).toBe('Waiting for you· 1 step')
+    await act(() => did().click())
+    expect(did().getAttribute('aria-expanded')).toBe('true')
+    expect(page.querySelector('.yl-work__body [data-item="x1"]')).not.toBeNull()
+    await state('idle', { goesOnSoon: true })
+    await history([...work, ended('turn:t0', { state: 'stopped', ms: 440_000, cut: true })])
+    expect(line()).toBe('Going on in a moment7m 20s· 1 step')
+    expect(did().getAttribute('aria-expanded')).toBe('true')
+  })
+
   it('keeps what you opened under it open as the turn ends and as the agent goes on by itself', async () => {
     const opens = () =>
       page.querySelector('.yl-now__did, .yl-work__head')?.getAttribute('aria-expanded')
@@ -435,6 +452,18 @@ describe('where the working line stands', () => {
     }
     beforeEach(() => void vi.useFakeTimers())
     afterEach(() => void vi.useRealTimers())
+
+    it('leaves the last words of a turn you stop where they are, with nothing put over them', async () => {
+      await history([asked('u1', 'Fix it'), ...stretches(0, 3)])
+      await draw()
+      await pass(1000)
+      expect(rows()).toEqual(['u1', 'line', 'work', 'x2', 'steps'])
+      await event({ item: ended(`turn:read${++turns}`, { state: 'stopped' }) })
+      await state('idle')
+      expect(rows()).toEqual(['u1', 'work', 'x2', 'turn'])
+      expect(page.querySelector('.yl-work')!.hasAttribute('data-open')).toBe(false)
+      expect(page.querySelector('.yl-work__stood')).toBeNull()
+    })
 
     it('keeps every row you had, until the view is back at the end', async () => {
       await history([asked('u1', 'Fix it'), ...stretches(0, 1)])
