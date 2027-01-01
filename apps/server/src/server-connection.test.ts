@@ -1197,10 +1197,15 @@ describe('attached images', () => {
       const socket = new WebSocket(`ws://127.0.0.1:${port}`)
       try {
         await once(socket, 'message')
-        const reply = once(socket, 'message')
+        // The server tells every client of changes too, and one of those can come before the answer.
+        const reply = new Promise<{ result?: { path?: string } }>((done) =>
+          socket.on('message', (message) => {
+            const said = JSON.parse(String(message))
+            if (said.id === 'ask') done(said)
+          }),
+        )
         socket.send(JSON.stringify({ id: 'ask', method, params }))
-        const [message] = await reply
-        return JSON.parse(String(message)) as { result?: { path?: string } }
+        return await reply
       } finally {
         socket.terminate()
       }
@@ -2546,10 +2551,10 @@ describe('phone links', () => {
 
   it('keeps the phone port closed in a build without phone access, even if left on', async () => {
     const phonePort = await freePort()
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_PORT', String(phonePort))
-    vi.stubEnv('HARNESS_PHONE_ACCESS', '')
-    // What an earlier dev build left behind.
-    state.phoneAccessState = JSON.stringify({ enabled: true, devices: [] })
+    vi.stubEnv('HARNESS_PHONE_ACCESS', '0')
+    state.phoneAccessState = JSON.stringify({ version: 2, enabled: true, devices: [] })
     const listenCalls = vi.spyOn(Server.prototype, 'listen')
     const { port } = await listen()
     const desktop = await desktopClient(port)
@@ -2586,6 +2591,7 @@ describe('phone links', () => {
   }, 15_000)
 
   it('serves a paired phone the desktop protocol, limited to what a phone may do', async () => {
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     const { port } = await listen()
@@ -2663,6 +2669,7 @@ describe('phone links', () => {
   })
 
   it('lets only the desktop allow computer use; a phone may say no, and its messages take back an allow', async () => {
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     const { port } = await listen(undefined, 'window-a')
@@ -2870,6 +2877,7 @@ describe('phone links', () => {
   })
 
   it('allows only a paired phone to leave and never accepts a target id', async () => {
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     const { port } = await listen()
@@ -2923,6 +2931,7 @@ describe('phone links', () => {
   })
 
   it("lets the app's own window and a paired phone change schedules, the web address only the window", async () => {
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     state.projects.push({ path: '/p' })
@@ -3066,6 +3075,41 @@ describe('phone links', () => {
     }
   })
 
+  it('keeps memories for the window and tells every window the whole list', async () => {
+    state.projects.push({ path: '/p' })
+    const { port } = await listen()
+    const one = await desktopClient(port)
+    const other = await desktopClient(port)
+    try {
+      const calls = [
+        ['first', 'memories.save', { text: ' No em dashes. ' }],
+        ['second', 'memories.save', { text: 'Tabs here.', projectPath: '/p' }],
+        ['two lines', 'memories.save', { text: 'One\nTwo' }],
+        ['remove', 'memories.remove', { id: 1 }],
+        ['off', 'memories.setOn', { on: false }],
+        ['list', 'memories.list', {}],
+      ] as const
+      for (const [id, method, params] of calls)
+        one.client.send(JSON.stringify({ id, method, params }))
+      const replies = await vi.waitFor(() => {
+        const found = one.messages.filter((message) => 'id' in message)
+        expect(found).toHaveLength(calls.length)
+        return Object.fromEntries(found.map((message) => [message['id'], message]))
+      })
+      const second = { id: 2, text: 'Tabs here.', projectPath: '/p' }
+      expect(replies['first']).toMatchObject({ result: { id: 1, text: 'No em dashes.' } })
+      expect(replies['second']).toMatchObject({ result: second })
+      expect(replies['two lines']).toHaveProperty('error')
+      expect(replies['list']).toMatchObject({ result: { on: false, memories: [second] } })
+      const told = other.messages.filter((message) => message['channel'] === 'memories.changed')
+      expect(told).toHaveLength(4)
+      expect(told.at(-1)).toMatchObject({ data: { on: false, memories: [second] } })
+    } finally {
+      one.client.terminate()
+      other.client.terminate()
+    }
+  })
+
   it('refuses schedule changes from a local client without the window token', async () => {
     // As under `pnpm dev`, a headless server, or a process on this computer (an agent's shell).
     const { port } = await listen()
@@ -3133,6 +3177,7 @@ describe('phone links', () => {
   })
 
   it('keeps one setup per chat that the phone and the desktop both follow', async () => {
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     state.threads.set('t', { projectPath: '/p', provider: 'codex' })

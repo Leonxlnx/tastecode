@@ -139,6 +139,50 @@ describe('LimitCard', () => {
     expect(armedNow()).toEqual({})
   })
 
+  it('says large how long it takes, and fills the agent’s logo by how much of the window is gone', () => {
+    const left = () => host.querySelector('.yl-limitc__left')?.textContent
+    const lit = () =>
+      host.querySelector<HTMLElement>('.f-logodots canvas')!.style.getPropertyValue('--done')
+    const until = (ms: number, label = '5-hour') => {
+      const limits = [{ id: 'one', label, percent: 100, kind: 'session', resetsAt: NOW + ms }]
+      set([account('default', true, { until: NOW + ms, limits } as Partial<AgentAccount>)])
+      render()
+    }
+    const HOUR = 3_600_000
+    until(3 * HOUR + 24 * 60_000)
+    expect([left(), lit()]).toEqual(['3h24m', '32%'])
+    expect(host.textContent).toMatch(/reached its 5-hour limitBack at \d/)
+    until(53 * HOUR, 'Weekly')
+    expect([left(), lit()]).toEqual(['2d5h', '68.5%'])
+    expect(host.textContent).toMatch(/Back (Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day \d/)
+    until(2 * HOUR)
+    expect(left()).toBe('2h')
+    until(10_000)
+    expect(left()).toBe('1m')
+    // A window nobody knows the length of: nothing of it is said to have gone by.
+    until(HOUR, 'Included')
+    expect([left(), lit()]).toEqual(['1h', '0%'])
+    // Back: whole, with nothing to wait for.
+    set([account('default', false)])
+    render()
+    expect([left(), lit()]).toEqual([undefined, '100%'])
+  })
+
+  it('names the limit the account waits for when two are full, and fills the logo by that one', () => {
+    const HOUR = 3_600_000
+    const limits = [
+      { id: 'five', label: '5-hour', percent: 100, kind: 'session', resetsAt: NOW + 2 * HOUR },
+      { id: 'week', label: 'Weekly', percent: 100, kind: 'week', resetsAt: NOW + 77 * HOUR },
+    ] as AgentAccount['limits']
+    set([account('default', true, { limits, until: NOW + 77 * HOUR, standing: 'spent' })])
+    render()
+    expect(host.querySelector('.yl-limitc__left')?.textContent).toBe('3d5h')
+    expect(host.textContent).toContain('reached its weekly limit')
+    expect(
+      host.querySelector<HTMLElement>('.f-logodots canvas')!.style.getPropertyValue('--done'),
+    ).toBe('54.2%')
+  })
+
   it('offers another account only when it is signed in and has room', () => {
     set([account('default', true), account('work', true)])
     render()
@@ -252,7 +296,7 @@ describe('LimitCard', () => {
       account: 'default',
     })
     expect(onSay).not.toHaveBeenCalled()
-    expect(host.textContent).toContain('The turn carries on by itself then.')
+    expect(host.textContent).toMatch(/The turn carries on by itself at \d/)
     click('Don’t continue at')
     expect(armedNow()).toEqual({})
   })
@@ -267,7 +311,7 @@ describe('LimitCard', () => {
       setup: SETUP,
     })
     render()
-    expect(host.textContent).toContain('The turn carries on by itself then.')
+    expect(host.textContent).toMatch(/The turn carries on by itself at \d/)
     expect(button('Don’t continue at')).toBeTruthy()
     expect(onSay).not.toHaveBeenCalled()
   })

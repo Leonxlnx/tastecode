@@ -10,6 +10,7 @@ import { dataFolder } from '@harness/proc/data-folder'
 import { surviveClosedOutput } from '@harness/proc/output'
 import { DeviceHostError, readDeviceSetup } from './device-daemon-setup.js'
 import { FEEDBACK_CONFIG_ENV, FEEDBACK_KEY_ENV, FEEDBACK_URL_ENV } from './feedback-config.js'
+import { hideConsolesOfAgents } from './hidden-consoles.js'
 import { PHONE_ACCESS_ENV } from './phone-access.js'
 import { takeEdition } from './provider-edition.js'
 import { takeAccessToken } from './server-config.js'
@@ -31,7 +32,7 @@ Outside a checkout the host creates a private empty workspace on first start.
 The host saves its projects, private network address and port (default 4319).
 With --background it keeps running after you close the terminal. Use --invite
 to print a new one-time code or run syntax-host invite in another terminal.
-Paste the code in Settings > Devices > Link to a device on your desktop.
+On your desktop, paste the code in Settings > Devices, under Enter a code from another computer.
 Only pair trusted computers. They can run programs as the host user.
 SYNTAX_HOST_HOME selects the private profile (default ~/.syntax/host).
 From a source checkout, use pnpm harness devices in place of syntax-host.
@@ -109,6 +110,7 @@ async function host(): Promise<void> {
   for (const level of ['debug', 'error', 'info', 'log', 'warn'] as const)
     console[level] = () => undefined
   enterSignedOutStart(folder, process.env, () => undefined)
+  hideConsolesOfAgents(folder)
 
   const { startServer } = await import('./server.js')
   const options = {

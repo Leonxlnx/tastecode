@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { summary, type Tool } from './items'
+import type { Tool } from './items'
+import { summary } from './work-summary'
 
 const row = (over: Partial<Tool> & Pick<Tool, 'tool' | 'title'>): Tool => ({
   id: Math.random().toString(36),
@@ -83,6 +84,18 @@ describe("a group of steps' closed header", () => {
     expect(summary([row({ tool: 'run', title: 'Run', detail: 'pnpm test' }), ask, ask])).toBe(
       'Ran 1 command, asked you 2 questions',
     )
+  })
+
+  it('says that you were pinged, where the ping went out', () => {
+    const ping = { tool: 'other', title: 'Send you a ping' } as const
+    const sent = row({ ...ping, output: 'The user has it on their screen as a notification.' })
+    expect(summary([sent, sent])).toBe('Pinged you')
+    const held = row({ ...ping, output: 'Not sent: the user muted this chat. Say it in the chat.' })
+    expect(summary([held])).toBe('Used 1 other tool')
+    // Nobody saw a call that broke, and of one without an answer nothing is known.
+    const broke = row({ ...ping, state: 'failed', output: 'The window did not answer.' })
+    expect(summary([broke])).not.toContain('inged you')
+    expect(summary([row(ping)])).toBe('Used 1 other tool')
   })
 
   it('says how many of the subagents failed, and calls a workflow a workflow', () => {

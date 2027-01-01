@@ -3,7 +3,7 @@
 Syntax uses Expo and native UIKit screens written in Swift for iOS and iPadOS 26 or later.
 It pairs with the desktop over an end-to-end encrypted link
 (see [Phones connect over an end-to-end encrypted link](../../docs/ARCHITECTURE.md#phones-connect-over-an-end-to-end-encrypted-link)).
-Only dev builds of the desktop offer phone access.
+Every build of the desktop offers phone access, off until it is turned on there.
 
 This folder is outside the pnpm workspace and has its own npm install, so React Native and
 CocoaPods never enter the desktop's install. Its TypeScript imports the shared contracts' types
@@ -38,10 +38,18 @@ check signing for both targets, Push Notifications for the app and Keychain acce
 for both. Repeat prebuild after plugin or app configuration changes. Repeat
 `pod install` after adding native source files. Rebuild after Swift changes.
 
+## Run the tests
+
+Run `pnpm install` and `pnpm build` in the repository root, then `npm test` here.
+`src/link/computer.test.ts` starts a real server in a temporary folder on `127.0.0.1` and
+drives it with this app's own link code. Its agent is a stand-in: the test refuses to start
+any other program and never opens the system's store of secrets. Keep it that way, because a
+server finds the agents installed on the computer it runs on and uses their sign-ins.
+
 ## Use a separate test computer
 
-Use a second Mac or Windows PC with the same revision and local changes. A packaged
-desktop cannot pair yet. That work depends on #3148, #3149 and #3057.
+Use a second Mac or Windows PC with the same revision and local changes, or a packaged
+desktop of the same revision.
 
 1. On the test computer, use a test account and a disposable project. A paired phone
    can run shell commands with that account's rights. Use a fresh data folder. In
@@ -95,8 +103,8 @@ The phone checks each saved address and shows the time to open the port (default
 `HARNESS_PHONE_PORT`). A reply alone cannot verify the computer. The check leaves
 your keys and live chat connection alone.
 
-Away from home, run Tailscale on both devices on the same Tailscale network. Enable
-Tailscale before pairing so the code includes its address. Keep the computer awake
+Away from home, run Tailscale on both devices on the same Tailscale network. It can be set up
+before or after pairing: the computer tells the phone its new address. Keep the computer awake
 with Syntax open and phone access on.
 
 Update the desktop and phone together. Saved device keys and the QR format are unchanged.
@@ -199,3 +207,69 @@ npm test
 On macOS, run `pnpm --filter @harness/server exec vitest run src/phone-access.test.ts src/phone-native.test.ts`
 from the repository root to test the real Swift client against a local server. The tests
 use temporary keys and include large messages, key rotation, compression, replay and reconnection.
+
+## TestFlight
+
+Three things are decided before the first upload, because they can't be changed afterwards
+without losing testers or pairings: the app's name on the App Store (it must be unused there),
+its bundle ID (`expo.ios.bundleIdentifier`, today `dev.tastecode.mobile`), and the Apple
+developer team that publishes it (`expo.ios.appleTeamId`). Changing the bundle ID later starts
+a new app: its Keychain is empty, so every phone pairs again.
+
+Once per app, in a browser, by an Account Holder or Admin of that team:
+
+1. developer.apple.com › Certificates, Identifiers & Profiles › Identifiers › **+** › App IDs ›
+   App: an explicit bundle ID equal to `expo.ios.bundleIdentifier` with Push Notifications, and a
+   second one for the alerts extension (`plugins/with-alerts.js` names it). Both share a Keychain
+   group, which needs no capability of its own.
+2. App Store Connect › Apps › **+** › New App: iOS, the name, English, that bundle ID, any SKU.
+3. The app › App Privacy: answer the data questions. The app sends nothing to us; it talks only
+   to the user's own computer. Alerts while it is closed need the relay, which is not deployed.
+4. The app › TestFlight › Internal Testing: create a group and add the testers' Apple IDs. They
+   must be users of the team's App Store Connect. External testers need Beta App Review first.
+
+Each build, on a Mac with the team's Apple Distribution certificate and Xcode signed in to an
+Apple ID of the team (Xcode › Settings › Accounts):
+
+1. Raise `expo.ios.buildNumber` in `app.json`. Every upload needs a higher one; `expo.version`
+   changes only for a new version.
+2. Generate `ios/` and archive (`LANG` keeps CocoaPods from failing on a non-UTF-8 shell):
+
+   ```bash
+   cd apps/mobile
+   npm ci
+   LANG=en_US.UTF-8 npx expo prebuild --platform ios --clean
+   cd ios
+   xcodebuild -workspace Syntax.xcworkspace -scheme Syntax -configuration Release \
+     -destination generic/platform=iOS -archivePath ../build/Syntax.xcarchive \
+     -allowProvisioningUpdates archive
+   ```
+
+   The workspace and scheme carry `expo.name`; rename them with it.
+
+3. Upload. `-allowProvisioningUpdates` creates the App Store profile the first time:
+
+   ```bash
+   xcodebuild -exportArchive -archivePath ../build/Syntax.xcarchive \
+     -exportOptionsPlist ExportOptions.plist -exportPath ../build/export -allowProvisioningUpdates
+   ```
+
+   with this `ExportOptions.plist` next to it (the team ID from `app.json`):
+
+   ```xml
+   <?xml version="1.0" encoding="UTF-8"?>
+   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+   <plist version="1.0">
+   <dict>
+     <key>method</key><string>app-store-connect</string>
+     <key>destination</key><string>upload</string>
+     <key>teamID</key><string>28726K5AS9</string>
+   </dict>
+   </plist>
+   ```
+
+4. App Store Connect processes the build in a few minutes. `app.json` already
+   answers its question about encryption (`expo.ios.config.usesNonExemptEncryption`: false). The
+   app encrypts its own link with standard algorithms (X25519, AES-256-GCM and SHA-256 from
+   CryptoKit), so whoever publishes it confirms that answer before the first build goes out.
+5. Testers install it from the TestFlight app.

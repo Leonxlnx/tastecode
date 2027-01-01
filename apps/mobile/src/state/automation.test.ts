@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { helpers, hiddenKeys, startRuns, keepRun } from './automation'
 import { selectionId, type Selection } from './schedules'
 import { groupView, workView, limitsView, historyView } from '../view/automation'
@@ -121,6 +121,9 @@ it('shows only check reports, with warnings for files the checker changed', () =
   expect(work.until?.detail).toMatch(/2 rounds.*next message/)
 })
 it('distinguishes missing limits, stale values and real reset dates', () => {
+  // The year is said only when it is another one than now.
+  vi.useFakeTimers({ now: Date.UTC(2026, 11, 20), toFake: ['Date'] })
+  onTestFinished(() => void vi.useRealTimers())
   const show = ({ limits, limitSource }: Partial<ResultOf<'usage.summary'>>) =>
     limitsView({ limits: limits ?? [], source: limitSource })
   expect(show({ limits: [] }).windows).toHaveLength(0)

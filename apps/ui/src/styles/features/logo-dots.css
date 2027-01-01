@@ -1,0 +1,80 @@
+/* ---------- A logo made of dots (features/limit/LogoDots.tsx) ----------
+   One still picture; how far it is lit is the first mask, and the second a soft light that runs over
+   what is not lit yet: twice when it comes up, and while the pointer is on the card. */
+@property --done {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
+@property --f-dots-light {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: -30%;
+}
+
+.f-logodots {
+  display: block;
+  width: 120px;
+  height: 120px;
+}
+
+.f-logodots > .yl-logo[hidden] {
+  display: none;
+}
+
+.f-logodots > canvas {
+  --f-dots-edge: calc(-8% + var(--done) * 1.16);
+  display: block;
+  width: 100%;
+  height: 100%;
+  mask-image:
+    linear-gradient(
+      to right,
+      #000 calc(var(--f-dots-edge) - 8%),
+      rgb(0 0 0 / 46%) calc(var(--f-dots-edge) + 8%)
+    ),
+    linear-gradient(
+      100deg,
+      transparent calc(var(--f-dots-light) - 22%),
+      rgb(0 0 0 / 60%) var(--f-dots-light),
+      transparent calc(var(--f-dots-light) + 22%)
+    );
+  opacity: 0;
+  transition: --done 900ms var(--nd-glide);
+}
+
+.f-logodots > canvas[data-ready] {
+  opacity: 1;
+  animation:
+    f-dots-fill 1100ms var(--nd-glide) backwards,
+    f-dots-light 2600ms 900ms ease-in-out 2;
+}
+
+.yl-limitc__card:hover .f-logodots > canvas[data-ready] {
+  animation:
+    f-dots-fill 1100ms var(--nd-glide) backwards,
+    f-dots-light 2600ms ease-in-out infinite;
+}
+
+@keyframes f-dots-fill {
+  from {
+    --done: 0%;
+    opacity: 0;
+  }
+}
+
+@keyframes f-dots-light {
+  to {
+    --f-dots-light: 130%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-logodots > canvas,
+  .f-logodots > canvas[data-ready],
+  .yl-limitc__card:hover .f-logodots > canvas[data-ready] {
+    animation: none;
+    transition: none;
+  }
+}

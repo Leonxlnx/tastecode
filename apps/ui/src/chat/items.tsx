@@ -50,7 +50,7 @@ import { PictureChip } from './Lightbox'
 import { FEW, LongRows } from './LongRows'
 import { Markdown } from './Markdown'
 import { useThoughtsShown } from './thoughts'
-import { partsBefore } from './one-turn'
+import { partsBefore, turnName } from './one-turn'
 import { refill } from './refill'
 import { isUntimed } from './rows'
 import { RunOut } from './RunOut'
@@ -77,10 +77,11 @@ import { compactionOf } from './compaction'
 import { directionOf } from './direction'
 import { accountOf, shortNameOf, useAccountOut, useAccountSignedOut, useAgents } from '../agents'
 import { askSettings } from '../settingsAsk'
+import { Remembered } from './Remembered'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
 import { whyFailed } from './whyFailed'
-import { grouped } from './words'
+import { plural, summary } from './work-summary'
 import { gliding, MEASURED, readFrom } from './follow'
 import {
   answerAsk,
@@ -108,9 +109,10 @@ import { letGoWords } from '../features/questions/wait'
 import { useQuestionWait, WaitLeft } from '../features/questions/WaitLeft'
 import { WaitRing } from '../features/questions/WaitRing'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
-import { isPoll } from '../engine/chat/known-tools'
-import { ALLOW_TURN, rowTitle, TOOL, turnScoped } from '../engine/chat/words'
+import { ALLOW_TURN, rowTitle, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
+import { withPicks } from '../features/composer/pick-chip'
+import { usePicks } from '../features/composer/picks'
 import { SaidAt } from './SaidAt'
 import { VoiceMessage } from '../features/voice/VoiceMessage'
 import { FilesRoot as ChatFolder } from '../features/links/ChatLinks'
@@ -307,12 +309,14 @@ function morphAsk(el: HTMLElement, back: boolean): Animation[] {
     fill: back ? 'forwards' : 'none',
   }
   const height = tray.getBoundingClientRect().height
-  const gap = el.matches('.yl-steps > .yl-acc > .yl-acc__inner > .yl-tl') ? 1 : 0
+  // The room a row of a stretch has over it (chat.css), which the card it was has as well.
+  const over = parseFloat(getComputedStyle(el).getPropertyValue('--yl-line-gap')) || 1
+  const gap = el.matches('.yl-steps > .yl-acc > .yl-acc__inner > .yl-tl') ? over : 0
   return [
     el.animate(
       ends(
         {
-          margin: `-1px -1px ${gap - 1}px`,
+          margin: `${gap - 1}px -1px -1px`,
           borderColor: 'transparent',
           backgroundColor: 'transparent',
         },
@@ -676,98 +680,13 @@ function ThoughtRow({ item }: { item: Of<'thinking'> }) {
   )
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${grouped(n)} ${n === 1 ? one : many}`
-
-const times = (n: number) => (n === 1 ? 'once' : `${grouped(n)} times`)
-
 /** A command's hint: a script as long as a file would cover the window. */
 const HINT_MOST = 1200
 const hintOf = (whole: string) =>
   whole.length > HINT_MOST ? `${whole.slice(0, HINT_MOST).trimEnd()}…` : whole
 
-/** What a stretch of steps did, in one line: "Read 3 files, ran 5 commands, 1 failed". A command that
-    only reads, searches or lists files counts as that: it is what the person would call it. What
-    failed on the way is said and no more; what ended the turn has a line of its own.
-    `among`: others of the same run are still at work, so these are said as those that ended. */
-export function summary(all: Tool[], among = false) {
-  // One that was not allowed did nothing: it is no command that ran and no file that was edited.
-  const tools = all.filter((tool) => tool.state !== 'denied')
-  const refused = all.length - tools.length
-  const looks = new Map(
-    tools.flatMap((tool) =>
-      tool.tool === 'run' && tool.detail ? [[tool, gistOf(tool.detail)] as const] : [],
-    ),
-  )
-  const kindOf = (tool: Tool) => looks.get(tool)?.does ?? tool.tool
-  // A file read in five pieces is one file.
-  const read = new Set(
-    tools.flatMap((tool) =>
-      kindOf(tool) === 'read'
-        ? (looks.get(tool)?.files ?? [tool.file?.path ?? tool.detail ?? tool.id])
-        : [],
-    ),
-  ).size
-  // A new file is written, not edited; the agent's own plan file is its plan, not a tool.
-  const made = (tool: Tool) => tool.file?.created === true
-  const plan = (tool: Tool) => tool.name === 'plan_file'
-  const n = (kind: ChatToolKind | 'list') =>
-    tools.filter((tool) => kindOf(tool) === kind && !made(tool) && !plan(tool)).length
-  const wrote = tools.filter((tool) => tool.tool === 'edit' && made(tool)).length
-  const others = tools.filter(
-    (tool) => tool.tool === 'other' && !plan(tool) && !isPoll(tool) && tool.title !== TOOL.question,
-  ).length
-  const asked = tools.filter((tool) => tool.tool === 'other' && tool.title === TOOL.question).length
-  // A file edited in five steps is one edited file.
-  const edited = new Set(
-    tools
-      .filter((tool) => tool.tool === 'edit' && !made(tool) && !plan(tool))
-      .map((tool) => tool.file?.path ?? tool.detail ?? tool.id),
-  ).size
-  // A script that starts subagents of its own is one step, and not one subagent.
-  const agents = tools.filter((tool) => tool.tool === 'agent')
-  const flows = agents.filter((tool) => tool.name === 'Workflow')
-  const lone = agents.filter((tool) => tool.name !== 'Workflow')
-  // Folded away, one that failed would be seen only by opening the run.
-  const began = (some: Tool[], one: string) => {
-    const failed = some.filter((tool) => tool.state === 'failed').length
-    return (
-      some.length &&
-      `${among ? 'finished' : 'started'} ${plural(some.length, one)}${failed ? ` (${failed} failed)` : ''}`
-    )
-  }
-  // "files" once, with the first number: "Read 3 files, edited 2".
-  let named = false
-  const files = (count: number) => {
-    const words = named ? grouped(count) : plural(count, 'file')
-    named = true
-    return words
-  }
-  // A subagent that failed is said with the subagents.
-  const failed = tools.filter((tool) => tool.state === 'failed' && tool.tool !== 'agent').length
-  const parts = [
-    read && `read ${files(read)}`,
-    wrote && `wrote ${files(wrote)}`,
-    edited && `edited ${files(edited)}`,
-    n('search') && `searched ${times(n('search'))}`,
-    n('list') && `listed files${n('list') > 1 ? ` ${times(n('list'))}` : ''}`,
-    n('run') && `ran ${plural(n('run'), 'command')}`,
-    n('web') && `went online ${times(n('web'))}`,
-    began(lone, 'subagent'),
-    began(flows, 'workflow'),
-    tools.some(plan) && 'wrote the plan',
-    asked && `asked you ${asked === 1 ? 'a question' : plural(asked, 'question')}`,
-    // A look at work under way is no work: it is said only of steps that are nothing else.
-    others && `used ${plural(others, 'other tool')}`,
-    refused && `${plural(refused, 'step')} not allowed`,
-  ].filter(Boolean) as string[]
-  if (parts.length === 0 && tools.length > 0) parts.push('waited for running work')
-  if (failed) parts.push(`${grouped(failed)} failed`)
-  const words = parts.join(', ')
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
-
 const isOver = (tool: Tool) => tool.state !== 'running' && tool.state !== 'asking'
-/** As many steps that have ended are one line. */
+/** As many steps that have ended, and thoughts that led to one, are one line. */
 const TOGETHER = 2
 /** Of a long run that is folded, the newest steps under its line are there (one may still be on
     its way in); the others are made when it is opened. */
@@ -813,12 +732,11 @@ export function Steps({
   // Those that have ended fold away wherever they stand among the others: the rows left are the
   // ones at work, and a question of one of them is not pushed away by rows that come back.
   const past = tops.filter(isOver)
-  const folds = past.length >= TOGETHER
   const Sign = marked && past.length > 0 ? iconOfAll(past) : undefined
   const last = tops.findLastIndex(isOver)
   const unfinished = tops.findIndex((tool) => !isOver(tool))
   // Its steps in order, and what it thought between them where that can be read. A thought folds
-  // away with the steps; the one it has now does not.
+  // away as soon as a step begins after it; the one it has now does not.
   const thoughts = useThoughtsShown()
   const top = new Set(tops)
   let before = 0
@@ -832,6 +750,9 @@ export function Steps({
     }
   }
   if (rows.length === 0) return null
+  const now = live ? rows.at(-1)!.item : undefined
+  const led = rows.filter(({ item }) => item.kind === 'thinking' && item !== now).length
+  const folds = past.length > 0 && past.length + led >= TOGETHER
   const inSight = Math.min(last + 1 - FOLDING, unfinished < 0 ? last : unfinished)
   const newest = rows.findIndex(({ at }) => at >= inSight)
   const from = folds && !opened && !searching && rows.length > FEW ? Math.max(0, newest) : 0
@@ -864,13 +785,13 @@ export function Steps({
       </StepFold>
       <LongRows count={drawn.length} within="yl-steps">
         {(nth) => {
-          const { item, at } = drawn[nth]!
+          const { item } = drawn[nth]!
           return item.kind === 'thinking' ? (
             <StepFold
               key={item.id}
               id={fold}
-              within={folds && !(live && at > last)}
-              open={!folds || opened || (live && at > last)}
+              within={folds && item !== now}
+              open={!folds || opened || item === now}
             >
               <ThoughtRow item={item} />
             </StepFold>
@@ -944,6 +865,7 @@ export function StepFold({
   )
 }
 
+/** The ends of the turns whose work has folded up in front of the reader. */
 const gathered = new Set<string>()
 /** The most a finished turn's work waits for the view to rest at the end before it folds. */
 export const GATHER_WAIT_MS = 400
@@ -988,6 +910,7 @@ export function Work({
   did,
   gather,
   stood,
+  onFolded,
   children,
 }: {
   id: string
@@ -998,19 +921,31 @@ export function Work({
   /** What of it was in sight as the turn ended, as it stood there: that is what folds up. What
       had folded before (Earlier.tsx) doesn't come back for it. */
   stood?: ReactNode
+  /** Its rows are away, or were as it was first drawn. */
+  onFolded?: () => void
   children: ReactNode
 }) {
   const [opened, setOpened] = useOpen(id)
-  // Once per turn: drawn again later (scrolled back into the page), it is simply folded.
-  const [gathering, setGathering] = useState(() => gather && !gathered.has(id))
+  // Once per turn: drawn again later (scrolled back into the page), it is simply folded. Nothing
+  // folds where nothing stood any more: its empty room opened and shut over the answer.
+  const gone = Array.isArray(stood) && stood.length === 0
+  // Nor what the reader had opened while the agent worked.
+  const [gathering, setGathering] = useState(
+    () => gather && !gone && !opened && !gathered.has(end.id),
+  )
   const searching = useContext(Folds)?.searching
   const [whole, setWhole] = useState(!gathering || !stood)
   if (!whole && (opened || searching)) setWhole(true)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    if (gather) gathered.add(end.id)
+  }, [gather, end.id])
+  useEffect(() => {
+    if (!gathering) onFolded?.()
+  }, [gathering, onFolded])
+  useEffect(() => {
     if (!gathering) return
     let timer: ReturnType<typeof setTimeout> | undefined
-    gathered.add(id)
     // Two frames: the open work is painted once, then folds with the accordion's own motion,
     // once the view rests at the end (or after GATHER_WAIT_MS): folding while it still glides
     // to the turn's files card moved the last words up by the fold and a glide step in one frame.
@@ -1028,7 +963,7 @@ export function Work({
       cancelAnimationFrame(frame)
       clearTimeout(timer)
     }
-  }, [gathering, id])
+  }, [gathering, end.id])
   const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
   const open = has && (opened || gathering)
   const head = headOf(end, did)
@@ -1537,11 +1472,11 @@ const LIST_LINE = /^\s*(?:[•*-]|\d{1,3}[.)])\s/
     item hangs its marker (its wrapped lines start under its words). */
 export function promptLines(text: string): ReactNode {
   const lines = text.split('\n')
-  if (!lines.some((line) => LIST_LINE.test(line))) return text
+  if (!lines.some((line) => LIST_LINE.test(line))) return withPicks(text)
   return lines.map((line, i) =>
     line ? (
       <span key={i} className={lineKind(line, lines[i + 1])}>
-        {line}
+        {withPicks(line)}
       </span>
     ) : (
       // A blank line between them: a small gap, not a whole empty line.
@@ -1569,6 +1504,8 @@ function PromptFold({ long, children }: { long: boolean; children: ReactNode }) 
     the space that kept them apart in the box would only push them in. */
 export function PromptWords({ text, under }: { text: string; under: boolean }) {
   const words = under ? text.trimStart() : text
+  // Drawn again once what a name in it stands for is known.
+  usePicks()
   return words || !under ? <span dir={directionOf(words)}>{promptLines(words)}</span> : null
 }
 
@@ -1942,9 +1879,10 @@ export function Turn({
   const git = repo?.repo === true && !undone
   // A turn that changed hundreds of files doesn't push its answer and your next message away.
   // An older one's are one line: the chat stays as short as what was said in it.
-  const listId = `list:${item.id}`
+  const named = turnName(item)
+  const listId = `list:${named}`
   const [listed, setListed] = useOpen(listId)
-  const allId = `files:${item.id}`
+  const allId = `files:${named}`
   const [allFiles, setAllFiles] = useOpen(allId)
   const first = item.files.length <= FIRST_FILES + 2 ? item.files.length : FIRST_FILES
   const fileRow = (at: number) => {
@@ -1952,7 +1890,7 @@ export function Turn({
     return (
       <FileRow
         key={file.path}
-        id={`file:${item.id}:${file.path}`}
+        id={`file:${named}:${file.path}`}
         chat={chat}
         turn={[...partsBefore(item), item.id].join('\n')}
         file={file}
@@ -2186,7 +2124,9 @@ function SwitchedAccount({ text, to }: { text: string; to: { agent: string; id: 
   return <p className="yl-note">{account ? `${text} to ${shortNameOf(agent, account)}` : text}</p>
 }
 
-export function Notice({ item }: { item: Of<'notice'> }) {
+/** `chat`: the chat it stands in, where that has a project something can hold for. */
+export function Notice({ item, chat }: { item: Of<'notice'>; chat?: string }) {
+  if (item.memory) return <Remembered text={item.text} kept={item.memory} chat={chat} />
   if (item.account) return <SwitchedAccount text={item.text} to={item.account} />
   const compacted = compactionOf(item)
   if (compacted) return <Compacting chat="" item={compacted} live={false} />

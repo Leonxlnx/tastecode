@@ -2,11 +2,13 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import type { BrowserWindow } from 'electron'
 import {
   isAllowedLuneriSender,
   pagePlaysSound,
   parseLuneriNote,
   registerLuneriIpc,
+  reportLuneriFrame,
   revealablePagePath,
   trashablePath,
   type LuneriIpcDependencies,
@@ -202,7 +204,9 @@ describe('registerLuneriIpc', () => {
       terminalMenu: vi.fn(),
       setTheme: vi.fn(() => true),
       setGrounds: vi.fn(),
+      glass: vi.fn((on?: boolean) => ({ on: on === true, can: 'yes' as const })),
       picture: vi.fn(async () => 'data:image/jpeg;base64,AAAA'),
+      followZoom: vi.fn(),
     }
     registerLuneriIpc(deps)
     const sender = { id: 1 }
@@ -225,7 +229,7 @@ describe('registerLuneriIpc', () => {
 
   it('says what the system does with notifications, tries one and forgets seen ones', async () => {
     const allowed = setup(true)
-    const note = { title: 'a', body: 'b', tag: '' }
+    const note = { title: 'a', body: 'b', tag: '', urgent: true }
     expect(await allowed.call(LUNERI_CHANNELS.notificationState, true)).toBe('quiet')
     expect(allowed.deps.notificationState).toHaveBeenLastCalledWith(true)
     expect(await allowed.call(LUNERI_CHANNELS.notificationTest, note)).toEqual({
@@ -418,6 +422,7 @@ describe('registerLuneriIpc', () => {
         terminalMenu: vi.fn(),
         setTheme: vi.fn(() => true),
         setGrounds: vi.fn(),
+        glass: vi.fn(() => ({ on: false, can: 'no' as const })),
         picture: vi.fn(),
       })
       const callTrash = (value: string) =>
@@ -463,6 +468,17 @@ describe('registerLuneriIpc', () => {
     expect(refused.deps.setTheme).not.toHaveBeenCalled()
   })
 
+  it('answers how the glass is, sets it only with a yes or a no, and only for an allowed sender', () => {
+    const allowed = setup(true)
+    expect(allowed.call(LUNERI_CHANNELS.glass)).toEqual({ on: false, can: 'yes' })
+    expect(allowed.call(LUNERI_CHANNELS.glass, true)).toEqual({ on: true, can: 'yes' })
+    allowed.call(LUNERI_CHANNELS.glass, 'acrylic')
+    expect(allowed.deps.glass.mock.calls).toEqual([[undefined], [true], [undefined]])
+    const refused = setup(false)
+    expect(refused.call(LUNERI_CHANNELS.glass, true)).toEqual({ on: false, can: 'no' })
+    expect(refused.deps.glass).not.toHaveBeenCalled()
+  })
+
   it('takes a theme’s grounds only from an allowed sender, and only as plain colours', () => {
     const allowed = setup(true)
     allowed.call(LUNERI_CHANNELS.grounds, { dark: '#0E0F17', light: 'url(x)', more: '#ffffff' })
@@ -475,5 +491,53 @@ describe('registerLuneriIpc', () => {
     const refused = setup(false)
     refused.call(LUNERI_CHANNELS.grounds, { dark: '#0e0f17' })
     expect(refused.deps.setGrounds).not.toHaveBeenCalled()
+  })
+
+  it('moves the traffic lights only for an allowed sender and a zoom a page may set', () => {
+    const window = { id: 7 } as unknown as BrowserWindow
+    const allowed = setup(true)
+    allowed.deps.windowOf = () => window
+    allowed.call(LUNERI_CHANNELS.zoom, 1.5)
+    allowed.call(LUNERI_CHANNELS.zoom, Number.NaN)
+    allowed.call(LUNERI_CHANNELS.zoom, 40)
+    allowed.call(LUNERI_CHANNELS.zoom, '1.5')
+    expect(allowed.deps.followZoom).toHaveBeenCalledExactlyOnceWith(window, 1.5)
+
+    const refused = setup(false)
+    refused.deps.windowOf = () => window
+    refused.call(LUNERI_CHANNELS.zoom, 1.5)
+    expect(refused.deps.followZoom).not.toHaveBeenCalled()
+  })
+})
+
+describe('reportLuneriFrame', () => {
+  it('tells the page of full screen as it will be, while the window still answers with before', () => {
+    const on = new Map<string, () => void>()
+    const loaded = new Map<string, () => void>()
+    const said: unknown[] = []
+    let full = false
+    reportLuneriFrame({
+      isDestroyed: () => false,
+      isMaximized: () => false,
+      isFullScreen: () => full,
+      on: (event: string, listener: () => void) => on.set(event, listener),
+      webContents: {
+        on: (event: string, listener: () => void) => loaded.set(event, listener),
+        send: (channel: string, value: unknown) => {
+          if (channel === LUNERI_CHANNELS.fullScreen) said.push(value)
+        },
+      },
+    } as unknown as BrowserWindow)
+
+    // As Windows does it: the event first, and only then the window's own answer.
+    on.get('enter-full-screen')!()
+    full = true
+    expect(said).toEqual([true])
+    loaded.get('did-finish-load')!()
+    on.get('leave-full-screen')!()
+    full = false
+    expect(said).toEqual([true, true, false])
+    on.get('maximize')!()
+    expect(said.at(-1)).toBe(false)
   })
 })

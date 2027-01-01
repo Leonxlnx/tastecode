@@ -100,8 +100,14 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     },
     { label: 'Code font', words: 'monospace typeface letters diff files' },
     {
-      label: 'Your own picture',
-      words: 'background wallpaper image photo backdrop picture dim blur position start page',
+      label: 'Picture behind the app',
+      words:
+        'background clouds wallpaper your own image photo backdrop dim blur position start page',
+    },
+    {
+      label: 'Glass',
+      words: 'transparent translucent see-through window vibrancy acrylic mica blur sidebar',
+      behind: 'Picture behind the app',
     },
     { label: 'Headline', words: 'clock dots braces time greeting new chat home drawing' },
     {
@@ -141,6 +147,14 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     },
     { label: 'Let agents use this computer', words: 'computer use screen mouse keyboard control' },
   ],
+  memory: [
+    {
+      label: 'Memory',
+      words: 'memories remember remembered always never from now on rules preferences instructions',
+    },
+    { label: 'Use memory', words: 'remember turn on off switch agents keep' },
+    { label: 'New memory', words: 'add remember sentence rule every project' },
+  ],
   import: [
     {
       label: 'Import chats',
@@ -168,24 +182,34 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   phone: [
     { label: 'Use your chats on your iPhone', words: 'phone access mobile remote pair qr' },
     { label: 'Pair a phone', words: 'code iphone connect' },
+    { label: 'On the same Wi-Fi', words: 'home network reach' },
+    { label: 'Anywhere else', words: 'tailscale away travel outside internet reach' },
     { label: 'Paired phones', words: 'devices remove' },
   ],
   devices: [
-    { label: 'This device', words: 'host hosting listen remote computer network address port' },
-    { label: 'Host on this device', words: 'listen remote server network address port' },
+    { label: 'This computer', words: 'device host hosting remote computer network' },
     {
-      label: 'Invite a device',
-      words: 'pair code link computer connect',
-      behind: 'Host on this device',
+      label: 'Let your other computers use this one',
+      words: 'host on this device hosting listen remote server network address port',
+    },
+    {
+      label: 'Make a code for another computer',
+      words: 'invite device pair code link computer connect',
+      behind: 'Let your other computers use this one',
     },
     {
       label: 'Share a check or an agent',
       words: 'permissions allow remote run tests recipe',
-      behind: 'Host on this device',
+      behind: 'Let your other computers use this one',
     },
     { label: 'Add a check or an agent', words: 'local workflow run test this computer' },
-    { label: 'Devices you can use', words: 'remote computers targets online offline' },
-    { label: 'Link to a device', words: 'pair code enter computer connect' },
+    {
+      label: 'Anywhere else',
+      words: 'tailscale away travel outside internet reach',
+      behind: 'Let your other computers use this one',
+    },
+    { label: 'Computers you can use', words: 'remote devices targets online offline' },
+    { label: 'Enter a code from another computer', words: 'pair link device connect' },
     {
       label: 'Set up a computer without a screen',
       words: 'headless remote worker CLI server terminal SSH',
@@ -193,7 +217,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     {
       label: 'Workflows',
       words: 'steps run other devices daily remote',
-      behind: 'Devices you can use',
+      behind: 'Computers you can use',
     },
   ],
   skills: [

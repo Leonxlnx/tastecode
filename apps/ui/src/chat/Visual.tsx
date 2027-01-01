@@ -12,6 +12,7 @@ import { CodeBlock } from './CodeBlock'
 import { Change, LineChart, Spark } from './visualChart'
 import { beyond, lag, lookup, number, pairs, SHADES, toNumber, words } from './visualKit'
 import { MORE } from './VisualKinds'
+import { Actions, Countdown, Headline, places } from './VisualMix'
 import { parseVisual, visualLines, type Spec } from './visualSpec'
 
 export { parseVisual }
@@ -328,14 +329,19 @@ const SAID: Record<string, string> = {
   run: 'running',
 }
 
+/** Up to this many checks are counted at a glance. */
+const COUNTED = 5
+
 function Checks({ spec }: Of<{ items: unknown[] }>) {
   const all = spec.items.filter(Array.isArray) as [unknown, unknown, unknown?][]
   const passed = all.filter(([, state]) => lookup(STATES, state) === 'pass').length
   return (
     <div className="yl-vis__checks">
-      <span className="yl-vis__tally">
-        {passed} of {all.length} passed
-      </span>
+      {all.length > COUNTED && (
+        <span className="yl-vis__tally">
+          {passed} of {all.length} passed
+        </span>
+      )}
       {all.slice(0, 16).map(([name, state, detail], i) => {
         const look = lookup(STATES, state) ?? 'skip'
         return (
@@ -429,6 +435,35 @@ function Heat({ spec }: Of<{ items: unknown[]; cols?: unknown }>) {
   )
 }
 
+/** Several visuals in one, as tiles (VisualMix.tsx). Buttons stand in the headline it starts with. */
+function Mix({ spec }: Of<{ items: Spec[] }>) {
+  const at = places(spec.items)
+  const leads = spec.items[0]!.type === 'headline'
+  return (
+    <div className="yl-vis__mix">
+      {spec.items.map((one, i) => {
+        const Draw = DRAW[one.type]!
+        return (
+          <section
+            key={i}
+            className="yl-vis__tile"
+            data-type={one.type}
+            data-place={at[i]}
+            style={lag(i, 50)}
+          >
+            {one.title && <div className="yl-vis__tile-title">{one.title}</div>}
+            <div className="yl-vis__body">
+              <Draw spec={one as never} />
+            </div>
+            {one.note && <div className="yl-vis__tile-note">{one.note}</div>}
+            {i === 0 && leads && spec.do && <Actions labels={spec.do} />}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
 const DRAW = {
   bars: Bars,
   stats: Stats,
@@ -441,6 +476,9 @@ const DRAW = {
   checks: Checks,
   share: Share,
   heat: Heat,
+  mix: Mix,
+  headline: Headline,
+  countdown: Countdown,
   ...MORE,
 } as Record<string, (props: { spec: never }) => ReactNode>
 
@@ -531,6 +569,9 @@ const TEXTISH =
 function Body({ spec }: { spec: Spec }) {
   const Draw = DRAW[spec.type]!
   const picture = PICTURES.has(spec.type)
+  const inLead =
+    spec.type === 'mix' && (spec['items'] as Spec[] | undefined)?.[0]?.type === 'headline'
+  const buttons = inLead ? undefined : spec.do
   return (
     <>
       <div className="yl-vis__card">
@@ -546,7 +587,12 @@ function Body({ spec }: { spec: Spec }) {
           </ul>
         )}
       </div>
-      {spec.note && <p className="yl-vis__foot">{spec.note}</p>}
+      {(spec.note || buttons) && (
+        <div className="yl-vis__foot">
+          {spec.note && <span className="yl-vis__foot-note">{spec.note}</span>}
+          {buttons && <Actions labels={buttons} />}
+        </div>
+      )}
     </>
   )
 }

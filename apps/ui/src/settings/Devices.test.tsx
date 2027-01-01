@@ -23,6 +23,7 @@ vi.mock('../host', () => ({
   request: () => new Promise(() => {}),
   revealEntry: () => {},
 }))
+vi.mock('../system', async (original) => ({ ...(await original<object>()), WINDOWS: true }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../features/fleet/store', () => ({
   useFleet: () => fake.fleet,
@@ -150,20 +151,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-// happy-dom lays nothing out, so this reads the rules; the row was looked at in a real browser.
-it('cuts a very long name of this device off before the word beside it', async () => {
-  await draw(fleet())
-  const row = el.querySelector('.f-dev-this')!
-  expect(row.querySelector('.yl-set__version')?.textContent).toBe('Not hosting')
-  const css = readFileSync(
-    path.join(import.meta.dirname, '../styles/features/device-settings.css'),
-    'utf8',
-  )
-  const rule = (name: string) => css.split(`.f-set__body .f-dev-this > ${name} {`)[1]?.split('}')[0]
-  expect(rule('.yl-set__agent-name')).toMatch(/flex: 0 1 auto;[^}]*text-overflow: ellipsis/)
-  expect(rule('.yl-set__version')).toContain('flex: none')
-})
-
+// happy-dom lays nothing out, so this reads the rules; the rows were looked at in a real browser.
 it('keeps the name of a share and how it starts beside a very long device name', async () => {
   const name = 'the-build-computer-under-the-stairs-with-a-name-nobody-ever-shortened.fritz.box'
   const laptop = peer({ id: 'laptop', name, direction: 'incoming' })
@@ -204,53 +192,52 @@ it('keeps “Offline” beside a very long name, and only the reason gives way',
 })
 
 describe('Settings › Devices: hosting', () => {
-  it('is off until an address is chosen, on port 4319 unless changed', async () => {
+  it('is off until its one switch is pressed, and asks for no address', async () => {
     await draw(fleet())
-    expect(text()).toContain('Not hosting')
-    expect(() => button('Invite a device')).toThrow()
-    expect(text()).not.toContain('Shared from this device')
+    const turn = el.querySelector<HTMLButtonElement>('[role="switch"]')!
+    expect(turn.getAttribute('aria-checked')).toBe('false')
+    expect(() => button('Make a code for another computer')).toThrow()
+    expect(text()).not.toContain('Shared from this computer')
+    expect(text()).not.toContain('Where it works')
+    expect(text()).not.toMatch(/port|192\.168|100\.80/i)
     expect(fake.sent).toEqual([])
-    await press('Host on this device')
-    expect(field('Port').value).toBe('4319')
-    expect(text()).toContain('Keep this computer awake')
-    await pick('Address', '100.80.1.2')
-    await press('Start hosting')
-    expect(fake.sent).toEqual([{ op: 'listen', address: '100.80.1.2', port: 4319 }])
+    await act(async () => turn.click())
+    expect(fake.sent).toEqual([{ op: 'listen', address: '127.0.0.1', port: 4319, auto: true }])
   })
 
-  it('explains which addresses can reach another computer', async () => {
-    await draw(fleet({ address: '127.0.0.1', addresses: ['127.0.0.1', '192.168.1.4'] }))
-    await press('Host on this device')
-    expect(text()).toContain('Only this computer can use this address.')
-    await pick('Address', '192.168.1.4')
-    expect(text()).not.toContain('Only this computer can use this address.')
-  })
-
-  it('takes no port that can’t be one, and nothing with no network', async () => {
-    await draw(fleet())
-    await press('Host on this device')
-    for (const port of ['0', '65536', '4a', '']) {
-      await type('Port', port)
-      expect(button('Start hosting').disabled, port).toBe(true)
-    }
-    await draw(fleet({ addresses: [] }))
-    await type('Port', '4318')
-    expect(button('Start hosting').disabled).toBe(true)
-  })
-
-  it('shows where it is reached and stops', async () => {
-    await draw(hosting({ address: 'fd00::1' }))
-    expect(text()).toContain('[fd00::1]:4318')
-    await press('Stop hosting')
+  it('says where it works, and the one thing to do where it doesn’t', async () => {
+    await draw(hosting({ auto: true, addresses: ['192.168.1.4', '100.80.1.2'] }))
+    expect(text()).toContain('They see it as Studio')
+    expect(text()).toContain('If Windows asks whether Syntax may use the network, choose Allow.')
+    expect([...el.querySelectorAll('.f-where-state')].map((one) => one.textContent)).toEqual([
+      'Ready',
+      'Ready',
+    ])
+    expect(text()).not.toMatch(/192\.168|100\.80|4318/)
+    // 100.128 is a public address, not one of Tailscale's.
+    await draw(hosting({ auto: true, addresses: ['100.128.1.2'] }))
+    expect(button('Get Tailscale').textContent).toContain('sign in to the same account on both')
+    await draw(hosting({ auto: true, addresses: [] }))
+    expect(text()).toContain('Connect this computer to your Wi-FiNo network')
+    await act(async () => el.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
     expect(fake.sent).toEqual([{ op: 'disable' }])
+  })
+
+  it('leaves one address chosen earlier as it is, and offers every network', async () => {
+    await draw(hosting())
+    expect(text()).toContain('Only reached at 192.168.1.4')
+    expect(text()).not.toContain('Where it works')
+    await press('Use every network')
+    expect(fake.sent).toEqual([{ op: 'listen', address: '192.168.1.4', port: 4318, auto: true }])
+    await draw(hosting({ address: '127.0.0.1' }))
+    expect(text()).toContain('No other computer can use this address')
   })
 
   it('says why hosting or a request failed', async () => {
     await draw(hosting({ error: 'Port 4318 is in use.' }))
-    expect(text()).toContain('Hosting')
     expect(text()).toContain('Port 4318 is in use.')
     fake.refuse = 'No.'
-    await press('Stop hosting')
+    await act(async () => el.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
     expect(el.querySelector('[role="alert"]')?.textContent).toBe('No.')
   })
 })
@@ -259,10 +246,10 @@ describe('Settings › Devices: the invitation', () => {
   it('shows a code to copy, keeps it nowhere, and cancels it', async () => {
     await draw(hosting())
     fake.answer = { code: 'secret-code' }
-    await press('Invite a device')
+    await press('Make a code for another computer')
     fake.answer = {}
     expect(text()).toContain('secret-code')
-    expect(text()).toContain('no permissions')
+    expect(text()).toContain('can run nothing here until you share')
     await press('Copy code')
     expect(fake.copied).toEqual(['secret-code'])
     expect(JSON.stringify({ ...localStorage })).not.toContain('secret-code')
@@ -275,17 +262,46 @@ describe('Settings › Devices: the invitation', () => {
   it('drops the code once a new device is linked', async () => {
     await draw(hosting())
     fake.answer = { code: 'secret-code' }
-    await press('Invite a device')
+    await press('Make a code for another computer')
     await draw(hosting({ peers: [peer(), peer({ id: 'mini', name: 'Mini' })] }))
     expect(text()).not.toContain('secret-code')
     expect(text()).toContain('Linked with Mini')
+  })
+
+  it('drops it as well when a known device is linked again', async () => {
+    const known = (linkedAt: number) => hosting({ peers: [peer({ linkedAt })] })
+    await draw(known(1))
+    fake.answer = { code: 'secret-code' }
+    await press('Make a code for another computer')
+    await draw(known(1))
+    expect(text()).toContain('secret-code')
+    await draw(known(2))
+    expect(text()).not.toContain('secret-code')
+    expect(text()).toContain(`Linked with ${peer().name}`)
+  })
+
+  it('has today’s addresses in the code it shows, as one comes and goes', async () => {
+    vi.useFakeTimers()
+    await draw(hosting({ auto: true, addresses: ['192.168.1.4'] }))
+    fake.answer = { code: 'at-home' }
+    await press('Make a code for another computer')
+    await act(async () => vi.advanceTimersByTime(9 * 60_000))
+    fake.answer = { code: 'and-away' }
+    await draw(hosting({ auto: true, addresses: ['192.168.1.4', '100.80.1.2'] }))
+    await act(async () => {})
+    expect(text()).toContain('and-away')
+    expect(fake.sent).toEqual([{ op: 'invite' }, { op: 'invite', again: true }])
+    // It is the same code to the server, so it ends when the first one would have.
+    await act(async () => vi.advanceTimersByTime(60_000))
+    expect(text()).not.toContain('and-away')
+    expect(text()).toContain('The code expired')
   })
 
   it('drops the code when it runs out', async () => {
     vi.useFakeTimers()
     await draw(hosting())
     fake.answer = { code: 'secret-code' }
-    await press('Invite a device')
+    await press('Make a code for another computer')
     await act(async () => vi.advanceTimersByTime(10 * 60_000))
     expect(text()).not.toContain('secret-code')
     expect(text()).toContain('The code expired')
@@ -344,12 +360,14 @@ describe('Settings › Devices: linked devices', () => {
 
   it('links with a code, keeps it for another try when refused, then lets go of it', async () => {
     await draw(fleet())
-    await press('Link to a device')
+    await press('Enter a code from another computer')
     await type('Code from', '  abc  ')
     const submit = () =>
       act(async () =>
         el
-          .querySelector<HTMLButtonElement>('form[aria-label="Link to a device"] [type="submit"]')!
+          .querySelector<HTMLButtonElement>(
+            'form[aria-label="Enter a code from another computer"] [type="submit"]',
+          )!
           .click(),
       )
     fake.refuse = 'This invite has expired.'
@@ -368,7 +386,7 @@ describe('Settings › Devices: linked devices', () => {
 
   it('starts without the code and the reason of the last time', async () => {
     await draw(fleet())
-    await press('Link to a device')
+    await press('Enter a code from another computer')
     await type('Code from', 'left behind')
     fake.refuse = 'This invite has expired.'
     await act(async () => el.querySelector<HTMLElement>('form [type="submit"]')!.click())
@@ -378,7 +396,7 @@ describe('Settings › Devices: linked devices', () => {
     expect(field('Code from').value).toBe('left behind')
     await act(async () => void closeInnermost())
     await folded()
-    await press('Link to a device')
+    await press('Enter a code from another computer')
     expect(field('Code from').value).toBe('')
     expect(text()).not.toContain('This invite has expired.')
   })
@@ -396,7 +414,7 @@ describe('Settings › Devices: linked devices', () => {
   it('checks again from the heading, also before the first answer', async () => {
     vi.useFakeTimers()
     await draw(null)
-    expect(text()).toContain('Looking for your devices…')
+    expect(text()).toContain('Looking for your computers…')
     await act(async () => vi.advanceTimersByTime(6000))
     fake.refuse = 'The server is gone.'
     await press('Try again')
@@ -465,10 +483,10 @@ describe('Settings › Devices: sharing', () => {
     await press('Share a check')
     await type('Name', 'Tests')
     await type('Command', 'pnpm')
-    expect(chosen('Device')).toBe('Choose a device')
+    expect(chosen('Computer')).toBe('Choose a computer')
     expect(chosen('Project')).toBe('Choose a project')
     expect(ready()).toBe(false)
-    await pick('Device', 'Mini')
+    await pick('Computer', 'Mini')
     expect(ready()).toBe(false)
     await pick('Project', 'api')
     expect(ready()).toBe(true)
@@ -478,12 +496,12 @@ describe('Settings › Devices: sharing', () => {
     const mini = peer({ id: 'mini', name: 'Mini' })
     await draw(hosting({ peers: [peer(), mini] }))
     await press('Share a check')
-    await pick('Device', 'Laptop')
+    await pick('Computer', 'Laptop')
     await type('Name', 'Tests')
     await type('Command', 'pnpm')
     expect(ready()).toBe(true)
     await draw(hosting({ peers: [mini] }))
-    expect(chosen('Device')).toBe('Choose a device')
+    expect(chosen('Computer')).toBe('Choose a computer')
     expect(ready()).toBe(false)
   })
 
@@ -497,7 +515,7 @@ describe('Settings › Devices: sharing', () => {
     expect(chosen('Its runs')).toBe('Ask me here first')
   })
 
-  it('shares an agent on this device’s own sign-in, or an API connection', async () => {
+  it('shares an agent on this computer’s own sign-in, or an API connection', async () => {
     await draw(hosting())
     await press('Share a check')
     await choose('Agent')
@@ -546,7 +564,7 @@ describe('Settings › Devices: sharing', () => {
   })
 })
 
-describe('Settings › Devices: on this device alone', () => {
+describe('Settings › Devices: on this computer alone', () => {
   const localShare = (extra: Partial<Share> = {}): Share => ({
     id: 'here1',
     name: 'Lint',
@@ -585,7 +603,7 @@ describe('Settings › Devices: on this device alone', () => {
     await press('Add a check or an agent')
     expect(form()!.textContent).not.toMatch(/shar/i)
     expect(() => choiceIn(el, 'Its runs')).toThrow()
-    expect(() => choiceIn(el, 'Device')).toThrow()
+    expect(() => choiceIn(el, 'Computer')).toThrow()
     expect(submit().textContent).toBe('Add')
     expect(submit().disabled).toBe(true)
     await type('Name', 'Lint')
@@ -632,9 +650,9 @@ describe('Settings › Devices: on this device alone', () => {
     expect(() => button('Share')).toThrow()
     expect(() => button('Stop sharing')).toThrow()
     expect(() => button('This computer')).toThrow()
-    expect(button('Link to a device').textContent).toContain('None yet')
-    expect(text()).not.toContain('Linked to this device')
-    expect(text()).not.toContain('Shared from this device')
+    expect(button('Enter a code from another computer').textContent).toContain('None yet')
+    expect(text()).not.toContain('Linked to this computer')
+    expect(text()).not.toContain('Shared from this computer')
     expect(text()).not.toContain('Not linked')
   })
 
@@ -653,7 +671,7 @@ describe('Settings › Devices: on this device alone', () => {
     expect(text()).toContain('No permissions')
     expect(button('Share a check').textContent).toContain('Nothing shared')
     await press('Share a check')
-    await act(async () => choiceIn(el, 'Device').click())
+    await act(async () => choiceIn(el, 'Computer').click())
     expect([...el.querySelectorAll('[role="option"]')].map((one) => one.textContent)).toEqual([
       'Laptop',
     ])

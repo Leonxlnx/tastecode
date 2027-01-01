@@ -184,6 +184,7 @@ export function Pick<T extends string>({
   none,
   width = 200,
   disabled = false,
+  toEnd = true,
 }: {
   label: string
   value: T
@@ -193,6 +194,8 @@ export function Pick<T extends string>({
   none?: string
   width?: number
   disabled?: boolean
+  /** Its list ends where the button does, as at the end of a row; else it begins there. */
+  toEnd?: boolean
 }) {
   const button = useRef<HTMLButtonElement>(null)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
@@ -221,7 +224,7 @@ export function Pick<T extends string>({
         anchor={button}
         label={label}
         width={width}
-        toEnd
+        toEnd={toEnd}
         choices={options}
         value={value}
         twoLine={options.some((one) => one.detail)}

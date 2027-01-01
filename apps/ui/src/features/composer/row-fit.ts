@@ -41,6 +41,8 @@ export function fitOf({ rest, mode, account, tail, model }: RowParts): RowFit {
 
 /** An arrow and its gap (.nd-chevron in the row), there or not. */
 const ARROW = 17
+/** The logo before a model's name, with the room beside it: it goes with the arrows. */
+const LOGO = 21
 /** The hairline between the model and its effort, and a gap either side. */
 const HAIRLINE = 9
 /** The least of a model's name that still says which it is: about four letters. */
@@ -117,7 +119,7 @@ export function measureRow(
   const effort = line?.querySelector<HTMLElement>('.nd-effort-trigger')
   const model = name && wordOf(name) ? wholeOf(wordOf(name)!) : 0
   let [short, tail] = [0, 0]
-  // Of `rest`, what the arrows and the model's own button give back.
+  // Of `rest`, what the arrows with the logo and the model's own button give back.
   let [arrows, beside] = [0, 0]
   if (line) {
     // Send's column, as the row's margin has it. Not that margin: a second button beside Send
@@ -130,6 +132,10 @@ export function measureRow(
     rest += sides(name) + ARROW
     arrows += ARROW
     beside += sides(name)
+    if (name.querySelector('.yl-logo')) {
+      rest += LOGO
+      arrows += LOGO
+    }
   }
   if (effort) {
     rest += sides(effort) + ARROW + HAIRLINE

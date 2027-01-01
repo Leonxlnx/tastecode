@@ -19,6 +19,8 @@ function sizeOf(bytes: number) {
 }
 
 let nextId = 0
+/** The number of the next thing in a box that stands as a chip. */
+export const nextChipId = () => nextId++
 
 export function attachmentOf(file: File): Attachment {
   const image = file.type.startsWith('image/')
@@ -125,7 +127,9 @@ export function partsOf(field: HTMLElement): Part[] {
     for (const child of node.childNodes) {
       if (child.nodeType === Node.TEXT_NODE) text += child.textContent ?? ''
       else if (child instanceof HTMLElement) {
-        if (child.classList.contains('yl-inline')) {
+        // A picked skill or MCP server is its words (features/composer/pick-chip.tsx).
+        if (child.dataset['kind'] === 'pick') text += child.dataset['words'] ?? ''
+        else if (child.classList.contains('yl-inline')) {
           if (text) parts.push({ text })
           text = ''
           parts.push({ attachment: Number(child.dataset['id']) })

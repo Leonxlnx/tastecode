@@ -10,8 +10,14 @@ vi.mock('../../modules/tastecode-link', () => ({
   TasteLink: { readPairing, writePairing, forgetPairing },
 }))
 
-const { cancelPairing, decodeBase64Url, orderedHosts, PairingLinkError, parsePairingLink } =
-  await import('./pairing')
+const {
+  cancelPairing,
+  decodeBase64Url,
+  knownHosts,
+  orderedHosts,
+  PairingLinkError,
+  parsePairingLink,
+} = await import('./pairing')
 
 const key = 'z74F_ghPH4LK_z9BA7dTR8HHnDAhxJ0q3ao9RvvJxXU'
 
@@ -96,14 +102,39 @@ describe('pairing links', () => {
     expect(parsePairingLink(link({ ...payload, hosts }), 1000).hosts).toEqual(hosts)
   })
 
-  it('tries the address that worked last first', () => {
+  it('tries the local network first on Wi-Fi and Tailscale first away from it', () => {
     const pairing = { name: 'Mac', key, port: 1, hosts: ['a.local', '10.0.0.2', '100.64.0.9'] }
-    expect(orderedHosts({ ...pairing, lastHost: '100.64.0.9' })).toEqual([
+    expect(orderedHosts({ ...pairing, lastHost: '10.0.0.2' })).toEqual([
+      '10.0.0.2',
+      'a.local',
+      '100.64.0.9',
+    ])
+    // The last link ran over Tailscale; at home again, the local network still leads.
+    expect(orderedHosts({ ...pairing, lastHost: '100.64.0.9' })).toEqual(pairing.hosts)
+    expect(orderedHosts({ ...pairing, lastHost: 'gone' })).toEqual(pairing.hosts)
+    expect(orderedHosts({ ...pairing, lastHost: '10.0.0.2' }, { away: true })).toEqual([
+      '100.64.0.9',
+      '10.0.0.2',
+      'a.local',
+    ])
+    // On a network where Tailscale is known to be what works, it goes first.
+    expect(orderedHosts(pairing, { lead: '100.64.0.9' })).toEqual([
       '100.64.0.9',
       'a.local',
       '10.0.0.2',
     ])
-    expect(orderedHosts({ ...pairing, lastHost: 'gone' })).toEqual(pairing.hosts)
+  })
+
+  it('keeps the last Tailscale address while the computer has none, but no old local one', () => {
+    expect(knownHosts('10.0.0.7', ['a.local', '10.0.0.7'], ['10.0.0.2', '100.64.0.9'])).toEqual([
+      '10.0.0.7',
+      'a.local',
+      '100.64.0.9',
+    ])
+    expect(knownHosts('10.0.0.7', ['100.64.0.10'], ['100.64.0.9'])).toEqual([
+      '10.0.0.7',
+      '100.64.0.10',
+    ])
   })
 })
 

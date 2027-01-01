@@ -1,6 +1,6 @@
 /**
- * The page's side of the agent tools `app_read`, `app_change` and `theme_use`
- * (engine/lib/app-control.ts): it reads five look and comfort settings, sets the three the contract
+ * The page's side of the agent tools `app_read`, `app_change`, `theme_use` and `ping_user`
+ * (engine/lib/app-control.ts): it tells the person what an agent calls them for, reads five look and comfort settings, sets the three the contract
  * allows (theme, bullet lists, the words over New chat) and turns to a theme of the themes folder,
  * nothing else. A change says what was before it, so its step in the chat can offer Undo
  * (`undoAppSetting`).
@@ -18,6 +18,7 @@ import {
 import { answerAppCommands } from '../../engine/lib/app-control'
 import { setBullets, whileWorking } from '../../chat/store'
 import { notifyLevel } from '../notify/choices'
+import { ping } from '../notify/ping'
 import { setThemeChoice, shownLook, themeChoice } from '../../theme'
 import { face, LONGEST_PHRASE, MOST_PHRASES, phrasesText, setFace, wordsIn } from '../home/face'
 import { missingFonts } from '../themes/fonts'
@@ -130,9 +131,12 @@ export async function answer(
       ok: true,
       used: await useTheme(command.theme, command.look, command.show),
     }
-  // The contract comes first: until this page can ping, the agent is told that it did not.
   if (command.action === 'ping')
-    return { commandId: command.commandId, ok: false, error: 'This version cannot ping yet.' }
+    return {
+      commandId: command.commandId,
+      ok: true,
+      ping: await ping(command.threadId, command),
+    }
   const done = applyAppSetting(command.change)
   if ('refused' in done) return { commandId: command.commandId, ok: false, error: done.refused }
   return {

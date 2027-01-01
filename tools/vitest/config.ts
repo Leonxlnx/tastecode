@@ -16,5 +16,8 @@ process.env['HARNESS_DATA_DIR'] = path.join(folder, 'data')
 process.env['HARNESS_CONFIG_DIR'] = path.join(folder, 'config')
 
 export default {
-  test: { globalSetup: [path.join(import.meta.dirname, 'clean-up.ts')] },
+  test: {
+    globalSetup: [path.join(import.meta.dirname, 'clean-up.ts')],
+    setupFiles: [path.join(import.meta.dirname, 'remove-held.ts')],
+  },
 }

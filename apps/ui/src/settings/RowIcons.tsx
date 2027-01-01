@@ -198,6 +198,27 @@ export const HandsetIcon = () => (
   </Solid>
 )
 
+/** A computer: its screen on its foot. */
+export const DeviceIcon = () => (
+  <Solid cut={<path d="M1.2 12.1h13.6" strokeWidth="1.2" />}>
+    <path d="M3.4 2h9.2c1.2 0 2.2 1 2.2 2.2v6.2c0 1.2-1 2.2-2.2 2.2H9.5l.3 1.2h.9a.6.6 0 0 1 0 1.2H5.3a.6.6 0 0 1 0-1.2h.9l.3-1.2H3.4a2.2 2.2 0 0 1-2.2-2.2V4.2C1.2 3 2.2 2 3.4 2Z" />
+  </Solid>
+)
+
+/** One address: a pin on a map. */
+export const PinIcon = () => (
+  <Solid cut={<path d="M8 6.6h.01" strokeWidth="3.6" />}>
+    <path d="M8 1.2a5.4 5.4 0 0 1 5.4 5.4c0 3.6-3.5 6.9-4.8 8a.9.9 0 0 1-1.2 0c-1.3-1.1-4.8-4.4-4.8-8A5.4 5.4 0 0 1 8 1.2Z" />
+  </Solid>
+)
+
+/** At home: the house, its door cut out. */
+export const HouseIcon = () => (
+  <Solid cut={<path d="M8 14v-3.4" strokeWidth="2.4" strokeLinecap="butt" />}>
+    <path d="M7 1.9a1.6 1.6 0 0 1 2 0l4.6 3.7c.4.3.6.8.6 1.3v5.3a2 2 0 0 1-2 2H3.8a2 2 0 0 1-2-2V6.9c0-.5.2-1 .6-1.3L7 1.9Z" />
+  </Solid>
+)
+
 /** What stands over New chat: its large words. */
 export const HeadlineIcon = () => (
   <Solid cut={<path d="M4.8 5.6V5h6.4v.6M8 5v6M6.7 11h2.6" strokeWidth="1.4" />}>
@@ -264,5 +285,26 @@ export const BlurIcon = () => (
     {[30, 90, 150, 210, 270, 330].map((angle) => (
       <circle key={angle} cx="8" cy="1.4" r=".7" transform={`rotate(${angle} 8 8)`} />
     ))}
+  </Solid>
+)
+
+/** The part of a picture that is in view. */
+export const FrameIcon = () => (
+  <Solid
+    cut={
+      <path
+        d="M4.6 6.7V5.6a1 1 0 0 1 1-1h1.1M9.3 4.6h1.1a1 1 0 0 1 1 1v1.1M11.4 9.3v1.1a1 1 0 0 1-1 1H9.3M6.7 11.4H5.6a1 1 0 0 1-1-1V9.3"
+        strokeWidth="1.3"
+      />
+    }
+  >
+    <Plate />
+  </Solid>
+)
+
+/** A pane of glass: a window the light falls on. */
+export const GlassIcon = () => (
+  <Solid cut={<path d="M4.5 8.1 8.1 4.5M4.5 11.5l7-7" strokeWidth="1.3" />}>
+    <Plate />
   </Solid>
 )

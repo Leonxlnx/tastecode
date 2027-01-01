@@ -4818,6 +4818,25 @@ describe('Claude scheduled wake-ups', () => {
     expect(changes).toEqual([true])
   })
 
+  it('says when the agent pings its person, once and only when the call ran', async () => {
+    const { adapter, call } = await looping()
+    const pings: string[] = []
+    const rows: unknown[] = []
+    adapter.on('ping', (message) => pings.push(message))
+    adapter.on('event', (event) => {
+      if (event.type === 'item.completed' && event.item.type === 'tool_call')
+        rows.push(event.item.text)
+    })
+    const input = { message: 'The build is up.', status: 'proactive' }
+    await call('ping-1', 'PushNotification', input, { sent: false })
+    expect(pings).toEqual(['The build is up.'])
+    // The row is the app's own ping, without what Claude Code says of its own push.
+    expect([...new Set(rows)]).toEqual(['ping_user\n{"message":"The build is up."}'])
+    await call('ping-2', 'PushNotification', input, 'Denied', true)
+    await call('read-1', 'Glob', { pattern: '*' }, 'a.ts')
+    expect(pings).toHaveLength(1)
+  })
+
   it('lets the process go once the agent ends the loop', async () => {
     const { adapter, changes, call, scheduleWakeup } = await looping()
     await scheduleWakeup('wake-1', Date.now() + 5 * MINUTE)

@@ -4,7 +4,7 @@ import type { ChannelName, DataOf, MethodName, ParamsOf, ResultOf } from '@harne
 import { TasteLink, type LinkFramesEvent, type LinkStateEvent } from '../../modules/tastecode-link'
 import { Store } from '../store'
 import { IndeterminateError, ServerError } from './errors'
-import { orderedHosts, savePairing, type Pairing } from './pairing'
+import { isTailnetHost, knownHosts, orderedHosts, savePairing, type Pairing } from './pairing'
 
 export { IndeterminateError, ServerError } from './errors'
 
@@ -113,6 +113,13 @@ type Pending = {
 /** Retries back off 1, 2, 4, 8 seconds, then keep trying every 10 while the app is open. */
 const MAX_RETRY_MS = 10_000
 const HEALTH_INTERVAL_MS = 20_000
+/** How often a link is looked at for that; the look itself costs nothing. */
+const HEALTH_TICK_MS = 5_000
+/** A write that hears nothing at all for this long has the link checked for it. */
+const SILENT_WRITE_MS = 5_000
+/** While the link runs over Tailscale on Wi-Fi, how soon and how often the local way is tried. */
+const LOCAL_FIRST_MS = 1_500
+const LOCAL_AGAIN_MS = 60_000
 type Snapshot = { tag: string; result: unknown }
 const snapshots = new Set([
   'projects.list',
@@ -203,6 +210,7 @@ export class Connection {
   #retryTimer: ReturnType<typeof setTimeout> | undefined
   #retryDelay = 0
   #healthTimer: ReturnType<typeof setInterval> | undefined
+  #localTimer: ReturnType<typeof setTimeout> | undefined
   #probeAttempt: number | undefined
   #appState: string = AppState.currentState ?? 'active'
   #network: string | undefined
@@ -275,6 +283,7 @@ export class Connection {
     this.#probeAttempt = undefined
     clearTimeout(this.#retryTimer)
     clearInterval(this.#healthTimer)
+    clearTimeout(this.#localTimer)
     TasteLink.close()
     this.#rejectSent()
     this.#rejectAll(new Error('Disconnected from the computer.'))
@@ -479,6 +488,7 @@ export class Connection {
       if (this.status.get().phase === 'open' && TasteLink.send(frame)) {
         pending.sent = true
         pending.attempt = this.#attempt
+        if (!reads.has(pending.method)) this.#watchWrite(id)
         return
       }
     } catch {
@@ -511,6 +521,7 @@ export class Connection {
     if (!pairing) return
     clearTimeout(this.#retryTimer)
     clearInterval(this.#healthTimer)
+    clearTimeout(this.#localTimer)
     this.#pauseReads()
     this.#route = 0
     this.#draining.clear()
@@ -543,16 +554,15 @@ export class Connection {
     }
   }
 
-  #options(pairing: Pairing) {
-    const preferred = this.#preferred.get(this.#network ?? '')
+  #options(pairing: Pairing, localOnly = false) {
+    const hosts = orderedHosts(pairing, {
+      away: this.#path === 'Cellular',
+      lead: this.#preferred.get(this.#network ?? ''),
+    })
     return {
       key: pairing.key,
       port: pairing.port,
-      hosts: orderedHosts(
-        preferred && pairing.hosts.includes(preferred)
-          ? { ...pairing, lastHost: preferred }
-          : pairing,
-      ),
+      hosts: localOnly ? hosts.filter((host) => !isTailnetHost(host)) : hosts,
       hello: JSON.stringify({
         v: 1,
         name: phoneName().trim().slice(0, 80) || 'Phone',
@@ -565,16 +575,50 @@ export class Connection {
     }
   }
 
-  #prepareRoute() {
+  #prepareRoute(localOnly = false) {
     if (this.#draining.size >= 2 || !this.#pairing || !native.prepareRoute || !native.useRoute)
       return false
     if (this.#route) return true
     try {
-      this.#route = native.prepareRoute(this.#options(this.#pairing))
+      this.#route = native.prepareRoute(this.#options(this.#pairing, localOnly))
       return true
     } catch {
       return false
     }
+  }
+
+  /**
+   * Tailscale reaches the computer from everywhere, so nothing would ever lead back to the
+   * local network: while the link runs over it on Wi-Fi, the local addresses are tried beside
+   * it. One that answers takes over as any better route does; the link in use never waits.
+   */
+  #seekLocal(wait: number) {
+    clearTimeout(this.#localTimer)
+    const status = this.status.get()
+    if (status.phase !== 'open' || !isTailnetHost(status.host) || this.#path === 'Cellular') return
+    if (this.#pairing?.hosts.every(isTailnetHost) !== false) return
+    this.#localTimer = setTimeout(() => {
+      if (this.#appState === 'active') this.#prepareRoute(true)
+      this.#seekLocal(LOCAL_AGAIN_MS)
+    }, wait)
+  }
+
+  /** The computer's addresses change under an open link too: Tailscale switched on, new Wi-Fi. */
+  #learnHosts(hosts: readonly string[] | undefined) {
+    const pairing = this.#pairing
+    const status = this.status.get()
+    if (!pairing || !hosts?.length || status.phase !== 'open') return
+    const next = knownHosts(status.host, hosts, pairing.hosts)
+    if (next.join() === pairing.hosts.join()) return
+    const known = { ...pairing, hosts: next }
+    try {
+      savePairing(known)
+    } catch {
+      return // Learnt again with the next answer.
+    }
+    this.#pairing = known
+    this.#onPairingChange(known)
+    this.#seekLocal(LOCAL_FIRST_MS)
   }
 
   #retire(attempt: number) {
@@ -620,6 +664,7 @@ export class Connection {
       return
     }
     clearInterval(this.#healthTimer)
+    clearTimeout(this.#localTimer)
     this.#pauseReads()
     this.#attempt = 0
     this.#probeAttempt = undefined
@@ -696,7 +741,7 @@ export class Connection {
     const pairing = this.#pairing
     if (pairing) {
       const next: Pairing = { ...pairing, lastHost: host, name: serverName || pairing.name }
-      if (hosts?.length) next.hosts = [...new Set([host, ...hosts])].slice(0, 16)
+      if (hosts?.length) next.hosts = knownHosts(host, hosts, pairing.hosts)
       if (pairing.secret) {
         delete next.secret
         next.deviceId = deviceId
@@ -732,11 +777,7 @@ export class Connection {
     if (this.#batch) this.#release = setTimeout(() => this.#releaseReads(), 2500)
     if (!resumed) this.#lastSequence = event.sequence ?? 0
     this.#lastFrameAt = Date.now()
-    const octets = host.split('.').map(Number)
-    const path =
-      octets[0] === 100 && (octets[1] ?? 0) >= 64 && (octets[1] ?? 0) <= 127
-        ? 'Tailscale'
-        : this.#path
+    const path = isTailnetHost(host) ? 'Tailscale' : this.#path
     this.status.set({
       phase: 'open',
       host,
@@ -751,7 +792,8 @@ export class Connection {
       if (this.#pending.has(entry.id)) this.#send(entry.id, entry.frame)
     }
     clearInterval(this.#healthTimer)
-    this.#healthTimer = setInterval(() => this.#checkHealth(), HEALTH_INTERVAL_MS)
+    this.#healthTimer = setInterval(() => this.#checkHealth(), HEALTH_TICK_MS)
+    this.#seekLocal(LOCAL_FIRST_MS)
     for (const listener of this.#openListeners) listener()
   }
 
@@ -852,6 +894,17 @@ export class Connection {
     this.#pending.clear()
   }
 
+  /**
+   * Somebody waits for this one. A computer that fell asleep closes nothing, so without an
+   * answer or anything else from it the link is checked now, not at the next quiet interval.
+   */
+  #watchWrite(id: string) {
+    const sentAt = Date.now()
+    setTimeout(() => {
+      if (this.#pending.has(id) && this.#lastFrameAt < sentAt) this.#checkHealth(true)
+    }, SILENT_WRITE_MS)
+  }
+
   #checkHealth(force = false): void {
     if (this.#appState !== 'active' || this.status.get().phase !== 'open') return
     if (!force && Date.now() - this.#lastFrameAt < HEALTH_INTERVAL_MS) return
@@ -863,9 +916,10 @@ export class Connection {
     const timeout =
       this.#token || this.#rtt >= 200 ? Math.max(12_000, Math.min(45_000, this.#rtt * 12)) : 4000
     void this.request('system.info', {}, timeout)
-      .then(() => {
-        if (attempt === this.#attempt)
-          this.#rtt = Math.round((this.#rtt * 3 + Date.now() - start) / 4)
+      .then((info) => {
+        if (attempt !== this.#attempt) return
+        this.#rtt = Math.round((this.#rtt * 3 + Date.now() - start) / 4)
+        this.#learnHosts(info?.hosts)
       })
       .catch(() => {
         if (

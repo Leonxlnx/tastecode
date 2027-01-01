@@ -19,9 +19,12 @@ const BUDGET = {
       turn is folded away. */
   replyStyle: 1_167,
   replyFirst: 230,
-  aboutApp: 933,
-  /** Grew on purpose (19 Dec): what makes a good visual, a "better" per stat, a unit per delta, the form kind and mermaid for diagrams. */
-  visualFormat: 2_385,
+  /** Grew on purpose (1 Jan), on Windows only: a console window stays hidden unless asked for. */
+  aboutApp: process.platform === 'win32' ? 1_065 : 933,
+  /** Grew on purpose (19 Dec): what makes a good visual, a "better" per stat, a unit per delta, the form kind and mermaid for diagrams.
+      And again (1 Jan): several visuals in one, buttons under it, and that it stands in for text,
+      which saves far more in every reply. */
+  visualFormat: 2_610,
   subagent: 388,
   catalogPerSkill: 160,
   /** The lines of the skills packages/default-skills ships (five since cinetic v3; the
@@ -29,8 +32,12 @@ const BUDGET = {
   catalogShipped: 351,
   /** Grew on purpose (24 Dec): a sub-agent's own checkout and message_agent. */
   toolsAgent: 4_422,
+  /** ping_user, which every chat of the user's gets and no sub-agent. */
+  toolPing: 600,
   /** The schedule tools, which only the desktop app's own server offers. */
   toolsSchedules: 6_601,
+  /** What keeps a sentence the person wants to hold from now on: every chat of theirs has it. */
+  toolsMemory: 4_587,
   /** The device tools, only for a chat of the user's with a paired device to send work to. */
   toolsDevices: 5_773,
   toolsBrowser: 7_928,
@@ -85,7 +92,16 @@ async function toolsList(
     computer = false,
     schedules = false,
     devices = false,
-  }: { browser?: boolean; computer?: boolean; schedules?: boolean; devices?: boolean } = {},
+    ping = false,
+    memory = false,
+  }: {
+    browser?: boolean
+    computer?: boolean
+    schedules?: boolean
+    devices?: boolean
+    ping?: boolean
+    memory?: boolean
+  } = {},
 ): Promise<string> {
   const broker = {
     listModels: async () => ({}),
@@ -112,6 +128,8 @@ async function toolsList(
         }
       : undefined,
     async () => ({}),
+    ping ? async () => ({ outcome: 'shown', note: '' }) : undefined,
+    memory ? { remember: async () => ({}) } : undefined,
   )
   try {
     const url = await endpoint.url()
@@ -167,7 +185,9 @@ async function snapshot(root: string) {
     catalog: catalog.catalog,
     creatify: catalog.creatify,
     toolsAgent: await toolsList(modules),
+    toolsPing: await toolsList(modules, { ping: true }),
     toolsSchedules: await toolsList(modules, { schedules: true }),
+    toolsMemory: await toolsList(modules, { memory: true }),
     toolsDevices: await toolsList(modules, { devices: true }),
     toolsBrowser: await toolsList(modules, { browser: true }),
     toolsComputer: await toolsList(modules, { browser: true, computer: true }),
@@ -188,7 +208,9 @@ describe('what Syntax adds to every agent session', () => {
     expect(catalogLines).toHaveLength(2)
     for (const line of catalogLines) expect(line.length).toBeLessThanOrEqual(BUDGET.catalogPerSkill)
     expect(added.toolsAgent.length).toBeLessThanOrEqual(BUDGET.toolsAgent)
+    expect(added.toolsPing.length - added.toolsAgent.length).toBeLessThanOrEqual(BUDGET.toolPing)
     expect(added.toolsSchedules.length).toBeLessThanOrEqual(BUDGET.toolsSchedules)
+    expect(added.toolsMemory.length).toBeLessThanOrEqual(BUDGET.toolsMemory)
     expect(added.toolsDevices.length).toBeLessThanOrEqual(BUDGET.toolsDevices)
     expect(added.toolsBrowser.length).toBeLessThanOrEqual(BUDGET.toolsBrowser)
     expect(added.toolsComputer.length).toBeLessThanOrEqual(BUDGET.toolsComputer)
@@ -242,6 +264,7 @@ describe('what Syntax adds to every agent session', () => {
       added.subagent,
       added.toolsAgent,
       added.toolsSchedules,
+      added.toolsMemory,
       added.toolsDevices,
       added.toolsBrowser,
       added.toolsComputer,

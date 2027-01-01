@@ -68,7 +68,7 @@ npm install -g ./syntax-host.tgz
 syntax-host start --allow-control --background --invite
 ```
 
-In the desktop app, go to **Settings → Devices → Link to a device**. Paste the one-time
+In the desktop app, go to **Settings → Devices → Enter a code from another computer**. Paste the one-time
 code, then choose **New check or agent** under the host's name. See the
 [headless host guide](./docs/headless-host.md) for projects, networking and access removal.
 

@@ -54,6 +54,7 @@ import {
   isModelOnlyCall,
   PLAN_TOOL,
   toDomainEvents,
+  PING_TOOL,
   toolUseItemFields,
   toUsage,
   type ClaudeEvent,
@@ -154,6 +155,7 @@ const WAKE_HOLD_MS = 60 * 60_000
 /** A wake-up past its time is waited for this long, then taken as gone. */
 const WAKE_GRACE_MS = 2 * 60_000
 const DAY_MS = 24 * 60 * 60_000
+const PingInputSchema = z.object({ message: z.string() })
 const WAKE_TOOLS = new Set(['ScheduleWakeup', 'CronCreate', 'CronDelete'])
 const ScheduleWakeupResultSchema = z.object({
   scheduledFor: z.number().optional(),
@@ -701,6 +703,9 @@ export type ClaudeAdapterEvents = {
   signedOut: []
   /** Claude Code moved the session to another model by itself, and stays on it. */
   modelSwitched: [SwitchedClaudeModel]
+  /** The agent called its person with Claude Code's own tool for it (`PushNotification`), which
+      shows nothing outside Claude Code's own apps. Its words. */
+  ping: [string]
 }
 
 /** A model by Claude Code's own id, with the lineage a model list row has (`claudeLineage`). */
@@ -1161,6 +1166,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #wakeTimer: ReturnType<typeof setTimeout> | undefined
   /** ScheduleWakeup, CronCreate and CronDelete calls awaiting their result, by tool_use id. */
   readonly #pendingWakeTools = new Map<string, { name: string; input: unknown }>()
+  /** PushNotification calls awaiting their result, by tool_use id: what each says. */
+  readonly #pendingPings = new Map<string, string>()
   #tasks: ClaudeTask[] = []
   readonly #pendingTaskTools = new Map<string, PendingTaskTool>()
 
@@ -2165,6 +2172,18 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#holdForWakes()
   }
 
+  /** A ping goes out once its call ran: one that was refused calls nobody. */
+  #pingOnResult(event: ClaudeEvent): void {
+    if (this.#pendingPings.size === 0) return
+    for (const block of event.message?.content ?? []) {
+      const id = block.type === 'tool_result' ? block.tool_use_id : undefined
+      const message = id === undefined ? undefined : this.#pendingPings.get(id)
+      if (id === undefined || message === undefined) continue
+      this.#pendingPings.delete(id)
+      if (!block.is_error) this.emit('ping', message)
+    }
+  }
+
   /** Commands and skills this session runs when a message starts with `/name`. */
   async listCommands(threadId?: string): Promise<ProviderCommand[]> {
     const { query, redactor } = await this.#liveQuery(threadId)
@@ -2790,6 +2809,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       for (const block of event.message?.content ?? []) {
         if (block.type === 'tool_use' && block.id && block.name && WAKE_TOOLS.has(block.name))
           this.#pendingWakeTools.set(block.id, { name: block.name, input: block.input })
+        if (block.type === 'tool_use' && block.id && block.name === PING_TOOL) {
+          const ping = PingInputSchema.safeParse(block.input)
+          if (ping.success) this.#pendingPings.set(block.id, ping.data.message)
+        }
       }
       this.#emitTodoPlan(event)
       return
@@ -2810,6 +2833,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.#emitDomainEvents(toDomainEvents(parsed.data, this.#activeTurnId, this.#toolCalls))
       this.#applyTaskResult(parsed.data)
       this.#applyWakeResult(parsed.data)
+      this.#pingOnResult(parsed.data)
       return
     }
 
@@ -3431,6 +3455,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #canUseTool: CanUseTool = async (toolName, input, options) => {
     const parsedInput = ToolInputSchema.parse(input)
     if (toolName === 'AskUserQuestion') return this.#requestUserInput(parsedInput, options)
+    // It changes nothing, and would call the person to ask whether they may be called.
+    if (toolName === PING_TOOL && options.agentID === undefined)
+      return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
     // A plan turn hands its plan over here, and the call already shows it (a `plan` item).
     // Allowing it would leave plan mode and build at once; the user decides that.
     if (toolName === PLAN_TOOL && this.#planMode && options.agentID === undefined) {
@@ -3645,6 +3672,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#streamedMessageIds.clear()
     this.#pendingTaskTools.clear()
     this.#pendingWakeTools.clear()
+    this.#pendingPings.clear()
   }
 
   #completeStreamingItems(status: 'completed' | 'failed', ended: SubagentState = status): void {

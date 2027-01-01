@@ -28,6 +28,9 @@ export const THREAD_ROW_TABLES = [
   'seen_changes',
 ] as const
 
+/** Rows that outlive the chat they name: they only forget it. What a person kept is not its own. */
+export const THREAD_OUTLIVING_TABLES = ['memories'] as const
+
 /**
  * What the batches remove, in this order. Rows that name the chat go before its
  * events: deleting an event then has nothing left to cascade into, and no

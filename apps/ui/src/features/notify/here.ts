@@ -7,20 +7,26 @@
 import { useSyncExternalStore } from 'react'
 import type { NewsKind } from './choices'
 
+/** News of a chat, or what its agent calls you back for (ping.ts). */
+export type HereKind = NewsKind | 'ping'
+
 export type HereNote = {
   /** The chat's id, or the place it leads to (places.ts). */
   tag: string
   /** A newer one with the same tag is another note. */
   n: number
-  kind: NewsKind
+  kind: HereKind
   title: string
   body: string
+  /** The one thing to do about it: a press on the rest of it leads nowhere then. */
+  action?: { label: string; act: () => void }
 }
 
 export const MOST_HERE = 3
 /** How long one stays, unless the pointer or the focus is on it. */
-export const HERE_MS: Readonly<Record<NewsKind, number>> = {
+export const HERE_MS: Readonly<Record<HereKind, number>> = {
   done: 6_000,
+  ping: 12_000,
   needs: 12_000,
   failed: 12_000,
 }

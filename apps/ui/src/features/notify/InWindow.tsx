@@ -10,16 +10,15 @@ import { FailedIcon, WaitingIcon } from '../../icons'
 import { Tip } from '../../Tip'
 import { useLinger } from '../../linger'
 import { CloseIcon } from '../../pages/NavIcons'
-import type { NewsKind } from './choices'
 import { inFront } from './front'
-import { dropHere, HERE_MS, useNotesHere, type HereNote } from './here'
+import { dropHere, HERE_MS, useNotesHere, type HereKind, type HereNote } from './here'
 import '../../styles/features/notify.css'
 
 const OUT_MS = 160
 /** What is left at least once the pointer went, or the window came back. */
 const REST_MS = 2_500
 
-const Mark = ({ kind }: { kind: NewsKind }) =>
+const Mark = ({ kind }: { kind: HereKind }) =>
   kind === 'failed' ? <FailedIcon /> : kind === 'needs' ? <WaitingIcon /> : <i className="yl-dot" />
 
 function Card({
@@ -35,7 +34,7 @@ function Card({
   onLeave: (card: HTMLElement | null) => void
 }) {
   const card = useRef<HTMLDivElement>(null)
-  const { tag, n, kind } = note
+  const { tag, n, kind, action } = note
   useEffect(() => {
     if (gone) return
     const go = () => {
@@ -52,6 +51,15 @@ function Card({
     onLeave(card.current)
     away()
   }
+  const words = (
+    <>
+      <span className="f-note__mark">
+        <Mark kind={kind} />
+      </span>
+      <span className="f-note__title">{note.title}</span>
+      <span className="f-note__body">{note.body}</span>
+    </>
+  )
   return (
     <div
       ref={card}
@@ -67,19 +75,30 @@ function Card({
         dismiss()
       }}
     >
-      <button
-        className="f-note__open"
-        onClick={() => {
-          away()
-          onOpen(tag)
-        }}
-      >
-        <span className="f-note__mark">
-          <Mark kind={kind} />
-        </span>
-        <span className="f-note__title">{note.title}</span>
-        <span className="f-note__body">{note.body}</span>
-      </button>
+      {action ? (
+        <div className="f-note__open" data-with-action="">
+          {words}
+          <button
+            className="yl-set__btn f-note__act"
+            onClick={() => {
+              dismiss()
+              action.act()
+            }}
+          >
+            {action.label}
+          </button>
+        </div>
+      ) : (
+        <button
+          className="f-note__open"
+          onClick={() => {
+            away()
+            onOpen(tag)
+          }}
+        >
+          {words}
+        </button>
+      )}
       <button className="f-note__close" aria-label="Dismiss" onClick={dismiss}>
         <CloseIcon size={14} />
         <Tip label="Dismiss" end />

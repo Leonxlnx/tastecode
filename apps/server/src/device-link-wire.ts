@@ -1,3 +1,4 @@
+import { lookup } from 'node:dns/promises'
 import { BlockList, isIP } from 'node:net'
 import { WebSocket, type RawData } from 'ws'
 import { z } from 'zod'
@@ -29,6 +30,10 @@ export const MAX_DEVICE_FRAME_BYTES = 65_535
 export const MAX_DEVICE_MESSAGE_BYTES = 8 * 1024 * 1024
 const CHUNK_BYTES = 64_000
 
+/** How long one address may take before the next is tried beside it. */
+const NEXT_ADDRESS_MS = 250
+/** How long the addresses may take before the host is also looked for by its name. */
+const BY_NAME_MS = 1_000
 /** To connect and prove both keys. */
 export const HANDSHAKE_TIMEOUT_MS = 5_000
 /** Between two records of a message that is under way. */
@@ -86,12 +91,21 @@ export function isDeviceAddress(address: string): boolean {
   return reachable.check(address, family === 4 ? 'ipv4' : 'ipv6')
 }
 
+/** A computer has one or two networks and a tailnet; the rest are its virtual machines'. */
+export const MAX_OTHER_ADDRESSES = 7
+
 const PublicKeySchema = z.string().regex(/^[\w-]{43}$/)
+/** The name a computer answers to on its own network, so never one to ask the internet for. */
+const LocalNameSchema = z.string().regex(/^[A-Za-z0-9-]{1,63}\.local$/)
 
 export const DeviceHostSchema = z.object({
   address: z.string().refine(isDeviceAddress),
   port: z.number().int().min(1).max(65_535),
   publicKey: PublicKeySchema,
+  /** Its other addresses, tried after that one. A version without them uses the first alone. */
+  also: z.array(z.string().refine(isDeviceAddress)).max(MAX_OTHER_ADDRESSES).optional(),
+  /** Finds it again when it has another address since. A version without it ignores this. */
+  local: LocalNameSchema.optional(),
 })
 /** Where a host listens, and the only key it may answer with. */
 export type DeviceHost = z.infer<typeof DeviceHostSchema>
@@ -126,7 +140,17 @@ export const DeviceMessageSchema = z.discriminatedUnion('type', [
 export type DeviceMessage = z.infer<typeof DeviceMessageSchema>
 
 const DeviceAnswerSchema = z.discriminatedUnion('ok', [
-  z.object({ ok: z.literal(true), value: z.unknown().optional() }),
+  z.object({
+    ok: z.literal(true),
+    value: z.unknown().optional(),
+    /** Where the host is reached now, when that is its own to choose. */
+    at: z
+      .array(z.string().refine(isDeviceAddress))
+      .min(1)
+      .max(MAX_OTHER_ADDRESSES + 1)
+      .optional(),
+    local: LocalNameSchema.optional(),
+  }),
   z.object({
     ok: z.literal(false),
     code: z.enum(['not_paired', 'invite_invalid', 'failed']),
@@ -228,91 +252,193 @@ export class Deadline {
   }
 }
 
+/** The addresses behind a local name; rejects or is empty when nobody answers to it. */
+export type NameLookup = (name: string) => Promise<string[]>
+
+/** Asks the computer's own network, as for a printer; what is not on one is no answer. */
+export const byName: NameLookup = async (name) =>
+  (await lookup(name, { family: 4, all: true })).map(({ address }) => address)
+
+/** An answer is kept this many times as long as it took, so a slow one is rarely asked for. */
+const KEPT_TIMES = 20
+const MAX_KEPT_MS = 60_000
+
 /**
- * Asks a host one thing over a connection of its own. Nothing is sent before
- * the host proves it holds the key it was paired with. Aborting rejects with
- * the signal's reason.
+ * Asks for one name after another, and for none again right after a slow answer. Nobody answers
+ * for a computer that is off, which takes seconds and cannot be stopped, and Node asks for two
+ * names at a time in the whole server: more of these would hold up every other request in it.
+ */
+export function oneByOne(ask: NameLookup): NameLookup {
+  const asked = new Map<string, { answer: Promise<string[]>; until: number }>()
+  let last: Promise<unknown> = Promise.resolve()
+  return (name) => {
+    const before = asked.get(name)
+    if (before && performance.now() < before.until) return before.answer
+    const answer = last.then(async () => {
+      const began = performance.now()
+      const addresses = await ask(name).catch(() => [])
+      const now = performance.now()
+      entry.until = now + Math.min((now - began) * KEPT_TIMES, MAX_KEPT_MS)
+      return addresses
+    })
+    const entry = { answer, until: Infinity }
+    asked.set(name, entry)
+    last = answer
+    return answer
+  }
+}
+
+/**
+ * Asks a host one thing over a connection of its own. Its addresses are tried in
+ * order, the next beside a slow one, and the first to answer is used. When none
+ * does, its name is asked for the address it has by now. Nothing is
+ * sent before the host proves it holds the key it was paired with, and only ever
+ * over that one connection, so nothing runs twice. Aborting rejects with the
+ * signal's reason.
  */
 export function askHost(options: {
   host: DeviceHost
   identity: NoiseKeyPair
   message: DeviceMessage
   signal: AbortSignal
+  lookup: NameLookup
 }): Promise<DeviceAnswer> {
   const { host, identity, signal } = options
   const body = encodeMessage(options.message)
   return new Promise((resolve, reject) => {
-    const address = host.address.includes(':') ? `[${host.address}]` : host.address
-    const socket = new WebSocket(`ws://${address}:${host.port}${DEVICE_LINK_PATH}`, {
-      maxPayload: MAX_DEVICE_FRAME_BYTES,
-      perMessageDeflate: false,
-    })
-    const initiator = new NoiseInitiator({
-      staticKey: identity,
-      remoteStaticKey: Buffer.from(host.publicKey, 'base64url'),
-      prologue: DEVICE_LINK_PROLOGUE,
-    })
-    let reader: MessageReader | undefined
+    const known = new Set([host.address, ...(host.also ?? [])])
+    const waiting = [...known]
+    const trying = new Map<WebSocket, Deadline>()
+    /** Not asked for yet. */
+    let name = host.local
+    let looking: ReturnType<typeof setTimeout> | undefined
+    let next: ReturnType<typeof setTimeout> | undefined
+    /** One has proven to be the host; no other is tried. */
+    let chosen = false
     let settled = false
 
+    const drop = (socket: WebSocket) => {
+      trying.get(socket)?.clear()
+      trying.delete(socket)
+      socket.terminate()
+    }
     const finish = (settle: () => void) => {
       if (settled) return
       settled = true
-      deadline.clear()
+      clearTimeout(next)
+      clearTimeout(looking)
       signal.removeEventListener('abort', abort)
-      socket.terminate()
+      for (const socket of trying.keys()) drop(socket)
       settle()
     }
     const abort = () => finish(() => reject(signal.reason))
-    const fail = () =>
-      finish(() =>
-        reject(
-          reader
-            ? new DeviceLinkError(
-                'lost',
-                'The connection to the other device was lost before it answered',
-              )
-            : new DeviceLinkError(
-                'unreachable',
-                'The other device could not be reached. Check that it is on, that device access is on there, and that both run the same version',
-              ),
-        ),
-      )
-    const deadline = new Deadline(fail)
 
-    deadline.set(HANDSHAKE_TIMEOUT_MS)
+    const tryNext = () => {
+      clearTimeout(next)
+      const address = waiting.shift()
+      if (address === undefined) {
+        if (name !== undefined) return findByName(name)
+        if (trying.size > 0 || looking !== undefined) return
+        finish(() =>
+          reject(
+            new DeviceLinkError(
+              'unreachable',
+              'The other device could not be reached. Check that it is on, that device access is on there and no firewall blocks it, and that both run the same version. If it joined another network since, link it again with a new code',
+            ),
+          ),
+        )
+        return
+      }
+      if (waiting.length > 0) next = setTimeout(tryNext, NEXT_ADDRESS_MS)
+      else if (name !== undefined) next = setTimeout(tryNext, BY_NAME_MS)
+      connect(address)
+    }
+
+    const findByName = (local: string) => {
+      name = undefined
+      const found = (addresses: string[]) => {
+        if (looking === undefined) return
+        clearTimeout(looking)
+        looking = undefined
+        if (settled || chosen) return
+        const others = addresses.filter((one) => isDeviceAddress(one) && !known.has(one))
+        waiting.push(...others.slice(0, MAX_OTHER_ADDRESSES + 1))
+        tryNext()
+      }
+      looking = setTimeout(() => found([]), HANDSHAKE_TIMEOUT_MS)
+      options.lookup(local).then(found, () => found([]))
+    }
+
+    const connect = (address: string) => {
+      const name = address.includes(':') ? `[${address}]` : address
+      const socket = new WebSocket(`ws://${name}:${host.port}${DEVICE_LINK_PATH}`, {
+        maxPayload: MAX_DEVICE_FRAME_BYTES,
+        perMessageDeflate: false,
+      })
+      const initiator = new NoiseInitiator({
+        staticKey: identity,
+        remoteStaticKey: Buffer.from(host.publicKey, 'base64url'),
+        prologue: DEVICE_LINK_PROLOGUE,
+      })
+      let reader: MessageReader | undefined
+
+      const fail = () => {
+        if (settled || !trying.has(socket)) return
+        drop(socket)
+        if (!reader) return tryNext()
+        finish(() =>
+          reject(
+            new DeviceLinkError(
+              'lost',
+              'The connection to the other device was lost before it answered',
+            ),
+          ),
+        )
+      }
+      const deadline = new Deadline(fail)
+      trying.set(socket, deadline)
+
+      deadline.set(HANDSHAKE_TIMEOUT_MS)
+      socket.on('error', fail)
+      socket.on('close', fail)
+      socket.on('open', () => {
+        if (trying.has(socket)) socket.send(initiator.writeMessage1(EMPTY), { binary: true })
+      })
+      socket.on('message', (data, isBinary) => {
+        if (settled || !trying.has(socket)) return
+        try {
+          const frame = binaryFrame(data, isBinary)
+          if (!reader) {
+            const { payload, session } = initiator.readMessage2(frame)
+            if (payload.length > 0) throw new DeviceLinkError('invalid', 'Malformed handshake')
+            // This is the one: the others are let go before anything is sent.
+            clearTimeout(next)
+            chosen = true
+            waiting.length = 0
+            for (const other of trying.keys()) if (other !== socket) drop(other)
+            reader = new MessageReader(session.receive)
+            const progress = () => {
+              if (!settled) deadline.set(ANSWER_TIMEOUT_MS)
+            }
+            progress()
+            sendMessage(socket, session.send, body, progress)
+            return
+          }
+          const answer = reader.push(frame)
+          if (!answer) {
+            deadline.set(ANSWER_TIMEOUT_MS)
+            return
+          }
+          const parsed = DeviceAnswerSchema.parse(decodeMessage(answer))
+          finish(() => resolve(parsed))
+        } catch {
+          fail()
+        }
+      })
+    }
+
     signal.addEventListener('abort', abort)
     if (signal.aborted) abort()
-    socket.on('error', fail)
-    socket.on('close', fail)
-    socket.on('open', () => {
-      socket.send(initiator.writeMessage1(EMPTY), { binary: true })
-    })
-    socket.on('message', (data, isBinary) => {
-      if (settled) return
-      try {
-        const frame = binaryFrame(data, isBinary)
-        if (!reader) {
-          const { payload, session } = initiator.readMessage2(frame)
-          if (payload.length > 0) throw new DeviceLinkError('invalid', 'Malformed handshake')
-          reader = new MessageReader(session.receive)
-          const progress = () => {
-            if (!settled) deadline.set(ANSWER_TIMEOUT_MS)
-          }
-          progress()
-          sendMessage(socket, session.send, body, progress)
-          return
-        }
-        const answer = reader.push(frame)
-        if (!answer) {
-          deadline.set(ANSWER_TIMEOUT_MS)
-          return
-        }
-        const parsed = DeviceAnswerSchema.parse(decodeMessage(answer))
-        finish(() => resolve(parsed))
-      } catch {
-        fail()
-      }
-    })
+    else tryNext()
   })
 }

@@ -4,6 +4,7 @@
  * shown, all about as heavy, with what belongs into them cut out in one width. Nothing moves.
  */
 import type { ReactNode } from 'react'
+import { MemoryShape } from '../features/memories/MemoryIcon'
 import { useMaskId } from '../icons'
 import type { SettingsSection } from '../Settings'
 import '../styles/features/settings-icons.css'
@@ -65,6 +66,7 @@ const PICTURES: Record<SettingsSection, Picture> = {
       </>
     ),
   },
+  memory: { shape: <MemoryShape /> },
   models: {
     shape: (
       <g className="f-pi__soft">

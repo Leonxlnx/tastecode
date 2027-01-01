@@ -2160,6 +2160,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   min-width: calc(17px + min(40px, var(--yl-w-model, 40px)) + clamp(0px, var(--yl-roomy), 17px));
 }
 
+.yl-chat__model > .yl-chat__part--model:has(> .yl-logo) {
+  min-width: calc(17px + min(40px, var(--yl-w-model, 40px)) + clamp(0px, var(--yl-roomy), 38px));
+}
+
+/* Whose model it is. It goes with the arrows, the button's gap before the name with it. */
+.yl-chat__part--model > .yl-logo {
+  width: clamp(0px, var(--yl-roomy), 15px);
+  margin-right: clamp(-3px, var(--yl-roomy), 3px);
+}
+
 .yl-chat__model > .nd-effort-trigger {
   flex: 0 1 auto;
   min-width: calc(16px + min(16px, var(--yl-w-effort, 16px)));
@@ -2568,12 +2578,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-chat__row > .yl-chat__group > .yl-chat__chip {
   height: 32px;
   font: 500 13.5px / 1 var(--font-ui);
-}
-
-/* As large as the icons beside it: 1 px less, and its word stood higher than theirs. */
-.yl-chat__tray .yl-chat__chip > .yl-logo {
-  width: 16px;
-  height: 16px;
 }
 
 /* In a narrow box the tray's chips never run into each other or out of the box: the folder's
@@ -4244,7 +4248,8 @@ html[data-away] .yl-working {
   display: none;
 }
 
-.yl-cproj__new {
+.yl-cproj__new,
+.yl-cproj__more {
   position: absolute;
   top: 3px;
   right: 3px;
@@ -4253,15 +4258,31 @@ html[data-away] .yl-working {
   transition: opacity 120ms ease;
 }
 
-.yl-cproj__row:is(:hover, :has(:focus-visible)) .yl-cproj__room {
+.yl-cproj__more {
+  right: 25px;
+}
+
+.yl-cproj__row:is(:hover, [data-menu], :has(:focus-visible)) .yl-cproj__room {
   width: 18px;
 }
 
-.yl-cproj__row:is(:hover, :has(:focus-visible)) .yl-cproj__mark {
+.yl-cproj__row:is(:hover, [data-menu], :has(:focus-visible)):has(.yl-cproj__more) .yl-cproj__room {
+  width: 40px;
+}
+
+/* The + comes where the mark was; the dots beside it need room of their own. */
+.yl-cproj__row:is(:hover, [data-menu], :has(:focus-visible)):has(.yl-cproj__more)
+  .yl-cproj__mark
+  + .yl-cproj__room {
+  display: block;
+  width: 22px;
+}
+
+.yl-cproj__row:is(:hover, [data-menu], :has(:focus-visible)) .yl-cproj__mark {
   opacity: 0;
 }
 
-.yl-cproj__row:is(:hover, :has(:focus-visible)) .yl-cproj__new {
+.yl-cproj__row:is(:hover, [data-menu], :has(:focus-visible)) :is(.yl-cproj__new, .yl-cproj__more) {
   opacity: 1;
   pointer-events: auto;
 }

@@ -271,7 +271,22 @@ describe('host start arguments', () => {
     expect(parseHostStart([], saved).config).toEqual(saved)
     expect(parseHostStart(['--port', '4500'], saved).config).toEqual({ ...saved, port: 4500 })
     expect(parseHostStart(['--project', site], saved).config.projects).toEqual([site])
-    expect(parseHostStart(['--listen', 'auto'], saved).config.address).toBe('192.168.1.9')
+    expect(parseHostStart(['--listen', 'auto'], saved).config).toEqual({
+      ...saved,
+      address: '192.168.1.9',
+      auto: true,
+    })
+  })
+
+  it('follow the network from then on, also when started before it is up', () => {
+    network({ lo: ['127.0.0.1'], en0: ['192.168.1.9'] })
+    const first = parseHostStart(['--project', project('app')]).config
+    expect(first).toMatchObject({ address: '192.168.1.9', auto: true })
+    network({ lo: ['127.0.0.1'] })
+    expect(parseHostStart([], first).config).toEqual(first)
+    // One address chosen by hand is that one alone.
+    const fixed = parseHostStart(['--listen', '192.168.1.9'], first).config
+    expect(fixed.auto).toBeUndefined()
   })
 
   it.each([

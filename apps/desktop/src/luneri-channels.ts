@@ -35,6 +35,10 @@ export const LUNERI_CHANNELS = {
   theme: 'luneri:theme',
   /** The ground each look's theme gives the window, for before its page is there. */
   grounds: 'luneri:grounds',
+  /** The window of glass (window-glass.ts): asks with nothing, sets with a boolean; answers how it is. */
+  glass: 'luneri:glass',
+  /** The system's own transparency was switched on or off. */
+  glassChanged: 'luneri:glassChanged',
   /** A dropped or picked picture only the system can open; answers it as a data URL. */
   picture: 'luneri:picture',
   /** A menu item, as the key press the page listens for (luneri-menu.ts). */
@@ -43,6 +47,8 @@ export const LUNERI_CHANNELS = {
   command: 'luneri:command',
   /** A web address the page opens in a top tab of its own (a link's native menu). */
   openTab: 'luneri:openTab',
+  /** The zoom the page just applied, so the macOS traffic lights follow the top row. */
+  zoom: 'luneri:zoom',
 } as const
 
 /** The window message the page's host.ts waits for (apps/ui/src/host.ts). */

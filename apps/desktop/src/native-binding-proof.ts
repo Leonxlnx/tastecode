@@ -44,9 +44,33 @@ export interface KeyringModule {
   Entry: new (service: string, account: string) => KeyringEntry
 }
 
+interface NoiseKeyPair {
+  publicKey: Buffer
+  privateKey: Buffer
+}
+
+interface NoiseSession {
+  send: { encrypt(plaintext: Buffer): Buffer }
+  receive: { decrypt(ciphertext: Buffer): Buffer }
+}
+
+/** The parts of the server's phone-noise module the proof drives. */
+export interface PhoneNoiseModule {
+  generateNoiseKeyPair(): NoiseKeyPair
+  NoiseInitiator: new (options: { staticKey: NoiseKeyPair; remoteStaticKey: Buffer }) => {
+    writeMessage1(payload: Buffer): Buffer
+    readMessage2(message: Buffer): { payload: Buffer; session: NoiseSession }
+  }
+  NoiseResponder: new (options: { staticKey: NoiseKeyPair }) => {
+    readMessage1(message: Buffer): { remoteStaticKey: Buffer; payload: Buffer }
+    writeMessage2(payload: Buffer): { message: Buffer; session: NoiseSession }
+  }
+}
+
 export interface PackagedNativeModules {
   pty: PtyModule
   keyring: KeyringModule
+  phoneNoise: PhoneNoiseModule
   moduleEntries: string[]
   nativeBindings: string[]
   designEntry: string
@@ -162,9 +186,13 @@ async function loadPackagedNativeModules(): Promise<PackagedNativeModules> {
   for (const entry of runtimeEntries) await import(pathToFileURL(entry).href)
   const pty: PtyModule = serverRequire('node-pty')
   const keyring: KeyringModule = serverRequire('@napi-rs/keyring')
+  const phoneNoise = (await import(
+    pathToFileURL(path.join(serverDirectory, 'phone-noise.js')).href
+  )) as PhoneNoiseModule
   return {
     pty,
     keyring,
+    phoneNoise,
     moduleEntries: [
       ...runtimeEntries,
       serverRequire.resolve('node-pty'),
@@ -254,6 +282,42 @@ export function proveKeyringBinding(keyring: KeyringModule): void {
   }
 }
 
+/**
+ * A whole phone-link handshake and one frame each way, inside Electron. Its crypto is
+ * BoringSSL, which lacks ciphers Node has: a link that works under `pnpm dev` can still fail
+ * in every packaged build (ChaCha20-Poly1305 did, with "Unknown cipher").
+ */
+export function provePhoneLinkCipher(noise: PhoneNoiseModule): void {
+  try {
+    const phone = noise.generateNoiseKeyPair()
+    const computer = noise.generateNoiseKeyPair()
+    const initiator = new noise.NoiseInitiator({
+      staticKey: phone,
+      remoteStaticKey: computer.publicKey,
+    })
+    const responder = new noise.NoiseResponder({ staticKey: computer })
+    const hello = responder.readMessage1(initiator.writeMessage1(Buffer.from('hello')))
+    if (!hello.remoteStaticKey.equals(phone.publicKey) || hello.payload.toString() !== 'hello') {
+      throw new Error('the first handshake message did not round-trip')
+    }
+    const reply = responder.writeMessage2(Buffer.from('welcome'))
+    const welcome = initiator.readMessage2(reply.message)
+    if (welcome.payload.toString() !== 'welcome') {
+      throw new Error('the second handshake message did not round-trip')
+    }
+    const frame = Buffer.from('{"proof":"phone link"}')
+    const toComputer = reply.session.receive.decrypt(welcome.session.send.encrypt(frame))
+    const toPhone = welcome.session.receive.decrypt(reply.session.send.encrypt(frame))
+    if (!toComputer.equals(frame) || !toPhone.equals(frame)) {
+      throw new Error('a transport frame did not round-trip')
+    }
+  } catch (error) {
+    throw new Error(
+      `packaged phone link encryption failed: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}
+
 export async function runNativeBindingProof(
   options: { proofFile?: string; modules?: PackagedNativeModules } = {},
 ): Promise<void> {
@@ -276,6 +340,7 @@ export async function runNativeBindingProof(
   await provePtyBinding(modules.pty)
   assertPackagedNativeModules(proofFile, modules)
   proveKeyringBinding(modules.keyring)
+  provePhoneLinkCipher(modules.phoneNoise)
 }
 
 const isEntryPoint =
@@ -284,7 +349,7 @@ const isEntryPoint =
 
 if (isEntryPoint) {
   runNativeBindingProof()
-    .then(() => process.stdout.write('packaged PTY and keyring proofs passed\n'))
+    .then(() => process.stdout.write('packaged PTY, keyring and phone link proofs passed\n'))
     .catch((error) => {
       process.stderr.write(
         `[native-proof] ${error instanceof Error ? error.message : String(error)}\n`,

@@ -25,7 +25,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await Promise.all(services.map((service) => service.close()))
-  rmSync(home, { recursive: true, force: true, maxRetries: 3 })
+  rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 })
 function endpoint(
   root: string,
@@ -244,6 +244,20 @@ it('withdraws a pending job when the host removes its permission', async () => {
   expect(client.status().peers[0]?.targets).toEqual([])
 })
 
+it('hosts wherever it is reached, and says where', async () => {
+  const at = ['127.0.0.1', '::1']
+  const host = await endpoint(destination, realCheck, { addresses: () => at })()
+  expect(host.status()).toMatchObject({ enabled: false })
+  const { state } = await host.act({ op: 'listen', address: '127.0.0.1', port: 0, auto: true })
+  expect(state).toMatchObject({ enabled: true, auto: true, addresses: at })
+  const client = await endpoint(source, realCheck)()
+  const { code } = await host.act({ op: 'invite' })
+  const paired = await client.act({ op: 'pair', code: code! })
+  expect(paired.state.peers[0]).toMatchObject({ online: true })
+  const off = await host.act({ op: 'disable' })
+  expect(off.state.enabled).toBe(false)
+  expect(off.state.auto).toBeUndefined()
+})
 it('accepts a webhook delivery once across restarts and revokes the address on edit', async () => {
   const execute = vi.fn(realCheck)
   const controller = endpoint(source, execute)

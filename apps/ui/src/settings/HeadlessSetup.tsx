@@ -56,9 +56,9 @@ function Steps() {
           </span>
         </li>
         <li>
-          Paste the code it shows in Link to a device above. A code works once, for 10 minutes.{' '}
-          <code>syntax-host invite</code> makes another. Use <code>syntax-host stop</code> to stop
-          the host.
+          Choose Enter a code from another computer above and paste the code it shows. It works
+          once, for 10 minutes. <code>syntax-host invite</code> makes another. Use{' '}
+          <code>syntax-host stop</code> to stop the host.
         </li>
       </ol>
       <p className="f-dev-warn">

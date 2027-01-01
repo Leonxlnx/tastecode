@@ -23,6 +23,7 @@ import type { ProviderId, ResultOf } from '../core/dev'
 import type { McpCapabilities, McpServer, McpServerConfig, McpTransport } from '../core/dev-mcp'
 import type { Connection, Emit, RosterStore } from '../core/types'
 import { DEFAULT_ACCOUNT_ID } from '../core/dev-agents'
+import { addressIn, failedWords, idFor } from './words'
 import {
   accountField,
   accountOf,
@@ -115,17 +116,22 @@ export function serverOf(server: McpServer, caps: McpCapabilities): AgentMcpServ
   const waits = auth?.status === 'sign_in_required'
   const hide = canHide(caps)
   const can: AgentMcpServerCan = {}
+  // One added here keeps what it runs while it is off; one of the agent's own is only hidden.
+  const kept = server.added === true
   if (caps.startOAuth && oauth && (waits || server.enabled)) can.signIn = true
   if (caps.signOut && oauth && !waits) can.signOut = true
   if (caps.reconnect && server.enabled && !waits) can.reconnect = true
   if (
-    inherited ? caps.removeInherited && server.removable !== false : caps.remove && server.enabled
+    inherited
+      ? caps.removeInherited && server.removable !== false
+      : caps.remove && (server.enabled || kept)
   )
     can.remove = true
-  if (caps.remove && inherited && hide && server.enabled) can.turnOff = true
+  if (server.enabled && (inherited ? caps.remove && hide : caps.update && kept)) can.turnOff = true
   if (caps.remove && !server.enabled && (server.scope === 'project' || (inherited && hide)))
     can.turnOn = true
   const detail = detailOf(server.transport)
+  const failed = server.startup?.state === 'failed' ? server.startup.message : undefined
   // One of the agent's own turned off here is kept as a project entry, but the server says
   // where it comes from: it is the agent's, not one added here ("Added here" said so).
   const agents = inherited || (!server.enabled && server.origin !== undefined)
@@ -136,8 +142,8 @@ export function serverOf(server: McpServer, caps: McpCapabilities): AgentMcpServ
     ...(agents && server.origin ? { origin: server.origin } : {}),
     on: server.enabled,
     state: !server.enabled ? 'stopped' : (server.startup?.state ?? 'unknown'),
-    ...(server.enabled && server.startup?.state === 'failed'
-      ? { error: server.startup.message }
+    ...(server.enabled && failed !== undefined
+      ? { error: failedWords(failed, server.transport, detail) }
       : {}),
     ...(server.transport ? { kind: server.transport.type } : {}),
     ...(detail ? { detail } : {}),
@@ -158,12 +164,23 @@ export function serverOf(server: McpServer, caps: McpCapabilities): AgentMcpServ
   }
 }
 
+/** Whose sign-in began, or ended without one: the chat box lists the same servers
+    (engine/resources/service.ts). */
+export type SignInNews = {
+  provider: ProviderId
+  cwd: string
+  account: string | undefined
+  server: string
+  failed: boolean
+}
+
 export function createMcpService(deps: {
   connection: Connection
   roster: RosterStore
   emit: Emit
+  onSignIn?: (news: SignInNews) => void
 }): { handle(message: McpClientMessage): void } {
-  const { connection, roster, emit } = deps
+  const { connection, roster, emit, onSignIn } = deps
   const lease = createLease(connection, 'mcp')
   /** The last list read for each agent, folder and account. */
   const lists = new Map<string, Inventory>()
@@ -289,6 +306,9 @@ export function createMcpService(deps: {
   const showsAccount = (provider: ProviderId, projectPath: string, account: string | undefined) =>
     isShown(provider, projectPath, account ?? DEFAULT_ACCOUNT_ID)
 
+  const tellSignIn = ({ provider, cwd, account, server, state }: SignIn) =>
+    onSignIn?.({ provider, cwd, account, server, failed: state === 'failed' })
+
   const end = (result: OAuthEnd) => {
     if (!signIn) return
     signIn = {
@@ -297,6 +317,7 @@ export function createMcpService(deps: {
       ...(result.error ? { error: result.error } : {}),
     }
     delete signIn.early
+    tellSignIn(signIn)
     if (result.success && showsAccount(result.provider, result.projectPath, signIn.account)) read()
     else say()
   }
@@ -364,6 +385,25 @@ export function createMcpService(deps: {
     done(id, { applies })
   }
 
+  /** A server added here, with what it runs; undefined for one of the agent's own. The chat box
+      asks for one without its list ever shown here. */
+  const ownServer = async ({ provider, agent, cwd, account }: Place, serverId: string) => {
+    const { servers } =
+      lists.get(keyOf(agent, cwd, account)) ??
+      (await connection.request('mcp.list', {
+        provider,
+        projectPath: cwd,
+        ...accountField(account),
+      }))
+    const found = servers.find((one) => one.id === serverId && one.added)
+    if (!found?.transport) return undefined
+    return {
+      id: serverId,
+      ...(found.displayName ? { displayName: found.displayName } : {}),
+      transport: found.transport,
+    }
+  }
+
   /** A server's own action, which the agent applies itself, as one of its accounts. */
   const act = async (id: string, place: Place, run: () => Promise<unknown>) => {
     try {
@@ -386,6 +426,7 @@ export function createMcpService(deps: {
       })
     const mine: SignIn = { agent, cwd, provider, account, server, state: 'waiting' }
     signIn = mine
+    tellSignIn(mine)
     say()
     try {
       const { loginId, authUrl } = await connection.request('mcp.startOAuth', {
@@ -476,16 +517,23 @@ export function createMcpService(deps: {
           const where: Place = { provider, agent, cwd, account }
           if (message.type === 'agentMcp.add') {
             const target = message.target.trim()
-            const words = message.kind === 'stdio' ? splitCommand(target) : []
-            const transport: McpTransport =
-              message.kind === 'http'
-                ? { type: 'http', url: target }
-                : {
-                    type: 'stdio',
-                    command: words[0] ?? '',
-                    ...(words.length > 1 ? { args: words.slice(1) } : {}),
-                  }
-            const server: McpServerConfig = { id: message.name.trim(), enabled: true, transport }
+            const address = addressIn(target)
+            const words = address ? [] : splitCommand(target)
+            const transport: McpTransport = address
+              ? { type: 'http', url: address }
+              : {
+                  type: 'stdio',
+                  command: words[0] ?? '',
+                  ...(words.length > 1 ? { args: words.slice(1) } : {}),
+                }
+            const name = message.name.trim()
+            const serverId = idFor(name)
+            const server: McpServerConfig = {
+              id: serverId,
+              enabled: true,
+              ...(serverId === name ? {} : { displayName: name }),
+              transport,
+            }
             return void change(id, where, () =>
               connection.request('mcp.add', { ...project, server }),
             )
@@ -493,16 +541,21 @@ export function createMcpService(deps: {
           const serverId = message.server
           switch (message.action) {
             case 'turnOff':
-              return void change(id, where, () =>
-                connection.request('mcp.add', {
-                  ...project,
-                  server: { id: serverId, enabled: false },
-                }),
-              )
-            case 'turnOn':
-              return void change(id, where, () =>
-                connection.request('mcp.remove', { ...project, serverId }),
-              )
+            case 'turnOn': {
+              const enabled = message.action === 'turnOn'
+              return void change(id, where, async () => {
+                const kept = await ownServer(where, serverId)
+                if (kept)
+                  return connection.request('mcp.update', {
+                    ...project,
+                    server: { ...kept, enabled },
+                  })
+                // One of the agent's own: hidden here by its name, and no more.
+                return enabled
+                  ? connection.request('mcp.remove', { ...project, serverId })
+                  : connection.request('mcp.add', { ...project, server: { id: serverId, enabled } })
+              })
+            }
             case 'remove': {
               const list = lists.get(keyOf(agent, cwd, account))
               const inherited = list?.servers.find((one) => one.id === serverId)?.scope === 'global'

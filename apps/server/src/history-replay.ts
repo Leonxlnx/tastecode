@@ -45,12 +45,16 @@ export function compactOrderedReplay(
   let lastContextUsage = -1
   /** Each turn's last change: the card of an ended turn reads its own (the window's mirror). */
   const lastDiffs = new Map<string, number>()
+  // How the tasks stand now: told in the last turn, or before one the agent began by itself, which
+  // goes on with them (the window's mirror). As the newest prompt found them they stay as well: the
+  // window leaves out of the list what was finished by then.
   let lastPlan = -1
+  let planAtPrompt = -1
 
   for (let index = 0; index < entries.length; index += 1) {
     const event = entries[index]!.event
     if (event.type === 'turn.started') {
-      lastPlan = -1
+      if (older) lastPlan = -1
     } else if (event.type === 'usage.updated') {
       lastUsage = index
       if (carriesContextWindow(event)) lastContextUsage = index
@@ -60,10 +64,17 @@ export function compactOrderedReplay(
     const itemId = historyItemId(event)
     if (itemId !== undefined && !firstItemEvent.has(itemId)) {
       firstItemEvent.set(itemId, { index, type: event.type })
+      if (!older && isPrompt(event)) planAtPrompt = lastPlan
     }
   }
 
-  const retainedState = new Set([lastUsage, lastContextUsage, ...lastDiffs.values(), lastPlan])
+  const retainedState = new Set([
+    lastUsage,
+    lastContextUsage,
+    ...lastDiffs.values(),
+    lastPlan,
+    planAtPrompt,
+  ])
   const compacted: HistoryEntry[] = []
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]!
@@ -262,6 +273,15 @@ function needsHistoryCompaction(entries: readonly HistoryEntry[]): boolean {
     itemIds.add(itemId)
   }
   return false
+}
+
+/** Whether an event is something the user said. */
+export function isPrompt(event: DomainEvent): boolean {
+  return (
+    (event.type === 'item.completed' || event.type === 'item.started') &&
+    event.item.type === 'message' &&
+    event.item.role === 'user'
+  )
 }
 
 /** The item an event streams into or finalizes. */

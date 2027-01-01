@@ -38,3 +38,15 @@ export async function copyImage(src: string): Promise<void> {
   if (bridge?.writeClipboardImage) return bridge.writeClipboardImage(await png.arrayBuffer())
   return navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
 }
+
+/** Puts a PNG on the system clipboard, through the shell as `copyText` does. */
+export function copyPng(png: Uint8Array): Promise<void> {
+  const bridge = (window as Window & { harness?: Bridge }).harness
+  // The shell takes the picture alone: a view can lie in a larger buffer.
+  if (typeof bridge?.writeClipboardImage === 'function')
+    return bridge.writeClipboardImage(png.slice().buffer)
+  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined')
+    return Promise.reject(new Error('No clipboard'))
+  const blob = new Blob([png as BlobPart], { type: 'image/png' })
+  return navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+}

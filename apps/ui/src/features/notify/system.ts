@@ -3,7 +3,7 @@
  * shows it, knows what became of it and takes it back (apps/desktop/src/system-notes.ts); in a
  * browser the page does, as far as the browser lets it.
  */
-import type { NotificationState } from '@yolren/contracts'
+import type { NotificationState, SentNote, SystemNote } from '@yolren/contracts'
 import { PRODUCT_NAME } from '../../product'
 import { notifySound, playSound } from './sound'
 
@@ -26,24 +26,30 @@ shell()?.onNotificationSound?.(playSound)
 const ONE_SOUND_MS = 2_000
 let sounded = -Infinity
 
-const noteOf = (title: string, body: string, tag: string) => {
+const noteOf = (title: string, body: string, tag: string, urgent: boolean): SystemNote => {
   const now = Date.now()
   const silent = !notifySound() || now - sounded < ONE_SOUND_MS
   if (!silent) sounded = now
-  return { title, body, tag, ...(silent ? { silent } : {}) }
+  return { title, body, tag, ...(silent ? { silent } : {}), ...(urgent ? { urgent } : {}) }
 }
 
 /** What stands in the browser's list, by its tag. */
 const standing = new Map<string, Notification>()
 
-export function showNotification(title: string, body: string, tag: string): boolean {
+/** `urgent`: it needs the person; Windows shows it also while Do not disturb is on. */
+export function showNotification(
+  title: string,
+  body: string,
+  tag: string,
+  urgent = false,
+): boolean {
   const own = shell()
   if (own?.notify) {
-    own.notify(noteOf(title, body, tag))
+    own.notify(noteOf(title, body, tag, urgent))
     return true
   }
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false
-  const note = noteOf(title, body, tag)
+  const note = noteOf(title, body, tag, urgent)
   const shown = new Notification(note.title, note)
   shown.onclick = () => pressed(tag)
   shown.onclose = () => {
@@ -73,21 +79,24 @@ export const openNotificationSettings = () => shell()?.notifications?.openSettin
 /** Only the desktop app can lead to the system's page. */
 export const canOpenNotificationSettings = () => !!shell()?.notifications
 
-export type Tried = { sent: boolean; state: NotificationState }
+export type { SentNote }
 
-/** Sends one to look at, and says what came of it. */
-export async function testNotification(): Promise<Tried> {
-  const title = PRODUCT_NAME
-  const body = 'Notifications are on. A chat that needs you shows here.'
+/** Shows one that needs the person, and says what came of it. */
+export async function showUrgent(title: string, body: string, tag: string): Promise<SentNote> {
   const own = shell()
   if (own?.notifications) {
-    sounded = -Infinity
-    const tried = await own.notifications.test(noteOf(title, body, '')).catch(() => undefined)
-    return tried ?? { sent: false, state: 'unknown' }
+    const note = noteOf(title, body, tag, true)
+    const came = await own.notifications.test(note).catch(() => undefined)
+    return came ?? { sent: false, state: 'unknown' }
   }
-  if (!own && typeof Notification !== 'undefined' && Notification.permission === 'default')
+  const sent = showNotification(title, body, tag, true)
+  return { sent, state: await notificationState(true) }
+}
+
+/** Sends one to look at, as one that needs you comes: Windows asks about those with the first. */
+export async function testNotification(): Promise<SentNote> {
+  if (!shell() && typeof Notification !== 'undefined' && Notification.permission === 'default')
     await Notification.requestPermission()
   sounded = -Infinity
-  const sent = showNotification(title, body, '')
-  return { sent, state: await notificationState(true) }
+  return showUrgent(PRODUCT_NAME, 'Notifications are on. A chat that needs you shows here.', '')
 }

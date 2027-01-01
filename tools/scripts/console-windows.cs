@@ -2,6 +2,22 @@
 // The tests compile it with the csc.exe of .NET Framework that comes with Windows (C# 5).
 //
 //   hold <ms> <file>       a console program: writes down what console it got, waits, ends
+//   after <ms> <file>      the same, but waits first: what became of a window in the meantime
+//   window <ms> <program> ...
+//                          a program with a window: opens a console with the program from there,
+//                          and closes its window after a while
+//   tab <ms> <file>        a console program that Windows Terminal shows: a second one of these
+//                          has the window of Windows Terminal, this one a tab in it. Later it
+//                          shows that window again, and writes down what became of it
+//   grab <ms> <file>       a console program that puts its own window in front after a while,
+//                          writes that down, and stays a little longer
+//   front <report> <kind> <program> ...
+//                          a window that has the front and the keyboard, as the app has them,
+//                          starts the program from there. When the program writes a line, a key
+//                          is pressed. Writes down how long another window had the front, and
+//                          whether the key arrived. Kind "busy": the window stands still when a
+//                          console opens, and the person clicks on another one meanwhile.
+//                          For a desktop nobody sits at: it takes the front and the mouse
 //   launch <program> ...   what the python.exe of a virtual environment does: starts the real
 //                          program, says nothing about a window, and waits for it
 //   watch <report> <stop>  lists the console windows that appear on this desktop until the file
@@ -19,13 +35,27 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 
 static class ConsoleWindows
 {
     const int DetachedProcess = 0x8, CreateSuspended = 0x4, UseStandardHandles = 0x100;
+    const uint Framed = 0x10CF0000, Popup = 0x90000000;
     const uint KillOnClose = 0x2000, GenericAll = 0x10000000, GenericReadWrite = 0xC0000000;
 
     delegate bool Visit(IntPtr window, IntPtr unused);
+    delegate void Event(IntPtr hook, uint what, IntPtr window, int part, int child, uint thread, uint time);
+    delegate IntPtr Answer(IntPtr window, uint message, IntPtr w, IntPtr l);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct WindowClass
+    {
+        public uint Style;
+        public Answer Answer;
+        public int ClassExtra, WindowExtra;
+        public IntPtr Instance, Icon, Cursor, Background;
+        public string Menu, Name;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     struct SecurityAttributes
@@ -77,6 +107,30 @@ static class ConsoleWindows
     static extern int GetClassNameW(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetWindowTextW(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern ushort RegisterClassW(ref WindowClass kind);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateWindowExW(uint extra, string kind, string title, uint style, int x, int y, int width, int height, IntPtr owner, IntPtr menu, IntPtr instance, IntPtr unused);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr DefWindowProcW(IntPtr window, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")]
+    static extern IntPtr SetWindowLongPtrW(IntPtr window, int what, IntPtr value);
+    [DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr window, int how);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")]
+    static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")]
+    static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+    [DllImport("user32.dll")]
+    static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")]
+    static extern IntPtr SetWinEventHook(uint from, uint to, IntPtr module, Event call, uint process, uint thread, uint flags);
     [DllImport("kernel32.dll")]
     static extern IntPtr GetConsoleWindow();
     [DllImport("kernel32.dll")]
@@ -96,6 +150,8 @@ static class ConsoleWindows
     [DllImport("kernel32.dll")]
     static extern uint WaitForSingleObject(IntPtr handle, uint ms);
     [DllImport("kernel32.dll")]
+    static extern bool TerminateProcess(IntPtr process, uint code);
+    [DllImport("kernel32.dll")]
     static extern bool GetExitCodeProcess(IntPtr process, out uint code);
     [DllImport("kernel32.dll")]
     static extern bool CloseHandle(IntPtr handle);
@@ -111,6 +167,15 @@ static class ConsoleWindows
         switch (args.Length == 0 ? "" : args[0])
         {
             case "hold": return Hold(int.Parse(args[1]), args[2]);
+            case "after": return After(int.Parse(args[1]), args[2]);
+            case "window": return Window(int.Parse(args[1]), args[2], CommandLine(args, 3));
+            case "tab": return Tab(int.Parse(args[1]), args[2], self);
+            case "terminal": Console.WriteLine((long)Open("CASCADIA_HOSTING_WINDOW_CLASS", Framed)); Stay(120000); return 0;
+            case "grab": return Grab(int.Parse(args[1]), args[2]);
+            case "front":
+                Front(args[1], args[2] == "busy", args[3], CommandLine(args, 4));
+                // Windows still calls the windows of a program that ends, and .NET is gone by then.
+                return TerminateProcess((IntPtr)(-1), 0) ? 0 : 1;
             case "launch": return Launch(args[1], CommandLine(args, 2));
             case "watch": return Watch(args[1], args[2]);
             case "desktop": return OnDesktop(args[1], int.Parse(args[2]), CommandLine(args, 3));
@@ -128,8 +193,169 @@ static class ConsoleWindows
             Thread.Sleep(20);
             window = IsWindowVisible(GetConsoleWindow());
         }
-        File.WriteAllText(file, !console ? "no console" : window ? "a console in a window" : "a console without a window");
+        Note(file, console, window);
         Thread.Sleep(Math.Max(0, ms - (int)time.ElapsedMilliseconds));
+        return 0;
+    }
+
+    static int After(int ms, string file)
+    {
+        Thread.Sleep(ms);
+        Note(file, GetConsoleProcessList(new uint[1], 1) > 0, IsWindowVisible(GetConsoleWindow()));
+        return 0;
+    }
+
+    static int Grab(int ms, string file)
+    {
+        Thread.Sleep(ms);
+        File.WriteAllText(file, SetForegroundWindow(GetConsoleWindow()) ? "in front" : "refused");
+        Thread.Sleep(4000);
+        return 0;
+    }
+
+    static void Note(string file, bool console, bool window)
+    {
+        File.WriteAllText(file, !console ? "no console" : window ? "a console in a window" : "a console without a window");
+    }
+
+    static int keys = 0;
+
+    static readonly Answer Usual = delegate(IntPtr window, uint message, IntPtr w, IntPtr l)
+    {
+        if (message == 0x100) keys++;
+        return DefWindowProcW(window, message, w, l);
+    };
+
+    static IntPtr Open(string name, uint style)
+    {
+        WindowClass kind = new WindowClass();
+        kind.Answer = Usual;
+        kind.Name = name;
+        RegisterClassW(ref kind);
+        return Must(CreateWindowExW(0, name, name, style, 50, 50, 400, 300, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero));
+    }
+
+    static void Stay(int ms)
+    {
+        for (Stopwatch time = Stopwatch.StartNew(); time.ElapsedMilliseconds < ms; Thread.Sleep(10)) Application.DoEvents();
+    }
+
+    static int Window(int ms, string program, string arguments)
+    {
+        Open("a window of the person", Framed);
+        // The shell gives a console program a console of its own, as a click in that window would.
+        ProcessStartInfo start = new ProcessStartInfo(program, arguments);
+        start.UseShellExecute = true;
+        Process.Start(start);
+        Stay(ms);
+        return 0;
+    }
+
+    static IntPtr Place(string name, int x)
+    {
+        IntPtr window = Open(name, Framed);
+        // The first time Windows shows a window as its program was started: hidden.
+        ShowWindow(window, 5);
+        ShowWindow(window, 5);
+        SetWindowPos(window, IntPtr.Zero, x, 50, 300, 300, 4);
+        return window;
+    }
+
+    static bool Press()
+    {
+        int before = keys;
+        keybd_event(0x41, 0, 0, UIntPtr.Zero);
+        keybd_event(0x41, 0, 2, UIntPtr.Zero);
+        Stay(500);
+        return keys == before + 1;
+    }
+
+    static void Front(string report, bool busy, string program, string arguments)
+    {
+        IntPtr other = IntPtr.Zero, mine = IntPtr.Zero;
+        Thread second = new Thread(delegate() { other = Place("another window of the person", 500); Stay(120000); });
+        second.IsBackground = true;
+        second.Start();
+        while (other == IntPtr.Zero) Thread.Sleep(10);
+        mine = Place("the window the person types in", 50);
+        Stay(300);
+        SetForegroundWindow(mine);
+        Stay(300);
+        if (GetForegroundWindow() != mine || !Press())
+        {
+            File.WriteAllText(report, "no front here");
+            return;
+        }
+
+        bool opened = false, pressed = false, ended = false;
+        Event seen = delegate(IntPtr hook, uint what, IntPtr window, int part, int child, uint thread, uint time)
+        {
+            StringBuilder kind = new StringBuilder(256);
+            GetClassNameW(window, kind, kind.Capacity);
+            opened |= part == 0 && kind.ToString() == "ConsoleWindowClass";
+        };
+        SetWinEventHook(0x8000, 0x8000, IntPtr.Zero, seen, 0, 0, 2);
+        ProcessStartInfo start = new ProcessStartInfo(program, arguments);
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
+        start.RedirectStandardOutput = true;
+        double away = 0;
+        Thread look = new Thread(delegate()
+        {
+            Stopwatch time = Stopwatch.StartNew();
+            for (double last = 0; !ended; Thread.Sleep(1))
+            {
+                double now = time.Elapsed.TotalMilliseconds;
+                if (GetForegroundWindow() != mine) away += now - last;
+                last = now;
+            }
+        });
+        using (Process app = Process.Start(start))
+        {
+            app.OutputDataReceived += delegate(object from, DataReceivedEventArgs line) { pressed |= line.Data != null; };
+            app.BeginOutputReadLine();
+            look.Start();
+            while (busy && !opened && !app.HasExited) Stay(1);
+            if (busy)
+            {
+                new Thread(delegate()
+                {
+                    Thread.Sleep(200);
+                    SetCursorPos(650, 200);
+                    mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+                    mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+                }).Start();
+                Thread.Sleep(600);
+            }
+            while (!pressed && !app.HasExited) Stay(10);
+            ended = true;
+            look.Join();
+            IntPtr front = GetForegroundWindow();
+            string who = front == mine ? "the window" : front == other ? "the other window" : "something else";
+            File.WriteAllText(report, (int)away + " ms away, then in front: " + who + (!busy && !Press() ? ", key lost" : ""));
+            app.WaitForExit(20000);
+        }
+        GC.KeepAlive(seen);
+    }
+
+    static int Tab(int ms, string file, string self)
+    {
+        ProcessStartInfo start = new ProcessStartInfo(self, "terminal");
+        start.UseShellExecute = false;
+        start.RedirectStandardOutput = true;
+        start.CreateNoWindow = true;
+        using (Process other = Process.Start(start))
+        {
+            IntPtr terminal = (IntPtr)long.Parse(other.StandardOutput.ReadLine());
+            // As the console host does it: its owner says in which window the tab is.
+            SetWindowLongPtrW(Open("PseudoConsoleWindow", Popup), -8, terminal);
+            Stay(ms);
+            ShowWindow(terminal, 0);
+            ShowWindow(terminal, 5);
+            Stay(1000);
+            Note(file, true, IsWindowVisible(terminal));
+            other.Kill();
+        }
         return 0;
     }
 

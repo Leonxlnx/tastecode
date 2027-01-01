@@ -1725,7 +1725,7 @@ describe('a turn the app closed on', () => {
 })
 
 describe('what is known beside the items', () => {
-  it('keeps the plan as tasks, and empties it with a new turn', () => {
+  it('keeps the plan as tasks, and empties it as your next message starts a turn', () => {
     const chat = run([
       started(),
       {
@@ -1743,6 +1743,7 @@ describe('what is known beside the items', () => {
     ])
     chat.apply(completed(), 8)
     chat.apply(started('t2'), 9)
+    chat.apply(end({ id: 'u2', type: 'message', role: 'user', turnId: 't2', text: 'Thanks' }), 10)
     expect(chat.info.tasks).toEqual([])
   })
 

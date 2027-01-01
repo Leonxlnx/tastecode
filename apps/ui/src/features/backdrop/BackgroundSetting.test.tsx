@@ -11,9 +11,28 @@ vi.mock('./picture', async (original) => ({
 }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+vi.mock('../../Settings', async () => {
+  const { Sign } = await import('../../settings/parts')
+  return {
+    Toggle: (p: {
+      label: string
+      detail?: string
+      info?: string
+      on: boolean
+      onChange: (on: boolean) => void
+    }) => (
+      <button role="switch" aria-checked={p.on} onClick={() => p.onChange(!p.on)}>
+        <Sign>{null}</Sign>
+        <span className="yl-set__label">{p.label}</span>
+        <span className="yl-set__about">{p.detail || p.info}</span>
+      </button>
+    ),
+  }
+})
+
 const { BackgroundSetting } = await import('./BackgroundSetting')
 const { PictureError } = await import('./picture')
-const { backdropView, removeBackdrop } = await import('./store')
+const { backdropView, kindOf, removeOwn, takeOut } = await import('./store')
 const READY = {
   blob: new Blob(['x'], { type: 'image/webp' }),
   dataUrl: 'data:image/webp;base64,eA==',
@@ -37,7 +56,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => {
     root.unmount()
-    removeBackdrop()
+    removeOwn()
+    takeOut()
   })
   page.remove()
 })
@@ -61,7 +81,13 @@ it('takes a picture that is dropped anywhere on the window', async () => {
   expect(page.textContent).toContain('Let go to use this picture')
   await hand('drop', [photo()], document.body)
   expect(prepared).toHaveBeenCalledTimes(1)
-  expect(labels()).toEqual(['Your own picture', 'Where it shows', 'Dim', 'Blur'])
+  expect(labels()).toEqual([
+    'Picture behind the app',
+    'Your own picture',
+    'Where it shows',
+    'Dim',
+    'Blur',
+  ])
   expect(changed).toHaveBeenCalledWith('start')
 })
 
@@ -115,6 +141,45 @@ it('asks to drag the picture only where there is something of it to bring into v
   vi.unstubAllGlobals()
 })
 
+const toggle = () => page.querySelector<HTMLButtonElement>('[role="switch"]')!
+
+it('has the clouds at once when it is switched on, with no file to choose', async () => {
+  expect(labels()).toEqual(['Picture behind the app'])
+  act(() => toggle().click())
+  expect(labels().slice(0, 2)).toEqual(['Picture behind the app', 'Clouds'])
+  expect(page.querySelector('.f-focus img')?.getAttribute('src')).toBe(backdropView().url)
+  expect(button('Clouds').getAttribute('aria-checked')).toBe('true')
+  expect(changed).toHaveBeenLastCalledWith('start')
+  act(() => toggle().click())
+  expect(labels()).toEqual(['Picture behind the app'])
+})
+
+it('asks for a file where there is no own picture yet, and goes to and fro once there is', async () => {
+  act(() => toggle().click())
+  const asked = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
+  act(() => button('Your own').click())
+  expect(asked).toHaveBeenCalledTimes(1)
+  // Until one is chosen the clouds stay.
+  expect(kindOf(backdropView().backdrop!)).toBe('clouds')
+  await hand('drop', [photo()])
+  act(() => button('Clouds').click())
+  expect(labels()[1]).toBe('Clouds')
+  act(() => button('Your own').click())
+  expect([labels()[1], asked.mock.calls.length]).toEqual(['Your own picture', 1])
+  asked.mockRestore()
+})
+
+it('shows the clouds that were chosen while a picture was still being opened', async () => {
+  let late!: (ready: typeof READY) => void
+  act(() => toggle().click())
+  prepared.mockReturnValueOnce(new Promise((done) => (late = done)))
+  await hand('drop', [photo()])
+  expect(page.textContent).toContain('Opening it…')
+  act(() => toggle().click())
+  await act(async () => late(READY))
+  expect(backdropView().backdrop).toBeUndefined()
+})
+
 it('is set by keys as well: where it shows, how strong, what stays in view, and gone', async () => {
   await hand('drop', [photo()])
   const slide = (label: string, value: number) => {
@@ -133,10 +198,7 @@ it('is set by keys as well: where it shows, how strong, what stays in view, and 
   const { dim, focus, where } = backdropView().backdrop!
   expect([dim, where]).toEqual([35, 'app'])
   expect(focus.x).toBeGreaterThan(0.8)
-  await act(async () => {
-    button('Remove').click()
-    await new Promise((done) => requestAnimationFrame(done))
-  })
-  expect(backdropView().backdrop).toBeUndefined()
-  expect(document.activeElement).toBe(button('Choose'))
+  act(() => button('Remove').click())
+  expect(kindOf(backdropView().backdrop!)).toBe('clouds')
+  expect(backdropView()).toMatchObject({ hasOwn: false, backdrop: { where: 'app' } })
 })

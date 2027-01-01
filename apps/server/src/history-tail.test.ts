@@ -520,6 +520,89 @@ describe('a page read from the end of the log', () => {
     store.close()
   })
 
+  it('carries the tasks as the newest prompt found them', async () => {
+    const plan = (turnId: string, ...done: string[]): DomainEvent => ({
+      type: 'plan.updated',
+      turnId,
+      steps: [...done.map((text) => ({ text, status: 'done' as const })), step],
+    })
+    const step = { text: 'Now', status: 'running' as const }
+    const plansOf = ({ events }: HistoryPage) =>
+      events.flatMap(({ event }) => (event.type === 'plan.updated' ? [event] : []))
+    const store = newStore()
+    const append = (events: DomainEvent[]) =>
+      store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
+    append([prompt('first', 'a'), started('a'), plan('a', 'Old'), completed('a')])
+    append([prompt('second', 'b'), started('b'), plan('b', 'Old', 'New')])
+
+    // Told on the page, it is there once.
+    expect(plansOf(await newestPage(store, 10))).toEqual([
+      plan('a', 'Old'),
+      plan('b', 'Old', 'New'),
+    ])
+    // Told before it, it comes first, before the turn it is not of.
+    const page = await newestPage(store, 1)
+    expect(turnsOf(page.events)).toEqual(['b'])
+    expect(page.events[0]!.event).toEqual(plan('a', 'Old'))
+    expect(plansOf(page)).toHaveLength(2)
+
+    // A page that begins inside the turn: the prompt is before it, too.
+    append(Array.from({ length: 200 }, (_, at) => reply(`reply-${at}`, 'b', 'x'.repeat(200))))
+    const part = await newestPage(store, 10, { bytes: 20_000 })
+    expect(part.page.opening?.map(({ event }) => event)).toEqual([prompt('second', 'b')])
+    expect(part.events[0]!.event).toEqual(plan('a', 'Old'))
+    const older = await readHistoryPage(store, THREAD, {
+      before: decodeHistoryCursor(THREAD, part.page.olderCursor!),
+      turnLimit: 1,
+    })
+    expect(older.events[0]!.event).not.toEqual(plan('a', 'Old'))
+
+    // A prompt into the turn, then many turns the agent began by itself: it is far before the page.
+    append([prompt('third', 'b'), reply('so', 'b'), completed('b')])
+    for (let index = 0; index < 40; index += 1)
+      append([
+        started(`own-${index}`),
+        reply(`own-reply-${index}`, `own-${index}`),
+        plan(`own-${index}`, 'Old', 'New', `Own ${index}`),
+        completed(`own-${index}`),
+      ])
+    const far = await newestPage(store, 10)
+    expect(turnsOf(far.events)).toHaveLength(10)
+    expect(far.events[0]!.event).toEqual(plan('b', 'Old', 'New'))
+    expect(plansOf(far)).toHaveLength(2)
+    store.close()
+  })
+
+  it('reads nothing before the page for a chat whose agent keeps no tasks', async () => {
+    const store = newStore()
+    const turns = (from: number, more: (turn: string) => DomainEvent[] = () => []) => {
+      for (let index = from; index < from + 60; index += 1) {
+        const turn = `own-${index}`
+        store.appendBatchWithSerializedEvents(
+          [started(turn), reply(`reply-${index}`, turn), ...more(turn), completed(turn)].map(
+            (event) => ({ threadId: THREAD, event }),
+          ),
+        )
+      }
+    }
+    store.append(THREAD, prompt('only', 'own-0'))
+    turns(0)
+    const reads = vi.spyOn(store, 'historyRowsFrom')
+    const before = async () => {
+      reads.mockClear()
+      const page = await newestPage(store, 10)
+      const first = page.events.find(({ event }) => event.type === 'turn.started')!.seq!
+      return reads.mock.calls.filter(([, , range]) => range.before <= first).length
+    }
+    expect(await before()).toBe(0)
+    // With tasks the prompt is looked for, to know which of them it found finished.
+    turns(60, (turn) => [
+      { type: 'plan.updated', turnId: turn, steps: [{ text: 'Now', status: 'running' }] },
+    ])
+    expect(await before()).toBeGreaterThan(0)
+    store.close()
+  })
+
   it('carries the context reading the rows before the page end with', async () => {
     const store = newStore()
     const append = (events: DomainEvent[]) =>

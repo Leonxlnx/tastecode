@@ -15,8 +15,17 @@ import { Acts } from './Acts'
 import { useEffect, useState } from 'react'
 import type { AgentMcpAction, AgentMcpServer, AgentMcpState } from '@yolren/contracts'
 import { AgentPicker } from '../features/mcp/AgentPicker'
-import { SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
+import { loads, SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
 import { fromText, removeText, setText } from '../features/mcp/origin'
+import { KnownOnes, knownLeft } from '../features/mcp/known'
+import {
+  addressIn,
+  HAS_FAILED,
+  idFor,
+  IS_OFF,
+  NOT_SIGNED_IN,
+  SIGN_IN_FAILED,
+} from '../engine/mcp/words'
 import {
   addServer,
   type McpDone,
@@ -36,6 +45,7 @@ import { ProviderLogo } from '../ProviderLogo'
 import { FailedIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { PageTop } from '../Settings'
+import { takeAdd } from '../settingsAsk'
 import { AddRow, Form, Line, Title } from './Form'
 import { Nothing } from './parts'
 import { Tip } from '../Tip'
@@ -46,17 +56,25 @@ import '../styles/features/mcp.css'
 import { possessive } from '../possessive'
 
 const NONE: AgentMcpServer[] = []
+/** As many of a server's tools as its row lists at first. */
+const TOOLS = 8
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
 
 /** Where it answers; nothing for one that runs on this computer. */
 const addressOf = (server: AgentMcpServer) => (server.kind === 'http' ? server.detail : undefined)
 
-function stateOf(server: AgentMcpServer, waiting: boolean): { text: string; high?: boolean } {
-  if (waiting) return { text: 'Waiting for your browser' }
-  if (!server.on) return { text: 'Off' }
-  if (server.state === 'failed') return { text: 'Failed', high: true }
-  if (server.auth === 'needed') return { text: server.can.signIn ? '' : 'Not signed in' }
+function stateOf(
+  server: AgentMcpServer,
+  signIn?: 'waiting' | 'done' | 'failed',
+): { text: string; high?: boolean } {
+  if (signIn === 'waiting') return { text: 'Waiting for your browser' }
+  if (!server.on) return { text: IS_OFF }
+  if (server.state === 'failed') return { text: HAS_FAILED, high: true }
+  if (server.auth === 'needed')
+    return signIn === 'failed'
+      ? { text: SIGN_IN_FAILED, high: true }
+      : { text: server.can.signIn ? '' : NOT_SIGNED_IN }
   if (server.state === 'starting') return { text: 'Connecting' }
   if (server.tools.length) return { text: plural(server.tools.length, 'tool') }
   if (server.state === 'ready') return { text: 'Connected' }
@@ -75,6 +93,27 @@ export const applies = (when: 'running' | 'new' | undefined, gone = false) =>
       ? 'Running chats pick it up once they finish what they’re on.'
       : 'New and resumed chats get it.'
 
+/** One that was just added, by the name it was given. */
+type Added = { name: string; applies: 'running' | 'new' | undefined }
+
+/** What is said under the list after adding one: what comes next, which the list knows only a
+    moment later. `server`: as it has it by now; for an agent that lists none there is no more. */
+function addedWords(
+  { name, applies: when }: Added,
+  server: AgentMcpServer | undefined,
+  { listed = false, checking = false }: Partial<AgentMcpState>,
+) {
+  const added = `Added ${name}`
+  // One the agent has not come to yet is told as stopped.
+  const open =
+    server?.state === 'starting' ||
+    (checking && (server?.state === 'unknown' || server?.state === 'stopped'))
+  if (server ? open : listed) return `${added}.`
+  if (server?.state === 'failed') return `${added}, but it doesn’t work yet. Open it to see why.`
+  if (server?.auth === 'needed') return `${added}. Sign in to use it.`
+  return `${added}. ${applies(when)}`
+}
+
 function ServerRow({
   server,
   state,
@@ -89,6 +128,7 @@ function ServerRow({
   const [open, setOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [again, setAgain] = useState(false)
+  const [allTools, setAllTools] = useState(false)
   const [busy, setBusy] = useState<AgentMcpAction | null>(null)
   const [error, setError] = useState('')
   const [said, setSaid] = useState('')
@@ -96,8 +136,10 @@ function ServerRow({
   useEscapeCloses(again, () => setAgain(false))
   const signIn = state.signIn?.server === server.id ? state.signIn : undefined
   const waiting = signIn?.state === 'waiting'
-  const end = stateOf(server, waiting)
+  const end = stateOf(server, signIn?.state)
   const ours = server.from === 'tastecode'
+  // One line for a single tool would only hide it.
+  const whole = allTools || server.tools.length <= TOOLS + 1
 
   const run = async (action: AgentMcpAction, after?: (done: McpDone) => string) => {
     setBusy(action)
@@ -232,7 +274,7 @@ function ServerRow({
             </p>
             {open && server.tools.length > 0 && (
               <ul className="f-mcp-tools" aria-label={`${possessive(server.name)} tools`}>
-                {server.tools.map((tool) => (
+                {(whole ? server.tools : server.tools.slice(0, TOOLS)).map((tool) => (
                   <li key={tool.name} className="f-mcp-tool">
                     <span className="f-mcp-tool__name">{tool.name}</span>
                     {tool.description && (
@@ -240,6 +282,13 @@ function ServerRow({
                     )}
                   </li>
                 ))}
+                {!whole && (
+                  <li>
+                    <button className="f-mcp-more" onClick={() => setAllTools(true)}>
+                      {plural(server.tools.length - TOOLS, 'more tool')}
+                    </button>
+                  </li>
+                )}
               </ul>
             )}
             {(server.resources > 0 || server.templates > 0) && (
@@ -358,39 +407,43 @@ function AddServer({
   state,
   agentName,
   project,
+  adding,
+  onAdding,
   onDone,
 }: {
   state: AgentMcpState
   agentName: string
   project: string | null
-  onDone: (text: string) => void
+  adding: boolean
+  onAdding: (adding: boolean) => void
+  onDone: (added: Added) => void
 }) {
-  const [adding, setAdding] = useState(false)
   const [form, setForm] = useState({ name: '', target: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEscapeCloses(adding, () => setAdding(false))
-  const nameOk = /^[\w.-]{1,64}$/.test(form.name.trim())
-  // "My tools" only left Add gray, and nothing said why.
-  const wrong = nameOk
-    ? ''
-    : form.name.trim().length > 64
-      ? 'This name is too long.'
-      : form.name.trim()
-        ? 'The name can’t have spaces or special characters. A dash works, like my-tools.'
-        : ''
+  useEscapeCloses(adding, () => onAdding(false))
+  const name = form.name.trim()
+  const nameOk = /[\p{L}\p{N}]/u.test(name) && name.length <= 64
+  // Add only stayed gray, and nothing said why.
+  const wrong =
+    !name || nameOk
+      ? ''
+      : name.length > 64
+        ? 'This name is too long.'
+        : 'The name needs a letter or a number.'
   // What looks like an address is one; anything else is a command on this computer.
   const target = form.target.trim()
-  const kind = /^https?:\/\//i.test(target) ? 'http' : 'stdio'
-  const targetOk = kind === 'http' ? /^https?:\/\/\S+$/i.test(target) : target !== ''
+  const kind = addressIn(target) ? 'http' : 'stdio'
+  const targetOk = kind === 'http' ? !/\s/.test(target) : target !== ''
+  const known = knownLeft(state.servers)
   const add = async () => {
     setBusy(true)
     setError('')
-    const done = await addServer(state.agent, state.cwd, form.name.trim(), kind, form.target)
+    const done = await addServer(state.agent, state.cwd, name, kind, form.target)
     setBusy(false)
     if (!done.ok) return setError(done.error ?? 'It couldn’t be added.')
-    setAdding(false)
-    onDone(`Added ${form.name.trim()}. ${applies(done.applies)}`)
+    onAdding(false)
+    onDone({ name, applies: done.applies })
     setForm({ name: '', target: '' })
   }
   return (
@@ -398,7 +451,7 @@ function AddServer({
       label="Add a connection"
       open={adding}
       onOpen={() => {
-        setAdding(true)
+        onAdding(true)
         setError('')
       }}
     >
@@ -410,11 +463,11 @@ function AddServer({
         error={error}
         note={`For ${agentName}${project ? `, in ${project}` : ''}`}
         onSubmit={() => void add()}
-        onCancel={() => setAdding(false)}
+        onCancel={() => onAdding(false)}
       >
         <Title
           value={form.name}
-          placeholder="Name, like github"
+          placeholder="Name, like Notion"
           need
           focus
           error={wrong}
@@ -427,6 +480,11 @@ function AddServer({
           placeholder="https://mcp.example.com/mcp"
           onChange={(value) => setForm({ ...form, target: value })}
         />
+        <Fold>
+          {known.length > 0 && !name && !target && (
+            <KnownOnes of={known} onPick={(one) => setForm(one)} />
+          )}
+        </Fold>
       </Form>
     </AddRow>
   )
@@ -505,7 +563,9 @@ export function McpServers({
   const state = useAgentMcp()
   const [picked, setAgent] = useState(keptAgent)
   const agent = only ?? picked
-  const [made, setMade] = useState('')
+  const [made, setMade] = useState<string | Added>('')
+  /** The agent whose Add form is open; '': whichever the page shows. */
+  const [adding, setAdding] = useState<string | null>(null)
   const [more, setMore] = useState(false)
   const { name: agentName, others, none } = useToolsOf(state, only)
 
@@ -513,6 +573,11 @@ export function McpServers({
     if (host.engine) watchMcp(agent, cwd)
   }, [agent, cwd])
   useEffect(() => () => void (host.engine && unwatchMcp()), [])
+  // "Add" was pressed in the chat box: not once more here. The page takes it, not the form: that one
+  // waits for its own agent's list, and some agents have none.
+  useEffect(() => {
+    if (takeAdd()) setAdding(agent ?? '')
+  }, [agent])
 
   if (!host.engine || !state) return null
   const current = state.cwd === cwd ? state : null
@@ -520,6 +585,7 @@ export function McpServers({
     keepAgent(id)
     setAgent(id)
     setMade('')
+    setAdding(null)
   }
   const loading = !!current && (current.loading || current.checking)
   const servers = current?.known ? current.servers : null
@@ -535,6 +601,14 @@ export function McpServers({
     server.from !== 'tastecode' &&
     current?.signIn?.server !== server.id
   const all = servers ?? NONE
+  const said =
+    typeof made === 'string'
+      ? made
+      : addedWords(
+          made,
+          all.find((server) => server.from === 'tastecode' && server.id === idFor(made.name)),
+          current ?? {},
+        )
   const many = all.filter(waits).length > 3 && !all.every(waits)
   const inUse = many ? all.filter((server) => !waits(server)) : all
   const asleep = many ? all.filter(waits) : NONE
@@ -629,7 +703,7 @@ export function McpServers({
                   <span className="yl-set__icon yl-set__status" data-status="disabled">
                     <span className="yl-set__dot" />
                   </span>
-                  <span className="yl-set__name">Not signed in</span>
+                  <span className="yl-set__name">{NOT_SIGNED_IN}</span>
                   <span className="yl-set__state">{asleep.length}</span>
                   <ChevronIcon className="yl-dd__chevron" />
                 </button>
@@ -642,8 +716,8 @@ export function McpServers({
         </div>
         <Fold>
           {made && (
-            <div className="yl-set__made" key={made}>
-              <span>{made}</span>
+            <div className="yl-set__made" key={typeof made === 'string' ? made : made.name}>
+              <span>{said}</span>
             </div>
           )}
         </Fold>
@@ -653,6 +727,8 @@ export function McpServers({
             state={current}
             agentName={agentName}
             project={project}
+            adding={adding === '' || (adding !== null && loads(adding, state.agent))}
+            onAdding={(open) => setAdding(open ? state.agent : null)}
             onDone={setMade}
           />
         )}

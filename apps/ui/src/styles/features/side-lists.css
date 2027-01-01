@@ -1,0 +1,145 @@
+/* ---------- Chats that don't stand under their project (features/sidebar/ProjectLine.tsx) ----------
+   The pinned ones, and every chat in Activity, Timeline and All chats: two lines, the name and the
+   project it belongs to. The name, its mark, its time and its buttons stay on the first line, where
+   a row of one line has them; only the height is another (ChatList.tsx, TALL). */
+
+.yl-crow[data-tall] {
+  height: 44px;
+}
+
+.yl-crow[data-tall] .yl-crow__main {
+  align-items: start;
+  padding-top: 6px;
+}
+
+.yl-crow[data-tall] .yl-crow__end {
+  height: 16px;
+}
+
+/* The name's field lies over the first line alone: the project stays to be read. */
+.yl-crow[data-tall] .yl-crow__field {
+  bottom: 19px;
+  scale: 1.19 1.9;
+  transform-origin: calc(100% * 30 / 38) 15%;
+}
+
+.yl-crow[data-tall][data-renaming] .yl-crow__field {
+  scale: 1;
+}
+
+.yl-crow[data-tall] .yl-crow__input {
+  bottom: 19px;
+}
+
+/* ---------- The project under the name ---------- */
+
+.f-where {
+  position: absolute;
+  top: 24px;
+  left: 31px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: calc(100% - 35px);
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 6px;
+  corner-shape: squircle;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-align: left;
+  transition: color var(--dur-hover) ease;
+  --yl-hover: rgb(var(--yl-fg) / 7%);
+}
+
+/* More to hit than is seen, down to the row's edge. Not upwards: the row's middle, where a press
+   goes that means the chat, is over it. */
+.f-where::after {
+  position: absolute;
+  inset: 0 -6px -3px;
+  content: '';
+}
+
+.f-where:is(:hover, :focus-visible, [aria-expanded='true']) {
+  color: var(--nd-text);
+}
+
+.nd .f-where[aria-expanded='true']::before {
+  opacity: 1;
+  scale: 1;
+}
+
+.f-where__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+}
+
+.f-where__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* That it opens something shows once the pointer or the keyboard is at the row. */
+.f-where__chevron {
+  flex: none;
+  margin-left: -2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.yl-crow:is(:hover, :has(:focus-visible)) .f-where__chevron,
+.f-where[aria-expanded='true'] .f-where__chevron {
+  opacity: 1;
+}
+
+/* Not where a press there is the row's own (several are chosen), and not for a row held. */
+.yl-chats[data-choosing] .f-where .f-where__chevron,
+.yl-chats__list[data-dragging] .f-where .f-where__chevron {
+  opacity: 0;
+}
+
+/* A project's name changed here, over the line it stands on. */
+.f-where-name {
+  position: absolute;
+  top: 23px;
+  right: 8px;
+  left: 30px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 19px;
+  margin: 0;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 6px;
+  corner-shape: squircle;
+  outline: none;
+  background: var(--nd-main-bg);
+  box-shadow: 0 0 0 1px var(--yl-edge);
+  color: var(--nd-text);
+  font: 400 12px / 16px var(--font-ui);
+}
+
+/* A row that is dragged looks as it lay there. */
+.yl-chats__ghost[data-tall] {
+  align-items: start;
+  height: 44px;
+  padding-top: 6px;
+}
+
+.yl-chats__ghost > .f-where {
+  position: absolute;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-where,
+  .f-where__chevron {
+    transition: none;
+  }
+}

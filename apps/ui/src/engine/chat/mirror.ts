@@ -48,11 +48,13 @@ import { endedWithTurn, yetToStart } from './helpers'
 import { checkOf, withCheck } from './checks'
 import { joinedWaits, parseToolCall, saysNotCompacted, waitKind } from '../core/dev'
 import { sourceId } from '../core/sources'
+import { memoryOf } from '../memories/service'
 import {
   askedTool,
   askedWith,
   brokenScript,
   clip,
+  keepsQuietly,
   keptOutput,
   commandWords,
   describe,
@@ -73,6 +75,7 @@ import {
 import { isPoll, sawNothing } from './known-tools'
 import { servedPage } from './served'
 import { keptThought, THOUGHT_MAX, THOUGHT_MS, thoughtAbout } from './thoughts'
+import { ToDo } from './to-do'
 import {
   allowedBy,
   ALWAYS,
@@ -248,6 +251,11 @@ function kindOf(text: string): Pick<NoticeRow, 'of'> {
   return of ? { of } : {}
 }
 
+/** What else the window knows of an agent's or the server's own line. What was kept in memory is the
+    person's sentence: its words say nothing about the chat. */
+const marksOfLine = (item: Item, text: string): Pick<NoticeRow, 'of' | 'memory'> =>
+  item.memory ? { memory: memoryOf(item.memory) } : kindOf(text)
+
 /** How a question ended that nobody answered (`user_input.resolved`). */
 function letGoOf(
   event: Extract<DomainEvent, { type: 'user_input.resolved' }>,
@@ -366,6 +374,10 @@ export class ChatMirror {
   private inside: string | undefined
   /** That turn's prompt, shown above everything until the page with its own place is read. */
   private above: string[] = []
+  /** Which of the agent's tasks are about your newest message. */
+  private readonly toDo = new ToDo()
+  /** The list is still the one the turn before this one left: who began this one is not known. */
+  private tasksLeft = false
   /** The turns that ended with the files their steps changed, the agent having told none. */
   private readonly countedBySteps = new Set<string>()
 
@@ -524,8 +536,8 @@ export class ChatMirror {
           files: [],
           ...(plan ? { plan } : {}),
         }
-        // A new turn starts with no plan: the last one's described work that's done.
-        this.tell({ since: startedAt, ...this.atRest(), tasks: [] })
+        this.tasksLeft = this.info.tasks.length > 0
+        this.tell({ since: startedAt, ...this.atRest() })
         break
       }
       case 'turn.completed':
@@ -545,9 +557,18 @@ export class ChatMirror {
         if (ended && RESTART_NOTICES.has(event.message)) this.cutOff(ended)
         else this.failed(event.message, seq)
         break
-      case 'plan.updated':
-        this.tell({ tasks: event.steps.map((step) => ({ text: step.text, state: step.status })) })
+      case 'plan.updated': {
+        const tasks = event.steps.map((step) => ({ text: step.text, state: step.status }))
+        // Before all else in a log: the list as the newest message found it (apps/server,
+        // history-tail.ts). It is of a turn that isn't here.
+        if (this.quiet && !this.turn && this.items.length === this.above.length)
+          this.toDo.stood(tasks)
+        else {
+          this.tasksLeft = false
+          this.tell({ tasks: this.toDo.told(tasks) })
+        }
         break
+      }
       case 'usage.updated':
         this.used(event.usage)
         break
@@ -652,6 +673,7 @@ export class ChatMirror {
       this.turn.lastAt = Math.max(this.turn.lastAt ?? 0, item.createdAt)
     }
     if (item.type === 'message' && item.role === 'user') return this.said(item)
+    if (item.turnId === this.turn?.id && item.type !== 'notice') this.goesOnWithTasks()
     if (item.type === 'message' || item.type === 'plan') return this.wrote(item, was)
     if (item.type === 'reasoning') return this.thought(item, was)
     if (item.type === 'error') {
@@ -721,7 +743,7 @@ export class ChatMirror {
     if (this.at.has(dev.row)) {
       const told = this.waits.get(dev.row)
       // One read from an older page stands by itself.
-      if (!told) return this.put({ id: dev.row, kind: 'notice', text, ...kindOf(text) })
+      if (!told) return this.put({ id: dev.row, kind: 'notice', text, ...marksOfLine(item, text) })
       return this.sayWaits(
         dev.row,
         told.map((one) => (one.item === item.id ? { ...one, text } : one)),
@@ -734,13 +756,13 @@ export class ChatMirror {
       return other?.nth !== undefined && other.after === dev.after && other.nth < dev.nth!
     }
     while (dev.after !== undefined && above(this.items[place])) place++
-    const waits = waitKind(text) !== undefined
+    const waits = !item.memory && waitKind(text) !== undefined
     const part = { item: item.id, text }
     const before = waits ? this.lineBefore(place) : undefined
     const told = before && this.waits.get(before.id)
     if (told && this.devs.get(before.id)?.item.turnId === item.turnId)
       return this.sayWaits(before.id, [...told, part])
-    this.putAt({ id: item.id, kind: 'notice', text, ...kindOf(text) }, place)
+    this.putAt({ id: item.id, kind: 'notice', text, ...marksOfLine(item, text) }, place)
     this.aboveUnsent(item.id)
     if (waits) this.sayWaits(item.id, [part])
   }
@@ -870,8 +892,26 @@ export class ChatMirror {
     return { ...row, checks: waiting.reduce(withCheck, row.checks ?? []) }
   }
 
+  /** The agent does something in a turn no message began: it went on by itself, and what it was on
+      in its list it is on still. Told anew, for the window to know. */
+  private goesOnWithTasks(): void {
+    if (!this.tasksLeft) return
+    this.tasksLeft = false
+    const on = this.info.tasks.some((task) => task.state === 'running')
+    this.tell({ tasks: on ? [...this.info.tasks] : [] })
+  }
+
   /** A message of yours: in place of the one shown when it was sent, if it was sent here. */
   private said(item: Item): void {
+    // Once, as it is first heard of: what was finished by then was about the messages before it.
+    // A turn it begins starts with none: the last one's described work that's done.
+    if (!this.devs.has(item.id)) {
+      this.toDo.asked()
+      const into = this.turn && !this.tasksLeft
+      this.tasksLeft = false
+      const open = into ? this.info.tasks.filter((task) => task.state !== 'done') : []
+      if (open.length !== this.info.tasks.length) this.tell({ tasks: open })
+    }
     // One that waited goes where the server says it: after what the agent did meanwhile.
     if (this.waiting.has(item.id)) this.toEnd(item.id)
     const shown = this.rowAt(item.id)
@@ -1030,6 +1070,14 @@ export class ChatMirror {
         : {}),
     }
     const dev: Dev = { row, item: kept, seen: was?.seen ?? this.now() }
+    // Only one that is asked about has a row, until it is done.
+    if (keepsQuietly(kept) && !(kept.status === 'started' && this.at.has(row))) {
+      this.devs.set(item.id, dev)
+      this.dirty.delete(item.id)
+      if (this.drop(row) && !this.quiet) this.resetOwed = true
+      this.doingNow(toolRow(row, kept, this.cwd))
+      return
+    }
     if (was?.counted) dev.counted = true
     if (was?.page) dev.page = was.page
     // One pass for both: an edit's diff is read once (mergeFiles copies what it keeps).

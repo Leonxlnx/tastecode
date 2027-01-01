@@ -1,0 +1,101 @@
+/* Settings › Memory (ours: settings/Memories.tsx): Settings' own rows and form. Its own are only the group's
+   icon and the sentences, which are whole however long they are. */
+
+/* The line to write a new one on stands in the box of the switch, as clear of its sides as of its end. */
+.f-set__body .f-mem .yl-set__sheet > .f-form {
+  margin-top: 4px;
+}
+
+.f-form .f-form__text:disabled::placeholder {
+  opacity: 0.6;
+}
+
+.f-set .f-mem .yl-set__btn.yl-set__pick:disabled {
+  color: var(--nd-text-3);
+}
+
+.f-mem__note {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- A place, and what holds there ---------- */
+
+.f-mem__group {
+  min-width: 0;
+  scroll-margin-block: 24px 60px;
+}
+
+.f-mem__group > .yl-set__heading {
+  justify-content: flex-start;
+  gap: 7px;
+}
+
+.f-mem__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+}
+
+.f-mem__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-mem__group .f-set__aside {
+  flex: none;
+  padding-left: 8px;
+}
+
+.f-mem__count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- A sentence ---------- */
+
+.f-mem__text {
+  flex: 1;
+  min-width: 0;
+  /* One line is as high as any row; more of them stand apart from the next sentence. */
+  padding-block: 4px;
+  color: var(--nd-text);
+  font: 400 14px / 20px var(--font-ui);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.f-mem[data-off] .f-mem__text {
+  color: var(--nd-text-2);
+}
+
+.f-mem__line[data-gone] .f-mem__text {
+  color: var(--nd-text-3);
+}
+
+.f-mem__drop {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 0 -4px 0 0;
+  color: var(--nd-text-3);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.f-mem__line:is(:hover, :focus-within) .f-mem__drop {
+  opacity: 1;
+}
+
+.f-mem__drop:hover {
+  color: var(--nd-text);
+}
+
+.f-mem-unread {
+  min-height: 38px;
+  padding: 4px 10px;
+}

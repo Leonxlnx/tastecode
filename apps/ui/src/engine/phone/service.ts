@@ -8,9 +8,10 @@
  * a phone that appears as the one new device since the last word is the phone that has just
  * paired; a code goes when the server's word no longer has it open. Two things the classic
  * left out: a code that runs out says so (`expired`), and a code another window replaced is
- * dropped here instead of being shown dead. After an ask that fails, how phone access stands
- * is read again, because the server may have changed part of it (asking for a code turns
- * access on before it can fail).
+ * dropped here instead of being shown dead. A code carries this computer's addresses: when one
+ * comes or goes while it is shown (Wi-Fi joined, Tailscale signed in) it is made anew in place.
+ * After an ask that fails, how phone access stands is read again, because the server may have
+ * changed part of it.
  */
 import type { ClientMessage, PhoneState } from '@yolren/contracts'
 import type { PhoneAccessStatus, ServerPairing } from '../core/dev-phone'
@@ -20,6 +21,8 @@ export type PhoneClientMessage = Extract<ClientMessage, { type: `phone.${string}
 
 /** A code the server closes this close to its end ran out (its own timer closes it then). */
 const EXPIRY_SLACK_MS = 2_000
+
+const hostsOf = (status: PhoneAccessStatus) => status.addresses.map(({ host }) => host).join(' ')
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -32,6 +35,9 @@ export function createPhoneService(deps: {
   const now = deps.now ?? Date.now
   let status: PhoneAccessStatus | undefined
   let pairing: ServerPairing | undefined
+  /** The addresses the shown code carries, and whether one with today's is being made. */
+  let carries = ''
+  let renewing = false
   let expiry: ReturnType<typeof setTimeout> | undefined
   let paired: string | undefined
   let expired = false
@@ -120,13 +126,37 @@ export function createPhoneService(deps: {
     known = new Set(next.devices.map((device) => device.id))
     // This window's code isn't the open one any more: a phone paired with it, it ran out,
     // it was cancelled, access went off, or another window opened a newer one.
-    if (pairing && next.pairingExpiresAt !== pairing.expiresAt) {
+    // While it is made anew, the next one's end is told before the code itself is here.
+    const open = next.pairingExpiresAt !== undefined
+    if (pairing && next.pairingExpiresAt !== pairing.expiresAt && !(renewing && open)) {
       const ranOut = now() >= pairing.expiresAt - EXPIRY_SLACK_MS
       if (!justPaired && busy?.action !== 'cancel' && ranOut) expired = true
       closePairing()
     }
     status = next
     say()
+    if (pairing && next.addresses.length > 0 && hostsOf(next) !== carries) renew()
+  }
+
+  /** The same code with today's addresses. The server keeps taking the one that was shown, so a
+      phone that has just read it still pairs; where this fails, that one stays on screen. */
+  const renew = () => {
+    if (renewing || busy) return
+    renewing = true
+    connection.request('phone.startPairing', {}).then(
+      ({ status: next, pairing: code }) => {
+        renewing = false
+        // Used or cancelled in the meantime: nobody is waiting for another one.
+        if (!pairing) return void connection.request('phone.cancelPairing', {}).then(accept, read)
+        open(code, next)
+        accept(next)
+      },
+      () => {
+        renewing = false
+        carries = status ? hostsOf(status) : ''
+        read()
+      },
+    )
   }
 
   const read = () => {
@@ -166,9 +196,10 @@ export function createPhoneService(deps: {
     )
   }
 
-  const open = (code: ServerPairing) => {
+  const open = (code: ServerPairing, next: PhoneAccessStatus) => {
     closePairing()
     pairing = code
+    carries = hostsOf(next)
     expiry = setTimeout(
       () => {
         if (pairing !== code) return
@@ -208,7 +239,7 @@ export function createPhoneService(deps: {
               {},
             )
             accept(next)
-            open(code)
+            open(code, next)
           })
         case 'phone.cancel':
           return act({ action: 'cancel' }, async () => {

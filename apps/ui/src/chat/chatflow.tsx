@@ -9,7 +9,7 @@ import type { ReactNode } from 'react'
 import type { ChatItem } from '@yolren/contracts'
 import { host } from '../host'
 import { CheckAct, CheckCards } from './Check'
-import { changedBefore, partsBefore } from './one-turn'
+import { changesOf, newestChangesOf, partsBefore } from './one-turn'
 import { QueuedActs, waitNote, waitsForYou, type Queue } from './Queued'
 import { RestoreAct, RestoreCard, UndoChanges, type Points } from './Restore'
 
@@ -45,20 +45,22 @@ export function chatflow({
     turn(item: Ended, agent: string | undefined) {
       // One that went on after a restart goes back to where its first part began (one-turn.ts).
       const restore = more(item.id, 'turn', partsBefore(item)[0])
-      const checkable = host.engine && !working && item.files.length > 0 && !changedBefore(item)
-      if (!checkable) return restore
+      const part = changesOf(item)
+      const checkable = host.engine && !working && item.files.length > 0
+      if (!checkable || !part) return restore
       return (hints: boolean) => (
         <>
-          <CheckAct chat={chat} turn={item} own={agent} hints={hints} />
+          <CheckAct chat={chat} turn={part} own={agent} hints={hints} />
           {restore?.(hints)}
         </>
       )
     },
     /** The checks of a turn, under its line. */
     checks(item: Ended, onSay: (text: string) => void) {
-      return host.engine && item.files.length > 0 ? (
-        <CheckCards chat={chat} turn={item} busy={working} onSay={onSay} />
-      ) : undefined
+      if (!host.engine || item.files.length === 0) return undefined
+      // Asked again, it is of the part that changed the files: the newest, where several did.
+      const turn = { ...item, id: newestChangesOf(item).id }
+      return <CheckCards chat={chat} turn={turn} busy={working} onSay={onSay} />
     },
     /** A waiting message's controls and note. */
     waits(item: Said) {
@@ -79,11 +81,10 @@ export function chatflow({
     /** Undo on the files card of the turn whose changes can be undone. Not while a restore
         can be undone: two Undos of different reach, one over the other, read as one. */
     undo(item: Ended): ReactNode {
-      const turn = item.id
-      if (working || points.restored || (points.undo !== turn && points.undone !== turn))
+      // It takes back what one part did, and the card lists what all of them did.
+      const turn = changesOf(item)?.id
+      if (!turn || working || points.restored || (points.undo !== turn && points.undone !== turn))
         return undefined
-      // It takes back what the last part did, and the card lists what all of it did.
-      if (changedBefore(item)) return undefined
       return (
         <UndoChanges
           chat={chat}

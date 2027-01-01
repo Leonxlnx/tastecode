@@ -122,7 +122,7 @@ describe("a finished turn's work", () => {
   it('shows the work of a turn that just ended, then folds it', async () => {
     act(() =>
       root.render(
-        <Work id="work:turn3" end={end} gather>
+        <Work id="work:turn3" end={{ ...end, id: 'turn3' }} gather>
           <p>step</p>
         </Work>,
       ),
@@ -132,11 +132,22 @@ describe("a finished turn's work", () => {
     expect(host.querySelector('.yl-work')!.hasAttribute('data-open')).toBe(false)
   })
 
+  it('takes no room as it ends where all of it had folded before', () => {
+    act(() =>
+      root.render(
+        <Work id="work:turn3b" end={end} gather stood={[]}>
+          <p>step</p>
+        </Work>,
+      ),
+    )
+    expect(host.querySelector('.yl-work')!.hasAttribute('data-open')).toBe(false)
+  })
+
   it('folds only once the view rests at the end of the turn', async () => {
     view.gliding = true
     act(() =>
       root.render(
-        <Work id="work:turn4" end={end} gather>
+        <Work id="work:turn4" end={{ ...end, id: 'turn4' }} gather>
           <p>step</p>
         </Work>,
       ),
@@ -154,7 +165,7 @@ describe("a finished turn's work", () => {
     view.gliding = true
     act(() =>
       root.render(
-        <Work id="work:turn5" end={end} gather>
+        <Work id="work:turn5" end={{ ...end, id: 'turn5' }} gather>
           <p>step</p>
         </Work>,
       ),
@@ -167,7 +178,7 @@ describe("a finished turn's work", () => {
     view.readFrom = true
     act(() =>
       root.render(
-        <Work id="work:turn6" end={end} gather>
+        <Work id="work:turn6" end={{ ...end, id: 'turn6' }} gather>
           <p>step</p>
         </Work>,
       ),

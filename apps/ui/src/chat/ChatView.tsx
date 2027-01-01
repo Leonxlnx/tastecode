@@ -26,7 +26,8 @@ import {
   type RefObject,
 } from 'react'
 import { isVoiceMessage } from '@harness/contracts/voice-message'
-import type { ChatFile, ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
+import type { ChatFile, ChatHunk, ChatInfo, ChatItem } from '@yolren/contracts'
+import { PickedWords } from '../features/composer/pick-chip'
 import { VoiceChip } from '../features/voice/VoiceMessage'
 import { Composer } from '../Composer'
 import { FilesRoot } from '../features/links/ChatLinks'
@@ -58,12 +59,12 @@ import { GoesOn } from './GoesOn'
 import { canStop } from './background-words'
 import { useHeldChat } from './heldChat'
 import { FindLeaves, whenFindLeft } from './folds'
-import { TaskList, taskAt } from './TaskList'
+import { TasksCard } from './TaskList'
 import { bringStep, stepAt } from './to-step'
 import { warmCode } from './highlight'
 import { useLast } from './last'
 import { NO_INTERNET, useOffline } from './offline'
-import { followEnd, PUT, type Follower } from './follow'
+import { followEnd, PUT, readFrom, type Follower } from './follow'
 import { Compacting } from './Compacting'
 import { Counts } from './Counts'
 import {
@@ -75,7 +76,7 @@ import {
   Question,
   Steps,
   Turn,
-  useOpen,
+  workedFor,
   UserMessage,
   Work,
   WrapBox,
@@ -85,7 +86,7 @@ import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
 import { QueueRowActs, unqueue, useQueue, useWaiting, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
-import { asOneTurn, partsBefore } from './one-turn'
+import { asOneTurn, changesOf, partsBefore } from './one-turn'
 import { CONTINUE } from './resume'
 import { useRunsLong } from './StepSays'
 import { chatFolder } from './folder'
@@ -115,7 +116,7 @@ import { ContinueRow } from './ErrorActions'
 import { markedAs, tryAgain } from './again'
 import { ComputerRow } from '../features/computer/ComputerRow'
 import { ChatFleetJobs } from '../features/fleet/FleetJobs'
-import { Earlier, useSight } from './Earlier'
+import { Earlier, leadToLine, useSight, wentAway } from './Earlier'
 import {
   chatRowsKeeper,
   foldEarlier,
@@ -220,13 +221,19 @@ function Clock({ since }: { since: number }) {
  * not fit wraps onto a line that is never shown (CSS); the words on the first line are counted
  * and only those drawn. Measured when the words change (a step starts or ends; the caller keys
  * it by its text), when the line's width changes and when something comes in beside them or goes
- * ("Past its time limit"), never per streamed piece.
+ * ("Past its time limit", the steps: `beside`), never per streamed piece.
  */
-const DoingWords = memo(function DoingWords({ text }: { text: string }) {
+const DoingWords = memo(function DoingWords({ text, beside }: { text: string; beside: string }) {
   const words = text.split(' ')
   const box = useRef<HTMLSpanElement>(null)
   const [fit, setFit] = useState(words.length)
   const [pass, setPass] = useState(0)
+  const [had, setHad] = useState(beside)
+  if (had !== beside) {
+    setHad(beside)
+    setFit(words.length)
+    setPass(pass + 1)
+  }
   useLayoutEffect(() => {
     const kids = [...(box.current?.children ?? [])] as HTMLElement[]
     const top = kids[0]?.offsetTop ?? 0
@@ -283,10 +290,13 @@ function NowWords({
   doing: runs,
   word: between,
   since,
+  beside,
 }: {
   doing: string
   word: string
   since: number | undefined
+  /** What the line says of the steps, after the time. */
+  beside: string
 }) {
   const long = useRunsLong(since)
   const doing = long ? '' : runs
@@ -304,7 +314,11 @@ function NowWords({
   // `still`: a new word mid-turn (the agent's text arrived) swapped letter by letter, the old
   // word's letters flying out over the new one's: the line read "Th" doubled and blurred for
   // most of a second.
-  return words ? <DoingWords key={words} text={words} /> : <SwapText text={word} still />
+  return words ? (
+    <DoingWords key={words} text={words} beside={beside} />
+  ) : (
+    <SwapText text={word} still />
+  )
 }
 
 /** How long a command past its time limit may print nothing before the line says so. */
@@ -358,7 +372,7 @@ function Late({ limit, steps, onStop }: { limit: number; steps: ChatItem[]; onSt
 /** The most a browser's timer can wait (ms). */
 const LONGEST_WAIT = 2 ** 31 - 1
 
-const TASKS_KEY = 'yolren.chat.tasks'
+const NO_TASKS: ChatInfo['tasks'] = []
 const MAC = navigator.userAgent.includes('Mac')
 const INFO_KEYS = MAC ? '⌘I' : 'Ctrl I'
 const CHANGES_KEYS = MAC ? '⇧⌘D' : 'Ctrl Shift D'
@@ -376,38 +390,6 @@ const px = (value: string) => parseFloat(value) || 0
 /** Where Ctrl+F is not this chat's: the right panel and sheets have their own. */
 const OWN_FIND = '.yl-panel, dialog, [role="dialog"]'
 
-function Tasks({ tasks }: { tasks: ChatTask[] }) {
-  const [open, setOpen] = useState(() => localStorage.getItem(TASKS_KEY) !== 'folded')
-  const done = tasks.filter((task) => task.state === 'done').length
-  const current = tasks[taskAt(tasks)]
-  return (
-    <section className="yl-plan" aria-label="Tasks">
-      <button
-        className="yl-plan__head yl-hov"
-        aria-expanded={open}
-        onClick={() => {
-          localStorage.setItem(TASKS_KEY, open ? 'folded' : 'open')
-          setOpen(!open)
-        }}
-      >
-        <span className="yl-plan__title">Tasks</span>
-        <span className="yl-plan__count">
-          {done} of {tasks.length}
-        </span>
-        <span className="yl-plan__current" data-shown={(!open && current) || undefined}>
-          {current?.text}
-        </span>
-        <ChevronIcon className="yl-tl__chev" size={14} />
-      </button>
-      <div className="yl-acc" data-open={open || undefined} inert={!open}>
-        <div className="yl-acc__inner">
-          <TaskList tasks={tasks} shown={open} />
-        </div>
-      </div>
-    </section>
-  )
-}
-
 const queueKey = (item: ChatItem) => item.id
 const rowKey = (row: ChatRowOf) => (row.kind === 'item' ? row.item.id : row.id)
 
@@ -423,7 +405,8 @@ function WorkRowView({ row, chat, stood }: { row: Row; chat: string; stood?: boo
   if (row.kind === 'steps') return <Steps chat={chat} items={row.items} live={false} />
   const item = row.item
   if (item.kind === 'question') return <Question chat={chat} item={item} />
-  if (item.kind === 'notice') return <Notice item={item} />
+  if (item.kind === 'notice') return <Notice item={item} chat={chat} />
+  if (item.kind === 'compact') return <Compacting chat={chat} item={item} live={false} />
   if (item.kind !== 'text') return null
   if (stood) return <SayRow item={item} chat={chat} />
   return (
@@ -479,9 +462,25 @@ function factsOf(row: WorkRow) {
   return facts.length > 0 ? facts.join(' · ') : row.steps > 0 ? stepsSaid(row.steps) : ''
 }
 
+type Line = WorkRow | EarlierRow | undefined
+const sameLine = (one: Line, other: Line) => one?.id === other?.id && one?.turn === other?.turn
+
+/** What is open once the line `was` of a turn is called `is`: that is as the other one was. */
+function renamed(opened: ReadonlySet<string>, was: string, is: string): ReadonlySet<string> {
+  if (opened.has(was) === opened.has(is)) return opened
+  const next = new Set(opened)
+  if (next.delete(was)) next.add(is)
+  else next.delete(is)
+  return next
+}
+
+/** What a turn that ended without an answer did after its last words, which stay in sight. */
+const afterWords = (row: WorkRow) =>
+  new Set(row.words ? row.from.slice(row.from.indexOf(row.words)) : [])
+
 /** A finished turn's work. It folds up from what the reader had of the turn as it ended: what
-    had folded by then (`under`) stays away, and with that opened ("Earlier"), all of it
-    stands. Taken once: the next turn may begin while they still read here. */
+    had folded by then (`under`) stays away. Taken once: the next turn may begin while they still
+    read here. */
 function WorkView({
   row,
   chat,
@@ -495,12 +494,13 @@ function WorkView({
   under: EarlierRow | undefined
   keep?: string | undefined
 }) {
-  const [opened] = useOpen(under?.id ?? '')
-  const [whole] = useState(opened)
   const [away] = useState(() => new Set(under?.rows.map(rowKey)))
   const [pinned, setPinned] = useState(keep)
   if (keep && pinned !== keep) setPinned(keep)
-  const stood = row.rows.filter((one) => !away.has(rowKey(one)))
+  // What stood under the turn's last words leaves from there: put over them to fold up with the rest,
+  // it pushed them down for a moment.
+  const after = afterWords(row)
+  const stood = row.rows.filter((one) => !away.has(rowKey(one)) && !after.has(one))
   const kept = keepChunkOf(row.rows, pinned)
   return (
     <Work
@@ -508,7 +508,11 @@ function WorkView({
       end={row.end}
       did={factsOf(row)}
       gather={gather}
-      stood={whole ? undefined : rowViews(stood, chat, true)}
+      stood={rowViews(stood, chat, true)}
+      onFolded={() => {
+        const last = row.rows.at(-1)
+        if (last) wentAway(row.id, rowKey(last))
+      }}
     >
       {row.rows.length > 0 &&
         (kept ? (
@@ -578,6 +582,7 @@ const ChatRow = memo(function ChatRow({
   answer,
   folded,
   gather,
+  alone,
   under,
   keep,
 }: {
@@ -615,6 +620,8 @@ const ChatRow = memo(function ChatRow({
   /** A turn's work: it has just ended in front of the reader (Work folds it up). A turn's earlier
       work: the reader saw it done (Earlier). */
   gather: boolean
+  /** A turn's earlier work: what its line says, where the working line is not over it. */
+  alone: string | undefined
   /** With `gather`, a turn's work: what of it had folded for the reader as it ended. */
   under: EarlierRow | undefined
   /** Item to render immediately inside a long work row so KeepPlace can anchor on it. */
@@ -626,7 +633,7 @@ const ChatRow = memo(function ChatRow({
     return <WorkView row={row} chat={id} gather={gather} under={under} keep={keep} />
   if (row.kind === 'earlier')
     return (
-      <Earlier id={row.id} steps={row.steps} gather={gather} stood={rowViews(row.rows, id, true)}>
+      <Earlier id={row.id} head={alone} gather={gather} stood={rowViews(row.rows, id, true)}>
         {rowViews(row.rows, id)}
       </Earlier>
     )
@@ -659,7 +666,7 @@ const ChatRow = memo(function ChatRow({
     case 'question':
       return <Question chat={id} item={item} />
     case 'notice':
-      return <Notice item={item} />
+      return <Notice item={item} chat={id} />
     case 'compact':
       return (
         <Compacting chat={id} item={item} live={live}>
@@ -686,7 +693,7 @@ const ChatRow = memo(function ChatRow({
           onAgain={() => again(item.id)}
           more={flow.turn(item, info?.setup.agent)}
           undo={flow.undo(item)}
-          undone={points.undone === item.id}
+          undone={points.undone !== undefined && points.undone === changesOf(item)?.id}
           checks={flow.checks(item, (text) => say(text, { passedOn: true }))}
           folded={folded}
         />
@@ -867,20 +874,17 @@ export function ChatView({
         : `${queued.length > 1 ? `${queued.length} messages wait` : 'Waits'} until you send again`,
   )
   useEffect(warmCode, [])
-  const tasks = info?.tasks ?? []
-  const tasksKey = JSON.stringify(tasks)
-  const [turnTasks, setTurnTasks] = useState({ working, key: tasksKey, touched: false })
-  if (turnTasks.working !== working || turnTasks.key !== tasksKey)
-    setTurnTasks({
-      working,
-      key: tasksKey,
-      touched: !working
-        ? turnTasks.touched
-        : turnTasks.working
-          ? turnTasks.touched || turnTasks.key !== tasksKey
-          : turnTasks.key !== tasksKey,
-    })
-  const fresh = tasks.length > 0 && turnTasks.touched
+  const tasks = info?.tasks ?? NO_TASKS
+  const tasksShown = useLast(tasks)
+  // Told anew is another list (engine/chat/mirror.ts), also where it says the same as before. A
+  // chat opened in the middle of a turn has that turn's.
+  const [turnTasks, setTurnTasks] = useState({ working, tasks, touched: working })
+  let touched = turnTasks.touched
+  if (turnTasks.working !== working || turnTasks.tasks !== tasks) {
+    if (working) touched = (turnTasks.working && touched) || turnTasks.tasks !== tasks
+    setTurnTasks({ working, tasks, touched })
+  }
+  const fresh = tasks.length > 0 && touched
   const [lingering, setLingering] = useState(false)
   const [planShown, setPlanShown] = useState(working && fresh)
   if (planShown !== (working && fresh)) {
@@ -892,7 +896,7 @@ export function ChatView({
     const timer = setTimeout(() => setLingering(false), 1600)
     return () => clearTimeout(timer)
   }, [lingering])
-  const plan = (working && fresh) || lingering
+  const plan = tasks.length > 0 && ((working && fresh) || lingering)
   const offline = useOffline(info?.setup.agent, data.loaded ? data.items : null)
   const between = nowWord(data.items, thoughts)
   const word = offline && between !== 'Writing' ? NO_INTERNET : between
@@ -907,6 +911,14 @@ export function ChatView({
       setOpened(
         new Set([...opened].filter((fold) => data.items.some((item) => isFoldOf(fold, item.id)))),
       )
+  }
+  // A turn has one line: the working line has its earlier work, "Worked for" all of it, and the
+  // first takes that one's place again where the agent goes on by itself. What the reader opened or
+  // closed there stays so under the next one's name.
+  const [over, setOver] = useState(line)
+  if (!sameLine(line, over)) {
+    setOver(line)
+    if (line && over && over.turn === line.turn) setOpened((was) => renamed(was, over.id, line.id))
   }
   const [searching, setSearching] = useState(false)
   // Find has no words any more: what was drawn for it goes over some frames, then the folds.
@@ -939,6 +951,7 @@ export function ChatView({
     setFinding(true)
   }
   const scroller = useRef<HTMLDivElement>(null)
+  const turnLine = useRef<HTMLDivElement>(null)
   useLineGlide(column, nowAfter)
   useEffect(() => {
     if (!leaving) return
@@ -1342,7 +1355,14 @@ export function ChatView({
       items.slice(placeOf(turn) + 1).every((one) => one.kind === 'notice' || one.kind === 'wrap'))
   // The chat box's fork: from the newest turn. Worked out here, so the box keeps the same
   // handler while an answer streams and isn't drawn again with every batch.
-  const forkLast = lastEnd && forkable(lastEnd) ? lastEnd.id : undefined
+  // While the agent goes on by itself (one-turn.ts), that is the end of what it has answered: a part
+  // that a restart cut off has none.
+  const ended = data.items.findLast(
+    (item): item is Extract<ChatItem, { kind: 'turn' }> =>
+      item.kind === 'turn' && !((working || soon) && item.cut),
+  )
+  const forkFrom = ended?.state === 'done' && ended.id !== lastTurn ? ended : lastEnd
+  const forkLast = forkFrom && forkable(forkFrom) ? forkFrom.id : undefined
   const waiting = summary.state === 'waiting'
   const lastWork = rows.findLast(
     (row) =>
@@ -1353,13 +1373,32 @@ export function ChatView({
   if (working && nowAfter && lineFor !== nowAfter) setLineFor(nowAfter)
   if (!working && lineFor !== null && nowAfter !== lineFor) setLineFor(null)
   const lined = working || soon || nowAfter === lineFor
+  // The line says how many of its steps have folded, and opens to them: "Worked for" takes its
+  // place when the turn ends, with the same words in the same place (Earlier.tsx).
+  const earlier = line?.kind === 'earlier' ? line : undefined
+  const taken = earlier && earlier.steps > 0 ? stepsSaid(earlier.steps) : ''
+  const unfold = (fold: string) => {
+    const [box, el] = [scroller.current, turnLine.current]
+    const open = !opened.has(fold)
+    const leads = box && el && (open || readFrom(el))
+    folds.set(fold, open)
+    // What opens is read from its start, and nothing that comes in meanwhile takes it away.
+    if (!leads) return
+    follower.current?.hold(true)
+    leadToLine(box, el)
+  }
+  const stands = lined && nowAfter !== undefined
+  /** What the line of such work says where the turn has its card and no working line. */
+  const earlierHead = (did: string) =>
+    (!begun && lastEnd && lastEnd.ms > 0 ? workedFor({ ms: lastEnd.ms }, did) : did) ||
+    'Earlier work'
   const nowLine = lined ? (
-    <div key="now" className="yl-thread__now">
-      <div className="yl-now" role="status">
+    <div key="now" className="yl-thread__now" ref={turnLine}>
+      <div className="yl-now">
         <span className="yl-now__mark">
           {waiting ? <WaitingIcon /> : moves && <RunningIcon {...look} />}
         </span>
-        <span className="yl-now__doing">
+        <span className="yl-now__doing" role="status">
           {soon ? (
             'Going on in a moment'
           ) : waiting ? (
@@ -1369,6 +1408,7 @@ export function ChatView({
               doing={info?.doing ?? ''}
               word={word}
               since={namedSince(data.items, info?.doing ?? '')}
+              beside={taken}
             />
           )}
         </span>
@@ -1378,6 +1418,19 @@ export function ChatView({
         ) : info?.since && moves ? (
           <Clock since={info.since - worked} />
         ) : null}
+        {/* All of the line is its button (turn-story.css), but for Stop. */}
+        {earlier && (
+          <button
+            type="button"
+            className="yl-now__did"
+            aria-expanded={opened.has(earlier.id)}
+            aria-label={taken || 'Earlier work'}
+            onClick={() => unfold(earlier.id)}
+          >
+            {taken && `· ${taken}`}
+            <ChevronIcon className="yl-tl__chev" size={14} />
+          </button>
+        )}
         {working && !waiting && stops && overdue > 0 && (
           <Late limit={overdue} steps={awaited(data.items)} onStop={() => stopChat(id)} />
         )}
@@ -1445,6 +1498,7 @@ export function ChatView({
             ? row.end.id === lastTurn
             : row.kind === 'earlier' && row.turn === starts.length - 1 && moved)
         }
+        alone={row.kind === 'earlier' && !stands ? earlierHead(taken) : undefined}
         under={
           row.kind === 'work' && sawWorking === id && row.end.id === lastTurn ? under : undefined
         }
@@ -1472,7 +1526,12 @@ export function ChatView({
     const own = rows.slice(at, starts[turn + 1] ?? rows.length)
     const folded = own.some((row) => row.kind === 'work')
     return (
-      <div key={key} data-turn={key} style={{ display: 'contents' }}>
+      <div
+        key={key}
+        data-turn={key}
+        data-newest={turn === starts.length - 1 || undefined}
+        style={{ display: 'contents' }}
+      >
         {[
           nowAfter === TURN_TOP && turn === starts.length - 1 ? nowLine : null,
           ...own.flatMap((row) => drawRow(row, folded)),
@@ -1672,7 +1731,7 @@ export function ChatView({
         </div>
         <div className="yl-acc yl-thread__plan" data-open={plan || undefined} inert={!plan}>
           <div className="yl-acc__inner">
-            <Tasks tasks={tasks} />
+            <TasksCard tasks={tasksShown} busy={working} />
           </div>
         </div>
         <ContinueRow chat={summary} info={info} items={data.items} onSay={say} onOpen={onFork} />
@@ -1696,7 +1755,9 @@ export function ChatView({
                             {(() => {
                               return item.parts.map((part, i) =>
                                 'text' in part ? (
-                                  <span key={i}>{part.text}</span>
+                                  <span key={i}>
+                                    <PickedWords text={part.text} />
+                                  </span>
                                 ) : 'image' in part ? (
                                   <span
                                     key={i}

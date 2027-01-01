@@ -154,7 +154,7 @@ describe('a skill or a server as the box lists it', () => {
         token: '$release',
         description: 'Cut a release',
         scope: 'Project',
-        off: 'Turned off',
+        off: 'Off',
       },
       // What it needs and doesn't have.
       {
@@ -169,33 +169,77 @@ describe('a skill or a server as the box lists it', () => {
   })
 
   it('sends a server as @id, says what it offers, and why it can’t be used', () => {
-    expect(SERVERS.servers.map(serverItem)).toEqual([
-      { id: 'github', name: 'GitHub', token: '@github', description: '2 tools', scope: 'Personal' },
+    expect(SERVERS.servers.map((server) => serverItem(server, SERVERS.capabilities))).toEqual([
+      {
+        id: 'github',
+        name: 'GitHub',
+        token: '@github',
+        description: '2 tools',
+        scope: 'Personal',
+        tools: [
+          { name: 'search', token: '@github:search', description: '' },
+          { name: 'issue', token: '@github:issue', description: '' },
+        ],
+      },
       {
         id: 'linear',
         name: 'linear',
         token: '@linear',
         description: 'Issues and projects',
         scope: 'Project',
-        off: 'Needs sign-in',
+        off: 'Not signed in',
+        fix: 'signIn',
       },
       {
         id: 'figma',
         name: 'figma',
         token: '@figma',
-        description: '1 tool',
+        description: 'It exited with code 1',
         scope: 'Personal',
-        off: 'It exited with code 1',
+        off: 'Failed',
       },
       {
         id: 'old',
         name: 'old',
         token: '@old',
-        description: 'No tools listed',
+        description: '',
         scope: 'Personal',
-        off: 'Turned off',
+        off: 'Off',
+        fix: 'turnOn',
       },
     ])
+  })
+
+  it('offers the step that helps only where the agent can take it', () => {
+    const fixes = (over: object) =>
+      SERVERS.servers.map(
+        (server) => serverItem(server, { ...SERVERS.capabilities, ...over }).fix ?? null,
+      )
+    expect(fixes({ reconnect: true, hideInherited: true })).toEqual([
+      null,
+      'signIn',
+      'reconnect',
+      'turnOn',
+    ])
+    expect(fixes({ startOAuth: false, remove: false })).toEqual([null, null, null, null])
+  })
+
+  it('keeps the address a mark is known by, and takes no command for one', () => {
+    const [github] = SERVERS.servers
+    const at = (transport: object) =>
+      serverItem(
+        { ...github!, transport } as unknown as Parameters<typeof serverItem>[0],
+        SERVERS.capabilities,
+      ).address
+    expect(at({ type: 'http', url: 'https://mcp.linear.app/mcp' })).toContain('mcp.linear.app')
+    expect(at({ type: 'stdio', command: 'npx', args: ['@playwright/mcp'] })).toBeUndefined()
+  })
+
+  it('keeps an id with a space one name in the words', () => {
+    const [github] = SERVERS.servers
+    const item = serverItem({ ...github!, id: 'Google Drive' }, SERVERS.capabilities)
+    expect(item.token).toBe('@"Google Drive"')
+    expect(item.tools?.[0]?.token).toBe('@"Google Drive:search"')
   })
 })
 
@@ -261,22 +305,16 @@ describe('the box’s lists in the engine', () => {
     expect(t.lists.map((list) => list.items.length)).toEqual([3, 3])
   })
 
-  it('has none for no folder’s servers, an API connection or an agent’s servers, without asking', async () => {
+  it('has none for no folder’s servers or an API connection, without asking', async () => {
     const t = setup((method) => {
       throw new Error(`unexpected ${method}`)
     })
     t.service.handle({ type: 'resources.read', cwd: '', kind: 'servers', agent: 'codex' })
     t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'skills', agent: 'api:work' })
     t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'servers', agent: 'api:work' })
-    t.service.handle({
-      type: 'resources.read',
-      cwd: CWD,
-      kind: 'servers',
-      agent: 'claude-code:qa7-fake',
-    })
     await settle()
     expect(t.requests()).toEqual([])
-    expect(t.lists.map((list) => list.items)).toEqual([[], [], [], []])
+    expect(t.lists.map((list) => list.items)).toEqual([[], [], []])
     expect(t.lists.every((list) => !list.failed && !list.loading)).toBe(true)
   })
 
@@ -317,6 +355,49 @@ describe('the box’s lists in the engine', () => {
       ['$cinetic'],
     ])
     expect(t.lists[0]).toMatchObject({ agent: 'claude-code:qa7-fake', kind: 'skills' })
+  })
+
+  // Its chats load the servers added here for its provider, but `$` listed none of them.
+  it('lists for an agent of a provider the servers added here, not the provider’s own', async () => {
+    const t = setup(() => SERVERS)
+    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'servers', agent: 'acp:gemini' })
+    await settle()
+    expect(t.requests()).toEqual([
+      { method: 'mcp.list', params: { provider: 'acp', projectPath: CWD } },
+    ])
+    expect(t.lists[0]!.items.map((item) => item.token)).toEqual(['@linear'])
+  })
+
+  it('reads the servers again once a sign-in to one of them is done', async () => {
+    const t = setup(() => SERVERS)
+    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'servers', agent: 'codex' })
+    await settle()
+    const end = { provider: 'codex' as const, projectPath: CWD, serverId: 'linear', loginId: 'l1' }
+    t.transport.emit('mcp.oauth', { ...end, success: false, error: 'No' })
+    await settle()
+    expect(t.requests()).toHaveLength(1)
+    t.transport.emit('mcp.oauth', { ...end, success: true, error: null })
+    await settle()
+    expect(t.requests()).toHaveLength(2)
+  })
+
+  // The row said "Sign in on the page that opened" for good.
+  it('says at a server that its sign-in failed, until another one begins', async () => {
+    const t = setup(() => SERVERS)
+    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'servers', agent: 'codex' })
+    await settle()
+    const why = () => t.lists.at(-1)!.items.map((item) => item.off)
+    const news = { provider: 'codex' as const, cwd: CWD, account: undefined, server: 'linear' }
+    t.service.signIn({ ...news, account: 'work', failed: true })
+    expect(why()).toEqual([undefined, 'Not signed in', 'Failed', 'Off'])
+    t.service.signIn({ ...news, failed: true })
+    expect(why()).toEqual([undefined, 'Sign-in failed', 'Failed', 'Off'])
+    // Read again meanwhile, as coming back to the box does.
+    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'servers', agent: 'codex' })
+    await settle()
+    expect(why()[1]).toBe('Sign-in failed')
+    t.service.signIn({ ...news, failed: false })
+    expect(why()[1]).toBe('Not signed in')
   })
 
   it('shows the last list at once when asked again, and keeps it when a read fails', async () => {

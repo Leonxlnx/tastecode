@@ -11,6 +11,7 @@ import { parseDroppedPaths, type DroppedThing } from './dropped-folder-paths.js'
 import { LUNERI_CHANNELS as C } from './luneri-channels.js'
 import { parseLuneriGrounds, type LuneriGrounds } from './luneri-window.js'
 import type { NotificationState } from './notification-state.js'
+import type { WindowGlass } from './window-glass.js'
 
 /**
  * Main's side of the luneri bridge (luneri-bridge.ts). Every handler first checks the sender:
@@ -188,11 +189,19 @@ export function revealablePagePath(value: unknown, pathApi: PathApi = path): str
   return pathApi.normalize(value)
 }
 
-export type LuneriNote = { title: string; body: string; tag: string; silent?: boolean }
+export type LuneriNote = {
+  title: string
+  body: string
+  tag: string
+  silent?: boolean
+  urgent?: boolean
+}
+/** What came of one. `waits`: an agent uses the computer, it comes up after that. */
+export type SentNote = { sent: boolean; state: NotificationState; waits?: true }
 
 export function parseLuneriNote(value: unknown): LuneriNote | undefined {
   if (!value || typeof value !== 'object') return undefined
-  const { title, body, tag, silent } = value as Record<string, unknown>
+  const { title, body, tag, silent, urgent } = value as Record<string, unknown>
   if (typeof title !== 'string' || typeof body !== 'string' || typeof tag !== 'string')
     return undefined
   if (tag.length > 256) return undefined
@@ -201,6 +210,7 @@ export function parseLuneriNote(value: unknown): LuneriNote | undefined {
     body: body.slice(0, 240),
     tag,
     ...(silent === true ? { silent } : {}),
+    ...(urgent === true ? { urgent } : {}),
   }
 }
 
@@ -249,10 +259,7 @@ export type LuneriIpcDependencies = {
   notify: (note: LuneriNote, sender: WebContents) => void
   notificationsSeen: (tags: string[]) => void
   notificationState: (fresh: boolean) => Promise<NotificationState>
-  testNotification: (
-    note: LuneriNote,
-    sender: WebContents,
-  ) => Promise<{ sent: boolean; state: NotificationState }>
+  testNotification: (note: LuneriNote, sender: WebContents) => Promise<SentNote>
   openNotificationSettings: () => void
   terminalMenu: (sender: WebContents, selected: boolean) => void
   /**
@@ -265,6 +272,10 @@ export type LuneriIpcDependencies = {
   picture: (path: unknown) => Promise<string | undefined>
   /** The ground each look's theme gives the windows, kept for the next start. */
   setGrounds: (grounds: LuneriGrounds) => void
+  /** The main window as glass (window-glass.ts); undefined only asks. */
+  glass: (on: boolean | undefined) => WindowGlass
+  /** The page applied a zoom; macOS moves the traffic lights onto the zoomed top row. */
+  followZoom: (window: BrowserWindow, zoom: number) => void
 }
 
 export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
@@ -338,6 +349,10 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
     const grounds = parseLuneriGrounds(value)
     if (grounds) deps.setGrounds(grounds)
   })
+  ipcMain.handle(C.glass, (event, value: unknown) => {
+    if (!deps.isAllowedSender(event)) return { on: false, can: 'no' }
+    return deps.glass(typeof value === 'boolean' ? value : undefined)
+  })
   on(C.minimize, (event) => deps.windowOf(event.sender)?.minimize())
   on(C.toggleMaximize, (event) => {
     const window = deps.windowOf(event.sender)
@@ -346,6 +361,12 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
     else window.maximize()
   })
   on(C.close, (event) => deps.windowOf(event.sender)?.close())
+  on(C.zoom, (event, zoom) => {
+    const window = deps.windowOf(event.sender)
+    // The page's own bounds (luneri-bridge.ts zoom.set).
+    if (window && typeof zoom === 'number' && Number.isFinite(zoom) && zoom >= 0.25 && zoom <= 5)
+      deps.followZoom(window, zoom)
+  })
 }
 
 /**
@@ -353,14 +374,15 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
  * whether it is in full screen. After each load and on every change.
  */
 export function reportLuneriFrame(window: BrowserWindow): void {
-  const send = () => {
+  const send = (full?: boolean) => {
     if (window.isDestroyed()) return
     window.webContents.send(C.maximized, window.isMaximized())
-    window.webContents.send(C.fullScreen, window.isFullScreen())
+    window.webContents.send(C.fullScreen, full ?? window.isFullScreen())
   }
-  window.on('maximize', send)
-  window.on('unmaximize', send)
-  window.on('enter-full-screen', send)
-  window.on('leave-full-screen', send)
-  window.webContents.on('did-finish-load', send)
+  window.on('maximize', () => send())
+  window.on('unmaximize', () => send())
+  // While Windows tells of these two, `isFullScreen()` still answers with how it was before.
+  window.on('enter-full-screen', () => send(true))
+  window.on('leave-full-screen', () => send(false))
+  window.webContents.on('did-finish-load', () => send())
 }

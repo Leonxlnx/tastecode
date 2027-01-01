@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { captureCli, spawnCli } from './cli.js'
 import { appDataFolder, checkoutsFolder, dataFolder } from './data-folder.js'
 import { spawnOwned } from './kill.js'
-import { OWN_VARIABLES, withoutOwnVariables } from './own-environment.js'
+import { HIDDEN_CONSOLE, OWN_VARIABLES, withoutOwnVariables } from './own-environment.js'
 import { StdioJsonRpc } from './jsonrpc.js'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
@@ -93,6 +93,16 @@ describe('what a program started by the app is told about the app', () => {
     const env = await printed(spawnOwned(process.execPath, PRINT, { ownProgram: true }))
     expect(env['HARNESS_DATA_DIR']).toBe(REAL)
     expect(env['HARNESS_PORT']).toBe('4311')
+  })
+
+  it('says on Windows that its console windows are not the person’s', async () => {
+    const mark = process.platform === 'win32' ? '1' : undefined
+    // An agent of another copy started this one: what the person opens here is theirs again.
+    vi.stubEnv(HIDDEN_CONSOLE, '1')
+    expect(withoutOwnVariables()[HIDDEN_CONSOLE]).toBeUndefined()
+    expect((await printed(spawnCli(process.execPath, PRINT)))[HIDDEN_CONSOLE]).toBe(mark)
+    const env = { [HIDDEN_CONSOLE]: '0' }
+    expect((await printed(spawnCli(process.execPath, PRINT, { env })))[HIDDEN_CONSOLE]).toBe('0')
   })
 
   it('leaves this process its own', () => {

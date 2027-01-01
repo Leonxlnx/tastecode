@@ -17,6 +17,7 @@ const shown = vi.hoisted(() => ({
   state: null as AgentMcpState | null,
   asked: [] as string[],
   agents: [] as { id: string; name: string; installed: boolean }[],
+  added: { ok: true, applies: 'running' } as object,
 }))
 vi.mock('../agents', async (original) => ({
   ...(await original<object>()),
@@ -29,11 +30,13 @@ vi.mock('../features/mcp/store', async (original) => ({
     shown.asked.push(action)
     return { ok: true }
   },
+  addServer: async () => shown.added,
   watchMcp: () => {},
   unwatchMcp: () => {},
 }))
 
 const { McpServers } = await import('./McpServers')
+const { askSettings } = await import('../settingsAsk')
 const { PRODUCT_NAME } = await import('../product')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -57,6 +60,20 @@ const state = (
     can: { add: caps.add, turnOffByName: caps.hide, cancelSignIn: false },
     servers: [],
   }) as unknown as AgentMcpState
+
+const one = (name: string, more: object) =>
+  ({
+    id: name,
+    name,
+    from: 'agent',
+    on: true,
+    state: 'ready',
+    tools: [],
+    resources: 0,
+    templates: 0,
+    can: {},
+    ...more,
+  }) as unknown as AgentMcpState['servers'][number]
 
 let root: Root
 let page: HTMLElement
@@ -109,18 +126,6 @@ describe('Settings › Connections: an agent without MCP', () => {
   })
 
   it('shows whose a connection is, by its address, and what goes on with it in its place', () => {
-    const one = (name: string, more: object) => ({
-      id: name,
-      name,
-      from: 'agent',
-      on: true,
-      state: 'ready',
-      tools: [],
-      resources: 0,
-      templates: 0,
-      can: {},
-      ...more,
-    })
     shown.state = {
       ...state('claude-code', 'Claude Code', { listed: true, add: true, hide: false }),
       servers: [
@@ -202,6 +207,27 @@ describe('Settings › Connections: an agent without MCP', () => {
     ).toEqual(['Cancel'])
   })
 
+  // The reason stood only inside the folded row: outside, "Sign in" was there as if nothing was.
+  it('says on the row itself that the sign-in failed, until the next one', () => {
+    const at = (signIn: object) => {
+      shown.state = {
+        ...state('claude-code', 'Claude Code', { listed: true, add: true, hide: false }),
+        servers: [
+          one('figma', { auth: 'needed', can: { signIn: true } }),
+          one('docs', { auth: 'needed', can: { signIn: true } }),
+        ],
+        signIn,
+      } as unknown as AgentMcpState
+      act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+      return [...page.querySelectorAll('.yl-set__row > .yl-set__state')].map((s) => s.textContent)
+    }
+    expect(at({ server: 'figma', state: 'failed', error: 'access_denied' })).toEqual([
+      'Sign-in failed',
+      '',
+    ])
+    expect(at({ server: 'figma', state: 'waiting' })).toEqual(['Waiting for your browser', ''])
+  })
+
   it('says before "Sign in again" that the sign-in it has may end', async () => {
     shown.asked = []
     shown.state = {
@@ -261,13 +287,136 @@ describe('Settings › Connections: adding one', () => {
 
   it('says why a name can’t be used, not only a gray Add', async () => {
     open()
-    await type('Name', 'My tools')
+    await type('Name', '!!')
     await type('Address or command', 'https://mcp.example.com/mcp')
     const add = page.querySelector<HTMLButtonElement>('form [type="submit"]')!
     expect(add.disabled).toBe(true)
-    expect(page.querySelector('[role="alert"]')!.textContent).toContain('can’t have spaces')
-    await type('Name', 'my-tools')
+    expect(page.querySelector('[role="alert"]')!.textContent).toBe(
+      'The name needs a letter or a number.',
+    )
+    // Several words are a name as any other (engine/mcp/words.ts makes its id).
+    await type('Name', 'My tools')
     expect(add.disabled).toBe(false)
+  })
+
+  it('opens with its form where the chat box asked to add one, once', () => {
+    shown.state = state('codex', 'Codex', { listed: true, add: true, hide: false })
+    askSettings('connections', true)
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    expect(page.querySelector('form')).not.toBeNull()
+    act(() => root.render(null))
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    expect(page.querySelector('form')).toBeNull()
+  })
+
+  // The window still has the list Settings showed last; the asked agent's comes a moment later.
+  it('opens the asked form with its own agent’s list, not with another’s before it', () => {
+    const caps = { listed: true, add: true, hide: false }
+    const show = (agent: string, more: Partial<AgentMcpState> = {}, only = 'codex') => {
+      shown.state = { ...state(agent, agent, caps), ...more }
+      act(() => root.render(<McpServers cwd="E:/repo" project="repo" only={only} />))
+      return page.querySelector('form')
+    }
+    askSettings('connections', true)
+    expect(show('claude-code')).toBeNull()
+    expect(show('codex')).not.toBeNull()
+    act(() => root.render(null))
+    // One whose servers are kept for what it is reached through.
+    askSettings('connections', true)
+    expect(show('claude-code', {}, 'acp:kiro')).toBeNull()
+    expect(show('acp', {}, 'acp:kiro')).not.toBeNull()
+    act(() => root.render(null))
+    // One whose list was never read in this window.
+    askSettings('connections', true)
+    expect(show('claude-code')).toBeNull()
+    expect(show('codex', { known: false })).toBeNull()
+    expect(show('codex')).not.toBeNull()
+    const cancel = [...page.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!
+    act(() => cancel.click())
+    expect(page.querySelector('.yl-set__add')!.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('lets go of the ask where there is no form for it', () => {
+    shown.state = state('pi', 'Pi', { listed: false, add: false, hide: false })
+    askSettings('connections', true)
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="pi" />))
+    act(() => root.render(null))
+    // Opened by hand later, and nobody asked.
+    shown.state = state('codex', 'Codex', { listed: true, add: true, hide: false })
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="codex" />))
+    expect(page.querySelector('.yl-set__add')).not.toBeNull()
+    expect(page.querySelector('form')).toBeNull()
+  })
+
+  it('says what comes next as the list knows it, and promises nothing for one that failed', async () => {
+    open()
+    await type('Name', 'Notion')
+    await type('Address or command', 'https://mcp.notion.com/mcp')
+    await act(async () => page.querySelector<HTMLElement>('form [type="submit"]')!.click())
+    const said = (servers: AgentMcpState['servers'], listed = true, checking = false) => {
+      shown.state = {
+        ...state('codex', 'Codex', { listed, add: true, hide: false }),
+        servers,
+        checking,
+      }
+      act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+      return page.querySelector('.yl-set__made')!.textContent
+    }
+    const mine = (more: object) => [one('Notion', { from: 'tastecode', ...more })]
+    const picksUp = 'Added Notion. Running chats pick it up once they finish what they’re on.'
+    expect(said([])).toBe('Added Notion.')
+    expect(said(mine({ state: 'starting' }))).toBe('Added Notion.')
+    expect(said(mine({ state: 'unknown' }), true, true)).toBe('Added Notion.')
+    expect(said(mine({ state: 'stopped' }), true, true)).toBe('Added Notion.')
+    expect(said(mine({ state: 'stopped' }))).toBe(picksUp)
+    expect(said(mine({ state: 'stopped', auth: 'needed', can: { signIn: true } }))).toBe(
+      'Added Notion. Sign in to use it.',
+    )
+    expect(said(mine({ state: 'failed' }))).toBe(
+      'Added Notion, but it doesn’t work yet. Open it to see why.',
+    )
+    expect(said(mine({}))).toBe(picksUp)
+    // Once it runs, an agent may list it by the name it gives itself.
+    expect(said(mine({ name: 'Notion MCP' }))).toBe(picksUp)
+    // An agent that lists none has nothing to say of it later.
+    expect(said([], false)).toBe(picksUp)
+  })
+
+  it('fills in a known one, and offers none that is there already', async () => {
+    shown.state = {
+      ...state('codex', 'Codex', { listed: true, add: true, hide: false }),
+      servers: [one('linear', { kind: 'http', detail: 'mcp.linear.app' })],
+    }
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    act(() => page.querySelector<HTMLElement>('.yl-set__add')!.click())
+    const known = () => [...page.querySelectorAll<HTMLElement>('.f-mcp-known__one')]
+    expect(known().map((button) => button.textContent)).not.toContain('Linear')
+    act(() =>
+      known()
+        .find((button) => button.textContent === 'Notion')!
+        .click(),
+    )
+    const value = (label: string) => fieldIn(page, label).value
+    expect([value('Name'), value('Address or command')]).toEqual([
+      'Notion',
+      'https://mcp.notion.com/mcp',
+    ])
+    expect(page.querySelector<HTMLButtonElement>('form [type="submit"]')!.disabled).toBe(false)
+  })
+
+  it('lists the first of many tools, and the rest when asked', () => {
+    const tools = Array.from({ length: 40 }, (_, at) => ({ name: `tool_${at}` }))
+    shown.state = {
+      ...state('codex', 'Codex', { listed: true, add: true, hide: false }),
+      servers: [one('many', { tools })],
+    }
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    act(() => page.querySelector<HTMLElement>('.yl-set__row')!.click())
+    expect(page.querySelectorAll('.f-mcp-tool')).toHaveLength(8)
+    const more = page.querySelector<HTMLElement>('.f-mcp-more')!
+    expect(more.textContent).toBe('32 more tools')
+    act(() => more.click())
+    expect(page.querySelectorAll('.f-mcp-tool')).toHaveLength(40)
   })
 
   it('brings its form into view: it opens at the end of a long list', () => {

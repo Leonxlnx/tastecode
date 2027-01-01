@@ -35,6 +35,7 @@ afterEach(async () => {
 })
 
 async function client(kind = 'local') {
+  vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
   vi.stubEnv('HARNESS_PHONE_PORT', '0')
   vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
   const accessToken = kind === 'headless' ? 'test' : undefined
@@ -356,6 +357,34 @@ it('only accepts computer-selected commands and HTTPS servers', async () => {
   expect(state.handled.join(' ')).not.toContain(marker)
 })
 
+it('turns a server added here on from the phone, with what it runs kept', async () => {
+  const { ask } = await paired()
+  const scope = { provider: 'codex', projectPath: os.tmpdir() }
+  state.projects.push({ path: scope.projectPath })
+  const entry = { scope: 'project', enabled: false, tools: [], resources: [] }
+  const transport = { type: 'http', url: 'https://mcp.example.invalid/mcp' }
+  vi.spyOn(Orchestrator.prototype, 'listMcpServers').mockResolvedValue({
+    capabilities: {},
+    servers: [
+      { ...entry, id: 'notion', displayName: 'Notion', added: true, transport },
+      // One of the agent's own, hidden in this project: the entry is only that mark.
+      { ...entry, id: 'theirs' },
+      { ...entry, id: 'mine', enabled: true, added: true, transport },
+    ],
+  } as never)
+  const list = (await ask('mcp.list', scope)).result as { servers: { id: string }[] }
+  // What "Turn On for This Project" and "Remove" send.
+  for (const { id } of list.servers)
+    expect(await ask('mcp.remove', { ...scope, serverId: id })).toHaveProperty('result')
+  expect(state.handled.filter((row) => row.startsWith('mcp.'))).toEqual([
+    'mcp.update(' +
+      JSON.stringify({ id: 'notion', enabled: true, displayName: 'Notion', transport }) +
+      ')',
+    'mcp.remove(theirs)',
+    'mcp.remove(mine)',
+  ])
+})
+
 it('allows a live person to set Until and stops checks by device', async () => {
   const { ask, host, phone } = await paired()
   const params = { threadId: 't', command: 'test' }
@@ -602,7 +631,7 @@ it('allows every RPC sent by mobile source, including bridge wrappers and native
   const root = path.resolve(import.meta.dirname, '../../mobile/src')
   const calls = new Set<string>()
   for (const name of await readdir(root, { recursive: true })) {
-    if (!/\.tsx?$/.test(name) || name.endsWith('.test.ts')) continue
+    if (!/\.tsx?$/.test(name) || /\.test(?:-support)?\.ts$/.test(name)) continue
     const code = await readFile(path.join(root, name), 'utf8')
     const source = ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true)
     function record(expr: import('typescript').Expression) {

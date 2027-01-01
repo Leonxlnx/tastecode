@@ -248,6 +248,10 @@ html[data-render='soft'] .yl-thread__scroll {
   margin: 0 auto;
   padding: 16px 0 28px;
   user-select: text;
+  /* The lines of the work stand 36 px apart, whatever they are: 28 px each, 8 px between those of
+     one stretch, and the column's gap less 3 px on both sides between others. */
+  --yl-line-gap: 8px;
+  --yl-line-in: 3px;
 }
 
 .yl-thread__col button {
@@ -445,7 +449,7 @@ html[data-render='soft'] .yl-thread__scroll {
   flex: none;
   /* In the column under the message being answered, as high as the turn's own line that takes its
      place when the turn ends. */
-  margin: -2px 0;
+  margin: calc(0px - var(--yl-line-in, 2px)) 0;
   animation: yl-step-in 220ms ease-out backwards;
   container: yl-now / inline-size scroll-state;
 }
@@ -512,17 +516,39 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-plan__head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
   height: 36px;
   padding: 0 12px 0 16px;
-  border-radius: 0;
-  font: 500 13px / 1 var(--font-ui);
+  /* The card's own, for the ring of the keyboard's focus: its corners were cut off. */
+  border-radius: inherit;
+  corner-shape: inherit;
+  color: var(--nd-text);
+  font: 500 13px / 18px var(--font-ui);
   text-align: left;
 }
 
-.yl-plan__title {
-  flex: none;
+/* One task alone: there is nothing to open. */
+.yl-plan__head:disabled {
+  cursor: default;
+}
+
+/* Opened it is the top of the card. */
+.yl-plan__head[aria-expanded='true'] {
+  border-radius: calc(var(--yl-r-panel) - 1px) calc(var(--yl-r-panel) - 1px) 0 0;
+}
+
+/* The task the agent is on, and its words while the next one takes their place. */
+.yl-plan__now {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  animation: yl-fade 200ms ease-out backwards;
+}
+
+.yl-plan__head > .yl-plan__mark {
   color: var(--nd-text);
 }
 
@@ -531,23 +557,6 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--nd-text-3);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
-}
-
-.yl-plan__current {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--nd-text-2);
-  font-weight: 400;
-  line-height: 18px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  opacity: 0;
-  transition: opacity 160ms ease;
-}
-
-.yl-plan__current[data-shown] {
-  opacity: 1;
 }
 
 .yl-plan__list {
@@ -594,6 +603,33 @@ html[data-render='soft'] .yl-thread__scroll {
     opacity: 0;
     translate: 0 4px;
   }
+}
+
+/* Under the card's line: a row each, so the card is as high with a task more done. They glide to
+   their places themselves (Flipping). */
+.yl-plan__others {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: clip;
+}
+
+.yl-plan__others .yl-plan__task {
+  padding: 4px 0;
+  animation: none;
+}
+
+/* What leaves goes up into the line over it: a picture of it here as well lay under the row that
+   glides into its place. */
+.yl-plan__others > .yl-still {
+  display: none;
+}
+
+.yl-plan__others .yl-plan__text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* The one the agent is on: the only one in full ink. */
@@ -681,7 +717,7 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* A turn the agent began by itself (a command it waited for has ended) has no message to stand
    apart with: its line keeps clear of the time and Copy that come up under the answer before it. */
-.yl-thread__col > * + * > .yl-work:first-child {
+.yl-thread__col > * + * > :is(.yl-work, .yl-thread__now):first-child {
   margin-top: 10px;
 }
 
@@ -1404,14 +1440,18 @@ html[data-render='soft'] .yl-thread__scroll {
   text-decoration-color: currentColor;
 }
 
+/* Each of its rows has the room over it that stands between two lines (--yl-line-gap), which goes
+   with the row as it folds; the box takes back what the first one has too much. With no row in
+   sight (a step that has just begun) it takes no room in the chat's column at all. */
 .yl-steps {
   display: flex;
   flex-direction: column;
-  margin: -2px -8px;
+  margin: calc(0px - var(--yl-line-in, 2px) - var(--yl-line-gap, 1px)) -8px
+    calc(0px - var(--yl-line-in, 2px));
 }
 
-:where(.yl-steps > .yl-acc > .yl-acc__inner) > .yl-tl {
-  margin-bottom: 1px;
+:where(.yl-steps > .yl-acc > .yl-acc__inner) > :is(.yl-tl, .yl-steps__sum) {
+  margin-top: var(--yl-line-gap, 1px);
 }
 
 /* A long list (LongRows.tsx) in boxes of about 20 rows, laid out as the rows alone would be. */
@@ -2164,7 +2204,7 @@ html[data-render='soft'] .yl-thread__scroll {
    this small line), and stay up under the newest turn, where a copy is most often wanted. */
 .yl-turn:is(:hover, :focus-within) .yl-turn__acts,
 .yl-thread__col > :hover > .yl-turn .yl-turn__acts,
-.yl-thread__col > :last-child > .yl-turn .yl-turn__acts {
+.yl-thread__col > [data-newest] > .yl-turn .yl-turn__acts {
   opacity: 1;
   pointer-events: auto;
 }
@@ -2286,7 +2326,13 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-work {
   display: flex;
   flex-direction: column;
-  margin: -2px -8px;
+  margin: calc(0px - var(--yl-line-in, 2px)) -8px;
+}
+
+/* While the turn goes on the working line is its line (Earlier.tsx), and what opens or folds up
+   stands right under that. With nothing in sight it takes no room. */
+.yl-work[data-under] {
+  margin-top: calc(var(--yl-line-in, 2px) - 14px);
 }
 
 /* What folds up in front of the reader keeps the look and the gaps it had in the column. */
@@ -2294,7 +2340,7 @@ html[data-render='soft'] .yl-thread__scroll {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 12px 8px 2px;
+  padding: 11px 8px 3px;
 }
 
 /* Already there when the work folds, or back in a long list: no step comes in again. */
@@ -2364,14 +2410,24 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--yl-warn);
 }
 
-/* A compaction (Compacting.tsx): a notice with a mark. It keeps its line from the moment it runs
-   until it says how it went; the words come in where the others stood. */
+/* A compaction (Compacting.tsx): one of the lines of the work, on the column's edge like them. It
+   keeps its line from the moment it runs until it says how it went; the words come in where the
+   others stood. Only while it runs has it a mark, in the chat hung into the margin as the working
+   line's is; the panel has no room there. */
 .yl-compact {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
+  gap: 8px;
   min-height: 28px;
+  margin: calc(0px - var(--yl-line-in, 2px)) 0;
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.yl-compact:is([data-live], [data-state='failed']) {
+  color: var(--nd-text-2);
 }
 
 .yl-compact__mark {
@@ -2380,21 +2436,25 @@ html[data-render='soft'] .yl-thread__scroll {
   place-items: center;
   width: 16px;
   height: 16px;
+  color: var(--nd-text);
+}
+
+.yl-thread__col .yl-compact__mark {
+  position: absolute;
+  top: 50%;
+  left: -24px;
+  translate: 0 -50%;
 }
 
 .yl-compact__words {
   min-width: 0;
 }
 
-.yl-compact .yl-now__time {
-  color: inherit;
-}
-
 .yl-compact[data-seen] {
   animation: yl-step-in 220ms ease-out backwards;
 }
 
-.yl-compact[data-seen]:not([data-live]) :is(.yl-compact__words, .yl-compact__mark > svg) {
+.yl-compact[data-seen]:not([data-live]) .yl-compact__words {
   animation: yl-fade 200ms ease-out backwards;
 }
 
@@ -2409,6 +2469,7 @@ html[data-render='soft'] .yl-thread__scroll {
   .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl,
   .yl-plan__task,
   .yl-plan__pop,
+  .yl-plan__now,
   .yl-q__line,
   .yl-q:not([data-done]),
   .yl-files,
@@ -5338,8 +5399,7 @@ html[data-render='soft'] .yl-thread__scroll {
   }
 }
 
-.yl-resume__card,
-.yl-limitc__card {
+.yl-resume__card {
   padding: 13px 16px 14px;
 }
 
@@ -5362,27 +5422,62 @@ html[data-render='soft'] .yl-thread__scroll {
   font-weight: 400;
 }
 
-.yl-limitc__card {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+.yl-limitc {
+  container: yl-limitc / inline-size;
 }
 
-.yl-limitc__mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  margin-top: 2px;
-  border-radius: 10px;
-  corner-shape: squircle;
-  background: rgb(var(--yl-warn-rgb) / 12%);
-  color: var(--yl-warn-2);
+/* The words stand at its foot, the logo at its right, as far from that edge as from top and foot. */
+.yl-limitc__card {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 14px 20px 14px 18px;
 }
 
 .yl-limitc__words {
+  flex: 1;
   min-width: 0;
+  padding-bottom: 3px;
+}
+
+.yl-limitc__left {
+  display: flex;
+  gap: 0.24em;
+  margin: 0 0 8px -1px;
+  color: var(--nd-text);
+  font: 560 34px / 40px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+
+.yl-limitc__left small {
+  margin-left: 0.08em;
+  font-size: 0.5em;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.yl-limitc .f-logodots {
+  flex: none;
+}
+
+@container yl-limitc (width < 460px) {
+  .yl-limitc__card {
+    gap: 14px;
+    padding-right: 16px;
+  }
+
+  .yl-limitc .f-logodots {
+    width: 84px;
+    height: 84px;
+  }
+}
+
+@container yl-limitc (width < 320px) {
+  .yl-limitc .f-logodots {
+    display: none;
+  }
 }
 
 /* It begins with a button, which stands as far from this side as the last one from the other. */
@@ -5732,19 +5827,19 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* An earlier answer's Copy and Fork take no room of their own (they come up under the pointer,
    over the gap before the next turn), so every turn ends the same distance from the next prompt.
-   The newest turn keeps its row, where they always show. */
-.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] {
+   The newest turn keeps its row, where they always show, also over what still runs (goes-on.css). */
+.yl-thread__col > :not([data-newest]) > .yl-turn[data-folded] {
   align-items: flex-start;
   height: 0;
   margin-bottom: 4px;
   overflow: visible;
 }
 
-.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] .yl-turn__acts {
+.yl-thread__col > :not([data-newest]) > .yl-turn[data-folded] .yl-turn__acts {
   margin-top: 0;
 }
 
-.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] > .yl-said-at {
+.yl-thread__col > :not([data-newest]) > .yl-turn[data-folded] > .yl-said-at {
   margin-top: 4px;
 }
 

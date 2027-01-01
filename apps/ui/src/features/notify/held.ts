@@ -6,15 +6,17 @@
 import type { NotificationState } from '@yolren/contracts'
 import { useCallback, useEffect, useState } from 'react'
 import { onFront } from './front'
-import { notificationState, testNotification, type Tried } from './system'
+import { notificationState, testNotification, type SentNote } from './system'
+import { solvedBy } from './tell'
 
 export function useHeldBack() {
   const [state, setState] = useState<NotificationState>('unknown')
-  const [tried, setTried] = useState<Tried | null>(null)
+  const [tried, setTried] = useState<SentNote | null>(null)
   useEffect(() => {
     let live = true
     const ask = () =>
       void notificationState(true).then((now) => {
+        solvedBy(now)
         if (!live) return
         setState(now)
         // What was said of the test is about how it was then.

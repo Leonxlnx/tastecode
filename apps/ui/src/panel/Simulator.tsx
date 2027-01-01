@@ -11,6 +11,7 @@ import {
 } from 'react'
 import type { SimAction, SimDevice, SimSettings } from '@yolren/contracts'
 import { ChoiceMenu } from '../ChoiceMenu'
+import { copyPng } from '../clipboard'
 import {
   createSimulator,
   listSimulators,
@@ -305,7 +306,7 @@ export function SimulatorPane({ active }: PaneProps) {
       const png = new Blob([done.data as BlobPart], { type: 'image/png' })
       picture = URL.createObjectURL(png)
       try {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+        await copyPng(done.data)
         copied = true
       } catch {}
     }

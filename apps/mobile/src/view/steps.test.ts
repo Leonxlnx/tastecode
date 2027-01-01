@@ -14,6 +14,8 @@ import {
   toolSteps,
 } from './steps'
 import { toolRows } from '../../../ui/src/engine/chat/items'
+import { doingOf } from '../../../ui/src/engine/chat/words'
+import { summary } from '../../../ui/src/chat/work-summary'
 import { workView } from './automation'
 import { agentList } from './changes'
 import { buildRows, rowView } from './thread'
@@ -39,6 +41,8 @@ function desktop(file: string, names: string[]) {
   new Function('exports', js)(result)
   return result
 }
+/** What the desktop says of a step under way, as the phone hears it. */
+const desktopDoing = (step: Item) => doingOf(toolRows(step.id, step, folder).at(-1)!, folder)
 const item = (id: string, fields: Partial<Item> = {}): Item => ({
   id,
   turnId: 't',
@@ -114,7 +118,6 @@ describe('desktop step wording', () => {
   })
 
   it('runs the same examples through both renderers', () => {
-    const summary = desktop('items.tsx', ['plural', 'summary']).summary!
     const time = desktop('store.ts', ['took']).took!
     for (const ms of [0, 1500, 59000, 60000, 199000, 2838000, 3600000, 87000000])
       expect(took(ms)).toBe(time(ms))
@@ -156,7 +159,7 @@ describe('desktop step wording', () => {
       item('other', { type: 'unknown' }),
     ]
     expect(didWhat(toolSteps(mixed, folder))).toBe(
-      'Read 1 file, wrote 1, edited 1, searched 1 time, ran 2 commands, went online 1 time, started 1 subagent, used 1 other tool',
+      'Read 1 file, wrote 1, edited 1, searched once, ran 2 commands, went online once, started 1 subagent, used 1 other tool, 1 failed',
     )
     // mirror.heard routes a check to the turn's results before the desktop counts tools.
     for (const turn of [
@@ -276,10 +279,10 @@ describe('desktop step wording', () => {
     ['P=~/Library/job.plist\nplutil -p "$P"', 'plutil -p "$P"'],
     ['env MODE="first pass" /bin/zsh -lc \'cd "My Folder" && npm test\'', 'npm test'],
     ['cmd.exe /d /s /c "cd /d C:\\repo && npm test"', 'npm test'],
-    ['export FLAG=one; cd src; PATH=$PATH rg --files | head', 'rg --files'],
-  ])('keeps shell setup inside the opened command for %s', (command, label) => {
+    ['export FLAG=one; cd src; PATH=$PATH rg --files | head', 'rg --files', 'Listing files'],
+  ])('keeps shell setup inside the opened command for %s', (command, label, doing?: string) => {
     const live = item('live', { status: 'started', command, text: 'result' })
-    expect(doingNow([live], folder)).toBe('Running ' + label)
+    expect(doingNow([live], folder)).toBe(doing ?? 'Running ' + label)
     expect(stepViews(live, folder)[0]).toMatchObject({ title: 'Run', detail: label, opens: true })
     expect(stepBody(live, 'live', folder)).toMatchObject({
       whole: command,
@@ -294,7 +297,7 @@ describe('desktop step wording', () => {
       type: 'tool_call',
       text: 'Bash\n{"command":"MODE=dev npm test","description":"Check the login form"}',
     })
-    expect(doingNow([live], folder, 'Running MODE=dev npm test')).toBe('Check the login form')
+    expect(doingNow([live], folder, desktopDoing(live))).toBe('Check the login form')
     expect(stepViews(live, folder)[0]).toMatchObject({
       title: 'Check the login form',
       detail: null,
@@ -308,9 +311,7 @@ describe('desktop step wording', () => {
 
   it('keeps the active command readable after a parallel read ends', () => {
     const live = item('slow', { status: 'started', command: 'MODE=sample; sleep 40' })
-    expect(doingNow([live, read], folder, 'Running MODE=sample; sleep 40')).toBe(
-      'Waiting 40 seconds',
-    )
+    expect(doingNow([live, read], folder, desktopDoing(live))).toBe('Waiting 40 seconds')
     expect(doingNow([live, read], folder, 'Check the setup')).toBe('Check the setup')
   })
 

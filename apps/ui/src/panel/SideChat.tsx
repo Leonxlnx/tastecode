@@ -60,6 +60,7 @@ import {
   wordsIn,
 } from '../features/answers/drafts'
 import { NO_AGENT } from '../engine/agents/words'
+import { PickedWords } from '../features/composer/pick-chip'
 import { keepDraft, keptDraft } from '../features/drafts/kept'
 import { deleteLater, openedAgain, undoDelete, useGoing } from '../features/sidechat/later'
 import { showsInPanel, showsInWindow } from '../features/sidechat/shown'
@@ -562,7 +563,7 @@ export function SideChatPane({
                     case 'user':
                       return (
                         <p key={item.id} className="yl-msg yl-msg--you" style={style}>
-                          {wordsOf(item)}
+                          <PickedWords text={wordsOf(item)} />
                         </p>
                       )
                     case 'text':
@@ -583,7 +584,7 @@ export function SideChatPane({
                         </div>
                       )
                     case 'notice':
-                      return <Notice key={item.id} item={item} />
+                      return <Notice key={item.id} item={item} chat={chat.id} />
                     case 'compact':
                       return (
                         <Compacting

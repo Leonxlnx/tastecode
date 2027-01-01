@@ -1,22 +1,37 @@
-/** Settings › Appearance › Background: a picture of the person's own, and how it lies behind the app. */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+/**
+ * Settings › Appearance › Background: what lies behind the app, and how. Switched on it is the clouds at
+ * once; a picture of the person's own is one press away, and back.
+ */
+import { useEffect, useRef, useState } from 'react'
+import { Toggle } from '../../Settings'
 import { Choose, Heading, SettingRow, Sign } from '../../settings/parts'
-import { BlurIcon, DimIcon, PictureRowIcon, WhereIcon } from '../../settings/RowIcons'
+import { BlurIcon, DimIcon, FrameIcon, PictureRowIcon, WhereIcon } from '../../settings/RowIcons'
+import { GlassSetting } from '../glass/GlassSetting'
 import { Range } from '../home/Range'
 import { FocusPick, FocusSaid } from './FocusPick'
 import { PictureError } from './picture'
 import {
+  backdropView,
   editBackdrop,
-  removeBackdrop,
+  kindOf,
+  removeOwn,
   setBackdrop,
+  showKind,
+  switchBackdrop,
   takePicture,
   useBackdrop,
+  type Kind,
   type Where,
 } from './store'
 
 const WHERE: { id: Where; label: string }[] = [
   { id: 'start', label: 'New chat' },
   { id: 'app', label: 'Everywhere' },
+]
+
+const KINDS: { id: Kind; label: string }[] = [
+  { id: 'clouds', label: 'Clouds' },
+  { id: 'own', label: 'Your own' },
 ]
 
 const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
@@ -72,11 +87,10 @@ function useHandedOver(take: (files: FileList) => void): boolean {
 }
 
 export function BackgroundSetting({ onChange }: { onChange: (where: Where) => void }) {
-  const { backdrop, preview, url, lost } = useBackdrop()
+  const { backdrop, preview, url, lost, hasOwn } = useBackdrop()
   const [error, setError] = useState('')
   const [opening, setOpening] = useState(false)
   const file = useRef<HTMLInputElement>(null)
-  const choose = useRef<HTMLButtonElement>(null)
   const sheet = useRef<HTMLDivElement>(null)
   const run = useRef(0)
 
@@ -88,7 +102,7 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
     setOpening(true)
     try {
       await takePicture(picked, () => mine === run.current)
-      if (mine === run.current) onChange(backdrop?.where ?? 'start')
+      if (mine === run.current) onChange(backdropView().backdrop!.where)
     } catch (failed) {
       if (mine === run.current) {
         setError(
@@ -104,23 +118,24 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
   const over = useHandedOver((files) => void take(files))
   useEffect(editBackdrop, [])
 
+  /** Something else is wanted now: a picture that is still being opened comes too late. */
+  const instead = (change: () => void) => {
+    run.current++
+    setOpening(false)
+    setError('')
+    change()
+    onChange((backdropView().backdrop ?? backdrop)?.where ?? 'start')
+  }
+  const choose = () => file.current?.click()
+  const kind = backdrop && kindOf(backdrop)
   const src = preview ?? url
-  const there = backdrop && src && !lost
-  const said: ReactNode = over ? (
-    'Let go to use this picture'
-  ) : opening ? (
-    'Opening it…'
-  ) : error ? (
-    <span role="alert">{error}</span>
-  ) : undefined
-  const button = (label: string) => (
-    <button
-      ref={choose}
-      type="button"
-      className="yl-set__btn"
-      disabled={opening}
-      onClick={() => file.current?.click()}
-    >
+  const said = over
+    ? 'Let go to use this picture'
+    : opening
+      ? 'Opening it…'
+      : error || (lost ? 'The picture is gone. Choose it again.' : undefined)
+  const button = (label: string, press: () => void) => (
+    <button type="button" className="yl-set__btn" disabled={opening} onClick={press}>
       {label}
     </button>
   )
@@ -130,14 +145,24 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
     <>
       <Heading title="Background" />
       <div ref={sheet} className="yl-set__sheet f-ground" data-over={over || undefined}>
-        {there ? (
+        <Toggle
+          icon={<PictureRowIcon />}
+          label="Picture behind the app"
+          info="Clouds, or a picture of your own"
+          {...(said && !backdrop ? { detail: said } : {})}
+          on={!!backdrop}
+          onChange={(on) => instead(() => switchBackdrop(on))}
+        />
+        {backdrop && (
           <>
             <div className="yl-set__option f-ground__picture" data-big="">
               <Sign>
-                <PictureRowIcon />
+                <FrameIcon />
               </Sign>
               <span className="yl-set__words">
-                <span className="yl-set__label">Your own picture</span>
+                <span className="yl-set__label">
+                  {kind === 'clouds' ? 'Clouds' : 'Your own picture'}
+                </span>
                 <span className="yl-set__about">
                   {said ??
                     (backdrop.soft ? (
@@ -147,22 +172,24 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
                     ))}
                 </span>
                 <span className="f-ground__acts">
-                  {button('Change')}
-                  <button
-                    type="button"
-                    className="yl-set__btn"
-                    onClick={() => {
-                      run.current++
-                      setError('')
-                      removeBackdrop()
-                      requestAnimationFrame(() => choose.current?.focus())
-                    }}
-                  >
-                    Remove
-                  </button>
+                  <Choose<Kind>
+                    label="Which picture"
+                    value={kind!}
+                    options={KINDS}
+                    // There is none of their own yet: choosing it is choosing the file.
+                    onChange={(next) =>
+                      next === 'own' && !hasOwn ? choose() : instead(() => showKind(next))
+                    }
+                  />
+                  {kind === 'own' && (
+                    <span>
+                      {button('Change', choose)}
+                      {button('Remove', () => instead(removeOwn))}
+                    </span>
+                  )}
                 </span>
               </span>
-              <FocusPick backdrop={backdrop} src={src} />
+              {src && !lost && <FocusPick backdrop={backdrop} src={src} />}
             </div>
             <SettingRow
               icon={<WhereIcon />}
@@ -212,15 +239,11 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
               />
             </SettingRow>
           </>
-        ) : (
-          <SettingRow
-            icon={<PictureRowIcon />}
-            label="Your own picture"
-            detail={said ?? (lost ? 'The picture is gone. Choose it again.' : undefined)}
-            info="Drop one here, paste it or choose a file"
-          >
-            {button('Choose')}
-          </SettingRow>
+        )}
+        {error && (
+          <span className="yl-sr" role="alert">
+            {error}
+          </span>
         )}
         <input
           ref={file}
@@ -234,6 +257,7 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
           }}
         />
       </div>
+      <GlassSetting covered={backdrop?.where === 'app' && !lost} onChange={() => onChange('app')} />
     </>
   )
 }

@@ -41,6 +41,8 @@ export class HostProfileError extends Error {
 
 const HostConfigSchema = z.object({
   address: z.string().refine(isDeviceAddress),
+  /** Every private address this computer has; `address` is then the best of them at the start. */
+  auto: z.boolean().optional(),
   port: z.number().int().min(1).max(65_535),
   name: z.string().refine(isName),
   /** Real paths, so that a link cannot lead a later start to another folder. */
@@ -152,9 +154,17 @@ export function parseHostStart(args: string[], saved?: HostConfig): HostStart {
     given.set(flag, [...(earlier ?? []), value])
   }
 
+  const listen = given.get('--listen')?.[0]
+  const wanted = listen ?? (saved?.auto ? 'auto' : saved?.address) ?? 'auto'
+  const found = chooseAddress(wanted)
+  const local = found.startsWith('127.')
+  // Started before its network is up, as after a reboot: it waits for it.
+  const waits = local && wanted === 'auto' && saved?.auto === true
   return {
     config: {
-      address: chooseAddress(given.get('--listen')?.[0] ?? saved?.address ?? 'auto'),
+      address: waits ? saved.address : found,
+      // Never had a network to be reached on: it stays on this computer alone.
+      ...(wanted === 'auto' && (waits || !local) ? { auto: true } : {}),
       port: choosePort(given.get('--port')?.[0]) ?? saved?.port ?? DEFAULT_PORT,
       name: chooseName(given.get('--name')?.[0]) ?? saved?.name ?? computerName(),
       projects: chooseProjects(given.get('--project'), saved?.projects),

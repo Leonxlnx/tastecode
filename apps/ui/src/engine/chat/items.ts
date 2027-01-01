@@ -22,7 +22,7 @@ import { servedPage } from './served'
 import { withoutT3Marks } from './t3-text'
 import { fileMark } from './voice-messages'
 import { plainName } from '../../features/work/names'
-import { HOME_WORDS, TOOL, turnSiteOf } from './words'
+import { HOME_WORDS, notKeptWords, TOOL, turnSiteOf } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
 export type TextRow = Extract<ChatItem, { kind: 'text' }>
@@ -223,6 +223,10 @@ function ownToolWords(
       return words('other', TOOL.computerKey, oneLine(str(fields['keys']), 60))
     case 'computer_scroll':
       return words('other', TOOL.computerScroll, point)
+    case 'ping_user':
+      return words('other', TOOL.ping, oneLine(str(fields['message']), 160))
+    case 'remember':
+      return words('other', TOOL.remember, oneLine(str(fields['text']), 160))
     case 'app_read':
       return words('read', TOOL.appRead)
     case 'app_change':
@@ -499,6 +503,8 @@ export function describe(
       return { tool: 'other', title: TOOL.plan, ...some(oneLine(str(fields['plan']), 120)) }
     case 'TodoWrite':
       return { tool: 'other', title: TOOL.todos }
+    case 'ping_user':
+      return { tool: 'other', title: TOOL.ping, ...some(oneLine(str(fields['message']), 160)) }
     case 'plan_file':
       return { tool: 'other', title: TOOL.planFile, ...some(baseName(str(fields['file_path']))) }
   }
@@ -635,6 +641,43 @@ function appUndo(
   )
     return { undo: { key: changed.key, value: before } }
   return {}
+}
+
+/** The server's answer where it kept nothing, in the agent's log as text or within data. */
+const NOT_KEPT = /\bNot kept: ([^"\n\\]+)/
+/** It was there before, so the server wrote no line in the chat. */
+const KEPT_BEFORE = /\\*"already\\*"\s*:\s*true/
+
+const isRemember = (item: Item): boolean =>
+  item.type === 'tool_call' &&
+  // Read for every step: most are told apart without taking them to pieces.
+  /remember\b/.test(item.text?.slice(0, 80) ?? '') &&
+  ownToolName(parseToolCall(item.text).name) === 'remember'
+
+/** A `remember` that is at work or kept something: the line in the chat says what, with Undo, and
+    the step has nothing to add to it. */
+export const keepsQuietly = (item: Item): boolean =>
+  item.status !== 'failed' &&
+  isRemember(item) &&
+  !NOT_KEPT.test(item.text!) &&
+  !KEPT_BEFORE.test(item.text!)
+
+/** A `remember` that kept nothing says why in a few words, not in those the agent got. */
+function rememberRow(row: ToolRow, item: Item, call: ReturnType<typeof parseToolCall>): ToolRow {
+  if (ownToolName(call.name) !== 'remember') return row
+  const { output: _, cut: __, ...rest } = row
+  if (KEPT_BEFORE.test(item.text ?? '')) return { ...rest, title: TOOL.rememberedBefore }
+  const why = NOT_KEPT.exec(item.text ?? '')?.[1]
+  if (!why) return row
+  const text = Array.isArray(call.args) ? '' : str(call.args?.['text'])
+  return {
+    ...rest,
+    // Its title says it already: no "Failed" behind the reason.
+    state: 'done',
+    title: TOOL.notRemembered,
+    detail: notKeptWords(why.trim()),
+    ...(text ? { full: text } : {}),
+  }
 }
 
 const stateOf = (item: Item): ToolRow['state'] =>
@@ -816,7 +859,7 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
     // Some name what they look at after the call, where its answer stands.
     const named =
       said.title === TOOL.picture && !said.detail && /^[^\n]{1,120}$/.test(call.output ?? '')
-    return {
+    const row: ToolRow = {
       id,
       kind: 'tool',
       name: call.name,
@@ -826,6 +869,7 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
       ...(named ? {} : (said.tool === 'run' ? clipEnd : clip)(call.output)),
       ...appUndo(call.name, item.text, item.status),
     }
+    return rememberRow(row, item, call)
   }
   return {
     id,

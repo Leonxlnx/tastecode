@@ -4,16 +4,16 @@
  * and every agent of it loads them. Its page calls them by the agent's own name and says who
  * else gets them.
  */
-import type { Agent, ToolAgent } from '@yolren/contracts'
+import type { ToolAgent } from '@yolren/contracts'
 import { useAgents } from '../../agents'
 import { parseSourceId } from '../../engine/core/sources'
 
 type Shown = { agents: ToolAgent[]; agent: string }
 
 /** Whether an agent's chats load what is kept for `kept` (a `ToolAgent`'s id). */
-const loads = (agent: Agent, kept: string) => {
-  if (agent.id === kept) return true
-  const ref = parseSourceId(agent.id)
+export const loads = (agent: string, kept: string) => {
+  if (agent === kept) return true
+  const ref = parseSourceId(agent)
   return ref?.agent !== undefined && ref.provider === kept
 }
 
@@ -28,7 +28,7 @@ export function useToolsOf(state: Shown | null, only: string | undefined) {
     name: page.name,
     others: kept
       ? agents
-          .filter((one) => one !== page && one.installed !== false && loads(one, kept))
+          .filter((one) => one !== page && one.installed !== false && loads(one.id, kept))
           .map((one) => one.name)
       : [],
     /** Why there is nothing to show on this page: nobody else's stand in for its own. */

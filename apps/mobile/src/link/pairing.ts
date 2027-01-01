@@ -165,12 +165,36 @@ export function savePairing(pairing: Pairing): void {
   TasteLink.writePairing(JSON.stringify({ ...pairing, others }))
 }
 
-/** The last address that worked first, then the rest in the computer's order. */
-export function orderedHosts(pairing: Pairing): string[] {
+/** An address on the person's Tailscale network; every other one is on the local network. */
+export function isTailnetHost(host: string): boolean {
+  const [first, second] = host.split('.').map(Number)
+  return first === 100 && second !== undefined && second >= 64 && second <= 127
+}
+
+/**
+ * What to keep of a computer's addresses: the one in use, all it names now, and its last
+ * Tailscale one. That one hardly ever changes, and a computer whose Tailscale is off for a
+ * moment would otherwise be out of reach from everywhere but home.
+ */
+export function knownHosts(inUse: string, named: readonly string[], before: readonly string[]) {
+  const all = [...new Set([inUse, ...named])].slice(0, 16)
+  const last = before.find(isTailnetHost)
+  return all.some(isTailnetHost) || !last ? all : [...all.slice(0, 15), last]
+}
+
+/**
+ * The addresses in the order to try them. On Wi-Fi the local network leads and Tailscale
+ * follows; on mobile data only Tailscale can lead. Within each the address that worked last
+ * comes first. `lead` is the one that worked on this very network, ahead of them all.
+ */
+export function orderedHosts(
+  pairing: Pairing,
+  { away = false, lead }: { away?: boolean; lead?: string | undefined } = {},
+): string[] {
   const { lastHost, hosts } = pairing
-  return lastHost && hosts.includes(lastHost)
-    ? [lastHost, ...hosts.filter((host) => host !== lastHost)]
-    : hosts
+  const rank = (host: string) =>
+    host === lead ? 0 : (isTailnetHost(host) === away ? 2 : 4) + (host === lastHost ? 0 : 1)
+  return [...hosts].sort((a, b) => rank(a) - rank(b))
 }
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'

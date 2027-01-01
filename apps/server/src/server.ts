@@ -66,6 +66,7 @@ import { projectScripts } from './terminal-scripts.js'
 import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
 import { AppCommandCoordinator } from './app-commands.js'
+import { Pings } from './pings.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
 import { limitWindowFull } from './limit-reset.js'
 import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
@@ -107,7 +108,7 @@ import {
   type PhoneLinkSocket,
 } from './phone-access.js'
 import { phoneSnapshot } from './phone-transport.js'
-import { retirePhoneHeaders, savePhoneServer } from './settings-phone.js'
+import { retirePhoneHeaders, savePhoneServer, switchedOn } from './settings-phone.js'
 import { inventoryId, phoneResult } from './push-alerts-phone.js'
 import {
   readCredential,
@@ -174,7 +175,13 @@ import {
   SimulatorMcpServer,
 } from './simulator/mcp.js'
 import { unlistCheckoutProjects } from './checkout-owner.js'
-import { addProjectFolder, ProviderHistory, withOpenTurn } from './provider-history.js'
+import { MemoryBook } from './memories.js'
+import {
+  addProjectFolder,
+  ProjectFolders,
+  ProviderHistory,
+  withOpenTurn,
+} from './provider-history.js'
 import { createThemeTools } from './theme-tools.js'
 import { ThemeLibrary } from './themes.js'
 import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
@@ -517,6 +524,8 @@ export function startServer(
   const appCommands = new AppCommandCoordinator<ClientSocket>((socket, command) =>
     push.send(socket, 'app.command', command),
   )
+  // An agent calls its person: the app's own tool ping_user, or one of the agent's own.
+  const pings = new Pings((threadId, ping) => appCommands.ping(threadId, ping))
 
   // A port clash is the most likely startup failure — a previous run that did
   // not shut down cleanly. An unhandled 'error' event crashes the process with
@@ -626,6 +635,12 @@ export function startServer(
           onServers: () => void orchestrator.ownBrowserChanged(),
         })
       : undefined
+  const memories = new MemoryBook({
+    store,
+    project: (folder) => new ProjectFolders(store).project(folder) ?? folder,
+    folderGone: (projectPath) => projectFolders.folderMissing(resolveWorkspacePath(projectPath)),
+    changed: (list) => push.broadcast('memories.changed', list),
+  })
   const orchestrator = new Orchestrator(store, {
     onEvent: (threadId, event, seq, serializedEvent) => {
       if (event.type === 'item.delta') streamQuiet.noteDelta()
@@ -648,6 +663,7 @@ export function startServer(
       }
       if (event.type === 'turn.started') phoneRequests.newTurn(threadId)
       noteScheduledTurn(threadId, event)
+      pings.heard(threadId, event)
       if (serializedEvent === undefined) {
         push.broadcast('thread.event', { threadId, event, seq })
       } else {
@@ -657,6 +673,7 @@ export function startServer(
     onSideEvent: (threadId, event, seq, serializedEvent) => {
       if (event.type === 'item.delta') streamQuiet.noteDelta()
       if (event.type === 'turn.started') phoneRequests.newTurn(threadId)
+      pings.heard(threadId, event)
       if (serializedEvent === undefined) {
         push.broadcast('sideChat.event', { threadId, event, seq })
       } else {
@@ -683,6 +700,7 @@ export function startServer(
       change: (caller, change, signal) => appCommands.change(caller.threadId, change, signal),
       themes: createThemeTools(themes, appCommands),
     },
+    ping: (threadId, ping) => pings.ping(threadId, ping),
     ...(deviceWindow && !options.deviceWorker
       ? {
           fleetTools: {
@@ -724,6 +742,8 @@ export function startServer(
               : `Computer use works only in the ${PRODUCT_NAME} desktop app. Continue without it.`,
         }),
     onComputerUseChanged: (status) => push.broadcast('computerUse.changed', status),
+    // A computer that only works for another has no list of its own person.
+    ...(options.deviceWorker ? {} : { memories }),
     ...(ownBrowser ? { ownBrowser } : {}),
     simulatorAgent: {
       serverId: SIMULATOR_MCP_SERVER_ID,
@@ -928,8 +948,18 @@ export function startServer(
         .projects()
         // A chat's own folder is made again when its chat needs it (as a send does).
         .filter((project) => !isChatFolder(chatFolders, project.path))
-        .map((project) => ({ path: project.path, folder: resolveWorkspacePath(project.path) })),
-    onChange: () => announceListChange(),
+        .map((project) => ({ path: project.path, folder: resolveWorkspacePath(project.path) }))
+        // What is remembered stays when its project is taken off the list.
+        .concat(
+          memories
+            .folders()
+            .filter((folder) => store.project(folder) === undefined)
+            .map((folder) => ({ path: folder, folder: resolveWorkspacePath(folder) })),
+        ),
+    onChange: () => {
+      announceListChange()
+      memories.foldersChanged()
+    },
   })
   /** Lets a client that holds the list apply what changed instead of reading it again. */
   const listRevisions = createProjectListRevisions({
@@ -1370,7 +1400,10 @@ export function startServer(
   // chats: reading those takes minutes on some computers.
   startWork.add('tidying worktrees', () => orchestrator.recoverWorktrees())
   startWork.add('taking checkouts off the project list', () => {
-    if (unlistCheckoutProjects(store)) announceListChange()
+    if (!unlistCheckoutProjects(store)) return
+    announceListChange()
+    // What was remembered for such a checkout holds for its project now.
+    memories.foldersChanged()
   })
   // Turns that moving an imported chat to another provider hid in builds up to 0.5.1. Before
   // the saved chats are read, which goes by the same rows, and before replaced ones are removed.
@@ -1668,6 +1701,8 @@ export function startServer(
   const phoneKeyCredential = `phone-link.server-key.${createHash('sha256').update(databasePath).digest('hex').slice(0, 12)}`
   const fleetKey =
     'paired-devices.' + createHash('sha256').update(databasePath).digest('hex').slice(0, 20)
+  // Tests keep the phone and device listeners on loopback; others need this computer's networks.
+  const linkHost = process.env['HARNESS_PHONE_HOST']
   const fleet = deviceWindow
     ? FleetService.open({
         workerOnly: !!options.deviceWorker,
@@ -1680,6 +1715,7 @@ export function startServer(
           ...store.projects(),
           ...store.worktrees().map((tree) => ({ path: tree.path, name: tree.branch })),
         ],
+        ...(linkHost ? { addresses: () => [linkHost] } : {}),
         keys: {
           get() {
             try {
@@ -1752,6 +1788,7 @@ export function startServer(
       write: (value) => writeCredential(phoneKeyCredential, value),
     },
     port: Number(process.env['HARNESS_PHONE_PORT'] ?? DEFAULT_PHONE_PORT),
+    ...(linkHost ? { host: linkHost } : {}),
     onConnection: (link: PhoneLinkSocket) => {
       phoneLinks.add(link)
       acceptConnection(link, (message, closed) => {
@@ -2273,6 +2310,7 @@ export function startServer(
           serverVersion: SERVER_VERSION,
           protocolVersion: PROTOCOL_VERSION,
           platform: process.platform,
+          ...(phoneLinks.has(socket) ? { hosts: phoneAccess.hosts() } : {}),
         }
 
       case 'system.panicStop':
@@ -2630,8 +2668,13 @@ export function startServer(
 
       case 'mcp.remove': {
         const p = parseParams(method, params)
-        orchestrator.removeMcpServer(p.provider, p.projectPath, await serverIdFor(p, p.serverId))
-        retirePhoneHeaders(replacedServer)
+        const serverId = await serverIdFor(p, p.serverId)
+        const on = replacedServer && switchedOn(replacedServer)
+        if (on) orchestrator.updateMcpServer(p.provider, p.projectPath, on)
+        else {
+          orchestrator.removeMcpServer(p.provider, p.projectPath, serverId)
+          retirePhoneHeaders(replacedServer)
+        }
         return {}
       }
 
@@ -4327,6 +4370,20 @@ export function startServer(
         savedPrompts.remove(parseParams(method, params).id)
         return {}
 
+      case 'memories.list':
+        return memories.list()
+
+      case 'memories.save':
+        return memories.save(parseParams(method, params))
+
+      case 'memories.remove':
+        memories.remove(parseParams(method, params).id)
+        return {}
+
+      case 'memories.setOn':
+        memories.setOn(parseParams(method, params).on)
+        return {}
+
       case 'schedules.list':
         return { schedules: schedules.list() }
 
@@ -4502,6 +4559,7 @@ export function startServer(
       const windowsClosed = new Promise<void>((resolve) => wss.close(() => resolve()))
       for (const socket of wss.clients) socket.terminate()
       alerts.close()
+      pings.close()
       await phoneAccess.close().catch(() => undefined)
       simulatorProxy.close()
       simulatorMcp.clear()

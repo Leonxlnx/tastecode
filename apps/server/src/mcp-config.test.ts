@@ -116,6 +116,53 @@ describe('project MCP config', () => {
     ).toEqual([])
   })
 
+  it('keeps a switched-off server of its own where an older build leaves it alone', () => {
+    const { project, location, store } = setup()
+    const transport = {
+      type: 'stdio' as const,
+      command: 'node',
+      args: ['C:\\My Tools\\server.mjs'],
+    }
+    store.add('claude-code', project, { id: 'on', enabled: true, transport })
+    store.add('claude-code', project, { id: 'mine', enabled: true, transport })
+    store.add('claude-code', project, { id: 'its-own', enabled: false })
+    store.update('claude-code', project, { id: 'mine', enabled: false, transport })
+
+    // An older build hands every entry of the provider's block on, where `enabled: false` asks
+    // the provider to hide one of its own; Claude Code can't, and its chats would not start.
+    const saved = JSON.parse(readFileSync(location, 'utf8'))
+    const [blocks] = Object.values<Record<string, object>>(saved.projects)
+    expect(Object.keys(blocks!['claude-code']!)).toEqual(['on', 'its-own'])
+    expect(blocks!['claude-code:off']).toEqual({ mine: { id: 'mine', enabled: false, transport } })
+
+    const list = () => new McpConfigStore(location).list('claude-code', project)
+    expect(list()).toEqual([
+      { id: 'on', enabled: true, transport },
+      { id: 'its-own', enabled: false },
+      { id: 'mine', enabled: false, transport },
+    ])
+
+    // Added again there under the same name, which that build puts behind the block it kept.
+    const added = { id: 'mine', enabled: true, transport: { ...transport, command: 'bun' } }
+    const [key] = Object.keys(saved.projects)
+    const { 'claude-code': own, ...kept } = blocks!
+    const older = {
+      ...saved,
+      projects: { [key!]: { ...kept, 'claude-code': { ...own, mine: added } } },
+    }
+    writeFileSync(location, JSON.stringify(older))
+    expect(list().filter((server) => server.id === 'mine')).toEqual([added])
+
+    // Switched on again it is back among the others, and the block is gone.
+    store.update('claude-code', project, { id: 'mine', enabled: true, transport })
+    expect(readFileSync(location, 'utf8')).not.toContain(':off')
+    expect(list().find((server) => server.id === 'mine')).toEqual({
+      id: 'mine',
+      enabled: true,
+      transport,
+    })
+  })
+
   it('leaves the active file in place when a repairing save fails', () => {
     const { project, location, store } = setup()
     mkdirSync(path.dirname(location))

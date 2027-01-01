@@ -116,13 +116,14 @@ const draw = () =>
 const inSight = (el: Element) => !el.closest('.yl-acc:not([data-open])')
 /** The lines and texts of the column that can be seen, in order. */
 const lines = () =>
-  [...page.querySelectorAll('.yl-thread__col :is(.yl-tl__row, .yl-say)')]
+  [...page.querySelectorAll('.yl-thread__col :is(.yl-now__did, .yl-tl__row, .yl-say)')]
     .filter(inSight)
     .map((el) => el.textContent)
 const line = (words: string) => {
-  const found = [...page.querySelectorAll<HTMLButtonElement>('.yl-thread__col .yl-tl__row')].find(
-    (el) => inSight(el) && el.textContent!.startsWith(words),
+  const all = page.querySelectorAll<HTMLButtonElement>(
+    '.yl-thread__col :is(.yl-now__did, .yl-tl__row)',
   )
+  const found = [...all].find((el) => inSight(el) && el.textContent!.startsWith(words))
   if (!found) throw new Error(`no line "${words}" in ${JSON.stringify(lines())}`)
   return found
 }
@@ -215,9 +216,9 @@ describe('a turn under way', () => {
     await state('running')
     await history(WORK)
     await draw()
-    const open = 'Earlier · 3 steps'
+    const open = '· 3 steps'
     expect(lines()).toEqual([open, 'It reads the values too late.', 'Runpnpm typecheck'])
-    await press('Earlier')
+    await press(open)
     await press('Read 1 file')
     const opened = lines()
     expect(opened).toHaveLength(8)
@@ -278,21 +279,16 @@ describe('a turn under way', () => {
       expect(document.getSelection()!.toString()).toBe('It reads the values too late.')
       document.getSelection()!.removeAllRanges()
       await pass()
-      expect(lines()).toEqual(['Earlier · 4 steps', 'Now the tests.'])
+      expect(lines()).toEqual(['· 4 steps', 'Now the tests.'])
 
       await event({ item: ran('s5', 'pnpm test', { output: '3 passed' }) })
       await press('Runpnpm test')
       await event({ item: said('x4', 'All of them pass.') })
       await pass()
-      expect(lines()).toEqual([
-        'Earlier · 4 steps',
-        'Now the tests.',
-        'Runpnpm test',
-        'All of them pass.',
-      ])
+      expect(lines()).toEqual(['· 4 steps', 'Now the tests.', 'Runpnpm test', 'All of them pass.'])
       bottom = 0
       await pass()
-      expect(lines()).toEqual(['Earlier · 5 steps', 'All of them pass.'])
+      expect(lines()).toEqual(['· 5 steps', 'All of them pass.'])
     } finally {
       spies.forEach((spy) => spy.mockRestore())
       document.getSelection()!.removeAllRanges()

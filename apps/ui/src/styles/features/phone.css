@@ -1,46 +1,9 @@
 /* ---------- Phone (settings/Phone.tsx) ----------
    Settings › Phone, built from Settings' own sheets, rows and tray (desktop.css). What's new
-   here: the row saying where phones reach this computer, the pairing code unfolded in the
+   here: the pairing code unfolded in the
    tray (the QR code on its white square beside what to do, as GitHub's sign-in code sits in
    its tray), and the line saying why something didn't happen. TasteCode's, not Luneri's:
    every class is f-phone-*, every value one of his (his tokens, his sizes, his curves). */
-
-/* Where phones reach this computer: laid out like a setting's row (its name, a second line),
-   the addresses at its end where a switch would be. Nothing to press: no hover card. */
-.f-phone-reach {
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding: 9px 12px 10px 14px;
-}
-
-.f-phone-hosts {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-  max-width: 100%;
-  margin-left: auto;
-  padding-top: 1px;
-}
-
-/* An address: what kind it is, quiet, then the address itself. */
-.f-phone-host {
-  display: flex;
-  max-width: 100%;
-  align-items: baseline;
-  gap: 8px;
-  color: var(--nd-text-3);
-  font: 400 12px / 16px var(--font-ui);
-}
-
-.f-phone-host code {
-  color: var(--nd-text);
-  font: 400 12px / 16px var(--font-mono);
-  overflow-wrap: anywhere;
-  user-select: text;
-}
 
 /* Why something didn't happen: a line in the error colour under what failed. In a card it
    lines up with a setting's name; under the tray's row with the row's words. */
@@ -107,17 +70,15 @@
   padding-top: 4px;
 }
 
+.f-phone-words > p {
+  margin: 0;
+}
+
 .f-phone-about {
   max-width: 46ch;
-  margin: 0;
   color: var(--nd-text-2);
   font: 400 12px / 16px var(--font-ui);
   text-wrap: pretty;
-}
-
-.f-phone-about b {
-  color: var(--nd-text);
-  font-weight: 500;
 }
 
 .f-phone-left {
@@ -126,10 +87,6 @@
 
 .f-phone-confirm {
   overflow-wrap: anywhere;
-}
-
-.f-phone-reach .yl-set__words {
-  flex: 1 1 220px;
 }
 
 @media (prefers-reduced-motion: reduce) {

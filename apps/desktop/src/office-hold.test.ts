@@ -13,7 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnCli } from '@harness/proc'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   ancestry,
   holdEndText,
@@ -52,6 +52,22 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
   let folder: string
   let file: string
   const stream = () => `${file}:Zone.Identifier`
+
+  // The first PowerShell on a computer that just started can take longer than the app waits for the
+  // helper. That one is taken here, so no test is judged by it.
+  beforeAll(async () => {
+    const cold = path.join(
+      await realpath(await mkdtemp(path.join(os.tmpdir(), 'office-hold-'))),
+      'cold.docx',
+    )
+    await writeFile(cold, 'the document')
+    await writeFile(`${cold}:Zone.Identifier`, MARK)
+    for (let tries = 0; tries < 3; tries++) {
+      const hold = await holdForOffice(cold, script, never)
+      hold?.release()
+      if (hold) break
+    }
+  }, 60000)
 
   beforeEach(async () => {
     dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'office-hold-')))

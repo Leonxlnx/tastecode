@@ -263,6 +263,14 @@ test('releases upload only the EXE and one DMG per Mac architecture with verifie
   }
 })
 
+// electron-builder leaves a DMG unsigned unless told otherwise. Gatekeeper rejects an unsigned
+// DMG (`spctl --assess --type open --context context:primary-signature`: no usable signature)
+// even when the app inside it is notarized; 0.5.1's DMGs were signed.
+test('Mac DMGs are signed like the app inside them', async () => {
+  const desktop = JSON.parse(await readFile(path.join(desktopDirectory, 'package.json'), 'utf8'))
+  assert.equal(desktop.build.dmg.sign, true)
+})
+
 test('unsafe cross-platform filenames are rejected', () => {
   for (const name of [
     '../secret',

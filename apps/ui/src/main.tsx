@@ -14,6 +14,7 @@ import { startResumes } from './chat/resumeWatch'
 import { startRenderMark } from './engine/core/render'
 import { startAppAnswers } from './features/appctl/answer'
 import { startBackdrop } from './features/backdrop/store'
+import { startGlass } from './features/glass/store'
 import { startDeviceNews } from './features/notify/devices'
 import { startThemes } from './features/themes/store'
 import { startCloseSide } from './features/tabs/closeSide'
@@ -30,8 +31,9 @@ document.documentElement.dataset['platform'] = window.yolren?.platform ?? 'web'
 document.documentElement.dataset['material'] = window.yolren?.material ?? 'none'
 startTheme()
 startThemes()
-// The person's own picture behind the page, over the theme's colours.
+// The clouds or the person's own picture behind the page, over the theme's colours, or the window as glass.
 startBackdrop()
+startGlass()
 // The side tabs' close buttons are on, before anything is drawn.
 startCloseSide()
 // Drawing in software (no GPU): styles that redraw large areas step aside (engine/core/render.ts).

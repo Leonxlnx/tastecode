@@ -13,6 +13,7 @@ import {
   verbAndObject,
 } from '../../../ui/src/chat/step-text'
 import { changedWords } from '../../../ui/src/chat/word-diff'
+import { summary } from '../../../ui/src/chat/work-summary'
 import type { FileView, StepBody, StepIcon, StepView } from './types'
 
 /**
@@ -311,41 +312,8 @@ function patchLines(hunks: NonNullable<ToolRow['hunks']>): StepBody['patch'] {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-/** What some steps did, in a few words: "Read 4 files, wrote 1, edited 2, ran 4 commands"
-    (`summary` in the desktop's chat/items.tsx, which draws and so can't be shared). */
-export function didWhat(tools: readonly ToolRow[]): string {
-  const made = (tool: ToolRow) => tool.file?.created === true
-  const plan = (tool: ToolRow) => tool.name === 'plan_file'
-  const n = (kind: ToolRow['tool']) =>
-    tools.filter((tool) => tool.tool === kind && !made(tool) && !plan(tool)).length
-  const wrote = tools.filter((tool) => tool.tool === 'edit' && made(tool)).length
-  // A file edited in five steps is one edited file.
-  const edited = new Set(
-    tools
-      .filter((tool) => tool.tool === 'edit' && !made(tool) && !plan(tool))
-      .map((tool) => tool.file?.path ?? tool.detail ?? tool.id),
-  ).size
-  // "files" once, with the first number: "Read 3 files, edited 2".
-  let named = false
-  const files = (count: number) => {
-    const words = named ? `${count}` : plural(count, 'file')
-    named = true
-    return words
-  }
-  const parts = [
-    n('read') && `read ${files(n('read'))}`,
-    wrote && `wrote ${files(wrote)}`,
-    edited && `edited ${files(edited)}`,
-    n('search') && `searched ${plural(n('search'), 'time')}`,
-    n('run') && `ran ${plural(n('run'), 'command')}`,
-    n('web') && `went online ${plural(n('web'), 'time')}`,
-    n('agent') && `started ${plural(n('agent'), 'subagent')}`,
-    tools.some(plan) && 'wrote the plan',
-    n('other') && `used ${plural(n('other'), 'other tool')}`,
-  ].filter(Boolean) as string[]
-  const words = parts.join(', ')
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
+/** What some steps did, in a few words, as the desktop says it over the same steps. */
+export const didWhat = (tools: readonly ToolRow[]): string => summary([...tools])
 
 /** What the agent does now, for the line under a running turn: "Editing index.html". */
 export function doingNow(items: readonly Item[], cwd: string, doing = ''): string {

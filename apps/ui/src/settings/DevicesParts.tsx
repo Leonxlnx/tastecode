@@ -64,7 +64,3 @@ export const KIND_NAME = { check: 'Check', agent: 'Agent' } as const
 const PLATFORM: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }
 export const platformName = (platform: string | undefined) =>
   platform === undefined ? '' : (PLATFORM[platform] ?? platform)
-
-/** Where a device is reached; an IPv6 address goes in brackets before its port. */
-export const reachedAt = (address: string, port: number) =>
-  `${address.includes(':') ? `[${address}]` : address}:${port}`

@@ -543,14 +543,24 @@ that fails here must stop the release, not be worked around.
    node tools/scripts/verify-release-assets.js --containers release/mac-arm64-out macos
    ```
 
+   electron-builder signs the DMG (`dmg.sign`) and notarizes the app inside it, but not the
+   DMG itself. Notarize and staple the DMG (here and after step 5):
+
+   ```sh
+   xcrun notarytool submit release/mac-arm64-out/TasteCode-*-mac-arm64.dmg --keychain-profile "$APPLE_KEYCHAIN_PROFILE" --wait
+   xcrun stapler staple release/mac-arm64-out/TasteCode-*-mac-arm64.dmg
+   ```
+
 4. Reinstall with the Intel native packages. `pnpm install --cpu=x64` installs the optional
    native modules (such as `@napi-rs/keyring-darwin-x64`) for x64 instead of the host CPU;
    without it the Intel app has no keyring binding. node-pty needs nothing: an arm64
    `build/Release` binding fails to load in the x64 app and it falls back to its bundled
-   `prebuilds/darwin-x64`, which step 5's proof exercises.
+   `prebuilds/darwin-x64`, which step 5's proof exercises. pnpm 11 skips an install whose
+   lockfile and `node_modules` look unchanged and answers "Already up to date" without fetching
+   the x64 packages, so turn that shortcut off:
 
    ```sh
-   pnpm install --frozen-lockfile --cpu=x64
+   pnpm install --frozen-lockfile --cpu=x64 --no-optimistic-repeat-install
    ls node_modules/.pnpm | grep keyring-darwin-x64
    ```
 

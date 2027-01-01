@@ -19,7 +19,7 @@ export function Todos({ tasks, busy }: { tasks: ChatTask[]; busy: boolean }) {
       <button className="yl-tasks__head" aria-expanded={open} onClick={() => setChosen(!open)}>
         To do{' '}
         <span className="yl-tasks__note">
-          {done} of {tasks.length}
+          {done} of {tasks.length} done
         </span>
         <ChevronIcon size={12} className="yl-todos__chevron" />
         <span className="yl-limit__track yl-todos__bar" aria-hidden="true">

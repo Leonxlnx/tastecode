@@ -133,7 +133,7 @@ export function problemOf(state: FleetState, steps: readonly FleetStep[]): strin
     if (found.state === 'gone')
       return found.peer
         ? `${found.peer.name} no longer offers what step ${number} runs.`
-        : `The device of step ${number} is no longer paired.`
+        : `The computer of step ${number} is no longer paired.`
     if (found.state === 'changed')
       return `${found.target!.name} changed on ${found.peer!.name} since step ${number} was set up.`
     if (found.target?.kind === 'agent' && !step.prompt?.trim())

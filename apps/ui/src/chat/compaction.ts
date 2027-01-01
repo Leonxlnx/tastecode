@@ -25,6 +25,8 @@ export type Compaction = {
   detail?: string
   /** What you asked it to keep in mind (`/compact the API notes`). */
   keep?: string
+  /** The agent did it by itself, in the middle of its work: nobody sent `/compact`. */
+  self?: true
 }
 
 type Said = Extract<ChatItem, { kind: 'user' }>
@@ -43,6 +45,9 @@ function asked(item: Said): string | undefined {
   const command = COMMAND.exec(text.trim())
   return command ? (command[1]?.trim() ?? '') : undefined
 }
+
+/** Whether a message is the command itself, whatever came of it. */
+export const isCompactCommand = (item: Said) => asked(item) !== undefined
 
 const DONE = /^(?:(?:the )?(?:context|conversation|chat|session) )?(?:was |has been )?compacted\b/i
 const TOKENS = /: (\S+ tokens are now \S+)$/
@@ -102,7 +107,7 @@ function kept(item: ChatItem, now: Compaction): Compaction {
 /** A line of the chat that tells of a compaction, as the row that draws it. */
 export function compactionOf(item: Notice): Compaction | undefined {
   const outcome = outcomeOf(item)
-  return outcome && kept(item, { id: item.id, kind: 'compact', ...outcome })
+  return outcome && kept(item, { id: item.id, kind: 'compact', ...outcome, self: true })
 }
 
 /**

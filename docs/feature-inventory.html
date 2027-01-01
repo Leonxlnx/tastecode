@@ -2573,28 +2573,31 @@
                 >Visual replies: an agent's ```visual drawn in the chat
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
-                  >one JSON object in a ```visual fence is drawn as one of 38 kinds (charts, tables,
+                  >one JSON object in a ```visual fence is drawn as one of 43 kinds (charts, tables,
                   checks, steps, choices and more; <code>chat/Visual.tsx</code>,
-                  <code>chat/VisualKinds.tsx</code>), read by one parser
-                  (<code>chat/visualSpec.ts</code>) that refuses prototype names and takes fields
-                  agents get slightly wrong (objects for tuples, "data" for "items", numbers as
-                  strings, singular kind names); while it arrives a ghost card with its title and
-                  about as many lines as rows so far (a line chart's ghost keeps room for its
-                  headline), then the drawing in the same card with its entrance once: a chart or
-                  stat appears once, whole, at its final size (one 240 ms fade, nothing inside it
-                  grows or draws itself), lists keep their row entrance; drawn still from history
-                  and when the chat's windowing mounts it again; a visual that cannot be drawn
-                  (unknown kind, broken JSON, nothing to show, a field that would crash) is one
-                  quiet line, "This visual could not be drawn.", with its source behind Show source,
-                  never a crash of the window and never raw JSON; cut lists say how many rows were
-                  left out; chart kinds give screen readers their values as words; long labels show
-                  their full text on hover; a choices visual sends one answer, marks it and closes
-                  once you said anything after its reply; a before-and-after kind (delta: each row
-                  before to after with its change and a pair of thin bars for its size, green the
-                  better way and red the worse only when "better" says which, a unit per row), steps
-                  with an optional state (done, now, next, fail, skip) and a stat with an optional
-                  small trend and "better"; line, lines and columns are drawn in real pixels on a
-                  value axis of round numbers with quiet grid lines and labels that never collide
+                  <code>chat/VisualKinds.tsx</code>), several of them in one as tiles whose places
+                  follow from what they hold (mix, with a headline or a countdown among them;
+                  <code>chat/VisualMix.tsx</code>), any with up to three buttons that answer for you
+                  ("do"), read by one parser (<code>chat/visualSpec.ts</code>) that refuses
+                  prototype names and takes fields agents get slightly wrong (objects for tuples,
+                  "data" for "items", numbers as strings, singular kind names); while it arrives a
+                  ghost card with its title and about as many lines as rows so far (a line chart's
+                  ghost keeps room for its headline), then the drawing in the same card with its
+                  entrance once: a chart or stat appears once, whole, at its final size (one 240 ms
+                  fade, nothing inside it grows or draws itself), lists keep their row entrance;
+                  drawn still from history and when the chat's windowing mounts it again; a visual
+                  that cannot be drawn (unknown kind, broken JSON, nothing to show, a field that
+                  would crash) is one quiet line, "This visual could not be drawn.", with its source
+                  behind Show source, never a crash of the window and never raw JSON; cut lists say
+                  how many rows were left out; chart kinds give screen readers their values as
+                  words; long labels show their full text on hover; a choices visual sends one
+                  answer, marks it and closes once you said anything after its reply; a
+                  before-and-after kind (delta: each row before to after with its change and a pair
+                  of thin bars for its size, green the better way and red the worse only when
+                  "better" says which, a unit per row), steps with an optional state (done, now,
+                  next, fail, skip) and a stat with an optional small trend and "better"; line,
+                  lines and columns are drawn in real pixels on a value axis of round numbers with
+                  quiet grid lines and labels that never collide
                   (<code>chat/visualChart.tsx</code>), with a readout that follows the pointer or
                   the arrow keys; bars are soft fills behind their labels; table columns of figures
                   are right-aligned; choices use the app's radio and a checklist its checkbox; a
@@ -2944,10 +2947,11 @@
                   >/compact shows as Compacting context with its time, then as Context compacted in
                   44s in the same place, with how many tokens are left where the agent says it; no
                   message, no Worked for, nothing to copy. It says when it was stopped or why it did
-                  not work. Chats read from Claude Code and T3 Code, compactions an agent does by
-                  itself, the side chat and Copy as Markdown read the same; an agent that answers
-                  /compact in prose keeps the message and its answer (checked with Claude Code
-                  2.1.358, live and from its history)</span
+                  not work. One an agent does by itself is a step of its work and folds away with
+                  it. Chats read from Claude Code and T3 Code, compactions an agent does by itself,
+                  the side chat and Copy as Markdown read the same; an agent that answers /compact
+                  in prose keeps the message and its answer (checked with Claude Code 2.1.358, live
+                  and from its history)</span
                 ></span
               ></label
             >
@@ -3099,8 +3103,10 @@
                 >The agent's plan for the turn rendered as its own item
                 <span class="ui ui-yes">new UI</span>
                 <span class="d"
-                  >in a long to-do list the task the agent is on stays in view and is the only one
-                  in full ink</span
+                  >over the chat box while the agent works on its list: one line with the task it is
+                  on and which one of them that is, which opens to the others; only tasks of the
+                  newest message, also after a restart. In a long list in the panel the task the
+                  agent is on stays in view and is the only one in full ink</span
                 ></span
               ></label
             >
@@ -4977,6 +4983,24 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >An agent can ping you (ping_user)
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >a notification named by the chat, in one plain line: something is ready, or the
+                  agent needs you. A press opens the chat; with the window in front on another chat
+                  it comes up inside it. At most one a minute for each chat, the newest waiting its
+                  turn until you were back in it; none while you look at that chat, for a muted
+                  chat, with notifications off, or from a subagent. The agent is told what became of
+                  it. Claude Code's own PushNotification does the same. On Windows 11, pings,
+                  questions and approvals come up during Do not disturb once allowed; a chat that is
+                  done does not</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Every chat is told what the app is
                 <span class="ui ui-na">server or adapter</span>
                 <span class="d"
@@ -4986,7 +5010,24 @@
                   Terminal and Browser tabs with the element note and Critique, computer use when
                   on, the four modes (theirs to choose), Side chats, Waiting, schedules, skills, MCP
                   servers and subagents; it tells the agent to name them when they help and not to
-                  describe the app unasked; side work nobody writes to leaves it out</span
+                  describe the app unasked; side work nobody writes to leaves it out; on Windows one
+                  more line on how to start a console window the person asked to see</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >No console window of an agent pops up on Windows
+                <span class="ui ui-na">server or adapter</span>
+                <span class="d"
+                  >for every agent alike, also behind a script it detached, start, Start-Process or
+                  CREATE_NEW_CONSOLE, and after the agent ended: a helper started with the first
+                  agent, with or without the desktop app, hides the console windows of what the app
+                  started; it leaves alone windows that are not consoles, a console opened from a
+                  window on the screen, the person's own terminals, and a program started with
+                  SYNTAX_HIDDEN_CONSOLE=0</span
                 ></span
               ></label
             >
@@ -5998,25 +6039,27 @@
 
       <section id="phone">
         <header>
-          <h2>Phone (dev builds only)</h2>
+          <h2>Phone</h2>
           <span class="count"></span>
         </header>
         <ul class="check">
           <li>
             <label
               ><input type="checkbox" /><span
-                >Phone access only in builds started with HARNESS_PHONE_ACCESS=1
+                >Phone access in every build, off until it is turned on
                 <span
                   class="ui ui-yes"
-                  title="Settings › Phone shows only when the server has phone access (#2717)."
+                  title="Settings › Phone (#2717); in every build since 2027-01-01."
                   >new UI</span
                 >
                 <span class="d"
-                  >pnpm dev sets it; every other build hides Settings › Phone and never opens the
-                  phone port, even when an earlier dev build left access on, and refuses turning it
-                  on or pairing with "Phone access is not part of this build."; turning it off and
-                  removing a paired phone still work. Packaged desktop pairing waits for #3148,
-                  #3149 and #3057</span
+                  >Nothing listens until somebody turns it on or asks for a code, and it goes off
+                  again when nobody used the code. Before the first phone it takes the next free
+                  port where its own is taken; an "on" that an older build kept for developers reads
+                  as off. HARNESS_PHONE_ACCESS=0 takes it out of a build: then Settings › Phone is
+                  hidden, the phone port never opens, and turning it on or pairing is refused with
+                  "Phone access is not part of this build."; turning it off and removing a paired
+                  phone still work</span
                 ></span
               ></label
             >
@@ -6052,14 +6095,14 @@
                   >server or adapter</span
                 >
                 <span class="d"
-                  >Noise IK (X25519, ChaCha20-Poly1305, SHA-256) pins the computer's key. The
-                  computer keeps its key in the OS credential store per data folder. The listener
-                  accepts only private, link-local, loopback and 100.64.0.0/10 peers. It refuses an
-                  Origin header and limits failed handshakes. Pairing requires proof of the new
-                  session keys. Each direction rotates its key every 4,096 records. Invalid records
-                  close the link. The phone probes idle links and checks on wake. It can verify a
-                  new route before dropping the old one. Large replies travel in parts. Selected
-                  reads and pushes use compression. A short gap replays missed events, a longer one
+                  >Noise IK (X25519, AES-256-GCM, SHA-256) pins the computer's key. The computer
+                  keeps its key in the OS credential store per data folder. The listener accepts
+                  only private, link-local, loopback and 100.64.0.0/10 peers. It refuses an Origin
+                  header and limits failed handshakes. Pairing requires proof of the new session
+                  keys. Each direction rotates its key every 4,096 records. Invalid records close
+                  the link. The phone probes idle links and checks on wake. It can verify a new
+                  route before dropping the old one. Large replies travel in parts. Selected reads
+                  and pushes use compression. A short gap replays missed events, a longer one
                   reloads state.</span
                 ></span
               ></label
@@ -7494,7 +7537,8 @@
                   >Settings › General › Notifications: When a chat is done, needs you or hits an
                   error, each on or off; Play a sound; Send a test, which says what came of it; and
                   a line with Open while the system holds notifications back (Do not disturb, or
-                  switched off for the app)</span
+                  switched off for the app). When one that needs you was held back, the window says
+                  so once, with a button to the system's page; again only after it was solved</span
                 ></span
               ></label
             >
@@ -8450,12 +8494,17 @@
                   subagents (the steps where there are none), and the answer. The line opens in
                   three steps: the agent’s short texts with one line per stretch of steps, then a
                   line per step that says what it is for, then the exact command and its output.
-                  While the agent works only the newest stretch is in sight, the rest under Earlier.
-                  A turn’s changed files fold to one line once the next begins. A turn cut off by a
-                  restart that went on is one turn, in old chats too; the card with Continue stands
-                  only where it did not go on. Undo and Check are not offered on such a turn when a
-                  part before the last changed files. Find reads closed places, also what a failed
-                  step said</span
+                  While the agent works only the newest stretch is in sight; the working line says
+                  how many steps came before and opens to them; what you opened stays open when the
+                  turn ends. A turn’s changed files fold to one line once the next begins. A turn
+                  cut off by a restart that went on is one turn, in old chats too; the card with
+                  Continue stands only where it did not go on. So is one the agent goes on with by
+                  itself after its answer (a command or subagent is done, a time it set has come):
+                  one Worked for with all of the time, and the newest answer; the one before stays
+                  as well when it says far more, asks for something or shows a picture, or when the
+                  work after it was broken off; Copy takes all that stay. Undo and Check are not
+                  offered on such a turn when several parts changed files. Find reads closed places,
+                  also what a failed step said</span
                 ></span
               ></label
             >
@@ -8665,6 +8714,278 @@
                   installs in one press. The browser connections, MCP servers, code editors and API
                   connections carry their real logos, a quiet first letter where none could be had.
                   Not one of the agents was started for this, nor an install run</span
+                ></span
+              ></label
+            >
+          </li>
+        </ul>
+        <h3 id="new-0101">New on 1 January 2027</h3>
+        <ul class="check">
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >What goes on after an answer stands in a card
+                <span class="ui ui-yes" title="chat/ChatView.tsx, features/work">new UI</span>
+                <span class="d"
+                  >Under the answer, as wide as the text and apart from its Copy and time: one sign
+                  for each kind (subagents, workflows, commands), how many and for how long. A press
+                  opens it to each one’s name, and from there the Tasks tab. It stays open while
+                  rows end</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Commands are named by what they do
+                <span class="ui ui-yes" title="features/work/commands.ts">new UI</span>
+                <span class="d"
+                  >Dev server, Tests or the script’s name, in Tasks, the card and a subagent’s
+                  steps, also behind PowerShell, loops and long lines. The exact line shows at rest
+                  under the pointer and in the opened row</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The limit card in large figures and dots
+                <span
+                  class="ui ui-yes"
+                  title="chat/Cards.tsx LimitCard, features/limit/LogoDots.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >How long until the account is back, in large figures, when that is and who has
+                  room. At the right the agent’s own logo in dots fills from left to right with the
+                  time that has passed; a soft light goes over it once when it appears, none with
+                  reduced motion. The failed line above it is gone</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Go on with another agent from every account menu
+                <span class="ui ui-yes" title="features/accounts, chat/Cards.tsx">new UI</span>
+                <span class="d"
+                  >Under the agent’s own accounts stand the other agents that can run. The chat
+                  moves with the next message, from the limit card at once. What was picked stays
+                  while the other agent is not ready yet. Messages already waiting at a limit have
+                  to be sent or removed first</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The agent’s logo before the model
+                <span class="ui ui-yes" title="chat/Composer.tsx">new UI</span>
+                <span class="d"
+                  >In the chat box’s row, for every agent; it gives way first where the row is
+                  narrow</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >One list under $ for skills and MCP servers
+                <span class="ui ui-yes" title="features/composer">new UI</span>
+                <span class="d"
+                  >Recent, Skills and MCP servers, each with its mark and a line on what it does;
+                  two letters search the servers’ tools too, and the group with the best match comes
+                  first. What needs a sign-in, is off or didn’t start stands last in its group with
+                  the button that helps. A pick is a chip in the box and in the sent message, and
+                  stays plain words underneath, so drafts, copies and old chats work as before. Code
+                  and paths in a message stay words. Without a project the skills are there</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Every agent is told what a picked skill or server is
+                <span class="ui ui-na" title="apps/server/src/picked.ts">server or adapter</span>
+                <span class="d"
+                  >A short note behind the words names the skill’s file, or the server and tool by
+                  the name that agent knows. Agents that read their own skills’ names are not told
+                  twice. The note is left out where a prompt is shown from an agent’s history. Pi
+                  and API connections take no servers, and none are listed there</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Every agent is told what you want remembered
+                <span class="ui ui-na" title="apps/server/src/memories.ts">server or adapter</span>
+                <span class="d"
+                  >Up to 20 short sentences for each project and 20 for every project. A chat gets
+                  them behind your next message, and again after a change or a compaction. Its agent
+                  keeps a new one only in your own words (remember), and the chat says so</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Memory in Settings, for every project and for each
+                <span class="ui ui-yes" title="settings/Memories.tsx">new UI</span>
+                <span class="d"
+                  >A switch for all of it, a line to add one sentence with where it holds, and the
+                  sentences under their project’s icon and name. One is changed or moved in place
+                  and removed with Undo. A folder that is gone is said. Off, nothing is added, and
+                  the rest still works. An older server has no such page</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >What was remembered is said in the chat, with Undo
+                <span class="ui ui-yes" title="chat/Remembered.tsx">new UI</span>
+                <span class="d"
+                  >One line that stays when the work folds, with a way to have the sentence hold in
+                  every project or only in this one. It says what is true now, also after a restart
+                  and after a change in Settings: undone or removed there, it is no longer
+                  remembered. What was refused says why</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Memory from a project’s menu and from a chat’s info
+                <span
+                  class="ui ui-yes"
+                  title="features/sidebar/ProjectMenu.tsx, ChatList.tsx, panel/Info.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >The menu opens by right-click and by three dots on the project’s row. Chat info
+                  says how many sentences hold in the chat. Both open the page at that project, with
+                  the line to add one set to it</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Commands under / in groups
+                <span class="ui ui-yes" title="features/composer">new UI</span>
+                <span class="d"
+                  >Syntax, Saved prompts, Yours and the agent’s, each name once; what begins with
+                  the letters comes before aliases and middles</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Known MCP servers in two clicks, and off without losing them
+                <span class="ui ui-yes" title="settings/McpServers.tsx">new UI</span>
+                <span class="d"
+                  >Thirteen known ones (Notion, Linear, Supabase, Figma and more) fill in their name
+                  and address. A server added in Syntax can be switched off and on. Any name with a
+                  letter or number works; errors are plain words, and a sign-in that failed is said
+                  on its row, in Settings and under $, where Add opens the form itself. After Add
+                  the page says what is left to do. The form has no field for a key, header or
+                  variable yet</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Clouds as the picture behind the app
+                <span class="ui ui-yes" title="features/backdrop">new UI</span>
+                <span class="d"
+                  >Picture behind the app is a switch; the first time it shows clouds, one picture
+                  for dark and one for light. Clouds or Your own can be chosen under it, and an own
+                  picture is kept while it is off. Nobody’s page changes with the update</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Glass
+                <span class="ui ui-yes" title="features/glass, apps/desktop/src/window-glass.ts"
+                  >new UI</span
+                >
+                <span class="d"
+                  >A switch under Settings › Appearance, off until it is taken: what is behind the
+                  window shines through the sidebar, the tab strip and the frame, and the page stays
+                  solid. Acrylic on Windows 11 22H2 and later, vibrancy on macOS; on other systems
+                  the row is not there. Plain in full screen, and where the system’s transparency is
+                  off, which the row says</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A chat away from its project says which one it is
+                <span class="ui ui-yes" title="features/sidebar/ProjectLine.tsx, WhereMenu.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >Pinned chats, and every chat in Activity, Timeline, All chats, Snoozed and
+                  Archived, show their project under the name. It is a menu: New chat there, its
+                  five latest other chats, the editor and folder, and the project’s own options. A
+                  project whose only chats are pinned leaves the list and comes back with the next
+                  chat</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Linking works in packaged builds
+                <span class="ui ui-na" title="apps/server/src/phone-noise.ts, phone-access.ts"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >Phones and computers link with AES-256-GCM, which the packaged app has (#3148,
+                  #3149). Saved keys still work; both sides must be updated together</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Phone and Devices: one switch, one code
+                <span class="ui ui-yes" title="settings/Phone.tsx, settings/Devices.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >Both are off until turned on. The same Wi-Fi comes first, Tailscale otherwise,
+                  and the link changes over by itself and back; both pages say which of the two is
+                  ready. A computer is reached at every private address it has and found again by
+                  its name on the local network after its address changed; the code is made again
+                  when the network changes, and hosting comes back when its port is free again. The
+                  two ways to link are Make a code for another computer and Enter a code from
+                  another computer. A phone is let in on port 4317, or on 4318, 4323 or 4324 while
+                  no phone is paired and that one is taken. Both pages say to choose Allow when the
+                  system asks about the network. The iPhone app is not in the App Store yet</span
                 ></span
               ></label
             >

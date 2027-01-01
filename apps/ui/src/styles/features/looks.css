@@ -185,6 +185,13 @@
   max-width: none;
 }
 
+.f-mini__ground[data-behind] > img {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .f-mini__ground::after {
   content: '';
   position: absolute;
@@ -235,6 +242,10 @@
 .f-mini__row[data-on] {
   background: var(--m-chosen);
   color: var(--m-text);
+}
+
+[data-pictured] .f-mini__side {
+  background: var(--bd-rail);
 }
 
 [data-pictured] .f-mini__row[data-on] {
@@ -404,11 +415,23 @@
   align-self: stretch;
 }
 
-.f-ground__acts {
+.f-ground__acts,
+.f-ground__acts > span {
   display: flex;
+  align-items: center;
   gap: 6px;
+}
+
+/* Under the words; where they do not fit in one line, what is done with an own picture is the second. */
+.f-ground__acts {
+  flex-wrap: wrap;
+  column-gap: 14px;
   margin-top: auto;
   padding-top: 12px;
+}
+
+.f-ground__acts > .f-set__choose {
+  margin-left: 0;
 }
 
 /* All of the picture in small; what the window shows of it is lit. */

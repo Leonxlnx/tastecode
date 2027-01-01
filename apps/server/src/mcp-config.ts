@@ -37,6 +37,14 @@ type CachedConfig = {
   checkedAt: number
 }
 
+/**
+ * One added here that is switched off stands in a block of its own beside its provider's,
+ * with what it runs. In the provider's block `enabled: false` is one of the provider's own to
+ * hide: a build from before this one hands it on as such, and Claude Code then starts no chat in
+ * the project. A block whose name such a build doesn't know it keeps as it is (`unsupported`).
+ */
+const SWITCHED_OFF = ':off'
+
 const EMPTY_CONFIG: ConfigFile = { version: 1, projects: {}, unsupported: {} }
 const CACHE_RECHECK_MS = 100
 const PROJECT_PATH_CACHE_LIMIT = 256
@@ -101,7 +109,10 @@ function parseConfig(raw: string): ParsedConfig {
     }
     const providers: ConfigFile['projects'][string] = {}
     for (const [providerName, serversValue] of Object.entries(providersValue)) {
-      const provider = ProviderIdSchema.safeParse(providerName)
+      const off = providerName.endsWith(SWITCHED_OFF)
+      const provider = ProviderIdSchema.safeParse(
+        off ? providerName.slice(0, -SWITCHED_OFF.length) : providerName,
+      )
       if (!provider.success) {
         const kept = Object.hasOwn(unsupported, projectPath) ? unsupported[projectPath]! : {}
         setOwn(kept, providerName, serversValue)
@@ -115,7 +126,7 @@ function parseConfig(raw: string): ParsedConfig {
         )
         continue
       }
-      const servers: Record<string, McpServerConfig> = {}
+      const servers = (providers[provider.data] ??= {})
       for (const [serverId, serverValue] of Object.entries(serversValue)) {
         const server = McpServerConfigSchema.safeParse(serverValue)
         if (!server.success || server.data.id !== serverId) {
@@ -123,9 +134,10 @@ function parseConfig(raw: string): ParsedConfig {
           console.warn(`[mcp-config] skipping invalid server "${serverId}" for "${projectPath}"`)
           continue
         }
+        // Added again under its name by a build that couldn't see it: that one counts.
+        if (off && Object.hasOwn(servers, serverId)) continue
         setOwn(servers, serverId, server.data)
       }
-      providers[provider.data] = servers
     }
     setOwn(projects, projectPath, providers)
   }
@@ -139,9 +151,14 @@ function serializeConfig(file: ConfigFile): string {
     ...Object.keys(file.projects),
   ])) {
     const providers: Record<string, unknown> = {}
-    for (const source of [file.unsupported[projectPath], file.projects[projectPath]]) {
-      for (const [provider, servers] of Object.entries(source ?? {}))
-        setOwn(providers, provider, servers)
+    for (const [provider, servers] of Object.entries(file.unsupported[projectPath] ?? {}))
+      setOwn(providers, provider, servers)
+    for (const [provider, servers] of Object.entries(file.projects[projectPath] ?? {})) {
+      const all = Object.entries(servers)
+      const off = all.filter(([, server]) => !server.enabled && server.transport)
+      if (off.length < all.length || all.length === 0)
+        setOwn(providers, provider, Object.fromEntries(all.filter((one) => !off.includes(one))))
+      if (off.length > 0) setOwn(providers, `${provider}${SWITCHED_OFF}`, Object.fromEntries(off))
     }
     setOwn(projects, projectPath, providers)
   }

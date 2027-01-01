@@ -1,0 +1,240 @@
+/* Visuals of several tiles, a headline, a countdown and the buttons under any visual
+   (chat/VisualMix.tsx). The rest of a visual is chat.css (`.yl-vis`). */
+
+.yl-vis[data-type='mix'] {
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  background: none;
+}
+
+.yl-vis[data-type='mix'] > .yl-vis__card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.yl-vis[data-type='mix'] > .yl-vis__card > .yl-vis__body {
+  container: yl-mix / inline-size;
+}
+
+.yl-vis__mix {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.yl-vis__tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--yl-th-edge);
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  background: var(--yl-paper);
+  animation: yl-vis-rise 360ms var(--nd-glide) backwards;
+  animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
+}
+
+@container yl-mix (width >= 460px) {
+  .yl-vis__mix {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .yl-vis__tile[data-place='whole'] {
+    grid-column: 1 / -1;
+  }
+
+  .yl-vis__tile[data-place='tall'] {
+    grid-row: span 2;
+  }
+}
+
+.yl-vis__tile-title {
+  margin-bottom: 10px;
+  color: var(--nd-text-3);
+  font: 500 12.5px / 16px var(--font-ui);
+}
+
+.yl-vis__tile-note {
+  margin-top: 10px;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 18px var(--font-ui);
+}
+
+/* A tile is as high as its neighbour: what it holds stands at the top, its buttons at the foot. */
+.yl-vis__tile > .yl-vis__do {
+  justify-content: flex-start;
+  margin-top: auto;
+  padding-top: 16px;
+}
+
+.yl-vis__lead {
+  display: grid;
+  gap: 6px;
+}
+
+.yl-vis__lead-head,
+.yl-vis__lead-text {
+  text-wrap: pretty;
+}
+
+.yl-vis__lead-head {
+  color: var(--nd-text);
+  font: 600 20px / 27px var(--font-ui);
+  letter-spacing: -0.016em;
+}
+
+.yl-vis__lead-text {
+  color: var(--nd-text-2);
+  font: 400 13.5px / 20px var(--font-ui);
+}
+
+.yl-vis__clock {
+  display: grid;
+  gap: 4px;
+}
+
+.yl-vis__clock > .yl-vis__big {
+  font: 600 26px / 32px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.022em;
+}
+
+.yl-vis__clock > .yl-vis__track {
+  height: 4px;
+  margin-top: 8px;
+}
+
+.yl-vis__clock .yl-vis__fill {
+  display: block;
+  background: var(--yl-accent-text);
+}
+
+/* The note and the buttons share one line, and the buttons stay together at its end. */
+.yl-vis__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.yl-vis__foot-note {
+  flex: 1 1 180px;
+}
+
+/* The buttons are gone once you said something else. */
+.yl-vis__foot:empty {
+  display: none;
+}
+
+.yl-vis__card:has(+ .yl-vis__foot:empty) {
+  border-bottom: 0;
+  box-shadow: none;
+}
+
+.yl-vis__foot:has(> .yl-vis__do) {
+  padding: 10px 10px 10px 18px;
+}
+
+.yl-vis[data-type='mix'] > .yl-vis__foot {
+  padding: 10px 2px 0;
+}
+
+.yl-vis__do {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.yl-vis__tile > .yl-vis__do {
+  margin-left: 0;
+}
+
+.yl-vis__other {
+  --yl-hover: rgb(var(--yl-fg) / 9%);
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 6%);
+  color: var(--nd-text);
+  font: 550 12.5px / 1 var(--font-ui);
+  cursor: pointer;
+}
+
+.yl-vis__did {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 8px 0 2px;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 1 var(--font-ui);
+}
+
+.yl-vis__checks > .yl-vis__check:first-child {
+  border-top: 0;
+}
+
+/* In half the width: names take a second line rather than lose their end, a figure's small line
+   stands at the foot of its tile, and a ring has its names beside it. */
+.yl-vis__tile > .yl-vis__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.yl-vis__tile > .yl-vis__body > .yl-vis__stats {
+  flex: 1;
+}
+
+.yl-vis__tile .yl-vis__stat > .yl-vis__spark {
+  flex: none;
+  margin-top: auto;
+  height: auto;
+  padding-top: 14px;
+}
+
+.yl-vis__tile > .yl-vis__do {
+  flex: none;
+}
+
+.yl-vis__tile .yl-vis__check {
+  height: auto;
+  min-height: 30px;
+  padding: 5px 0;
+}
+
+.yl-vis__tile .yl-vis__check > .yl-vis__name {
+  white-space: normal;
+}
+
+.yl-vis__tile .yl-vis__check > .yl-vis__note {
+  flex: none;
+  max-width: 55%;
+  text-align: right;
+  white-space: normal;
+}
+
+.yl-vis__tile .yl-vis__donut {
+  gap: 14px 20px;
+}
+
+.yl-vis__tile .yl-vis__donut .yl-vis__dial--big {
+  width: 104px;
+  height: 104px;
+}
+
+.yl-vis__tile .yl-vis__donut > .yl-vis__legend {
+  flex: 1 1 130px;
+  min-width: 0;
+}

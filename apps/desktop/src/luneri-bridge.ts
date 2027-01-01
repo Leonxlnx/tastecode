@@ -7,7 +7,9 @@ import {
   OPEN_TAB_MESSAGE,
 } from './luneri-channels.js'
 import { isLuneriKeyChord, isLuneriPageCommand, type LuneriKeyChord } from './luneri-menu.js'
+import type { LuneriNote, SentNote } from './luneri-ipc.js'
 import type { NotificationState } from './notification-state.js'
+import type { WindowGlass } from './window-glass.js'
 
 /**
  * `window.yolren`: what the designer's interface asks of the desktop shell (its
@@ -32,24 +34,24 @@ export type LuneriBridge = {
   pictureOf?(file: File): Promise<string | null>
   popOut(): void
   setPinned(pinned: boolean): void
-  notify(note: { title: string; body: string; tag: string; silent?: boolean }): void
+  notify(note: LuneriNote): void
   onNotificationClick(listener: (tag: string) => void): void
   onNotificationSound?(listener: () => void): void
   notifications?: {
     seen(tags: string[]): void
     state(fresh?: boolean): Promise<NotificationState>
-    test(note: {
-      title: string
-      body: string
-      tag: string
-      silent?: boolean
-    }): Promise<{ sent: boolean; state: NotificationState }>
+    test(note: LuneriNote): Promise<SentNote>
     openSettings(): void
     onFront(listener: (front: boolean) => void): void
   }
   terminalMenu(selected: boolean): void
   theme(source: LuneriTheme): Promise<boolean>
   grounds?(colours: { dark?: string; light?: string }): void
+  glass?: {
+    state(): Promise<WindowGlass>
+    set(on: boolean): Promise<WindowGlass>
+    onChange(listener: (glass: WindowGlass) => void): void
+  }
   frame: {
     minimize(): void
     toggleMaximize(): void
@@ -156,7 +158,7 @@ export function createLuneriBridge(): LuneriBridge {
 
   return {
     platform: process.platform,
-    // Native window materials are off in TasteCode: the page paints its own sidebar colour.
+    // Of the shell's own accord the window is plain: `glass` below is what somebody chooses.
     material: 'none',
     connect: () => ipcRenderer.send(C.hostConnect),
     openFolder: async () => {
@@ -199,11 +201,7 @@ export function createLuneriBridge(): LuneriBridge {
       seen: (tags) => ipcRenderer.send(C.notificationsSeen, tags),
       state: async (fresh) =>
         (await ipcRenderer.invoke(C.notificationState, fresh === true)) as NotificationState,
-      test: async (note) =>
-        (await ipcRenderer.invoke(C.notificationTest, note)) as {
-          sent: boolean
-          state: NotificationState
-        },
+      test: async (note) => (await ipcRenderer.invoke(C.notificationTest, note)) as SentNote,
       openSettings: () => ipcRenderer.send(C.notificationSettings),
       onFront: (listener) => {
         frontListeners.add(listener)
@@ -213,6 +211,13 @@ export function createLuneriBridge(): LuneriBridge {
     terminalMenu: (selected) => ipcRenderer.send(C.terminalMenu, selected === true),
     theme: async (source) => (await ipcRenderer.invoke(C.theme, source)) === true,
     grounds: (colours) => ipcRenderer.send(C.grounds, colours),
+    glass: {
+      state: async () => (await ipcRenderer.invoke(C.glass)) as WindowGlass,
+      set: async (on) => (await ipcRenderer.invoke(C.glass, on === true)) as WindowGlass,
+      onChange: (listener) => {
+        ipcRenderer.on(C.glassChanged, (_event, glass: unknown) => listener(glass as WindowGlass))
+      },
+    },
     frame: {
       minimize: () => ipcRenderer.send(C.minimize),
       toggleMaximize: () => ipcRenderer.send(C.toggleMaximize),
@@ -228,7 +233,9 @@ export function createLuneriBridge(): LuneriBridge {
     zoom: {
       get: () => webFrame.getZoomFactor(),
       set: (factor) => {
-        if (Number.isFinite(factor) && factor >= 0.25 && factor <= 5) webFrame.setZoomFactor(factor)
+        if (!Number.isFinite(factor) || factor < 0.25 || factor > 5) return
+        webFrame.setZoomFactor(factor)
+        ipcRenderer.send(C.zoom, factor)
       },
     },
   }

@@ -29,12 +29,22 @@ export type NoteOptions = {
 
 export type SystemNotesHost = {
   platform: NodeJS.Platform
+  /** This Windows knows urgent notifications (`takesUrgent`). */
+  urgent: boolean
   create(options: NoteOptions): SystemNotification
   /** Shows it now, or once an agent has let go of the computer (toast-hold.ts). */
   hold(show: () => { close(): void } | undefined): { close(): void } | undefined
   /** Brings the window up, on that chat where there is one. */
   open(tag: string): void
 }
+
+/** The first Windows that lets an urgent notification through Do not disturb. */
+const URGENT_BUILD = 22546
+
+/** Whether the system knows `scenario="urgent"`; one before it gets an ordinary notification.
+    `release`: as Node says it, "10.0.22631". */
+export const takesUrgent = (platform: NodeJS.Platform, release: string): boolean =>
+  platform === 'win32' && Number(release.split('.')[2]) >= URGENT_BUILD
 
 /** The most kept: a day of chats in Windows' list, whose own limit is 20 for each app. */
 const MOST = 100
@@ -73,12 +83,13 @@ const xml = (text: string) =>
 /**
  * The notification as Windows is told it. Electron's own says nothing of what it is about, and one
  * from before a restart could then only open the app: `launch` comes back when it is pressed.
+ * With an app's first `urgent` one Windows asks the person, once, whether it may send those.
  */
-export function toastXml(note: LuneriNote, id: string): string {
+export function toastXml(note: LuneriNote, id: string, urgent = false): string {
   const launch = `type=click&tag=${id}&chat=${encodeURIComponent(note.tag)}`
   const lines = [note.title, note.body].filter((line) => line.trim() !== '')
   return [
-    `<toast launch="${xml(launch)}">`,
+    `<toast${urgent ? ' scenario="urgent"' : ''} launch="${xml(launch)}">`,
     '<visual><binding template="ToastGeneric">',
     ...(lines.length ? lines : [' ']).map((line) => `<text>${xml(line)}</text>`),
     '</binding></visual>',
@@ -121,7 +132,7 @@ export class SystemNotes {
   }
 
   post(note: LuneriNote, heard: NoteHeard = {}): void {
-    const { platform } = this.#host
+    const { platform, urgent } = this.#host
     const id = noteId(note.tag, platform)
     // The one before first: closing it later would take this one away, they have one name.
     this.#take(note.tag)
@@ -130,7 +141,9 @@ export class SystemNotes {
       title: note.title,
       body: note.body,
       silent: note.silent === true,
-      ...(platform === 'win32' ? { toastXml: toastXml(note, id) } : {}),
+      ...(platform === 'win32'
+        ? { toastXml: toastXml(note, id, urgent && note.urgent === true) }
+        : {}),
     })
     const up: Up = { handle: undefined }
     const gone = () => {

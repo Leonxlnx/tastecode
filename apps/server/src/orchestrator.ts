@@ -1,5 +1,19 @@
 import { isDesignBriefAttachment } from '@harness/design-agent/attachment'
 import { isCreatifyAttachment } from './creatify.js'
+import {
+  namesRunAsCommand,
+  pickedCommand,
+  pickedNames,
+  pickedNote,
+  pickedServer,
+  pickedSkill,
+  readAsSkillName,
+  type Picked,
+  type PickedName,
+} from './picked.js'
+import { memoryMark, memoryNote, runsAsCommand, saysCompacted, UNSURE_TOLD } from './memory-note.js'
+import { MemoryTools, type MemoryToolsHost } from './memory-tools.js'
+import type { MemoryBook } from './memories.js'
 import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import {
   ApprovalModeSchema,
@@ -15,6 +29,7 @@ import type {
   BackgroundTask,
   EndedBackgroundTask,
   LostBackground,
+  Remembered,
   ThreadBackground,
 } from '@harness/contracts'
 import {
@@ -28,7 +43,12 @@ import {
   type TurnOptions,
 } from './runtime-loader.js'
 import { existsSync, lstatSync } from 'node:fs'
-import { createChatFolder, isChatFolder, removeEmptyChatFolder } from './chat-folder.js'
+import {
+  createChatFolder,
+  isBorrowedChatFolder,
+  isChatFolder,
+  removeEmptyChatFolder,
+} from './chat-folder.js'
 import { chatFoldersRoot } from './product-paths.js'
 import { rm } from 'node:fs/promises'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -218,6 +238,7 @@ import {
 } from './agent-tools-mcp.js'
 import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
 import { BROWSER_TURN_SITE, BrowserTurnGrants } from './browser-turn-grant.js'
+import { needsNoYes, pingWords, type Ping, type PingAnswer } from './pings.js'
 import type { ComputerDriver } from './computer-use/driver.js'
 import type { ComputerUseIndicator } from './computer-use/indicator.js'
 import {
@@ -241,7 +262,8 @@ import { AppAsks, type AppAsk } from './app-asks.js'
 import { saveWork } from './run-keep.js'
 import { runGitCommand } from './workspace-git.js'
 import { SUBAGENT_LIMITS, subagentSlots } from './subagent-limits.js'
-import { formAnswers, typedWords } from './typed-words.js'
+import { SCHEDULED_PREFIX } from './schedules.js'
+import { formAnswers, typedText, withoutPlaces } from './typed-words.js'
 import { readsOnlyBy, turnCheckTask } from './turn-check.js'
 import { QUESTION_DEFAULTS, QuestionWait } from './question-wait.js'
 import { endedByRestart, runUntilCheck, UntilRuns } from './until.js'
@@ -606,6 +628,10 @@ function sameQueuedPrompt(a: QueuedTurnEntry, b: QueuedTurnEntry): boolean {
     a.attachments.every((attachment, index) => attachment === b.attachments[index])
   )
 }
+
+/** How long a message waits for the lists that say what the names picked in it are. */
+const PICKED_LIST_MS = 2_500
+
 /** TasteCode's own markers among a prompt's attachments: Creatify's, and Design mode's before it. */
 const isModeMarker = (attachment: string): boolean =>
   isCreatifyAttachment(attachment) || isDesignBriefAttachment(attachment)
@@ -821,6 +847,9 @@ export const REVIEW_UNDO_LIMITS = { bytesPerChat: 64 * 1024 * 1024 }
 const undoBytes = (rejected: RejectedFiles) =>
   rejected.files.reduce((sum, one) => sum + (one.before?.length ?? 0) + (one.after?.length ?? 0), 0)
 
+/** What empties a chat's conversation in the agents that have it. Not every one reports it. */
+const CLEARS_CHAT = /^\s*\/(?:clear|new|reset)(?:\s|$)/i
+
 /**
  * Owns every live agent session.
  *
@@ -879,6 +908,13 @@ export class Orchestrator {
    * user's words: the Design follow-up notice, a handover, earlier context.
    */
   #wrappedPrompts = new Set<string>()
+  /** What the person wants every agent to hold to; without it agents are told nothing. */
+  #memories: Pick<MemoryBook, 'on' | 'of' | 'save'> | undefined
+  /** The turn whose message carried that list to a chat's agent, until the turn ends. */
+  #memoryTurns = new Map<
+    string,
+    { turnId: string; mark: string; answered?: true; steered?: true }
+  >()
   #sideThreads = new Map<string, string>()
   #sideParents = new Map<string, string>()
   #sideViews = new Map<string, SideChatView>()
@@ -886,8 +922,12 @@ export class Orchestrator {
   #discardedSideThreads = new Map<string, symbol>()
   /** Sub-agent chats this process runs, and the chat that started each. */
   #subagentParents = new Map<string, string>()
-  /** What the user typed last in each chat, which may ask for a sub-agent on another provider. */
-  #latestUserPrompts = new Map<string, string>()
+  /**
+   * What the user wrote last in each chat, without what it quotes: it may ask for a sub-agent on
+   * another provider. `typed` has every message of the turn that they typed themselves, which a
+   * schedule's prompt is not: a webhook's text can be a part of that.
+   */
+  #latestUserPrompts = new Map<string, { text: string; typed: readonly string[] }>()
   #onSubagentEvent: SubagentEventHandler
   #subagents: SubagentBroker
   /** The chats that work until a command passes. */
@@ -1138,6 +1178,7 @@ export class Orchestrator {
   #onLimitsChanged: (source: ProviderLimitSource) => void
   #onModelsChanged: (provider: ProviderId, agent: string | undefined, accountId?: AccountId) => void
   #onModelSwitched: (threadId: string, model: string) => void
+  #ping: ((threadId: string, ping: Ping) => Promise<PingAnswer>) | undefined
   #onLifecycle: (threadId: string, lifecycle: ThreadLifecycle) => void
   #onLifecycleScheduleChanged: (hint?: LifecycleScheduleHint) => void
   #inboxProjections = new Map<string, InboxProjection>()
@@ -1212,6 +1253,8 @@ export class Orchestrator {
       browserTools?: BrowserToolsBroker
       /** Reads and changes the app's look settings in a window; without it the app tools are not offered. */
       appTools?: AppToolsBroker
+      /** Calls a chat's person; without it agents have no ping. */
+      ping?: (threadId: string, ping: Ping) => Promise<PingAnswer>
       /** This computer's screen and input; without it computer use is not available. */
       computerDriver?: ComputerDriver
       /** What an agent is told when there is no driver; a general line when absent. */
@@ -1299,6 +1342,8 @@ export class Orchestrator {
       accounts?: AccountDirectory
       /** The schedules of a chat's project, for its agent; without it agents get no tool for them. */
       scheduleTools?: ScheduleToolsBroker
+      /** What the person wants remembered: agents are told it, and keep what the person says. */
+      memories?: Pick<MemoryBook, 'on' | 'of' | 'save'>
       /** The user's paired devices, for a chat's agent; without it agents get no tool for them. */
       fleetTools?: FleetToolsBroker
       /** Test override for the memory-scaled number of sub-agents that work at once. */
@@ -1508,8 +1553,17 @@ export class Orchestrator {
           handlers.scheduleTools,
           handlers.fleetTools && this.#fleetToolsOfChats(handlers.fleetTools),
           (caller, args, signal) => this.#startIndependentThread(caller.threadId, args, signal),
+          handlers.ping && ((caller, ping) => handlers.ping!(caller.threadId, ping)),
+          handlers.memories &&
+            new MemoryTools({
+              memories: handlers.memories,
+              chat: (threadId) => this.#chatThatKeeps(threadId),
+              say: (threadId, turnId, kept) => this.#sayRemembered(threadId, turnId, kept),
+            }),
         )
       : undefined
+    this.#ping = handlers.ping
+    this.#memories = handlers.memories
     this.#onQueue = handlers.onQueue ?? (() => {})
     const runCheck = handlers.runUntilCheck ?? runUntilCheck
     this.#untilWrite = new LatestWrite({
@@ -2296,16 +2350,9 @@ export class Orchestrator {
         ...(current && !config.enabled && origin ? { origin } : {}),
         scope: 'project',
         enabled: config.enabled,
-        ...(!config.enabled
-          ? { startup: { state: 'stopped' as const } }
-          : {
-              transport: config.transport,
-              ...(config.displayName
-                ? {
-                    displayName: config.displayName,
-                  }
-                : {}),
-            }),
+        ...(config.enabled ? {} : { startup: { state: 'stopped' as const } }),
+        ...(config.transport ? { transport: config.transport, added: true } : {}),
+        ...(config.displayName ? { displayName: config.displayName } : {}),
       })
     }
     if (this.#simulatorAgent) servers.delete(this.#simulatorAgent.serverId)
@@ -2557,7 +2604,9 @@ export class Orchestrator {
   updateMcpServer(provider: ProviderId, projectPath: string, server: McpServerConfig): void {
     this.#requireMcpManagement(provider)
     assertUserMcpServerId(server.id)
-    this.#controls.forProvider(provider).validateMcpServer?.(server)
+    // One added here that is switched off is only kept: no provider has to be able to hide it.
+    if (server.enabled || !server.transport)
+      this.#controls.forProvider(provider).validateMcpServer?.(server)
     this.#mcpConfig.update(provider, projectPath, server)
     this.#projectMcpConfigChanged(provider, projectPath)
   }
@@ -2933,7 +2982,13 @@ export class Orchestrator {
     const canManage = PROVIDER_CAPABILITIES[provider].managedMcp
     const canInjectSimulator = canManage || PROVIDER_CAPABILITIES[provider].agentTools
     if (!canInjectSimulator) return {}
-    const mcpServers = canManage ? [...this.#mcpConfig.list(provider, projectPath)] : []
+    // One added here that is switched off is left out: to a provider `enabled: false` is one of
+    // its own to hide, and it may not know this name at all.
+    const mcpServers = canManage
+      ? this.#mcpConfig
+          .list(provider, projectPath)
+          .filter((server) => server.enabled || !server.transport)
+      : []
     const mcpCredentials: Record<string, string> = {}
     for (const server of mcpServers) {
       if (!server.enabled) continue
@@ -4091,6 +4146,119 @@ export class Orchestrator {
   }
 
   /**
+   * What the person wants remembered, for an agent that does not know the list as it is now: the
+   * note that goes behind this message, and the mark that says later that it was told. A run sent
+   * here from another computer is told nothing: the list is about this one's chats.
+   */
+  #memoryToTell(threadId: string, text: string): { note: string; mark: string } | undefined {
+    const thread = this.#store.thread(threadId)
+    if (!this.#memories || !thread || this.#confinedThreads.has(threadId)) return undefined
+    const memories = this.#memories.of(thread.projectPath)
+    const mark = memoryMark(memories)
+    if (mark === this.#store.memoryTold(threadId)) return undefined
+    const { readsSkillNames } = PROVIDER_CAPABILITIES[thread.provider]
+    if (runsAsCommand(text, readsSkillNames)) return undefined
+    const canKeep = this.#agentToolGrants.has(threadId) && !this.#subagentParents.has(threadId)
+    return { mark, note: memoryNote(memories, { canKeep }) }
+  }
+
+  /** A chat of the person's whose agent works now, and what they typed in this turn's messages. */
+  #chatThatKeeps(threadId: string): ReturnType<MemoryToolsHost['chat']> {
+    const thread = this.#store.thread(threadId)
+    const turnId = this.#activeTurnIds.get(threadId)
+    if (
+      !thread ||
+      turnId === undefined ||
+      thread.closedAt !== undefined ||
+      thread.ephemeral ||
+      thread.ownerThreadId !== undefined ||
+      this.#sideParents.has(threadId) ||
+      this.#subagentParents.has(threadId) ||
+      this.#confinedThreads.has(threadId)
+    )
+      return undefined
+    const { projectPath } = thread
+    return {
+      projectPath,
+      standalone: isChatFolder(chatFoldersRoot(), projectPath) || isBorrowedChatFolder(projectPath),
+      turnId,
+      typed: this.#latestUserPrompts.get(threadId)?.typed ?? [],
+    }
+  }
+
+  /** The line that says what was kept. The window offers Undo on it by `memory`. */
+  #sayRemembered(threadId: string, turnId: string, memory: Remembered): void {
+    this.#record(threadId, {
+      type: 'item.completed',
+      item: {
+        id: `memory-${crypto.randomUUID()}`,
+        turnId,
+        type: 'notice',
+        status: 'completed',
+        text: `Remembered for ${memory.projectPath === undefined ? 'every' : 'this'} project: ${memory.text}`,
+        memory,
+        createdAt: Date.now(),
+      },
+    })
+  }
+
+  /**
+   * Notes that a chat was told the list once its agent has answered the message that carried it.
+   * Before that the message is only on its way: a turn that fails at a sign-in, a limit or the
+   * network may never have reached the agent, and the next message then carries the list again.
+   * One that joined a running turn is answered when that turn has come to its end.
+   */
+  #watchMemoryTurn(threadId: string, event: DomainEvent): void {
+    if (saysCompacted(event)) {
+      this.#memoryTurns.delete(threadId)
+      this.#saveMemoryTold(() => this.#store.tellMemoryAgain(threadId))
+      return
+    }
+    const watched = this.#memoryTurns.get(threadId)
+    if (!watched) return
+    if (event.type === 'turn.completed') {
+      if (event.turnId !== watched.turnId) return
+      this.#memoryTurns.delete(threadId)
+      // Again after an answer: the provider may have named its session only since.
+      if (event.status === 'completed' || watched.answered)
+        this.#saveMemoryTold(() => this.#store.noteMemoryTold(threadId, watched.mark))
+      return
+    }
+    if (watched.answered || watched.steered) return
+    const answers =
+      event.type === 'item.delta'
+        ? event.turnId === watched.turnId
+        : (event.type === 'item.started' || event.type === 'item.completed') &&
+          event.item.turnId === watched.turnId &&
+          event.item.role !== 'user' &&
+          // A notice can say that the service did not answer and is asked again.
+          event.item.type !== 'error' &&
+          event.item.type !== 'notice'
+    if (!answers) return
+    watched.answered = true
+    this.#saveMemoryTold(() => this.#store.noteMemoryTold(threadId, watched.mark))
+  }
+
+  /**
+   * The list goes to a chat's agent now. Until it answers nobody can say whether it has it: a
+   * stopped or refused message can be in its conversation all the same. So whatever the list is
+   * by then, the next message tells it, also when it is as it was before, or empty.
+   */
+  #memoryGoesOut(threadId: string): void {
+    this.#memoryTurns.delete(threadId)
+    this.#saveMemoryTold(() => this.#store.noteMemoryTold(threadId, UNSURE_TOLD))
+  }
+
+  /** What an agent says must not be lost, nor a message held up, because this can't be written. */
+  #saveMemoryTold(save: () => void): void {
+    try {
+      save()
+    } catch (error) {
+      this.#onLog(`[memory] what a chat was told is not saved: ${errorMessage(error)}`)
+    }
+  }
+
+  /**
    * What has to be settled before a chat may move to another provider. Prompts that wait name a
    * model of the agent they were written for, so they go along only to another account of it.
    */
@@ -4354,6 +4522,7 @@ export class Orchestrator {
     if (carried) {
       // Its session already holds the earlier conversation.
       this.#store.clearThreadContinueContext(thread.id)
+      if (continueFrom !== undefined) this.#store.carryMemoryTold(continueFrom, thread.id)
       this.#carriedThreads.add(thread.id)
     }
     const autoSettleDays = this.#store.sidebarSettings().autoSettleDays
@@ -4906,7 +5075,7 @@ export class Orchestrator {
         'Only a regular chat with no native subagent running can start a new chat.',
       )
     }
-    if (!this.#activeTurnIds.has(threadId) || !this.#latestUserPrompts.get(threadId))
+    if (!this.#activeTurnIds.has(threadId) || !this.#latestUserPrompts.get(threadId)?.text)
       throw new AgentToolError('A user message in a running chat is required to start a new chat.')
     const parent = this.#subagentParent(threadId)
     if (parent.planning) throw new AgentToolError('This turn only plans. Do not start a new chat.')
@@ -5006,6 +5175,7 @@ export class Orchestrator {
       throw new AgentToolError('This chat cannot start sub-agents. Do the work yourself.')
     const turnId = this.#activeTurnIds.get(threadId)
     if (turnId === undefined) throw new AgentToolError('Sub-agents start from a running turn.')
+    const prompt = this.#latestUserPrompts.get(this.#subagentRoot(threadId))
     return {
       provider: stored.provider,
       ...(stored.agent !== undefined ? { agent: stored.agent } : {}),
@@ -5015,7 +5185,7 @@ export class Orchestrator {
         this.#threadApprovals.get(threadId) ?? this.#store.threadApproval(threadId) ?? 'ask',
       planning: this.isPlanning(threadId),
       // A sub-agent's own prompts are agents' words; the user's are in the chat it works for.
-      prompt: this.#latestUserPrompts.get(this.#subagentRoot(threadId)),
+      prompt: prompt && withoutPlaces(prompt.text),
     }
   }
 
@@ -5772,7 +5942,11 @@ export class Orchestrator {
       return
     }
     const own = submissionId?.startsWith(FORM_REPLY_PREFIX) ? formAnswers(text) : text
-    this.#latestUserPrompts.set(threadId, typedWords(own))
+    const said = typedText(own)
+    const before =
+      into === 'running turn' ? this.#latestUserPrompts.get(threadId)?.typed : undefined
+    const typed = submissionId?.startsWith(SCHEDULED_PREFIX) ? [] : [...(before ?? []), said]
+    this.#latestUserPrompts.set(threadId, { text: said, typed })
   }
 
   async sendTurn(
@@ -5925,6 +6099,8 @@ export class Orchestrator {
         }
       }
       const brief = hasDesignBrief(this.#repoPath(threadId))
+      const picked = woken || wentOn ? '' : await this.#pickedNote(entry, text)
+      const toTell = woken || wentOn ? undefined : this.#memoryToTell(threadId, text)
       // A provider runs its own slash command only when the prompt starts with
       // it, so a command goes as typed and whatever would go in front of it waits
       // for the next prompt. Only a turn that would carry something reads the list.
@@ -5936,10 +6112,15 @@ export class Orchestrator {
           this.#background.hasLost(threadId) ||
           unreadSubagents !== undefined ||
           creatify !== '' ||
+          picked !== '' ||
+          toTell !== undefined ||
           this.#store.threadNeedsRestoreContext(threadId)) &&
         !woken &&
         (await this.#isProviderCommand(threadId, entry, text))
-      const words = woken ? '' : wentOn ? GO_ON_PROMPT : `${text}${creatify}`
+      // A command out of a folder of them (`/git/commit`) is only known by that list.
+      const memory = command ? undefined : toTell
+      const remembered = memory?.note ?? ''
+      const words = woken ? '' : wentOn ? GO_ON_PROMPT : `${text}${creatify}${picked}${remembered}`
       const own = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
       const ownPrompt = instructed ? `${PLAN_ONLY_INSTRUCTION}${own}` : own
       let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
@@ -5947,6 +6128,9 @@ export class Orchestrator {
       const lostTasks = lostWork?.flatMap((one) => (one.reported ? [] : [one.name]))
       if (lostTasks?.length) {
         prompt = lostTasksNotice(lostTasks) + prompt
+      }
+      // The prompt carries more than the user's words; the transcript keeps the words.
+      if (lostTasks?.length || picked || memory) {
         pendingStart.submission ??= {
           id: crypto.randomUUID(),
           text,
@@ -5974,7 +6158,10 @@ export class Orchestrator {
           'The account changed while the message was starting. Send it again.',
         )
       assertNoOtherTurn()
-      this.#notePromptWrapping(threadId, sent !== text)
+      // What the person wants remembered stands behind their words, and with nearly every first
+      // message: it is no reason for the title model to name the chat instead of its provider.
+      this.#notePromptWrapping(threadId, sent !== `${text}${remembered}`)
+      if (memory) this.#memoryGoesOut(threadId)
       pendingStart.dispatched = true
       const turnId = await answered(entry.session.sendTurn(threadId, sent, attachments, options))
       // Once the provider accepts the prompt, a later disconnect must not repeat its note.
@@ -6002,6 +6189,9 @@ export class Orchestrator {
       } else if (this.#carriedThreads.delete(threadId)) {
         this.#handoverTurns.set(threadId, { turnId, answered: false, carried: true })
       }
+      if (memory) this.#memoryTurns.set(threadId, { turnId, mark: memory.mark })
+      else this.#memoryTurns.delete(threadId)
+      if (CLEARS_CHAT.test(text)) this.#store.tellMemoryAgain(threadId)
       return turnId
     } catch (error) {
       // The agent had begun the turn a Stop ended with it: the prompt was sent, and is recorded.
@@ -7018,14 +7208,17 @@ export class Orchestrator {
     const alreadyOwned = ownedTurnKey ? this.#serverOwnedUserTurns.has(ownedTurnKey) : false
     // The creative skills note of a prompt queued with Creatify on. It needs the
     // turn's id: the transcript must show the words, not what the agent got.
-    const steerNote =
+    const creatifyNote =
       activeTurnId && item.attachments.some(isCreatifyAttachment)
         ? this.#bundledSkills().creatify
         : ''
+    // So does the note that says what the names picked in it are, read before it is handed over.
+    const names = activeTurnId !== undefined && pickedNames(item.text).length > 0
+    const memory = activeTurnId ? this.#memoryToTell(threadId, item.text) : undefined
     // The agent's own copy of the steered words is left out of a turn TasteCode
     // records the prompts of, so there TasteCode records these too.
     const recordsSteer = Boolean(
-      activeTurnId && (item.clientSubmissionId || alreadyOwned || steerNote),
+      activeTurnId && (item.clientSubmissionId || alreadyOwned || creatifyNote || names || memory),
     )
     if (ownedTurnKey && recordsSteer) this.#serverOwnedUserTurns.add(ownedTurnKey)
     const generation = this.#panicGeneration
@@ -7046,12 +7239,18 @@ export class Orchestrator {
       this.#noteUserPrompt(threadId, item.text, item.clientSubmissionId, 'running turn')
       // A prompt queued with Creatify on (or, before it, Design mode) carries TasteCode's
       // marker. It is no file: an agent handed it as one tries to read tastecode://….
+      const picked = names ? await this.#pickedNote(this.#get(threadId), item.text) : ''
+      if (!current() || (names && this.#activeTurnIds.get(threadId) !== activeTurnId))
+        throw new Error('there is no running turn to steer')
+      if (memory) this.#memoryGoesOut(threadId)
       await session.steer(
         threadId,
-        `${item.text}${steerNote}`,
+        `${item.text}${creatifyNote}${picked}${memory?.note ?? ''}`,
         attachments.filter((attachment) => !isModeMarker(attachment)),
       )
       if (!current()) return
+      if (memory && activeTurnId && this.#activeTurnIds.get(threadId) === activeTurnId)
+        this.#memoryTurns.set(threadId, { turnId: activeTurnId, mark: memory.mark, steered: true })
       // An acknowledged steer belongs to the captured turn even when that turn
       // finished before this continuation ran; restoring it would run it twice.
       if (activeTurnId && recordsSteer) {
@@ -8185,6 +8384,7 @@ export class Orchestrator {
     this.#planAsked.delete(threadId)
     this.#until.stop(threadId)
     this.#wrappedPrompts.delete(threadId)
+    this.#memoryTurns.delete(threadId)
     this.#resumeStops.invalidate(threadId)
     this.#stopCounts.delete(threadId)
     this.#runtimeGenerations.invalidate(threadId)
@@ -9438,6 +9638,75 @@ export class Orchestrator {
   #promptAfterRestore(threadId: string, prompt: string): string {
     if (!this.#store.threadNeedsRestoreContext(threadId)) return prompt
     return `${RESTORE_CONTEXT_NOTICE}${prompt}`
+  }
+
+  /**
+   * What the names picked in a message are (picked.ts), as the note behind it. A list that
+   * can't be read, or takes too long, leaves the message as written: it is never held up by one.
+   */
+  async #pickedNote(entry: AttachedThreadRuntime, text: string): Promise<string> {
+    const names = pickedNames(text)
+    if (names.length === 0) return ''
+    const { provider, accountId } = entry.thread
+    const { projectPath } = entry
+    const soon = async <T>(list: Promise<T>): Promise<T | undefined> => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        return await Promise.race([
+          list,
+          new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => resolve(undefined), PICKED_LIST_MS)
+          }),
+        ])
+      } catch {
+        return undefined
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    const skillNames = names.filter((one) => one.marker === '$')
+    const serverNames = names.filter((one) => one.marker === '@')
+    const reads = PROVIDER_CAPABILITIES[provider].readsSkillNames
+    const bundled = this.#bundledSkills().skills
+    const ownNames = skillNames.filter((one) => !pickedSkill(one, bundled))
+    // Those an adapter may run as a command; one of them, the first the agent has.
+    const mayRun = reads === 'first' ? namesRunAsCommand(text, skillNames) : []
+    // An agent that gets a `$name` as its own skill needs to be told only of the skills that
+    // come with the app, and lists are read only where a name could need telling.
+    const reached = (one: PickedName) =>
+      reads === 'all'
+        ? readAsSkillName(one)
+        : mayRun.length === 1 && ownNames.length === 1 && mayRun[0] === ownNames[0]
+    const asks = skillNames.filter((one) => !ownNames.includes(one) || !reached(one))
+    const [listed, servers] = await Promise.all([
+      asks.length ? soon(this.listSkills(provider, projectPath, accountId)) : undefined,
+      serverNames.length ? soon(this.listMcpServers(provider, projectPath, accountId)) : undefined,
+    ])
+    const skills = listed?.skills ?? bundled
+    const commands =
+      reads !== 'all' && asks.some((one) => !pickedSkill(one, skills))
+        ? await soon(this.listCommands(provider, projectPath, entry.thread.id))
+        : undefined
+    const commandOf = (as: PickedName) => pickedCommand(as, commands?.commands ?? [])
+    const runs = mayRun.find(commandOf)
+    const picked = names.flatMap((as): Picked[] => {
+      if (as.marker === '@') {
+        const server = pickedServer(as, servers?.servers ?? [])
+        return server ? [server] : []
+      }
+      if (!asks.includes(as)) return []
+      const skill = pickedSkill(as, skills)
+      if (skill) {
+        if (reads === 'all' && reached(as) && !isDefaultSkillId(skill.id)) return []
+        const file =
+          skill.source.type === 'folder' ? path.join(skill.source.path, 'SKILL.md') : undefined
+        return [{ as, skill: skill.name, ...(file ? { file } : {}) }]
+      }
+      // A skill only the agent lists, as a command: a plugin's, or one of its account's.
+      const command = as === runs ? undefined : commandOf(as)
+      return command ? [{ as, skill: command.name }] : []
+    })
+    return pickedNote(picked)
   }
 
   /**
@@ -11334,11 +11603,15 @@ export class Orchestrator {
     if (this.#untilAnswered.size > 0 && saysSomething(event))
       for (const answered of this.#untilAnswered.get(threadId) ?? []) answered()
     this.#watchHandoverTurn(threadId, event)
+    this.#watchMemoryTurn(threadId, event)
     // A further Browser step of a turn whose first Browser step the user allowed, on the same
     // site: answered here, without a card (browser-turn-grant.ts says what still asks).
+    // A ping asks nobody: the question would call the person to ask whether they may be called.
+    // Nor does remember: it keeps only the words the person just typed, and the chat says so.
     if (
       event.type === 'approval.requested' &&
-      this.#browserGrants.covers(threadId, this.#activeTurnIds.get(threadId), event.request)
+      ((needsNoYes(event.request) && this.#browserGrants.first(threadId, event.request.id)) ||
+        this.#browserGrants.covers(threadId, this.#activeTurnIds.get(threadId), event.request))
     ) {
       const id = event.request.id
       this.#grantedAsks.add(id)
@@ -11817,6 +12090,15 @@ export class Orchestrator {
     })
     session.onSignedOut?.(() => {
       if (this.#threads.get(thread.id)?.session === session) this.#signInRefused(thread.id)
+    })
+    session.onPing?.((message) => {
+      // A sub-agent reports to the chat that started it.
+      if (this.#threads.get(thread.id)?.session !== session || this.#subagentParents.has(thread.id))
+        return
+      if (pingWords(message))
+        void this.#ping?.(thread.id, { message, why: 'ready' }).catch((error: unknown) =>
+          this.#onLog(`[ping] ${errorMessage(error)}`),
+        )
     })
     session.onModelSwitched?.((model) => {
       const stored = this.#store.thread(thread.id)

@@ -43,7 +43,9 @@
 
 /* An earlier turn's buttons take no room of their own (chat.css); over a check they would lie on
    its card, so there they have their row. */
-.yl-thread__col > :not(:last-child) > .yl-turn[data-folded]:has(+ :is(.f-check, .f-check-problem)) {
+.yl-thread__col
+  > :not([data-newest])
+  > .yl-turn[data-folded]:has(+ :is(.f-check, .f-check-problem)) {
   height: auto;
   margin-bottom: 0;
 }
