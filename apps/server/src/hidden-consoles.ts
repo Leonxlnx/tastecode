@@ -20,6 +20,11 @@ import { startWindowsScript, writeWindowsScript } from './windows-script.js'
  * window is the person's is found out while it is new and stays so, also when the editor is
  * closed; a console that is older than the helper is left as it is for the same reason.
  *
+ * Such a window takes the front as it opens, and with it what the person types. Windows gives the
+ * front back only once the window is hidden, and not at all when a program puts its hidden
+ * console in front. Windows refuses a helper that asks for the front, but not the program the
+ * person typed in last, so the helper asks the window that had the front to take it again.
+ *
  * Where Windows Terminal stands in for the console, its window is not the program's. The helper
  * hides it once every program in it is such a one, so never one with a tab of the person's.
  *
@@ -59,6 +64,7 @@ public static class HiddenConsoles {
   [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit, IntPtr unused);
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint which);
   [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int how);
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
@@ -164,15 +170,37 @@ public static class HiddenConsoles {
     return marked ? '1' : ' ';
   }
 
+  // The last window in front that is not an agent's.
+  static IntPtr before = IntPtr.Zero;
+
+  static void Remember() {
+    IntPtr now = GetForegroundWindow();
+    if (now == IntPtr.Zero || asked.ContainsKey(now) || terminals.Contains(now)) return;
+    if (ClassOf(now) != Classic || !IsAgents(now)) before = now;
+  }
+
+  /// Hides a window of an agent's. If it is in front, the window before it comes back.
+  static void Hide(IntPtr window, uint what) {
+    if (GetForegroundWindow() == window) {
+      // SC_HOTKEY: that window itself asks for the front. Windows lets it, unless the person has
+      // turned to another program.
+      if (IsWindowVisible(before)) PostMessageW(before, 0x112, (IntPtr)0xF150, before);
+      // Else Windows gives the front back, but only when a window goes that was shown.
+      if (what == Front) ShowWindowAsync(window, 8);
+    }
+    ShowWindowAsync(window, 0);
+  }
+
   static void Seen(IntPtr hook, uint what, IntPtr window, int part, int child, uint thread, uint time) {
     if (part != 0 || window == IntPtr.Zero) return;
     string kind = ClassOf(window);
     if (kind == Terminal && what != Created) Ask(window);
+    if (what == Front) Remember();
     // A window's id is given out again.
     if (what == Created && (kind == Classic || kind == Tab)) agents.Remove(window);
     if (kind != Classic || !IsAgents(window)) return;
     SetLayeredWindowAttributes(window, 0, 0, 2);
-    if (what != Created) ShowWindowAsync(window, 0);
+    if (what != Created) Hide(window, what);
   }
 
   // Windows Terminal: its window is there before it has said which program it shows.
@@ -195,9 +223,9 @@ public static class HiddenConsoles {
         return true;
       }, IntPtr.Zero);
       if (any && all) {
-        ShowWindowAsync(window, 0);
+        Hide(window, Shown);
         if (!terminals.Contains(window)) terminals.Add(window);
-      }
+      } else if ((any || asked[window] == 1) && GetForegroundWindow() == window) before = window;
       if (any || --asked[window] <= 0) asked.Remove(window);
     }
     foreach (IntPtr window in terminals.ToArray()) {
@@ -233,6 +261,7 @@ public static class HiddenConsoles {
       if ((kind == Classic || kind == Tab) && Started(ProcessOf(window)) < since) agents[window] = false;
       return true;
     }, IntPtr.Zero);
+    Remember();
     EnumWindows(delegate(IntPtr window, IntPtr unused) {
       if (IsWindowVisible(window)) Seen(IntPtr.Zero, Shown, window, 0, 0, 0, 0);
       return true;
