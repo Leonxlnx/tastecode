@@ -20,6 +20,12 @@ export function inRange(address: string, base: string, bits: number): boolean {
   return (ipv4Number(address) & mask) >>> 0 === (ipv4Number(base) & mask) >>> 0
 }
 
+/** The name a computer answers to on its local network, whatever address it has there. */
+export function localName(hostname = os.hostname()): string | undefined {
+  const name = hostname.replace(/\.local$/i, '')
+  return /^[A-Za-z0-9-]{1,63}$/.test(name) ? `${name}.local` : undefined
+}
+
 /** Tailscale's range, which is also the one carriers use behind their own routers. */
 export function isTailnet(address: string): boolean {
   return isIPv4(address) && inRange(address, '100.64.0.0', 10)

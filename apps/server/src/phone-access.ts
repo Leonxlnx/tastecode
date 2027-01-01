@@ -35,6 +35,7 @@ import {
   inRange,
   isPrivateLan,
   isTailnet,
+  localName,
   reachableAddresses,
   type NetworkInterfaces,
 } from './reachable.js'
@@ -1204,10 +1205,10 @@ export function phoneAddresses(
   hostname = os.hostname(),
 ): PhoneAddress[] {
   const found = reachableAddresses(interfaces)
-  const localName = hostname.replace(/\.local$/i, '')
+  const name = localName(hostname)
   const named: PhoneAddress[] =
-    found.some(({ kind }) => kind === 'lan') && /^[A-Za-z0-9-]{1,63}$/.test(localName)
-      ? [{ host: `${localName}.local`, kind: 'hostname' }]
+    name !== undefined && found.some(({ kind }) => kind === 'lan')
+      ? [{ host: name, kind: 'hostname' }]
       : []
   return [...named, ...found]
 }
