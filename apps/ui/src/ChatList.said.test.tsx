@@ -101,21 +101,19 @@ it('says of a folded project what its chats are at: waiting, failed, working or 
 it('says where a project’s chats are when none of them is listed in it', async () => {
   const later = Date.now() + 3_600_000
   await show([
-    chat('/pinned', { pinned: true }),
     chat('/archived', { archived: true }),
     chat('/archived', { archived: true }),
     chat('/snoozed', { snoozed: later }),
-    chat('/mixed', { pinned: true }),
+    chat('/mixed', { snoozed: later }),
     chat('/mixed', { archived: true }),
   ])
   const words = (path: string) => project(path).querySelector('.yl-chats__empty')?.textContent
-  expect(words('/pinned')).toBe('Its chat is pinned')
   expect(words('/archived')).toBe('Its chats are archived')
   expect(words('/snoozed')).toBe('Its chat is snoozed')
   expect(words('/mixed')).toBe('No other chats')
 })
 
-it('hints the whole of a name that is cut off, its day and hour, and the project where the list doesn’t say it', async () => {
+it('hints the whole of a name that is cut off, its day and hour, and where its project is', async () => {
   const hint = (at: HTMLElement, cut: boolean) => {
     at.style.overflowX = 'hidden'
     Object.defineProperty(at, 'scrollWidth', { configurable: true, value: cut ? 300 : 100 })
@@ -140,6 +138,8 @@ it('hints the whole of a name that is cut off, its day and hour, and the project
   await act(async () => root.unmount())
   root = createRoot(host)
   await show([chat('/work/website', late)], { organize: 'list' })
-  expect(hint(title(), true)).toBe(`Fix the login\nwebsite\n${day}`)
-  expect(hint(title(), false)).toBe(`website\n${day}`)
+  expect(hint(title(), true)).toBe(`Fix the login\n${day}`)
+  expect(hint(title(), false)).toBe(day)
+  expect(host.querySelector('.f-where')!.textContent).toBe('website')
+  expect(host.querySelector('.f-where')!.getAttribute('title')).toBe('/work/website')
 })

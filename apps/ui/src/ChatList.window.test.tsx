@@ -39,8 +39,9 @@ const { REST_MS } = await import('./features/sidebar/rest')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const ROW = 30
-const VIEW = 600
+/** Two lines, the name and its project. */
+const ROW = 46
+const VIEW = 13 * ROW
 const proto = HTMLElement.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
 proto['showPopover'] ??= () => {}
@@ -52,7 +53,7 @@ proto['animate'] ??= () => ({
   onfinish: null,
 })
 
-// happy-dom lays nothing out: the list scrolls by `scrolled` px under a 600 px high sidebar;
+// happy-dom lays nothing out: the list scrolls by `scrolled` px under a 598 px high sidebar;
 // the flat list starts at its top.
 let scrolled = 0
 const realRect = HTMLElement.prototype.getBoundingClientRect
