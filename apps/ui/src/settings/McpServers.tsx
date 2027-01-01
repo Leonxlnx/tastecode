@@ -397,22 +397,21 @@ function AddServer({
   state,
   agentName,
   project,
+  adding,
+  onAdding,
   onDone,
 }: {
   state: AgentMcpState
   agentName: string
   project: string | null
+  adding: boolean
+  onAdding: (adding: boolean) => void
   onDone: (added: Added) => void
 }) {
-  const [adding, setAdding] = useState(false)
   const [form, setForm] = useState({ name: '', target: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEscapeCloses(adding, () => setAdding(false))
-  // "Add" was pressed in the chat box: not once more here.
-  useEffect(() => {
-    if (takeAdd()) setAdding(true)
-  }, [])
+  useEscapeCloses(adding, () => onAdding(false))
   const name = form.name.trim()
   const nameOk = /[\p{L}\p{N}]/u.test(name) && name.length <= 64
   // Add only stayed gray, and nothing said why.
@@ -433,7 +432,7 @@ function AddServer({
     const done = await addServer(state.agent, state.cwd, name, kind, form.target)
     setBusy(false)
     if (!done.ok) return setError(done.error ?? 'It couldn’t be added.')
-    setAdding(false)
+    onAdding(false)
     onDone({ name, applies: done.applies })
     setForm({ name: '', target: '' })
   }
@@ -442,7 +441,7 @@ function AddServer({
       label="Add a connection"
       open={adding}
       onOpen={() => {
-        setAdding(true)
+        onAdding(true)
         setError('')
       }}
     >
@@ -454,7 +453,7 @@ function AddServer({
         error={error}
         note={`For ${agentName}${project ? `, in ${project}` : ''}`}
         onSubmit={() => void add()}
-        onCancel={() => setAdding(false)}
+        onCancel={() => onAdding(false)}
       >
         <Title
           value={form.name}
@@ -555,6 +554,8 @@ export function McpServers({
   const [picked, setAgent] = useState(keptAgent)
   const agent = only ?? picked
   const [made, setMade] = useState<string | Added>('')
+  /** The agent whose Add form is open. */
+  const [adding, setAdding] = useState<string | null>(null)
   const [more, setMore] = useState(false)
   const { name: agentName, others, none } = useToolsOf(state, only)
 
@@ -562,6 +563,11 @@ export function McpServers({
     if (host.engine) watchMcp(agent, cwd)
   }, [agent, cwd])
   useEffect(() => () => void (host.engine && unwatchMcp()), [])
+  // "Add" was pressed in the chat box: not once more here. The page takes it, not the form: that one
+  // comes and goes while the list is still another agent's, and some agents have none.
+  useEffect(() => {
+    if (takeAdd()) setAdding(agent ?? '')
+  }, [agent])
 
   if (!host.engine || !state) return null
   const current = state.cwd === cwd ? state : null
@@ -569,6 +575,7 @@ export function McpServers({
     keepAgent(id)
     setAgent(id)
     setMade('')
+    setAdding(null)
   }
   const loading = !!current && (current.loading || current.checking)
   const servers = current?.known ? current.servers : null
@@ -706,10 +713,12 @@ export function McpServers({
         </Fold>
         {current?.known && current.can.add && (
           <AddServer
-            key={`add:${state.agent}`}
+            key={`add:${agent ?? ''}`}
             state={current}
             agentName={agentName}
             project={project}
+            adding={adding === (agent ?? '')}
+            onAdding={(open) => setAdding(open ? (agent ?? '') : null)}
             onDone={setMade}
           />
         )}

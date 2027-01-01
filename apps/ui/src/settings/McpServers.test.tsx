@@ -309,6 +309,40 @@ describe('Settings › Connections: adding one', () => {
     expect(page.querySelector('form')).toBeNull()
   })
 
+  // The window still has the list Settings showed last; the asked agent's comes a moment later.
+  it('keeps the asked form open while the list is still another agent’s', () => {
+    const caps = { listed: true, add: true, hide: false }
+    const show = (agent: string, more: Partial<AgentMcpState> = {}) => {
+      shown.state = { ...state(agent, agent, caps), ...more }
+      act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="codex" />))
+      return page.querySelector('form')
+    }
+    askSettings('connections', true)
+    show('claude-code')
+    expect(show('codex')).not.toBeNull()
+    act(() => root.render(null))
+    // One whose list was never read in this window.
+    askSettings('connections', true)
+    show('claude-code')
+    expect(show('codex', { known: false })).toBeNull()
+    expect(show('codex')).not.toBeNull()
+    const cancel = [...page.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!
+    act(() => cancel.click())
+    expect(page.querySelector('.yl-set__add')!.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('lets go of the ask where there is no form for it', () => {
+    shown.state = state('pi', 'Pi', { listed: false, add: false, hide: false })
+    askSettings('connections', true)
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="pi" />))
+    act(() => root.render(null))
+    // Opened by hand later, and nobody asked.
+    shown.state = state('codex', 'Codex', { listed: true, add: true, hide: false })
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="codex" />))
+    expect(page.querySelector('.yl-set__add')).not.toBeNull()
+    expect(page.querySelector('form')).toBeNull()
+  })
+
   it('says what comes next as the list knows it, and promises nothing for one that failed', async () => {
     open()
     await type('Name', 'Notion')
