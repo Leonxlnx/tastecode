@@ -31,7 +31,7 @@ export type MemoriesClientMessage =
   | { type: 'memories.watch' }
   /** Keeps a new one, or changes the one with this id: its words, and where it holds. */
   | { type: 'memories.save'; memory: { id?: number; text: string; project?: string } }
-  | { type: 'memories.remove'; id: number }
+  | { type: 'memories.remove'; memory: number }
   | { type: 'memories.switch'; on: boolean }
 
 export type MemoriesHostMessage = { type: 'memories.state'; memories: MemoriesState }
