@@ -368,6 +368,7 @@ export function startEngine(
       isDevices(message) ||
       isComputer(message) ||
       isOwnBrowser(message) ||
+      isMemories(message) ||
       isPrompts(message) ||
       isSchedules(message) ||
       isThemes(message) ||
