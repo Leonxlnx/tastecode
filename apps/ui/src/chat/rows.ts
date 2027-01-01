@@ -1,7 +1,7 @@
 import type { ChatHunk, ChatItem } from '@yolren/contracts'
 import { joinedWaits } from '../engine/core/dev'
 import { saysCompacted, withCompactions, type Compaction } from './compaction'
-import { asOneTurn, endsAnswer, undoneUpTo } from './one-turn'
+import { asOneTurn, endsAnswer, turnName, undoneUpTo } from './one-turn'
 import type { Tool } from './items'
 
 type Step = Tool | Extract<ChatItem, { kind: 'thinking' }>
@@ -324,6 +324,8 @@ export function sightOf(rows: ChatRowOf[], start: number) {
 
 const earlier = new WeakMap<Row, EarlierRow>()
 
+const itemsOf = (row: Row): (Step | Other)[] => (row.kind === 'steps' ? row.items : [row.item])
+
 /** What the line over a turn that nothing opens yet is called, by each item under it. */
 const lineNames = new WeakMap<Step | Other, string>()
 
@@ -332,7 +334,7 @@ const lineNames = new WeakMap<Step | Other, string>()
     agent began by itself has none until all of it is here: its line keeps the name it had with
     the rows that were here first, or the reader's open line would shut with each page. */
 function lineName(rows: ChatRowOf[], start: number, at: number, from: Row[]): string {
-  const under = from.flatMap<Step | Other>((row) => (row.kind === 'steps' ? row.items : [row.item]))
+  const under = from.flatMap(itemsOf)
   const above = opening(rows, start) - 1
   const had = under.find((item) => lineNames.has(item))
   if (!had && above >= start) return `work:${turnKey(rows, above)}`
@@ -443,7 +445,7 @@ function namedIn(rows: ChatRowOf[], from: number): string | undefined {
   for (let at = from; at < rows.length && rows[at]!.turn === turn; at++) {
     const row = rows[at]!
     for (const one of row.kind === 'work' || row.kind === 'earlier' ? row.from : [row])
-      for (const item of one.kind === 'item' ? [one.item] : one.items) {
+      for (const item of itemsOf(one)) {
         const name = turnNames.get(item)
         if (name !== undefined) return name
       }
@@ -506,7 +508,7 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
   const shown = drawn.filter((one) => !kept.includes(one))
   const row: WorkRow = {
     kind: 'work',
-    id: `work:${end.id}`,
+    id: `work:${turnName(end)}`,
     rows: shown,
     turn,
     end,
@@ -516,6 +518,8 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
     kept,
   }
   works.set(end, row)
+  // Should the agent go on by itself, the line over this work then is the same one.
+  for (const item of inner.flatMap(itemsOf)) lineNames.set(item, row.id)
   rows.splice(from, to - from, row, ...kept)
 }
 

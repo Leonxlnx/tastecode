@@ -1,6 +1,6 @@
 import type { ChatCheck, ChatFile, ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { asOneTurn, changesOf, newestChangesOf, partsBefore } from './one-turn'
+import { asOneTurn, changesOf, newestChangesOf, partsBefore, turnName } from './one-turn'
 import { chatRowsOf, foldEarlier, sightOf, turnKey } from './rows'
 import { CONTINUE } from './resume'
 import { chatMarkdown } from './copy-markdown'
@@ -387,6 +387,29 @@ describe('a turn that the agent went on with by itself', () => {
     const more = [says('first'), end('t1', M), ...part]
     expect(named(more)).toEqual(['two'])
     expect(named([user('ask'), ran('one'), ...more, user('next')])).toEqual(['two', 'next'])
+  })
+
+  it('has one line for its work all along, which stays as the reader left it', () => {
+    const line = (list: ChatItem[], working = false) => {
+      const { rows, starts } = chatRowsOf(list, working)
+      const start = starts.at(-1)!
+      const folded = working ? foldEarlier(rows, start, sightOf(rows, start)) : rows
+      return folded.findLast((row) => row.kind === 'work' || row.kind === 'earlier')
+    }
+    const first = [user('ask'), ran('one'), says('a'), ran('two'), says('b'), end('t1', M)]
+    const on = [...first, ran('three'), says('c'), ran('four')]
+    expect(line(first)).toMatchObject({ kind: 'work', id: 'work:turn:t1' })
+    expect(line(on, true)).toMatchObject({ kind: 'earlier', id: 'work:turn:t1' })
+    const ended = [...on, says('d'), end('t2', M)]
+    expect(line(ended)).toMatchObject({ kind: 'work', id: 'work:turn:t1' })
+    // Opened from its last part on, it keeps that name as the earlier ones come in.
+    const [late, last] = [end('t8', M), end('t9', M)]
+    const page = [ran('x'), says('y'), late, ran('z'), says('w'), last]
+    expect(line(page)?.id).toBe('work:turn:t8')
+    expect(line([user('q'), says('v'), end('t7', M), ...page])?.id).toBe('work:turn:t8')
+    expect(turnName(asOneTurn(page).items.at(-1) as Extract<ChatItem, { kind: 'turn' }>)).toBe(
+      'turn:t8',
+    )
   })
 
   it('shows and undoes only what was not undone before it went on', () => {

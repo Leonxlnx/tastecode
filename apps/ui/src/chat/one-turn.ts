@@ -97,6 +97,8 @@ const earlier = new WeakMap<
 >()
 /** The last change of a part whose changes were undone, by its end. */
 const undoing = new WeakMap<TurnEnd, ChatItem>()
+/** What each end's turn is called, where that is not after the end itself (`turnName`). */
+const names = new WeakMap<TurnEnd, string>()
 /** The last words of each answer the agent went on after by itself. */
 const answers = new WeakSet<ChatItem>()
 
@@ -155,12 +157,19 @@ function whole(before: TurnEnd, end: TurnEnd): TurnEnd {
     newest: end.files.length > 0 ? end : newestChangesOf(before),
     undone: again ? undoing.get(before) : earlier.get(before)?.undone,
   })
+  const name = names.get(end) ?? turnName(before)
+  for (const part of [before, end, one]) names.set(part, name)
   made.set(end, { before, whole: one })
   return one
 }
 
 /** The ends of the parts a turn had before its last, which it is named by; none for most. */
 export const partsBefore = (end: TurnEnd): readonly string[] => earlier.get(end)?.ends ?? []
+
+/** What a turn's lines are called by, for the reader to find them as they left them: its first part,
+    so an open one stays open as the agent goes on, or the first that was here when a long chat's
+    earlier parts come in. */
+export const turnName = (end: TurnEnd): string => names.get(end) ?? end.id
 
 /** The part of a turn whose changes are all that the turn shows: what the server can do with one
     part's changes (undo them, have them checked) is done with that one's. None where several parts

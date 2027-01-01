@@ -50,7 +50,7 @@ import { PictureChip } from './Lightbox'
 import { FEW, LongRows } from './LongRows'
 import { Markdown } from './Markdown'
 import { useThoughtsShown } from './thoughts'
-import { partsBefore } from './one-turn'
+import { partsBefore, turnName } from './one-turn'
 import { refill } from './refill'
 import { isUntimed } from './rows'
 import { RunOut } from './RunOut'
@@ -864,6 +864,7 @@ export function StepFold({
   )
 }
 
+/** The ends of the turns whose work has folded up in front of the reader. */
 const gathered = new Set<string>()
 /** The most a finished turn's work waits for the view to rest at the end before it folds. */
 export const GATHER_WAIT_MS = 400
@@ -922,7 +923,7 @@ export function Work({
 }) {
   const [opened, setOpened] = useOpen(id)
   // Once per turn: drawn again later (scrolled back into the page), it is simply folded.
-  const [gathering, setGathering] = useState(() => gather && !gathered.has(id))
+  const [gathering, setGathering] = useState(() => gather && !gathered.has(end.id))
   const searching = useContext(Folds)?.searching
   const [whole, setWhole] = useState(!gathering || !stood)
   if (!whole && (opened || searching)) setWhole(true)
@@ -930,7 +931,7 @@ export function Work({
   useEffect(() => {
     if (!gathering) return
     let timer: ReturnType<typeof setTimeout> | undefined
-    gathered.add(id)
+    gathered.add(end.id)
     // Two frames: the open work is painted once, then folds with the accordion's own motion,
     // once the view rests at the end (or after GATHER_WAIT_MS): folding while it still glides
     // to the turn's files card moved the last words up by the fold and a glide step in one frame.
@@ -948,7 +949,7 @@ export function Work({
       cancelAnimationFrame(frame)
       clearTimeout(timer)
     }
-  }, [gathering, id])
+  }, [gathering, end.id])
   const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
   const open = has && (opened || gathering)
   const head = headOf(end, did)
@@ -1864,9 +1865,10 @@ export function Turn({
   const git = repo?.repo === true && !undone
   // A turn that changed hundreds of files doesn't push its answer and your next message away.
   // An older one's are one line: the chat stays as short as what was said in it.
-  const listId = `list:${item.id}`
+  const named = turnName(item)
+  const listId = `list:${named}`
   const [listed, setListed] = useOpen(listId)
-  const allId = `files:${item.id}`
+  const allId = `files:${named}`
   const [allFiles, setAllFiles] = useOpen(allId)
   const first = item.files.length <= FIRST_FILES + 2 ? item.files.length : FIRST_FILES
   const fileRow = (at: number) => {
@@ -1874,7 +1876,7 @@ export function Turn({
     return (
       <FileRow
         key={file.path}
-        id={`file:${item.id}:${file.path}`}
+        id={`file:${named}:${file.path}`}
         chat={chat}
         turn={[...partsBefore(item), item.id].join('\n')}
         file={file}

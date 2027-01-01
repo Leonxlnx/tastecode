@@ -343,6 +343,24 @@ describe('where the working line stands', () => {
       expect(page.querySelector('.yl-work__head')?.textContent).toMatch(/^Worked for 10s/)
     })
 
+    it('stays open where you opened its work, as the agent goes on', async () => {
+      const more = [said('a0', 'It is the date.'), step('t00')]
+      await history([...first.slice(0, 2), ...more, ...first.slice(2), ended('turn:t0')])
+      await draw()
+      await state('idle')
+      const open = () => [...page.querySelectorAll('.yl-work[data-open]')]
+      await act(async () => page.querySelector<HTMLElement>('.yl-work__head')!.click())
+      expect(open()).toHaveLength(1)
+      await state('running')
+      await event({ item: step('t1') }, { item: said('b', 'Looking.') }, { item: step('t2') })
+      await act(async () => void (await new Promise((done) => setTimeout(done, 100))))
+      expect(rows()).toContain('line')
+      expect(open()).toHaveLength(1)
+      await event({ item: said('c', 'All tests pass.') }, { item: ended('turn:t1') })
+      await state('idle')
+      expect(open()).toHaveLength(1)
+    })
+
     it('is forked with its newest answer, also while it goes on', async () => {
       const before = [asked('u', 'Hi'), said('x', 'Hello.'), ended('turn:t', { point: 'p0' })]
       await history([...before, ...first, ended('turn:t0', { point: 'p1' }), step('t1')])
