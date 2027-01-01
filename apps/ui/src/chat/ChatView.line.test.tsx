@@ -429,6 +429,101 @@ describe('where the working line stands', () => {
       act(() => void box.command?.('fork'))
       expect(forked).toMatchObject([{ after: 'turn:t0' }])
     })
+
+    it('is forked with its newest answer, too, where a restart cut off what came after it', async () => {
+      const before = [asked('u', 'Hi'), said('x', 'Hello.'), ended('turn:t', { point: 'p0' })]
+      await history([
+        ...[...before, ...first, ended('turn:t0', { point: 'p1' }), step('t1')],
+        ...[ended('turn:t1', { state: 'stopped', cut: true }), step('t2')],
+      ])
+      await draw()
+      act(() => void box.command?.('fork'))
+      expect(forked).toMatchObject([{ after: 'turn:t0' }])
+    })
+
+    describe('drawn as it happens', () => {
+      const line = () => page.querySelector<HTMLElement>('.yl-now__did, .yl-work__head')!
+      const inSight = () =>
+        [...page.querySelectorAll('.yl-say')]
+          .filter((el) => !el.closest('.yl-acc:not([data-open])'))
+          .map((el) => el.getAttribute('data-item'))
+      const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+      const work = [
+        ...[asked('u1', 'Fix it'), said('x0', 'The rows.'), step('t0')],
+        ...[said('x1', 'The footer.'), step('t1'), said('x2', 'Fixed.')],
+      ]
+      const woken: ChatItem = { id: 'subagents-done-1', kind: 'notice', text: 'A subagent is done' }
+      beforeEach(() => void vi.useFakeTimers())
+      afterEach(() => void vi.useRealTimers())
+
+      it('stays open as a subagent that is done wakes the agent', async () => {
+        await history(work)
+        await draw()
+        await event({ item: ended() })
+        await state('idle')
+        await pass(5000)
+        await act(() => line().click())
+        expect(inSight()).toEqual(['x0', 'x1', 'x2'])
+        await state('running')
+        await event({ item: woken })
+        await pass(1000)
+        await event({ item: step('t9') })
+        await pass(5000)
+        expect(line().getAttribute('aria-expanded')).toBe('true')
+        expect(inSight()).toEqual(['x0', 'x1', 'x2'])
+      })
+
+      it.each([
+        ['ended well', {}],
+        ['ended at a limit', { state: 'failed', limit: {} }],
+        ['was cut', { state: 'stopped', cut: true }],
+      ])('stays open as your next message begins after one that %s', async (_, how) => {
+        await history(work)
+        await draw()
+        await act(() => line().click())
+        expect(inSight()).toEqual(['x0', 'x1', 'x2'])
+        const next = { item: asked('u2', 'And the header') }
+        if (Object.keys(how).length > 0) {
+          await event({ item: ended('turn:t1', how as object) })
+          await state('idle')
+          await pass(5000)
+          await event(next)
+        } else await event({ item: ended() }, next)
+        await state('running')
+        await pass(5000)
+        expect(page.querySelector('.yl-work__head')!.getAttribute('aria-expanded')).toBe('true')
+        expect(inSight()).toEqual(['x0', 'x1', 'x2'])
+      })
+
+      it.each([
+        ['after some words', work],
+        ['after one short answer', [asked('u1', 'Fix it'), step('t0'), said('x2', 'Fixed.')]],
+      ])('leaves folded what had folded, %s', async (_, items) => {
+        await history(items.slice(0, 2))
+        await draw()
+        for (const item of items.slice(2)) await event({ item })
+        await event({ item: ended() })
+        await state('idle')
+        await pass(5000)
+        expect(inSight()).toEqual(['x2'])
+        const steps = () => page.querySelectorAll('.yl-work__stood .yl-steps').length
+        await state('running')
+        await event({ item: step('t9') })
+        for (let at = 0; at < 30; at++) {
+          expect([inSight(), steps()]).toEqual([['x2'], 0])
+          await pass(16)
+        }
+        await event({ item: said('x3', 'It runs.') })
+        for (let at = 0; at < 30; at++) {
+          // Only what leaves now folds: its newest step.
+          expect(inSight()).toEqual(['x2', 'x3'])
+          expect(steps()).toBeLessThanOrEqual(1)
+          await pass(16)
+        }
+        await pass(2000)
+        expect(steps()).toBe(0)
+      })
+    })
   })
 
   describe('while you read further up as the turn ends', () => {

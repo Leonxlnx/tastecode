@@ -1,7 +1,7 @@
 import type { ChatHunk, ChatItem } from '@yolren/contracts'
 import { joinedWaits } from '../engine/core/dev'
 import { saysCompacted, withCompactions, type Compaction } from './compaction'
-import { asOneTurn, endsAnswer, turnName, undoneUpTo } from './one-turn'
+import { asOneTurn, endsAnswer, turnName, undoneSteps } from './one-turn'
 import type { Tool } from './items'
 
 type Step = Tool | Extract<ChatItem, { kind: 'thinking' }>
@@ -27,8 +27,8 @@ export type WorkRow = {
   steps: number
   /** The rows it replaces. */
   from: Row[]
-  /** The answers from before the agent went on by itself that stay in sight: Copy takes them, too. */
-  answers: Row[]
+  /** What Copy takes of `kept`, too. */
+  over: Over
   /** What of `from` stays in sight under its line, in order (a plan, a notice, a question
       still open, a message sent meanwhile and what was said to it, a picture the answer has not
       got, the last words of a turn that ended without any): drawn as before, between the work
@@ -38,6 +38,10 @@ export type WorkRow = {
       under them. */
   words: Row | undefined
 }
+
+/** The words that stay in sight over those the agent said since it last went on by itself (`last`),
+    and over those before that (`before`), which its answer is where it then said nothing more. */
+type Over = { last: string; before: string }
 
 /** What a turn under way (or one that was cut off) did before its newest stretch, folded into
     one row over it: a turn of twenty minutes stays as short as one that has just begun. */
@@ -73,8 +77,15 @@ const changes = new WeakMap<ChatItem, { from: Tool[]; changed: Map<string, ChatH
 const same = <T>(a: readonly T[], b: readonly T[]) =>
   a.length === b.length && a.every((one, i) => one === b[i])
 
+/** The steps that a run is named by: its first one, also after an older page of a long chat has
+    brought more before it, or a run the reader opened would shut. */
+const namesRun = new WeakSet<Step>()
+
 function keptRun(run: Extract<Row, { kind: 'steps' }>) {
   const first = run.items[0]!
+  const named = run.items.find((step) => namesRun.has(step)) ?? first
+  namesRun.add(named)
+  run.id = named.id
   const was = runs.get(first)
   if (was && was.turn === run.turn && same(was.items, run.items)) return was
   runs.set(first, run)
@@ -94,6 +105,8 @@ const isPlan = (row: Row) =>
   row.kind === 'item' && row.item.kind === 'text' && Boolean(row.item.plan)
 const hasWords = (row: Row) =>
   row.kind === 'item' && row.item.kind === 'text' && row.item.text.trim() !== ''
+/** Words it said, and no plan. */
+const isSaid = (row: Row) => isAnswer(row) && hasWords(row)
 const PICTURE = /!\[[^\]]*\]\(/
 const isPicture = (row: Row) =>
   row.kind === 'item' && row.item.kind === 'text' && PICTURE.test(row.item.text)
@@ -210,19 +223,31 @@ const wordsOf = (rows: Row[]) =>
     .filter(Boolean)
     .join('\n\n')
 
-/** Whether the person is asked something: a question in the last thing it says (with the list of
-    what to choose from under it), or choices or a form to answer with (Visual.tsx). A question mark
-    inside an address is none. */
-const asks = (words: string) => {
-  if (/"type"\s*:\s*"(?:choices|form)"/.test(words)) return true
-  const parts = words.trim().split(/\n\s*\n/)
-  let from = parts.length - 1
-  while (from > 0 && /^\s*(?:[-*+]|\d+[.)])\s/.test(parts[from]!)) from--
-  return /\?[*_)\]"'”’»]*(?:\s|$)/.test(parts.slice(from).join('\n'))
-}
-
 /** A shorter answer than this says nothing that a later one has to leave in sight. */
 const LONG_ANSWER = 120
+
+/** What one can choose from, or what goes with it: a list (also with letters), a table, or what is
+    set in under one of these. Code is taken for one, too (`asks`). */
+const CHOICES = /^(?:\s{2,}|\t|\s*(?:[-*+]|[*_(]*(?:\d+|[A-Za-z])[.)][*_)]*)\s|\s*\|)/
+const CODE = /^[ \t]*(```|~~~)[\s\S]*?(?:^[ \t]*\1.*$|(?![\s\S]))/gm
+/** A question mark that ends something, not one inside an address. In scripts that set no space
+    after it, each one does. */
+const QUESTION = /\?[*_)\]"'”’»]*(?:\s|$|\p{Extended_Pictographic})|[？؟]/u
+
+/** Whether the person is asked something: a question in the last thing it says (with what to choose
+    from under it, and a short word on that), or choices or a form to answer with (Visual.tsx). */
+const asks = (words: string) => {
+  if (/"type"\s*:\s*"(?:choices|form)"/.test(words)) return true
+  const parts = words
+    .replace(CODE, '\n\n- code\n\n')
+    .trim()
+    .split(/\n\s*\n/)
+  let from = parts.length - 1
+  const last = parts[from]!
+  if (from > 0 && last.length <= LONG_ANSWER && CHOICES.test(parts[from - 1]!)) from--
+  while (from > 0 && CHOICES.test(parts[from]!)) from--
+  return QUESTION.test(parts.slice(from).join('\n'))
+}
 
 /** Whether an answer stays in sight over the one that came after it: it says far more (the agent
     reported, and then only remarked that a command had ended), or it has a picture, which no words
@@ -234,24 +259,41 @@ const outweighs = (was: string, now: string) =>
 /**
  * What of the answers a turn gave before its last one stays in sight (`rows`: what comes before
  * that, `last`: its rows; none yet, or none at all: the newest of those before is the last). Each
- * says where the work stood then, so the newest replaces them, but for one that outweighs it and
- * for the question that is still to be answered.
+ * says where the work stood then, so a newer one replaces it, but for one that outweighs all that
+ * stand after it, for the question that is still to be answered, and for the last one before a
+ * message of yours: what the agent says after that answers that one.
  */
 function answersBefore(rows: Row[], last: Row[]): Row[] {
-  const before: Row[][] = []
+  const kept: Row[][] = []
+  // What stands after the one looked at, and whether it, or a message of yours, closes what was asked.
+  const after = last.some(hasWords) ? [wordsOf(last)] : []
+  let closed = after.some(asks)
+  let yours = false
   for (let at = rows.length - 1; at >= 0; at--) {
+    if (isUserRow(rows[at]!)) yours = closed = true
     if (!endsOne(rows[at]!)) continue
     const to = at + 1
     while (at > 0 && isAnswer(rows[at - 1]!) && !endsOne(rows[at - 1]!)) at--
-    before.unshift(rows.slice(at, to))
+    const answer = rows.slice(at, to)
+    const words = wordsOf(answer)
+    const open = !closed && asks(words)
+    if (after.length === 0 || yours || open || after.every((one) => outweighs(words, one))) {
+      kept.unshift(answer)
+      after.push(words)
+    }
+    closed ||= open
+    yours = false
   }
-  if (before.length === 0) return []
-  const newest = last.some(hasWords) ? last : before.pop()!
-  const words = wordsOf(newest)
-  const more = before.findLast((answer) => outweighs(wordsOf(answer), words))
-  const open = asks(words) ? undefined : before.findLast((answer) => asks(wordsOf(answer)))
-  const kept = before.filter((answer) => answer === more || answer === open).flat()
-  return newest === last ? kept : [...kept, ...newest]
+  return kept.flat()
+}
+
+/** What Copy takes of the rows that stay in sight (`kept`, of a turn's `from`): see `Over`. */
+function wordsOver(from: Row[], kept: Row[]): Over {
+  const last = from.findLastIndex(endsOne)
+  if (last < 0) return { last: '', before: '' }
+  const before = from.slice(0, last).findLastIndex(endsOne)
+  const upTo = (end: number) => wordsOf(kept.filter((row) => from.indexOf(row) <= end))
+  return { last: upTo(last), before: upTo(before) }
 }
 
 /** Where a turn's own rows begin (`from`): after the message it answers (all of them, if more were
@@ -326,6 +368,7 @@ export function sightOf(rows: ChatRowOf[], start: number) {
 }
 
 const earlier = new WeakMap<Row, EarlierRow>()
+const wentOnFrom = new WeakMap<EarlierRow, boolean>()
 
 const itemsOf = (row: Row): (Step | Other)[] => (row.kind === 'steps' ? row.items : [row.item])
 
@@ -340,12 +383,16 @@ function lineName(rows: ChatRowOf[], start: number, at: number, from: Row[]): st
   const under = from.flatMap(itemsOf)
   const above = opening(rows, start) - 1
   const had = under.find((item) => lineNames.has(item))
-  if (!had && above >= start) return `work:${turnKey(rows, above)}`
-  const name = had ? lineNames.get(had)! : `work:${turnKey(rows, at)}`
+  const name = had ? lineNames.get(had)! : `work:${turnKey(rows, above >= start ? above : at)}`
   for (const item of under) lineNames.set(item, name)
   return name
 }
 const works = new WeakMap<ChatItem, WorkRow>()
+const nameHad = (rows: Row[]) => {
+  for (const row of rows)
+    for (const item of itemsOf(row)) if (lineNames.has(item)) return lineNames.get(item)
+  return undefined
+}
 
 /** A step that still runs or asks stays in sight, wherever it began. */
 const underWay = (row: Row) =>
@@ -369,9 +416,13 @@ function earlierOf(rows: ChatRowOf[], start: number, sight = sightOf(rows, start
   while (to < rows.length && idOf(rows[to] as Row) !== sight) to++
   if (to === rows.length) return undefined
   const first = rows[at] as Row
+  let end = to
+  while (end < rows.length && isAnswer(rows[end] as Row) && !endsOne(rows[end] as Row)) end++
+  const ended = end < rows.length && endsOne(rows[end] as Row)
   const was = earlier.get(first)
   if (
     was &&
+    wentOnFrom.get(was) === ended &&
     was.turn === first.turn &&
     was.from.length === to - at &&
     was.from.every((row, i) => row === rows[at + i])
@@ -379,10 +430,6 @@ function earlierOf(rows: ChatRowOf[], start: number, sight = sightOf(rows, start
     return { at, row: was }
   const from = rows.slice(at, to) as Row[]
   const out = stays(from, true)
-  // The answer it went on from by itself is still the newest, until this part has one of its own.
-  let end = to
-  while (end < rows.length && isAnswer(rows[end] as Row) && !endsOne(rows[end] as Row)) end++
-  const ended = end < rows.length && endsOne(rows[end] as Row)
   const answers = answersBefore(from, ended ? (rows.slice(to, end + 1) as Row[]) : [])
   const kept = from.filter((one) => out.includes(one) || underWay(one) || answers.includes(one))
   const shown = from.filter((one) => !kept.includes(one) && !drawsNothing(one))
@@ -399,6 +446,7 @@ function earlierOf(rows: ChatRowOf[], start: number, sight = sightOf(rows, start
     kept,
   }
   earlier.set(first, row)
+  wentOnFrom.set(row, ended)
   return { at, row }
 }
 
@@ -494,9 +542,12 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
   const answer = rows.slice(to) as Row[]
   // Its line is then not drawn (headOf in items.tsx), so nothing folded could be opened.
   const wordless = isUntimed(end) && end.state !== 'stopped' && !inner.some(hasTool)
-  const answered = answer.some(hasWords) || inner.some(isPlan)
-  const words = answered ? undefined : inner.findLast(hasWords)
-  const answers = answersBefore(inner, end.state === 'done' && !end.limit ? answer : [])
+  // A plan is the answer where nothing was said after it.
+  const plan = inner.findLastIndex(isPlan)
+  const answered = answer.some(hasWords) || plan > inner.findLastIndex(isSaid)
+  const words = answered ? undefined : inner.findLast(isSaid)
+  const newest = words && !endsOne(words) ? [words] : answer
+  const answers = answersBefore(inner, end.state === 'done' && !end.limit ? newest : [])
   // Figures that an answer before the last showed go with that answer; a picture is worth seeing.
   const shows = answer.some(isShowing)
     ? undefined
@@ -511,13 +562,13 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
   const shown = drawn.filter((one) => !kept.includes(one))
   const row: WorkRow = {
     kind: 'work',
-    id: `work:${turnName(end)}`,
+    id: nameHad(inner) ?? `work:${turnName(end)}`,
     rows: shown,
     turn,
     end,
     steps: stepsIn(inner),
     from: inner,
-    answers,
+    over: wordsOver(inner, kept),
     kept,
     words,
   }
@@ -528,15 +579,28 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
 }
 
 /** What Copy takes of a turn (from the row `start`): what the agent said since it last went on by
-    itself (`now`), or else before that (`before`), under the answers that are still in sight. */
-function copied(rows: ChatRowOf[], start: number, now: string[], before: string[]) {
+    itself (`now`), or else before that (`before`), under what is still in sight over it. `carded`:
+    the turn has its card, and its work has not folded yet. */
+function copied(
+  rows: ChatRowOf[],
+  start: number,
+  now: string[],
+  before: string[],
+  carded: boolean,
+) {
   const line = lineOver(rows, start)
-  const answers = line?.kind === 'work' ? line.answers : []
-  if (now.length > 0) return [wordsOf(answers), ...now].filter(Boolean).join('\n\n')
-  // The newest of them is what `before` ends with.
-  const older = answers.slice(0, answers.findLastIndex(endsOne))
-  const over = older.slice(0, older.findLastIndex(endsOne) + 1)
-  return [wordsOf(over), ...before].filter(Boolean).join('\n\n')
+  let over: Over | undefined
+  if (line?.kind === 'work') over = line.over
+  else if (carded) {
+    const from = rows.slice(opening(rows, start)) as Row[]
+    const kept = new Set([...stays(from, true), ...answersBefore(from, [])])
+    over = wordsOver(
+      from,
+      from.filter((row) => kept.has(row)),
+    )
+  }
+  const said = now.length > 0 ? [over?.last, ...now] : [over?.before, ...before]
+  return said.filter(Boolean).join('\n\n')
 }
 
 /** The items as rows, with each finished turn's changes by file (for its files card) and
@@ -659,7 +723,7 @@ function rowsWith(list: readonly ChatItem[], fold: boolean, working: boolean) {
     if (fold && item.kind === 'turn' && !onlyCompacted(rows, starts[turn]!)) {
       const start = starts[turn]!
       const [now, before] = [words, wordsBefore]
-      const copy = () => void said.set(item.id, copied(rows, start, now, before))
+      const copy = () => void said.set(item.id, copied(rows, start, now, before, false))
       if (hasCard(item)) carded = { start, end: item, turn, copy }
       else foldWork(rows, start, item, turn)
     }
@@ -670,8 +734,8 @@ function rowsWith(list: readonly ChatItem[], fold: boolean, working: boolean) {
       words = []
     }
     if (item.kind === 'turn') {
-      const undone = undoneUpTo(item)
-      if (undone) changed = changed.slice(changed.lastIndexOf(undone as Tool) + 1)
+      const undone = undoneSteps(item)
+      if (undone) changed = changed.filter((tool) => !undone.has(tool.id))
       const was = changes.get(item)
       if (was && same(was.from, changed)) patches.set(item.id, was.changed)
       else {
@@ -681,7 +745,7 @@ function rowsWith(list: readonly ChatItem[], fold: boolean, working: boolean) {
         changes.set(item, { from: changed, changed: byFile })
         patches.set(item.id, byFile)
       }
-      said.set(item.id, copied(rows, starts[turn]!, words, wordsBefore))
+      said.set(item.id, copied(rows, starts[turn]!, words, wordsBefore, carded?.end === item))
       changed = []
       words = []
       wordsBefore = []

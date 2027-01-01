@@ -116,7 +116,7 @@ import { ContinueRow } from './ErrorActions'
 import { markedAs, tryAgain } from './again'
 import { ComputerRow } from '../features/computer/ComputerRow'
 import { ChatFleetJobs } from '../features/fleet/FleetJobs'
-import { Earlier, leadToLine, useSight } from './Earlier'
+import { Earlier, leadToLine, useSight, wentAway } from './Earlier'
 import {
   chatRowsKeeper,
   foldEarlier,
@@ -509,6 +509,10 @@ function WorkView({
       did={factsOf(row)}
       gather={gather}
       stood={rowViews(stood, chat, true)}
+      onFolded={() => {
+        const last = row.rows.at(-1)
+        if (last) wentAway(row.id, rowKey(last))
+      }}
     >
       {row.rows.length > 0 &&
         (kept ? (
@@ -1354,8 +1358,12 @@ export function ChatView({
       items.slice(placeOf(turn) + 1).every((one) => one.kind === 'notice' || one.kind === 'wrap'))
   // The chat box's fork: from the newest turn. Worked out here, so the box keeps the same
   // handler while an answer streams and isn't drawn again with every batch.
-  // While the agent goes on by itself (one-turn.ts), that is the end of what it has answered.
-  const ended = data.items.findLast((item) => item.kind === 'turn')
+  // While the agent goes on by itself (one-turn.ts), that is the end of what it has answered: a part
+  // that a restart cut off has none.
+  const ended = data.items.findLast(
+    (item): item is Extract<ChatItem, { kind: 'turn' }> =>
+      item.kind === 'turn' && !((working || soon) && item.cut),
+  )
   const forkFrom = ended?.state === 'done' && ended.id !== lastTurn ? ended : lastEnd
   const forkLast = forkFrom && forkable(forkFrom) ? forkFrom.id : undefined
   const waiting = summary.state === 'waiting'

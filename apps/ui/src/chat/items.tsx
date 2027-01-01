@@ -909,6 +909,7 @@ export function Work({
   did,
   gather,
   stood,
+  onFolded,
   children,
 }: {
   id: string
@@ -919,6 +920,8 @@ export function Work({
   /** What of it was in sight as the turn ended, as it stood there: that is what folds up. What
       had folded before (Earlier.tsx) doesn't come back for it. */
   stood?: ReactNode
+  /** Its rows are away, or were as it was first drawn. */
+  onFolded?: () => void
   children: ReactNode
 }) {
   const [opened, setOpened] = useOpen(id)
@@ -936,6 +939,9 @@ export function Work({
   useEffect(() => {
     if (gather) gathered.add(end.id)
   }, [gather, end.id])
+  useEffect(() => {
+    if (!gathering) onFolded?.()
+  }, [gathering, onFolded])
   useEffect(() => {
     if (!gathering) return
     let timer: ReturnType<typeof setTimeout> | undefined

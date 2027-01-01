@@ -56,6 +56,10 @@ const NOWHERE = { sight: undefined, moved: false }
 /** The newest of each line's rows that has folded: one drawn again later is simply folded. */
 const gone = new Map<string, string>()
 
+/** A turn's work has folded, up to its row `newest`: should the agent go on by itself, that does
+    not fold once more. */
+export const wentAway = (line: string, newest: string): void => void gone.set(line, newest)
+
 /** How many of a line's rows are gone, the newest of them being `folded`. Not counted: a long
     chat's earlier rows go in before those that are here (an older page of it). */
 function goneOf(stood: ReactElement[], folded: string | null) {

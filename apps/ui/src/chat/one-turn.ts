@@ -83,20 +83,21 @@ function filesOf(parts: readonly TurnEnd[]): ChatFile[] {
 /** The ends made last, by the last part's own: the same object while its parts are the same, so
     the rows made from it are not drawn anew with each piece of an answer. */
 const made = new WeakMap<TurnEnd, { before: TurnEnd; whole: TurnEnd }>()
-/** A whole turn's earlier parts: their ends, oldest first, and the one part that changed files
-    (none where several did). `newest`: the last part that changed any. `undone`: the last change
-    of a part that was undone before another one changed files again. */
+/** A whole turn's parts, oldest first (`ends`: what those before the last are named by), and the one
+    whose changes are all that it shows (none where that is several). `newest`: the last of those it
+    shows. `undone`: the parts whose changes it does not show, for they were undone. */
 const earlier = new WeakMap<
   TurnEnd,
   {
     ends: readonly string[]
+    parts: readonly TurnEnd[]
     changed: TurnEnd | undefined
     newest: TurnEnd
-    undone: ChatItem | undefined
+    undone: readonly TurnEnd[]
   }
 >()
-/** The last change of a part whose changes were undone, by its end. */
-const undoing = new WeakMap<TurnEnd, ChatItem>()
+/** The steps that changed files in a part whose changes were undone, by its end. */
+const undoing = new WeakMap<TurnEnd, readonly string[]>()
 /** What each end's turn is called, where that is not after the end itself (`turnName`). */
 const names = new WeakMap<TurnEnd, string>()
 /** The last words of each answer the agent went on after by itself. */
@@ -105,29 +106,31 @@ const answers = new WeakSet<ChatItem>()
 /** Whether an answer ends with these words, and the agent went on after it by itself. */
 export const endsAnswer = (item: { id: string }) => answers.has(item as ChatItem)
 
-/** Marks the last words of the part that ended at `end` (its place in `list`). */
+/** Marks the last words of the part that ended at `end` (its place in `list`), also where you sent
+    a message after them that the part had no words for any more. */
 function markAnswer(list: readonly ChatItem[], end: number) {
   for (let at = end - 1; at >= 0; at--) {
     const item = list[at]!
-    if (item.kind === 'turn' || (item.kind === 'user' && !item.queued)) return
+    if (item.kind === 'turn') return
     if (item.kind !== 'text' || !item.text.trim()) continue
     if (!item.plan) answers.add(item)
     return
   }
 }
 
-/** Keeps the last change of an undone part that ended at `end` (its place in `list`). */
+/** Keeps which steps changed files in the undone part that ended at `end` (its place in the chat's
+    own `list`). Anew each time: a long chat's earlier rows may bring the first of them. */
 function markUndone(list: readonly ChatItem[], end: number) {
-  const part = list[end] as TurnEnd
-  if (!part.undone) return
+  const steps: string[] = []
   for (let at = end - 1; at >= 0; at--) {
     const item = list[at]!
-    if (item.kind === 'turn') return
-    if (item.kind !== 'tool' || !item.file || !item.hunks?.length) continue
-    undoing.set(part, item)
-    return
+    if (item.kind === 'turn') break
+    if (item.kind === 'tool' && item.file) steps.push(item.id)
   }
+  undoing.set(list[end] as TurnEnd, steps)
 }
+
+const partsOf = (end: TurnEnd): readonly TurnEnd[] => earlier.get(end)?.parts ?? [end]
 
 function whole(before: TurnEnd, end: TurnEnd): TurnEnd {
   const was = made.get(end)
@@ -135,27 +138,28 @@ function whole(before: TurnEnd, end: TurnEnd): TurnEnd {
   const tokens = (before.tokens ?? 0) + (end.tokens ?? 0)
   // What another agent found in the first part's changes is said of the turn, too.
   const checks = [...(before.checks ?? []), ...(end.checks ?? [])]
-  // What was undone before the agent changed files again is not part of what the turn did.
-  const again = before.undone === true && end.files.length > 0
-  const changed =
-    before.files.length === 0 || again
-      ? end
-      : end.files.length === 0
-        ? changesOf(before)
-        : undefined
+  // What was undone is not part of what the turn did. Where all of it was, the last of it is shown,
+  // as undone.
+  const parts = [...partsOf(before), ...partsOf(end)]
+  const changing = parts.filter((part) => part.files.length > 0)
+  const standing = changing.filter((part) => !part.undone)
+  const shown = standing.length > 0 ? standing : changing.slice(-1)
+  const changed = shown.length > 1 ? undefined : (shown[0] ?? end)
   const one: TurnEnd = {
     ...end,
     ms: before.ms + end.ms,
-    files: again ? end.files : filesOf([before, end]),
+    files: filesOf(shown),
     ...(tokens > 0 ? { tokens } : {}),
     ...(checks.length > 0 ? { checks } : {}),
-    ...(changed?.undone ? { undone: true } : {}),
   }
+  if (changed?.undone) one.undone = true
+  else delete one.undone
   earlier.set(one, {
     ends: [...partsBefore(before), before.id],
+    parts,
     changed,
-    newest: end.files.length > 0 ? end : newestChangesOf(before),
-    undone: again ? undoing.get(before) : earlier.get(before)?.undone,
+    newest: shown.at(-1) ?? end,
+    undone: changing.filter((part) => !shown.includes(part)),
   })
   const name = names.get(end) ?? turnName(before)
   for (const part of [before, end, one]) names.set(part, name)
@@ -169,7 +173,10 @@ export const partsBefore = (end: TurnEnd): readonly string[] => earlier.get(end)
 /** What a turn's lines are called by, for the reader to find them as they left them: its first part,
     so an open one stays open as the agent goes on, or the first that was here when a long chat's
     earlier parts come in. */
-export const turnName = (end: TurnEnd): string => names.get(end) ?? end.id
+export const turnName = (end: TurnEnd): string => {
+  if (!names.has(end)) names.set(end, end.id)
+  return names.get(end)!
+}
 
 /** The part of a turn whose changes are all that the turn shows: what the server can do with one
     part's changes (undo them, have them checked) is done with that one's. None where several parts
@@ -183,9 +190,13 @@ export function changesOf(end: TurnEnd): TurnEnd | undefined {
     to be checked again. */
 export const newestChangesOf = (end: TurnEnd): TurnEnd => earlier.get(end)?.newest ?? end
 
-/** The last of a turn's changes that were undone before it changed files again: that one and those
-    before it are not shown as its changes. */
-export const undoneUpTo = (end: TurnEnd): ChatItem | undefined => earlier.get(end)?.undone
+/** The steps of a turn whose changes were undone while others of it stand: they are not shown as
+    its changes. None for most. */
+export function undoneSteps(end: TurnEnd): ReadonlySet<string> | undefined {
+  const undone = earlier.get(end)?.undone
+  if (!undone?.length) return undefined
+  return new Set(undone.flatMap((part) => undoing.get(part) ?? []))
+}
 
 /**
  * The chat's items with each turn that went on as one. `worked`: how long the turn under way had
@@ -216,6 +227,7 @@ export function asOneTurn(
   }
   for (let at = 0; at < list.length; at++) {
     const item = list[at]!
+    if (item.kind === 'turn' && item.undone) markUndone(list, at)
     if (isWentOn(item)) {
       if (join(at)) byItself = true
       else items ??= list.slice(0, at)
@@ -231,7 +243,6 @@ export function asOneTurn(
     } else if (ended >= 0 && isWork(item)) {
       items ??= list.slice(0, at)
       markAnswer(items, ended)
-      markUndone(items, ended)
       before = items.splice(ended, 1)[0] as TurnEnd
       byItself = false
       ended = -1
