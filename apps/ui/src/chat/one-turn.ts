@@ -84,8 +84,19 @@ function filesOf(parts: readonly TurnEnd[]): ChatFile[] {
     the rows made from it are not drawn anew with each piece of an answer. */
 const made = new WeakMap<TurnEnd, { before: TurnEnd; whole: TurnEnd }>()
 /** A whole turn's earlier parts: their ends, oldest first, and the one part that changed files
-    (none where several did). */
-const earlier = new WeakMap<TurnEnd, { ends: readonly string[]; changed: TurnEnd | undefined }>()
+    (none where several did). `newest`: the last part that changed any. `undone`: the last change
+    of a part that was undone before another one changed files again. */
+const earlier = new WeakMap<
+  TurnEnd,
+  {
+    ends: readonly string[]
+    changed: TurnEnd | undefined
+    newest: TurnEnd
+    undone: ChatItem | undefined
+  }
+>()
+/** The last change of a part whose changes were undone, by its end. */
+const undoing = new WeakMap<TurnEnd, ChatItem>()
 /** The last words of each answer the agent went on after by itself. */
 const answers = new WeakSet<ChatItem>()
 
@@ -103,23 +114,47 @@ function markAnswer(list: readonly ChatItem[], end: number) {
   }
 }
 
+/** Keeps the last change of an undone part that ended at `end` (its place in `list`). */
+function markUndone(list: readonly ChatItem[], end: number) {
+  const part = list[end] as TurnEnd
+  if (!part.undone) return
+  for (let at = end - 1; at >= 0; at--) {
+    const item = list[at]!
+    if (item.kind === 'turn') return
+    if (item.kind !== 'tool' || !item.file || !item.hunks?.length) continue
+    undoing.set(part, item)
+    return
+  }
+}
+
 function whole(before: TurnEnd, end: TurnEnd): TurnEnd {
   const was = made.get(end)
   if (was?.before === before) return was.whole
   const tokens = (before.tokens ?? 0) + (end.tokens ?? 0)
   // What another agent found in the first part's changes is said of the turn, too.
   const checks = [...(before.checks ?? []), ...(end.checks ?? [])]
+  // What was undone before the agent changed files again is not part of what the turn did.
+  const again = before.undone === true && end.files.length > 0
   const changed =
-    before.files.length === 0 ? end : end.files.length === 0 ? changesOf(before) : undefined
+    before.files.length === 0 || again
+      ? end
+      : end.files.length === 0
+        ? changesOf(before)
+        : undefined
   const one: TurnEnd = {
     ...end,
     ms: before.ms + end.ms,
-    files: filesOf([before, end]),
+    files: again ? end.files : filesOf([before, end]),
     ...(tokens > 0 ? { tokens } : {}),
     ...(checks.length > 0 ? { checks } : {}),
     ...(changed?.undone ? { undone: true } : {}),
   }
-  earlier.set(one, { ends: [...partsBefore(before), before.id], changed })
+  earlier.set(one, {
+    ends: [...partsBefore(before), before.id],
+    changed,
+    newest: end.files.length > 0 ? end : newestChangesOf(before),
+    undone: again ? undoing.get(before) : earlier.get(before)?.undone,
+  })
   made.set(end, { before, whole: one })
   return one
 }
@@ -134,6 +169,14 @@ export function changesOf(end: TurnEnd): TurnEnd | undefined {
   const parts = earlier.get(end)
   return parts ? parts.changed : end
 }
+
+/** The last part of a turn that changed files: the one that is checked when its changes are asked
+    to be checked again. */
+export const newestChangesOf = (end: TurnEnd): TurnEnd => earlier.get(end)?.newest ?? end
+
+/** The last of a turn's changes that were undone before it changed files again: that one and those
+    before it are not shown as its changes. */
+export const undoneUpTo = (end: TurnEnd): ChatItem | undefined => earlier.get(end)?.undone
 
 /**
  * The chat's items with each turn that went on as one. `worked`: how long the turn under way had
@@ -179,6 +222,7 @@ export function asOneTurn(
     } else if (ended >= 0 && isWork(item)) {
       items ??= list.slice(0, at)
       markAnswer(items, ended)
+      markUndone(items, ended)
       before = items.splice(ended, 1)[0] as TurnEnd
       byItself = false
       ended = -1
@@ -189,8 +233,11 @@ export function asOneTurn(
       before = undefined
     }
     items?.push(now)
-    if (now.kind === 'turn' && now.state === 'done' && !now.cut && !now.limit && !compacts)
-      ended = items ? items.length - 1 : at
+    if (now.kind === 'turn' && !now.cut) {
+      if (now.state === 'done' && !now.limit && !compacts) ended = items ? items.length - 1 : at
+      // What the agent does by itself after a compaction is a turn that it can go on from.
+      compacts = false
+    }
   }
   if (goesOn) {
     if (!before && cutEnd(items ?? list) >= 0) join(list.length)

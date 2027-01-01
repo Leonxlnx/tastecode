@@ -1,7 +1,7 @@
 import type { ChatCheck, ChatFile, ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { asOneTurn, changesOf, partsBefore } from './one-turn'
-import { chatRowsOf, foldEarlier, sightOf } from './rows'
+import { asOneTurn, changesOf, newestChangesOf, partsBefore } from './one-turn'
+import { chatRowsOf, foldEarlier, sightOf, turnKey } from './rows'
 import { CONTINUE } from './resume'
 import { chatMarkdown } from './copy-markdown'
 import { marksOf } from './navigator'
@@ -309,6 +309,9 @@ describe('a turn that the agent went on with by itself', () => {
     // A compaction that was asked for is a line of its own, not the work's beginning.
     const compacted = [user('c', '/compact'), says('Compacted'), end('t1', M), ...more]
     expect(asOneTurn(compacted).items).toBe(compacted)
+    // What the agent does by itself after it is a turn that goes on like any other.
+    const after = asOneTurn([...compacted, says('and more'), end('t3', M)]).items
+    expect(ids(after)).toEqual(['c', 'Compacted', 'turn:t1', 'more', 'and more', 'turn:t3'])
   })
 
   it('keeps the answer before the last in sight where the last only adds a remark', () => {
@@ -333,6 +336,94 @@ describe('a turn that the agent went on with by itself', () => {
     expect(seen(silent)).toEqual(['ask', 'work', 'report', 'turn:t2'])
   })
 
+  it('takes a short answer for one, too, where the last is only a remark', () => {
+    const answer = text('answer', `The tests fail because of ${'the old date format, '.repeat(6)}`)
+    const list = [
+      user('ask'),
+      answer,
+      end('t1', M),
+      text('note', 'The server ended.'),
+      end('t2', M),
+    ]
+    expect(seen(list)).toEqual(['ask', 'work', 'answer', 'note', 'turn:t2'])
+  })
+
+  it('copies every answer that is in sight, each once', () => {
+    const report = 'All of it works. '.repeat(40).trim()
+    const list = [user('ask'), ran('one'), long('report'), end('t1', M)]
+    const noted = [...list, ran('two'), says('The server has ended.'), end('t2', M)]
+    expect(chatRowsOf(noted).said.get('turn:t2')).toBe(`${report}\n\nThe server has ended.`)
+    // Nothing said since: the answer before is the turn's.
+    const silent = [...noted, ran('three'), end('t3', M)]
+    expect(chatRowsOf(silent).said.get('turn:t3')).toBe(`${report}\n\nThe server has ended.`)
+    expect(chatRowsOf([...list, ran('two'), end('t2', M)]).said.get('turn:t2')).toBe(report)
+    // One that a limit ended has its card first, and folds once the next begins.
+    const limited = [...list, ran('two'), says('Now the'), end('t2', M, { limit: {} })]
+    const next = [...limited, user('next'), ran('three')]
+    expect(chatRowsOf(next).said.get('turn:t2')).toBe(`${report}\n\nNow the`)
+  })
+
+  it('keeps the answer where the work after it was broken off', () => {
+    const list = [user('ask'), ran('one'), says('It is done.'), end('t1', M), ran('two')]
+    for (const how of [{ state: 'stopped' }, { state: 'failed' }]) {
+      const broken = [...list, says('Now I look at the other files and'), end('t2', M, how)]
+      expect(seen(broken)).toEqual([
+        'ask',
+        'work',
+        'It is done.',
+        'Now I look at the other files and',
+        'turn:t2',
+      ])
+    }
+  })
+
+  it('keeps the name it has as the rows before it come in', () => {
+    const named = (list: ChatItem[]) => {
+      const { rows, starts } = chatRowsOf(list)
+      return starts.map((start) => turnKey(rows, start))
+    }
+    const part = [ran('two'), says('second'), end('t2', M)]
+    expect(named(part)).toEqual(['two'])
+    const more = [says('first'), end('t1', M), ...part]
+    expect(named(more)).toEqual(['two'])
+    expect(named([user('ask'), ran('one'), ...more, user('next')])).toEqual(['two', 'next'])
+  })
+
+  it('shows and undoes only what was not undone before it went on', () => {
+    const edit = (id: string, path: string) =>
+      ({ ...ran(id), tool: 'edit', file: file(path, 1), hunks: [{ id }] }) as unknown as ChatItem
+    const first = [user('ask'), edit('one', 'a.ts'), says('ok')]
+    const files = [file('a.ts', 1)]
+    const both = (undone: object) => {
+      const list = [
+        ...first,
+        end('t1', M, { files, ...undone }),
+        edit('two', 'a.ts'),
+        edit('three', 'b.ts'),
+        says('done'),
+        end('t2', M, { files: [...files, file('b.ts', 1)] }),
+      ]
+      const { rows, patches } = chatRowsOf(list)
+      const last = rows.at(-1)
+      if (last?.kind !== 'item' || last.item.kind !== 'turn') throw new Error('no end')
+      return { end: last.item, hunks: patches.get('turn:t2')?.get('a.ts') }
+    }
+    const undone = both({ undone: true })
+    expect(undone.end.files).toEqual([file('a.ts', 1), file('b.ts', 1)])
+    expect(undone.end).not.toHaveProperty('undone')
+    expect(changesOf(undone.end)?.id).toBe('turn:t2')
+    expect(undone.hunks).toEqual([{ id: 'two' }])
+    const kept = both({})
+    expect(kept.end.files).toEqual([file('a.ts', 2), file('b.ts', 1)])
+    expect(changesOf(kept.end)).toBeUndefined()
+    expect(kept.hunks).toEqual([{ id: 'one' }, { id: 'two' }])
+    // A check asked for again is of the newest part that changed files.
+    expect(newestChangesOf(kept.end).id).toBe('turn:t2')
+    const rested = [...first, end('t1', M, { files }), says('a remark'), end('t2', M)]
+    const whole = asOneTurn(rested).items.at(-1) as Extract<ChatItem, { kind: 'turn' }>
+    expect(newestChangesOf(whole).id).toBe('turn:t1')
+  })
+
   it('keeps a question in sight until an answer asks again', () => {
     const question = text('question', 'Both work. Which one do you want, **A or B?**')
     const list = [user('ask'), question, end('t1', M), text('note', 'All tests pass now.')]
@@ -344,6 +435,22 @@ describe('a turn that the agent went on with by itself', () => {
       'again',
       'turn:t3',
     ])
+    // Also with a longer report after it, and where more is said after the question.
+    const report = [...list.slice(0, 3), long('report'), end('t2', M), ran('two'), says('x')]
+    expect(seen([...report, end('t3', M)])).toEqual([
+      'ask',
+      'work',
+      'question',
+      'report',
+      'x',
+      'turn:t3',
+    ])
+    const asking = (words: string) =>
+      seen([user('ask'), text('q', words), end('t1', M), says('Tests pass.'), end('t2', M)])
+    expect(asking('Shall I go on? Until then I wait.')).toContain('q')
+    expect(asking('Which one?\n\n1. This\n2. That')).toContain('q')
+    expect(asking('Why did it fail? The date.\n\nIt is repaired.')).not.toContain('q')
+    expect(asking('It is at http://127.0.0.1:80/?page=2 now.')).not.toContain('q')
   })
 
   it('leaves the answer it went on from in sight while it works', () => {
@@ -392,6 +499,10 @@ describe('a turn that the agent went on with by itself', () => {
     ]
     const last = ['It is done, and it works well now.', 'turn:t2']
     expect(seen(list('Here it is:\n![a](a.png)'))).toEqual(['ask', 'work', 'shown', ...last])
+    // Also one from the work, before the answer that it went on from.
+    const made = list('Here it is:\n![a](a.png)')
+    made.splice(3, 0, ran('more'), says('So much for that.'))
+    expect(seen(made)).toEqual(['ask', 'work', 'shown', ...last])
     const figures = '```visual\n{"type":"progress","items":[["Tests",3,9]]}\n```'
     expect(seen(list(figures))).toEqual(['ask', 'work', ...last])
   })

@@ -9,6 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
 const sent = vi.hoisted(() => [] as unknown[])
+/** The chat box's commands, as the chat hands them to it. */
+const box = vi.hoisted(() => ({ command: undefined as ((name: string) => unknown) | undefined }))
+const forked = vi.hoisted(() => [] as unknown[])
 
 vi.mock('../host', async (original) => ({
   ...(await original<typeof import('../host')>()),
@@ -18,6 +21,7 @@ vi.mock('../host', async (original) => ({
     demo: false,
     send: (message: { type: string }) => {
       if (message.type === 'chat.stop') sent.push(message)
+      if (message.type === 'chat.fork') forked.push(message)
     },
     on: (listener: (message: unknown) => void) => {
       heard.add(listener)
@@ -25,7 +29,12 @@ vi.mock('../host', async (original) => ({
     },
   },
 }))
-vi.mock('../Composer', () => ({ Composer: () => null }))
+vi.mock('../Composer', () => ({
+  Composer: (props: { onCommand: (name: string) => unknown }) => {
+    box.command = props.onCommand
+    return null
+  },
+}))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./ErrorActions', () => ({ ContinueRow: () => null }))
@@ -114,6 +123,7 @@ afterEach(async () => {
   page.remove()
   view.reading = false
   sent.length = 0
+  forked.length = 0
 })
 
 const draw = () =>
@@ -331,6 +341,14 @@ describe('where the working line stands', () => {
       expect(rows()).toEqual(['u0', 'work', 'b', 'turn'])
       expect(page.querySelectorAll('.yl-work__head')).toHaveLength(1)
       expect(page.querySelector('.yl-work__head')?.textContent).toMatch(/^Worked for 10s/)
+    })
+
+    it('is forked with its newest answer, also while it goes on', async () => {
+      const before = [asked('u', 'Hi'), said('x', 'Hello.'), ended('turn:t', { point: 'p0' })]
+      await history([...before, ...first, ended('turn:t0', { point: 'p1' }), step('t1')])
+      await draw()
+      act(() => void box.command?.('fork'))
+      expect(forked).toMatchObject([{ after: 'turn:t0' }])
     })
   })
 

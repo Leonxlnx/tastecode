@@ -1343,7 +1343,10 @@ export function ChatView({
       items.slice(placeOf(turn) + 1).every((one) => one.kind === 'notice' || one.kind === 'wrap'))
   // The chat box's fork: from the newest turn. Worked out here, so the box keeps the same
   // handler while an answer streams and isn't drawn again with every batch.
-  const forkLast = lastEnd && forkable(lastEnd) ? lastEnd.id : undefined
+  // While the agent goes on by itself (one-turn.ts), that is the end of what it has answered.
+  const ended = data.items.findLast((item) => item.kind === 'turn')
+  const forkFrom = ended?.state === 'done' && ended.id !== lastTurn ? ended : lastEnd
+  const forkLast = forkFrom && forkable(forkFrom) ? forkFrom.id : undefined
   const waiting = summary.state === 'waiting'
   const lastWork = rows.findLast(
     (row) =>

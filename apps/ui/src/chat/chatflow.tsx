@@ -9,7 +9,7 @@ import type { ReactNode } from 'react'
 import type { ChatItem } from '@yolren/contracts'
 import { host } from '../host'
 import { CheckAct, CheckCards } from './Check'
-import { changesOf, partsBefore } from './one-turn'
+import { changesOf, newestChangesOf, partsBefore } from './one-turn'
 import { QueuedActs, waitNote, waitsForYou, type Queue } from './Queued'
 import { RestoreAct, RestoreCard, UndoChanges, type Points } from './Restore'
 
@@ -58,8 +58,8 @@ export function chatflow({
     /** The checks of a turn, under its line. */
     checks(item: Ended, onSay: (text: string) => void) {
       if (!host.engine || item.files.length === 0) return undefined
-      // Asked again, it is of the part that changed the files.
-      const turn = { ...item, id: changesOf(item)?.id ?? item.id }
+      // Asked again, it is of the part that changed the files: the newest, where several did.
+      const turn = { ...item, id: newestChangesOf(item).id }
       return <CheckCards chat={chat} turn={turn} busy={working} onSay={onSay} />
     },
     /** A waiting message's controls and note. */
