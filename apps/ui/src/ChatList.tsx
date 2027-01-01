@@ -1357,7 +1357,9 @@ export function ChatList({
     if (keys) refocus.current = id
   }
 
-  const landing = (x: number, y: number, from: number | null): number | null => {
+  /** The place among the pinned ones a dragged chat would land in, counted without it. `middle`: that
+      of the row that is held, wherever in it the pointer has it. */
+  const landing = (x: number, y: number, from: number | null, middle: number): number | null => {
     const area = scroller.current?.getBoundingClientRect()
     if (!area || x < area.left - SLACK || x > area.right + SLACK) return null
     const box = pinsBox.current
@@ -1369,9 +1371,12 @@ export function ChatList({
     }
     const rect = box.getBoundingClientRect()
     if (y < rect.top - 28 - SLACK || y > rect.bottom + SLACK) return null
-    const others = pinned.length - (from === null ? 0 : 1)
+    // One of them: the place its middle is in, so it takes half a row's way to change it. By the
+    // pointer, a row pressed in its lower half would be a place further down at once.
+    if (from !== null)
+      return Math.max(0, Math.min(pinned.length - 1, Math.floor((middle - rect.top) / TALL)))
     let at = 0
-    for (let slot = 0; slot < others; slot++) if (y > rect.top + (slot + 0.5) * TALL) at++
+    for (let slot = 0; slot < pinned.length; slot++) if (y > rect.top + (slot + 0.5) * TALL) at++
     return at
   }
 
@@ -1437,9 +1442,12 @@ export function ChatList({
       )
     }
 
+    const landsAt = () =>
+      landing(pointer.x, pointer.y, from, box.top + box.height / 2 + pointer.y - startY)
+
     const update = () => {
       if (!current) return
-      const over = landing(pointer.x, pointer.y, from)
+      const over = landsAt()
       const place = over === null ? placeAt(pointer.x, pointer.y) : null
       const inside = insideList(pointer.x, pointer.y)
       if (place !== current.place) showPlace(place)
@@ -1476,7 +1484,7 @@ export function ChatList({
           id: chat.id,
           others,
           from,
-          over: landing(ev.clientX, ev.clientY, from),
+          over: landsAt(),
           box,
           dx,
           dy,
