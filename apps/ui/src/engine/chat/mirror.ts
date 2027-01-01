@@ -48,11 +48,13 @@ import { endedWithTurn, yetToStart } from './helpers'
 import { checkOf, withCheck } from './checks'
 import { joinedWaits, parseToolCall, saysNotCompacted, waitKind } from '../core/dev'
 import { sourceId } from '../core/sources'
+import { memoryOf } from '../memories/service'
 import {
   askedTool,
   askedWith,
   brokenScript,
   clip,
+  keepsQuietly,
   keptOutput,
   commandWords,
   describe,
@@ -248,6 +250,11 @@ function kindOf(text: string): Pick<NoticeRow, 'of'> {
   const of = saysNotCompacted(text) ? 'failed' : waitKind(text)
   return of ? { of } : {}
 }
+
+/** What else the window knows of an agent's or the server's own line. What was kept in memory is the
+    person's sentence: its words say nothing about the chat. */
+const marksOfLine = (item: Item, text: string): Pick<NoticeRow, 'of' | 'memory'> =>
+  item.memory ? { memory: memoryOf(item.memory) } : kindOf(text)
 
 /** How a question ended that nobody answered (`user_input.resolved`). */
 function letGoOf(
@@ -736,7 +743,7 @@ export class ChatMirror {
     if (this.at.has(dev.row)) {
       const told = this.waits.get(dev.row)
       // One read from an older page stands by itself.
-      if (!told) return this.put({ id: dev.row, kind: 'notice', text, ...kindOf(text) })
+      if (!told) return this.put({ id: dev.row, kind: 'notice', text, ...marksOfLine(item, text) })
       return this.sayWaits(
         dev.row,
         told.map((one) => (one.item === item.id ? { ...one, text } : one)),
@@ -749,13 +756,13 @@ export class ChatMirror {
       return other?.nth !== undefined && other.after === dev.after && other.nth < dev.nth!
     }
     while (dev.after !== undefined && above(this.items[place])) place++
-    const waits = waitKind(text) !== undefined
+    const waits = !item.memory && waitKind(text) !== undefined
     const part = { item: item.id, text }
     const before = waits ? this.lineBefore(place) : undefined
     const told = before && this.waits.get(before.id)
     if (told && this.devs.get(before.id)?.item.turnId === item.turnId)
       return this.sayWaits(before.id, [...told, part])
-    this.putAt({ id: item.id, kind: 'notice', text, ...kindOf(text) }, place)
+    this.putAt({ id: item.id, kind: 'notice', text, ...marksOfLine(item, text) }, place)
     this.aboveUnsent(item.id)
     if (waits) this.sayWaits(item.id, [part])
   }
@@ -1063,6 +1070,14 @@ export class ChatMirror {
         : {}),
     }
     const dev: Dev = { row, item: kept, seen: was?.seen ?? this.now() }
+    // Only one that is asked about has a row, until it is done.
+    if (keepsQuietly(kept) && !(kept.status === 'started' && this.at.has(row))) {
+      this.devs.set(item.id, dev)
+      this.dirty.delete(item.id)
+      if (this.drop(row) && !this.quiet) this.resetOwed = true
+      this.doingNow(toolRow(row, kept, this.cwd))
+      return
+    }
     if (was?.counted) dev.counted = true
     if (was?.page) dev.page = was.page
     // One pass for both: an edit's diff is read once (mergeFiles copies what it keeps).

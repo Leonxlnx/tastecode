@@ -77,6 +77,11 @@ export const TOOL = {
   themeRead: 'Read the themes',
   themeWrite: 'Wrote a theme',
   themeUse: 'Changed the theme',
+  /** The app's own tool `remember` (Settings, Memory): only what the line in the chat does not
+      say already is a step. New. */
+  remember: 'Remember',
+  rememberedBefore: 'Already remembered',
+  notRemembered: 'Not remembered',
   /** The agent calls you: the app's own ping_user, or a tool of the agent's that does the same. New. */
   ping: 'Send you a ping',
   plan: 'Plan',
@@ -85,6 +90,18 @@ export const TOOL = {
   /** Something the agent reported that has no row of its own. New. */
   event: 'Event',
 } as const
+
+/** Why `remember` kept nothing, for you: the server's answer is written for the agent
+    (apps/server/src/memory-tools.ts). What it refuses for everybody is ready as it is. New. */
+const NOT_KEPT: [RegExp, string][] = [
+  [/the person writes to/i, 'Only an agent you write to can keep something.'],
+  [/switched memory off/i, 'Memory is off.'],
+  [/one word says too little/i, 'One word says too little later.'],
+  [/only what the person typed/i, 'Only your own words are kept.'],
+  [/belongs to no project/i, 'This chat belongs to no project.'],
+]
+export const notKeptWords = (said: string): string =>
+  NOT_KEPT.find(([about]) => about.test(said))?.[1] ?? said.replace(/\s*Tell the person\.$/, '')
 
 /** What `app_change` names a setting whose key says nothing to a person. */
 export const HOME_WORDS = 'Words over New chat'
@@ -104,6 +121,7 @@ const DOING: Record<string, string | ((on: string) => string)> = {
   [TOOL.agent]: 'Subagent:',
   [TOOL.workflow]: 'Workflow:',
   [TOOL.ping]: 'Pinging you:',
+  [TOOL.remember]: 'Remembering:',
   [TOOL.startThread]: (on) => `Starting a new chat · ${on}`,
   [TOOL.browserOpen]: (on) => `Opening ${on} in the Browser`,
   [TOOL.browserClick]: (on) => `Clicking ${on} in the Browser`,
@@ -171,6 +189,7 @@ const UNNAMED: Record<string, { row?: string; doing: string }> = {
   [TOOL.computerKey]: { doing: 'Pressing keys on the computer' },
   [TOOL.computerScroll]: { doing: 'Scrolling on the computer' },
   [TOOL.appRead]: { doing: 'Reading the app' },
+  [TOOL.remember]: { doing: 'Remembering' },
   [TOOL.appChange]: { doing: 'Changing a setting' },
 }
 

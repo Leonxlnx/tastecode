@@ -49,6 +49,7 @@ import { createPhoneService, type PhoneClientMessage } from './phone/service'
 import { createAppService } from './app/service'
 import { createComputerService, type ComputerClientMessage } from './computer/service'
 import { createOwnBrowserService, type OwnBrowserClientMessage } from './ownbrowser/service'
+import { createMemoriesService, type MemoriesClientMessage } from './memories/service'
 import { createPromptsService, type PromptsClientMessage } from './prompts/service'
 import { createSchedulesService, type SchedulesClientMessage } from './schedules/service'
 import { createRepoService } from './git/write'
@@ -84,7 +85,7 @@ export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
       `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
       `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.`,
-      `engine.`, `browser.`, `devices.`, `computer.`, `ownBrowser.`, `imports.`, `tasks.`, `prompts.`, `themes.`
+      `engine.`, `browser.`, `devices.`, `computer.`, `ownBrowser.`, `imports.`, `tasks.`, `memories.`, `prompts.`, `themes.`
       or `schedules.`, or it is `profile.stats`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
@@ -149,6 +150,8 @@ const isComputer = (message: ClientMessage): message is ComputerClientMessage =>
   message.type.startsWith('computer.')
 const isOwnBrowser = (message: ClientMessage): message is OwnBrowserClientMessage =>
   message.type.startsWith('ownBrowser.')
+const isMemories = (message: ClientMessage): message is MemoriesClientMessage =>
+  message.type.startsWith('memories.')
 const isPrompts = (message: ClientMessage): message is PromptsClientMessage =>
   message.type.startsWith('prompts.')
 const isSchedules = (message: ClientMessage): message is SchedulesClientMessage =>
@@ -315,6 +318,7 @@ export function startEngine(
     onThread: chat.onThread,
   })
   const ownBrowser = createOwnBrowserService({ connection, emit })
+  const memories = createMemoriesService({ connection, emit })
   const prompts = createPromptsService({ connection, emit })
   const schedules = createSchedulesService({ connection, emit, serverSetup: chat.serverSetup })
   const themes = createThemesService({ connection, emit })
@@ -399,6 +403,7 @@ export function startEngine(
       else if (isDevices(message)) devices.handle(message)
       else if (isComputer(message)) computer.handle(message)
       else if (isOwnBrowser(message)) ownBrowser.handle(message)
+      else if (isMemories(message)) memories.handle(message)
       else if (isPrompts(message)) prompts.handle(message)
       else if (isSchedules(message)) schedules.handle(message)
       else if (isThemes(message)) themes.handle(message)
