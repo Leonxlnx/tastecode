@@ -308,12 +308,14 @@ function morphAsk(el: HTMLElement, back: boolean): Animation[] {
     fill: back ? 'forwards' : 'none',
   }
   const height = tray.getBoundingClientRect().height
-  const gap = el.matches('.yl-steps > .yl-acc > .yl-acc__inner > .yl-tl') ? 1 : 0
+  // The room a row of a stretch has over it (chat.css), which the card it was has as well.
+  const over = parseFloat(getComputedStyle(el).getPropertyValue('--yl-line-gap')) || 1
+  const gap = el.matches('.yl-steps > .yl-acc > .yl-acc__inner > .yl-tl') ? over : 0
   return [
     el.animate(
       ends(
         {
-          margin: `-1px -1px ${gap - 1}px`,
+          margin: `${gap - 1}px -1px -1px`,
           borderColor: 'transparent',
           backgroundColor: 'transparent',
         },
@@ -683,7 +685,7 @@ const hintOf = (whole: string) =>
   whole.length > HINT_MOST ? `${whole.slice(0, HINT_MOST).trimEnd()}…` : whole
 
 const isOver = (tool: Tool) => tool.state !== 'running' && tool.state !== 'asking'
-/** As many steps that have ended are one line. */
+/** As many steps that have ended, and thoughts that led to one, are one line. */
 const TOGETHER = 2
 /** Of a long run that is folded, the newest steps under its line are there (one may still be on
     its way in); the others are made when it is opened. */
@@ -729,12 +731,11 @@ export function Steps({
   // Those that have ended fold away wherever they stand among the others: the rows left are the
   // ones at work, and a question of one of them is not pushed away by rows that come back.
   const past = tops.filter(isOver)
-  const folds = past.length >= TOGETHER
   const Sign = marked && past.length > 0 ? iconOfAll(past) : undefined
   const last = tops.findLastIndex(isOver)
   const unfinished = tops.findIndex((tool) => !isOver(tool))
   // Its steps in order, and what it thought between them where that can be read. A thought folds
-  // away with the steps; the one it has now does not.
+  // away as soon as a step begins after it; the one it has now does not.
   const thoughts = useThoughtsShown()
   const top = new Set(tops)
   let before = 0
@@ -748,6 +749,9 @@ export function Steps({
     }
   }
   if (rows.length === 0) return null
+  const now = live ? rows.at(-1)!.item : undefined
+  const led = rows.filter(({ item }) => item.kind === 'thinking' && item !== now).length
+  const folds = past.length > 0 && past.length + led >= TOGETHER
   const inSight = Math.min(last + 1 - FOLDING, unfinished < 0 ? last : unfinished)
   const newest = rows.findIndex(({ at }) => at >= inSight)
   const from = folds && !opened && !searching && rows.length > FEW ? Math.max(0, newest) : 0
@@ -780,13 +784,13 @@ export function Steps({
       </StepFold>
       <LongRows count={drawn.length} within="yl-steps">
         {(nth) => {
-          const { item, at } = drawn[nth]!
+          const { item } = drawn[nth]!
           return item.kind === 'thinking' ? (
             <StepFold
               key={item.id}
               id={fold}
-              within={folds && !(live && at > last)}
-              open={!folds || opened || (live && at > last)}
+              within={folds && item !== now}
+              open={!folds || opened || item === now}
             >
               <ThoughtRow item={item} />
             </StepFold>

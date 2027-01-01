@@ -1,15 +1,16 @@
 /**
- * A long turn under way: what it did before its newest stretch is one line over that,
- * "Earlier · 22 steps", that opens to it (rows.ts says which rows those are). A stretch that
- * leaves folds up in front of the reader, as a finished turn's work does; scrolled up from the
- * end, you read on: nothing folds until the view is back there. Nor does it while text you marked
- * or a step you opened there is in sight.
+ * A long turn under way: what it did before its newest stretch is behind the working line
+ * ("Working 10m 38s · 22 steps", ChatView.tsx), which opens to it (rows.ts says which rows those
+ * are) as the turn's own line does once it has ended, in the same place. A stretch that leaves
+ * folds up in front of the reader, as a finished turn's work does; scrolled up from the end, you
+ * read on: nothing folds until the view is back there. Nor does it while text you marked or a step
+ * you opened there is in sight.
  */
 import { useEffect, useState, type ReactElement, type RefObject } from 'react'
+import { reducedMotion } from '../pages/motion'
 import { ChevronIcon } from '../pages/NavIcons'
 import { gliding, inHand, readFrom } from './follow'
 import { Fold, GATHER_WAIT_MS, READING_MS, StepFold, useOpen } from './items'
-import { stepsSaid } from './words'
 
 /** What folds up is gone by then (desktop.css `.yl-acc`). */
 const GONE_MS = 300
@@ -63,16 +64,59 @@ function goneOf(stood: ReactElement[], folded: string | null) {
   return at < 0 ? stood.length : at + 1
 }
 
+/** How long the view takes to the working line that was pressed (ms). */
+const LEAD_MS = 260
+const px = (value: string) => parseFloat(value) || 0
+
+/**
+ * The working line was pressed while it stuck to the view's top, far down in its turn: the view
+ * goes up to where the line stands, for what opens does so right under it. Your own scrolling or a
+ * key ends that at once. `line`: what sticks, with the turn's earlier work after it.
+ */
+export function leadToLine(box: HTMLElement, line: HTMLElement): void {
+  const under = line.nextElementSibling
+  if (!under || !line.parentElement?.parentElement) return
+  const column = getComputedStyle(line.parentElement.parentElement)
+  const room =
+    px(column.rowGap) +
+    px(getComputedStyle(line).marginBottom) +
+    px(getComputedStyle(under).marginTop)
+  /** How far what is under the line is still above the place it has there. */
+  const rest = () => under.getBoundingClientRect().top - line.getBoundingClientRect().bottom - room
+  const all = rest()
+  if (all > -1) return
+  const go = (left: number) => {
+    box.scrollTop += rest() - left
+  }
+  if (reducedMotion()) return go(0)
+  const began = performance.now()
+  const byHand = ['wheel', 'pointerdown', 'keydown'] as const
+  let frame = 0
+  const stop = () => {
+    cancelAnimationFrame(frame)
+    for (const kind of byHand) window.removeEventListener(kind, stop)
+  }
+  const step = () => {
+    const part = Math.min(1, (performance.now() - began) / LEAD_MS)
+    go(all * (1 - part) ** 3)
+    if (part === 1) return stop()
+    frame = requestAnimationFrame(step)
+  }
+  for (const kind of byHand) window.addEventListener(kind, stop, { passive: true })
+  frame = requestAnimationFrame(step)
+}
+
+/** The turn's earlier work, under the working line. */
 export function Earlier({
   id,
-  steps,
+  head,
   gather,
   stood,
   children,
 }: {
   id: string
-  /** How many steps those rows took. */
-  steps: number
+  /** What its own line says, where no working line stands over it (the turn has its card). */
+  head?: string | undefined
   /** Its first rows leave in front of the reader (else they had when the chat was opened). */
   gather: boolean
   /** The same rows, each by its key, as they stood in the column: those that leave now are drawn so. */
@@ -101,18 +145,21 @@ export function Earlier({
     }
   }, [id, newest, last])
   return (
-    <div className="yl-work" data-open={opened || undefined}>
-      {/* Comes as the first rows go: what is under them only ever moves up. */}
-      <StepFold open={opened || shut || folded > 0}>
+    <div
+      className="yl-work"
+      data-open={opened || undefined}
+      data-under={head === undefined || undefined}
+    >
+      {head !== undefined && (
         <button
           className="yl-tl__row yl-steps__sum yl-work__head"
           aria-expanded={opened}
           onClick={() => setOpened(!opened)}
         >
-          <span className="yl-tl__detail">Earlier · {stepsSaid(steps)}</span>
+          <span className="yl-tl__detail">{head}</span>
           <ChevronIcon className="yl-tl__chev" size={14} />
         </button>
-      </StepFold>
+      )}
       <Fold id={id} open={opened}>
         <div className="yl-work__body">{children}</div>
       </Fold>

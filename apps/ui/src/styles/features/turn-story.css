@@ -1,8 +1,8 @@
 /* ---------- The story of a turn (chat/items.tsx, chat/Earlier.tsx, chat/rows.ts) ----------
    What an agent did for one message of yours, in one language of three levels, each a press:
 
-   - One line for all of it: "Worked for 6m 3s · 4 files changed" over the answer, "Earlier ·
-     22 steps" while the turn goes on.
+   - One line for all of it: "Worked for 6m 3s · 4 files changed" over the answer, and in the same
+     place "Working 2m 10s · 22 steps" while the turn goes on, the steps those that have folded.
    - Opened, its short texts, smaller and quieter than an answer, and between them one line for
      each stretch of steps: "Read 3 files, ran 5 commands, 1 failed".
    - A stretch opened, a line for each step; a step opened, the exact command and its output.
@@ -19,6 +19,58 @@
 .yl-thread__now > .yl-now {
   margin-left: -24px;
   max-width: calc(100% + 24px);
+}
+
+/* The steps behind it, and the chevron: in the look of "Worked for 6m 3s · 22 steps", which takes its
+   place. All of the line is their button, as all of that one is; Stop stands over it. */
+.yl-thread__now > .yl-now {
+  column-gap: 4px;
+}
+
+.yl-thread__now .yl-now__mark {
+  margin-right: 4px;
+}
+
+.yl-now__did {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--nd-text-3);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  animation: yl-fade 200ms ease-out backwards;
+}
+
+.yl-now__did::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.yl-now__did > .yl-tl__chev {
+  opacity: 0.8;
+  rotate: -90deg;
+  transition: rotate 200ms var(--nd-glide);
+}
+
+.yl-now__did[aria-expanded='true'] > .yl-tl__chev {
+  rotate: 0deg;
+}
+
+.yl-now__did,
+.yl-thread__now .yl-now__time {
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-now__did:is(:hover, :focus-visible, [aria-expanded='true']),
+.yl-now__time:has(+ .yl-now__did:is(:hover, :focus-visible, [aria-expanded='true'])) {
+  color: var(--nd-text-2);
+}
+
+.yl-thread__now .yl-now__late {
+  position: relative;
 }
 
 /* A line that opens lights up its words under the pointer; there is nothing behind it. */
@@ -69,7 +121,7 @@
 
 /* A step that asks is a card: under other lines it needs more air than a line does. */
 .yl-steps > :not(:first-child) .yl-tl[data-card] {
-  margin-top: 12px;
+  margin-top: max(12px, 8px + var(--yl-line-gap, 1px));
 }
 
 /* In the panel (a side chat, a subagent's page) the box around the steps takes back the 8 px of
@@ -80,6 +132,7 @@
 
 /* The steps of an opened stretch, a little in: what is under the line is in it. */
 .yl-acc[data-within] > .yl-acc__inner > .yl-tl {
+  margin-top: min(2px, var(--yl-line-gap, 1px));
   padding-left: 16px;
 }
 
@@ -105,18 +158,27 @@
   color: var(--nd-text-3);
 }
 
-/* Opened: the turn's story beside a hairline, apart from the answer that comes after it. */
+/* Opened: the turn's story beside a hairline, apart from the answer that comes after it. Its lines
+   and short texts stand closer than in the column, as evenly: about 31 px. */
 .yl-work__body {
+  --yl-line-gap: 3px;
+
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
   margin: 4px 8px 6px;
   padding: 2px 0 2px 8px;
   border-left: 1px solid var(--yl-th-edge);
 }
 
 .yl-work__body .yl-steps {
-  margin: -2px 0;
+  margin-inline: 0;
+}
+
+/* What was said of the chat on the way is a line of the story, too. */
+.yl-work__body :is(.yl-compact, .yl-note) {
+  padding: 0 8px;
+  text-align: left;
 }
 
 .yl-work__said {
