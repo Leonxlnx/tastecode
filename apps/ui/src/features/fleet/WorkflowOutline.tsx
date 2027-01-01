@@ -11,7 +11,7 @@ export function WorkflowOutline({ state, steps }: { state: FleetState; steps: Fl
           {group
             .map((step) => {
               const { peer, target } = findStep(state, step)
-              return `${target?.name ?? 'Unknown target'} on ${peer?.name ?? (step.peerId === 'local' ? 'This computer' : 'a device no longer paired')}`
+              return `${target?.name ?? 'Unknown target'} on ${peer?.name ?? (step.peerId === 'local' ? 'This computer' : 'a computer no longer paired')}`
             })
             .join(' and ')}
           {group.length > 1 && <span className="f-flow-quiet"> · at the same time</span>}

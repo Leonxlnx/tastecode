@@ -599,7 +599,7 @@ function whereOf({ jobs, direction }: FleetRun) {
   const word = direction === 'incoming' ? 'from' : 'on'
   if (jobs.every((job) => job.direction === 'outgoing' && job.peerId === LOCAL))
     return 'on this computer'
-  return `${word} ${peers.length === 1 ? peers[0] : `${peers.length} devices`}`
+  return `${word} ${peers.length === 1 ? peers[0] : `${peers.length} computers`}`
 }
 
 function Run({

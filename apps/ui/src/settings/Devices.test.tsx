@@ -196,8 +196,8 @@ describe('Settings › Devices: hosting', () => {
     await draw(fleet())
     const turn = el.querySelector<HTMLButtonElement>('[role="switch"]')!
     expect(turn.getAttribute('aria-checked')).toBe('false')
-    expect(() => button('Invite a device')).toThrow()
-    expect(text()).not.toContain('Shared from this device')
+    expect(() => button('Make a code for another computer')).toThrow()
+    expect(text()).not.toContain('Shared from this computer')
     expect(text()).not.toContain('Where it works')
     expect(text()).not.toMatch(/port|192\.168|100\.80/i)
     expect(fake.sent).toEqual([])
@@ -246,7 +246,7 @@ describe('Settings › Devices: the invitation', () => {
   it('shows a code to copy, keeps it nowhere, and cancels it', async () => {
     await draw(hosting())
     fake.answer = { code: 'secret-code' }
-    await press('Invite a device')
+    await press('Make a code for another computer')
     fake.answer = {}
     expect(text()).toContain('secret-code')
     expect(text()).toContain('can run nothing here until you share')
@@ -262,7 +262,7 @@ describe('Settings › Devices: the invitation', () => {
   it('drops the code once a new device is linked', async () => {
     await draw(hosting())
     fake.answer = { code: 'secret-code' }
-    await press('Invite a device')
+    await press('Make a code for another computer')
     await draw(hosting({ peers: [peer(), peer({ id: 'mini', name: 'Mini' })] }))
     expect(text()).not.toContain('secret-code')
     expect(text()).toContain('Linked with Mini')
@@ -272,7 +272,7 @@ describe('Settings › Devices: the invitation', () => {
     const known = (linkedAt: number) => hosting({ peers: [peer({ linkedAt })] })
     await draw(known(1))
     fake.answer = { code: 'secret-code' }
-    await press('Invite a device')
+    await press('Make a code for another computer')
     await draw(known(1))
     expect(text()).toContain('secret-code')
     await draw(known(2))
@@ -284,7 +284,7 @@ describe('Settings › Devices: the invitation', () => {
     vi.useFakeTimers()
     await draw(hosting({ auto: true, addresses: ['192.168.1.4'] }))
     fake.answer = { code: 'at-home' }
-    await press('Invite a device')
+    await press('Make a code for another computer')
     await act(async () => vi.advanceTimersByTime(9 * 60_000))
     fake.answer = { code: 'and-away' }
     await draw(hosting({ auto: true, addresses: ['192.168.1.4', '100.80.1.2'] }))
@@ -301,7 +301,7 @@ describe('Settings › Devices: the invitation', () => {
     vi.useFakeTimers()
     await draw(hosting())
     fake.answer = { code: 'secret-code' }
-    await press('Invite a device')
+    await press('Make a code for another computer')
     await act(async () => vi.advanceTimersByTime(10 * 60_000))
     expect(text()).not.toContain('secret-code')
     expect(text()).toContain('The code expired')
@@ -360,12 +360,14 @@ describe('Settings › Devices: linked devices', () => {
 
   it('links with a code, keeps it for another try when refused, then lets go of it', async () => {
     await draw(fleet())
-    await press('Link to a device')
+    await press('Enter a code from another computer')
     await type('Code from', '  abc  ')
     const submit = () =>
       act(async () =>
         el
-          .querySelector<HTMLButtonElement>('form[aria-label="Link to a device"] [type="submit"]')!
+          .querySelector<HTMLButtonElement>(
+            'form[aria-label="Enter a code from another computer"] [type="submit"]',
+          )!
           .click(),
       )
     fake.refuse = 'This invite has expired.'
@@ -384,7 +386,7 @@ describe('Settings › Devices: linked devices', () => {
 
   it('starts without the code and the reason of the last time', async () => {
     await draw(fleet())
-    await press('Link to a device')
+    await press('Enter a code from another computer')
     await type('Code from', 'left behind')
     fake.refuse = 'This invite has expired.'
     await act(async () => el.querySelector<HTMLElement>('form [type="submit"]')!.click())
@@ -394,7 +396,7 @@ describe('Settings › Devices: linked devices', () => {
     expect(field('Code from').value).toBe('left behind')
     await act(async () => void closeInnermost())
     await folded()
-    await press('Link to a device')
+    await press('Enter a code from another computer')
     expect(field('Code from').value).toBe('')
     expect(text()).not.toContain('This invite has expired.')
   })
@@ -412,7 +414,7 @@ describe('Settings › Devices: linked devices', () => {
   it('checks again from the heading, also before the first answer', async () => {
     vi.useFakeTimers()
     await draw(null)
-    expect(text()).toContain('Looking for your devices…')
+    expect(text()).toContain('Looking for your computers…')
     await act(async () => vi.advanceTimersByTime(6000))
     fake.refuse = 'The server is gone.'
     await press('Try again')
@@ -481,10 +483,10 @@ describe('Settings › Devices: sharing', () => {
     await press('Share a check')
     await type('Name', 'Tests')
     await type('Command', 'pnpm')
-    expect(chosen('Device')).toBe('Choose a device')
+    expect(chosen('Computer')).toBe('Choose a computer')
     expect(chosen('Project')).toBe('Choose a project')
     expect(ready()).toBe(false)
-    await pick('Device', 'Mini')
+    await pick('Computer', 'Mini')
     expect(ready()).toBe(false)
     await pick('Project', 'api')
     expect(ready()).toBe(true)
@@ -494,12 +496,12 @@ describe('Settings › Devices: sharing', () => {
     const mini = peer({ id: 'mini', name: 'Mini' })
     await draw(hosting({ peers: [peer(), mini] }))
     await press('Share a check')
-    await pick('Device', 'Laptop')
+    await pick('Computer', 'Laptop')
     await type('Name', 'Tests')
     await type('Command', 'pnpm')
     expect(ready()).toBe(true)
     await draw(hosting({ peers: [mini] }))
-    expect(chosen('Device')).toBe('Choose a device')
+    expect(chosen('Computer')).toBe('Choose a computer')
     expect(ready()).toBe(false)
   })
 
@@ -513,7 +515,7 @@ describe('Settings › Devices: sharing', () => {
     expect(chosen('Its runs')).toBe('Ask me here first')
   })
 
-  it('shares an agent on this device’s own sign-in, or an API connection', async () => {
+  it('shares an agent on this computer’s own sign-in, or an API connection', async () => {
     await draw(hosting())
     await press('Share a check')
     await choose('Agent')
@@ -562,7 +564,7 @@ describe('Settings › Devices: sharing', () => {
   })
 })
 
-describe('Settings › Devices: on this device alone', () => {
+describe('Settings › Devices: on this computer alone', () => {
   const localShare = (extra: Partial<Share> = {}): Share => ({
     id: 'here1',
     name: 'Lint',
@@ -601,7 +603,7 @@ describe('Settings › Devices: on this device alone', () => {
     await press('Add a check or an agent')
     expect(form()!.textContent).not.toMatch(/shar/i)
     expect(() => choiceIn(el, 'Its runs')).toThrow()
-    expect(() => choiceIn(el, 'Device')).toThrow()
+    expect(() => choiceIn(el, 'Computer')).toThrow()
     expect(submit().textContent).toBe('Add')
     expect(submit().disabled).toBe(true)
     await type('Name', 'Lint')
@@ -648,9 +650,9 @@ describe('Settings › Devices: on this device alone', () => {
     expect(() => button('Share')).toThrow()
     expect(() => button('Stop sharing')).toThrow()
     expect(() => button('This computer')).toThrow()
-    expect(button('Link to a device').textContent).toContain('None yet')
-    expect(text()).not.toContain('Linked to this device')
-    expect(text()).not.toContain('Shared from this device')
+    expect(button('Enter a code from another computer').textContent).toContain('None yet')
+    expect(text()).not.toContain('Linked to this computer')
+    expect(text()).not.toContain('Shared from this computer')
     expect(text()).not.toContain('Not linked')
   })
 
@@ -669,7 +671,7 @@ describe('Settings › Devices: on this device alone', () => {
     expect(text()).toContain('No permissions')
     expect(button('Share a check').textContent).toContain('Nothing shared')
     await press('Share a check')
-    await act(async () => choiceIn(el, 'Device').click())
+    await act(async () => choiceIn(el, 'Computer').click())
     expect([...el.querySelectorAll('[role="option"]')].map((one) => one.textContent)).toEqual([
       'Laptop',
     ])

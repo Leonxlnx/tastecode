@@ -179,14 +179,14 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Paired phones', words: 'devices remove' },
   ],
   devices: [
-    { label: 'This device', words: 'host hosting remote computer network' },
+    { label: 'This computer', words: 'device host hosting remote computer network' },
     {
       label: 'Let your other computers use this one',
       words: 'host on this device hosting listen remote server network address port',
     },
     {
-      label: 'Invite a device',
-      words: 'pair code link computer connect',
+      label: 'Make a code for another computer',
+      words: 'invite device pair code link computer connect',
       behind: 'Let your other computers use this one',
     },
     {
@@ -200,8 +200,8 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       words: 'tailscale away travel outside internet reach',
       behind: 'Let your other computers use this one',
     },
-    { label: 'Devices you can use', words: 'remote computers targets online offline' },
-    { label: 'Link to a device', words: 'pair code enter computer connect' },
+    { label: 'Computers you can use', words: 'remote devices targets online offline' },
+    { label: 'Enter a code from another computer', words: 'pair link device connect' },
     {
       label: 'Set up a computer without a screen',
       words: 'headless remote worker CLI server terminal SSH',
@@ -209,7 +209,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     {
       label: 'Workflows',
       words: 'steps run other devices daily remote',
-      behind: 'Devices you can use',
+      behind: 'Computers you can use',
     },
   ],
   skills: [

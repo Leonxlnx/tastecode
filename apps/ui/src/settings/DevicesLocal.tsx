@@ -23,7 +23,7 @@ export function LocalActions({ fleet }: { fleet: FleetState }) {
   const actions = fleet.shares.filter((share) => share.peerId === LOCAL)
   return (
     <>
-      <Heading title="On this device" />
+      <Heading title="On this computer" />
       <p className="yl-set__hint">
         What your own workflows can run here, in a copy of the project.
       </p>

@@ -26,7 +26,7 @@ export function WorkflowButton({
   const chip = useRef<HTMLButtonElement>(null)
   const devices = state ? devicesOf(state) : []
   if (!state || devices.length === 0) return null
-  const where = devices.length === 1 ? devices[0]!.name : 'your devices'
+  const where = devices.length === 1 ? devices[0]!.name : 'your computers'
   return (
     <>
       <button

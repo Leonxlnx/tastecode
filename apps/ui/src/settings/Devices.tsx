@@ -2,20 +2,20 @@
  * Settings › Devices: checks and agents run on your computers, and what others may run on this
  * one. Built from Settings' own sheets, rows, forms and tray, as Phone and Schedules are:
  *
- * - This device: one switch for whether others reach it, off until it is turned on. While it is
- *   on the tray makes a code for one more device, and below stands where it works
+ * - This computer: one switch for whether others reach it, off until it is turned on. While it is
+ *   on the tray makes a code for one more, and below stands where it works
  *   (WhereItWorks.tsx, as in Phone). It is reached at every private address it has; one chosen by
  *   hand in an earlier version stays that one until it is let go of here. The code is held by the
  *   open page only, and goes once the device it was for is linked.
- * - Linked to this device, and what is shared with each (DevicesShare.tsx). A new link comes
+ * - Linked to this computer, and what is shared with each (DevicesShare.tsx). A new link comes
  *   with no permission.
- * - Devices you can use: linked with a code made there, each with what it offers, or why it
- *   can't be reached. The server lists this device among them once it has something to run; it
+ * - Computers you can use: linked with a code made there, each with what it offers, or why it
+ *   can't be reached. The server lists this one among them once it has something to run; it
  *   has its own part above and nothing to link or forget, so it is left out here.
  *   The tray also says how a computer without a screen is set up (HeadlessSetup.tsx).
  * - On each of those that lets this one control it: what is set up there, to run, add to and
  *   remove from here (HeadlessHost.tsx).
- * - On this device: what your own workflows can run here (DevicesLocal.tsx). It needs neither
+ * - On this computer: what your own workflows can run here (DevicesLocal.tsx). It needs neither
  *   hosting nor a linked device, and is shared with none.
  *
  * Workflows and runs follow (features/fleet). The server keeps all of it (features/fleet/store).
@@ -54,6 +54,8 @@ const DEFAULT_PORT = 4319
 const tailnet = (address: string) => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(address)
 const loopback = (address: string) => address === '::1' || address.startsWith('127.')
 const COPIED_MS = 1600
+/** The row for a code made on another computer, which that one's card names. */
+const ENTER_CODE = 'Enter a code from another computer'
 /** How long the server takes a code (DEVICE_INVITE_TTL_MS of its device-link.ts). */
 const CODE_MINUTES = 10
 /** How long the first answer may take before the page offers to ask again. */
@@ -66,7 +68,7 @@ export function Devices() {
   if (!host.engine)
     return (
       <>
-        <Heading title="This device" />
+        <Heading title="This computer" />
         <p className="yl-set__hint">
           Devices need the app’s server, which this window doesn’t have.
         </p>
@@ -78,16 +80,16 @@ export function Devices() {
   const shared = fleet?.shares.some((share) => share.peerId !== LOCAL)
   return (
     <>
-      <PageTop title="This device">
+      <PageTop title="This computer">
         <button
           className="yl-tool yl-set__spin"
-          aria-label="Check devices again"
+          aria-label="Check again"
           data-spinning={refresh.busy ? '' : undefined}
           disabled={refresh.busy !== null}
           onClick={() => refresh.run({ op: 'refresh' })}
         >
           <RefreshIcon />
-          <Tip label="Check devices again" end />
+          <Tip label="Check again" end />
         </button>
       </PageTop>
       {!fleet ? (
@@ -106,12 +108,12 @@ export function Devices() {
           {/* Nothing to see or to share before the first one is linked. */}
           {(incoming.length > 0 || shared) && (
             <>
-              <Heading title="Linked to this device" />
+              <Heading title="Linked to this computer" />
               <div className="yl-set__sheet">
                 <div className="yl-set__card">
                   <Fold>
                     {incoming.length === 0 && (
-                      <p className="yl-set__loading">No device is linked yet.</p>
+                      <p className="yl-set__loading">No computer is linked yet.</p>
                     )}
                   </Fold>
                   <FoldEach items={incoming} keyOf={(peer) => peer.id}>
@@ -128,10 +130,10 @@ export function Devices() {
               <Shares fleet={fleet} asked={sharing} onAsk={setSharing} />
             </>
           )}
-          <Heading title="Devices you can use" />
+          <Heading title="Computers you can use" />
           <p className="yl-set__hint">
-            On the other computer, open this page, turn it on there and choose Invite a device. Then
-            enter its code here.
+            On the other computer, open this page, turn it on there and make a code. Then enter it
+            here.
           </p>
           <div className="yl-set__sheet f-dev-tray">
             <div className="yl-set__card">
@@ -175,7 +177,7 @@ function LookingForDevices({
     return (
       <p className="yl-set__loading">
         <RunningIcon kind="chase" />
-        Looking for your devices…
+        Looking for your computers…
       </p>
     )
   return (
@@ -320,7 +322,7 @@ function Invite({ fleet }: { fleet: FleetState }) {
           }}
         >
           <span className="yl-set__icon">{busy ? <RunningIcon kind="chase" /> : <PlusIcon />}</span>
-          {busy ? 'Making a code…' : 'Invite a device'}
+          {busy ? 'Making a code…' : 'Make a code for another computer'}
           {news && (
             <span className="yl-set__end" role="status">
               {news}
@@ -336,7 +338,7 @@ function Invite({ fleet }: { fleet: FleetState }) {
       <p className="yl-ghsign__lead">Link another computer to this one</p>
       <ol className="f-where-steps">
         <li>Open {PRODUCT_NAME} on the other computer</li>
-        <li>Go to Settings, Devices, and choose Link to a device</li>
+        <li>Go to Settings, Devices, and choose {ENTER_CODE}</li>
         <li>Paste this code there</li>
       </ol>
       <code className="f-dev-code">{code}</code>
@@ -369,7 +371,7 @@ function Invite({ fleet }: { fleet: FleetState }) {
       </div>
       <p className="yl-ghsign__wait">
         <RunningIcon kind="chase" />
-        <span>Waiting for the other device</span>
+        <span>Waiting for the other computer</span>
       </p>
       <Issue text={error || (copy === 'failed' ? 'The code couldn’t be copied.' : '')} />
     </div>
@@ -466,7 +468,7 @@ function PeerRow({
               <p className="yl-set__note">
                 {peer.host
                   ? `You control it from here, under On ${peer.name}.`
-                  : 'It shares nothing with this device yet.'}
+                  : 'It shares nothing with this computer yet.'}
               </p>
             ) : (
               <ul className="f-dev-targets" aria-label={`Shared by ${peer.name}`}>
@@ -536,12 +538,7 @@ function LinkForm({ none }: { none: boolean }) {
   const close = () => setOpen(false)
   useEscapeCloses(open, close)
   return (
-    <AddRow
-      label="Link to a device"
-      end={none && 'None yet'}
-      open={open}
-      onOpen={() => setOpen(true)}
-    >
+    <AddRow label={ENTER_CODE} end={none && 'None yet'} open={open} onOpen={() => setOpen(true)}>
       <LinkFields onDone={close} />
     </AddRow>
   )
@@ -554,17 +551,17 @@ function LinkFields({ onDone }: { onDone: () => void }) {
   const [code, setCode] = useState('')
   return (
     <Form
-      name="Link to a device"
+      name={ENTER_CODE}
       verb="Link"
       ok={code.trim() !== ''}
       busy={busy !== null}
       error={error}
-      note="This doesn’t let the other device run anything here."
+      note="This doesn’t let the other computer run anything here."
       onSubmit={() => run({ op: 'pair', code: code.trim() }, onDone)}
       onCancel={onDone}
     >
       <Line
-        label="Code from the other device"
+        label="Code from the other computer"
         value={code}
         placeholder="Paste it here"
         mono

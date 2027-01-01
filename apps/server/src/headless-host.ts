@@ -282,7 +282,7 @@ async function serve(folder: string, args: string[], interactive: boolean) {
       banner.push('No network yet. This host is reached as soon as there is one.')
     else if (invite || (interactive && worker.status().peers.length === 0)) {
       banner.push(
-        'Paste this one-time code in Settings > Devices > Link to a device within 10 minutes.',
+        'Paste this one-time code in Settings > Devices, under Enter a code from another computer, within 10 minutes.',
         await makeInvite(),
       )
     } else banner.push('Run syntax-host invite to link a desktop.')

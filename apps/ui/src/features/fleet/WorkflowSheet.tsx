@@ -172,7 +172,7 @@ export function WorkflowSheet({
             <WorkflowOutline state={state} steps={workflow.steps} />
           ) : offers.length === 0 ? (
             <p className="yl-set__note">
-              Your devices offer nothing to run yet. Share a check or an agent on one of them.
+              Your computers offer nothing to run yet. Share a check or an agent on one of them.
             </p>
           ) : (
             <div className="f-flow-offers" role="group" aria-label="What to run">
