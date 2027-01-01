@@ -44,6 +44,9 @@ function asked(item: Said): string | undefined {
   return command ? (command[1]?.trim() ?? '') : undefined
 }
 
+/** Whether a message is the command itself, whatever came of it. */
+export const isCompactCommand = (item: Said) => asked(item) !== undefined
+
 const DONE = /^(?:(?:the )?(?:context|conversation|chat|session) )?(?:was |has been )?compacted\b/i
 const TOKENS = /: (\S+ tokens are now \S+)$/
 /** Several in a row as one line (contracts, waits.ts). */

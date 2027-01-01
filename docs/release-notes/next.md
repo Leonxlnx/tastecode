@@ -52,7 +52,9 @@ pasted into the release body of v0.6.0.
   understand without reading anything above it. An agent may think for as long as it needs: the
   chat says that something is wrong only when that is known, a command past its time limit, with
   Stop beside it, or no internet connection. A turn cut off by closing Syntax can be continued with
-  one click, and work that goes on after a restart reads as one turn. Chats that a crash or an
+  one click, and work that goes on after a restart reads as one turn. So does work an agent goes
+  on with by itself, when a command or a subagent it left running is done: one Worked for per
+  message of yours, with all of the time, and the newest answer under it. Chats that a crash or an
   update cut off go on by themselves when Syntax is open again within 12 hours, but not after you
   quit, and not a chat you stopped. So Update now no longer has to stop your chats: it says how
   many go on and how many wait for you. Settings › Agents › Continue after a restart turns that
@@ -667,6 +669,7 @@ from the notes if it is not seen working before the release.
 | Agents only the terminal knew                                           | tester feedback, 2026-12-30; `packages/proc/src/login-path.ts`                             |
 | Many small things                                                       | tester feedback, 2026-12-30; `apps/ui/src/features/composer`, `settings`, `when.ts`        |
 | Short turns; one turn over a restart; the summary at the end            | round of 2026-12-31; `apps/ui/src/chat/one-turn.ts`, `step-gist.ts`                        |
+| One "Worked for" per message, also where the agent goes on by itself    | owner feedback, 2027-01-01; `apps/ui/src/chat/one-turn.ts`, `rows.ts`                      |
 | One list of subagents, workflows and commands                           | round of 2026-12-31; `apps/ui/src/panel/Tasks.tsx`, `features/work`                        |
 | Accounts page, names, switching; Update all                             | round of 2026-12-31; `apps/ui/src/settings/Accounts.tsx`, `AgentUpdates.tsx`               |
 | What an install runs; the real logos                                    | round of 2026-12-31; `packages/adapter-acp/src/agents.ts`, `apps/ui/src/brands.ts`         |

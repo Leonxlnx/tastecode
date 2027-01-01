@@ -86,7 +86,7 @@ import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
 import { QueueRowActs, unqueue, useQueue, useWaiting, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
-import { asOneTurn, partsBefore } from './one-turn'
+import { asOneTurn, changesOf, partsBefore } from './one-turn'
 import { CONTINUE } from './resume'
 import { useRunsLong } from './StepSays'
 import { chatFolder } from './folder'
@@ -687,7 +687,7 @@ const ChatRow = memo(function ChatRow({
           onAgain={() => again(item.id)}
           more={flow.turn(item, info?.setup.agent)}
           undo={flow.undo(item)}
-          undone={points.undone === item.id}
+          undone={points.undone !== undefined && points.undone === changesOf(item)?.id}
           checks={flow.checks(item, (text) => say(text, { passedOn: true }))}
           folded={folded}
         />

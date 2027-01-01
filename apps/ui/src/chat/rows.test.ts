@@ -18,6 +18,8 @@ const tool = (id: string, more: Record<string, unknown> = {}) =>
 const user = (id: string) => ({ id, kind: 'user', at: 1, parts: [{ text: 'go' }] }) as ChatItem
 const text = (id: string, words: string) => ({ id, kind: 'text', text: words }) as ChatItem
 const turn = (id: string) => ({ id, kind: 'turn', state: 'done', files: [] }) as unknown as ChatItem
+/** What begins after it with no message of yours is a turn of its own (one-turn.ts). */
+const stopped = (id: string) => ({ ...turn(id), state: 'stopped' }) as ChatItem
 const edit = (id: string, path: string) =>
   tool(id, { file: { path, added: 1, removed: 0 }, hunks: [{ header: '@@', lines: ['+a'] }] })
 
@@ -41,7 +43,7 @@ describe('rowsOf', () => {
       notice,
       user('u2'),
       tool('t3'),
-      turn('turn2'),
+      stopped('turn2'),
       tool('t4'),
       text('x3', 'still going'),
     ])
@@ -115,7 +117,7 @@ describe('lineAfter', () => {
   })
 
   it('is the top of a turn the agent began by itself, or the line that says why it began', () => {
-    const before = [user('u0'), text('x0', 'a'), turn('turn0')]
+    const before = [user('u0'), text('x0', 'a'), stopped('turn0')]
     expect(place([...before, tool('t1')])).toBe(TURN_TOP)
     expect(place([...before, text('x1', 'Going on'), tool('t1')])).toBe(TURN_TOP)
     expect(place([...before, notice])).toBe('n1')
@@ -212,7 +214,7 @@ describe('chatRowsOf', () => {
   it('folds the first words of a turn that began with no message of yours', () => {
     const { rows, starts } = chatRowsOf([
       user('u1'),
-      turn('turn1'),
+      stopped('turn1'),
       text('x0', 'Going on'),
       tool('t1'),
       text('x1', 'Done'),
@@ -655,7 +657,7 @@ describe('the earlier work of a turn that goes on', () => {
   it('folds as well where something of the app’s stands over the turn, and no message', () => {
     const note = { id: 'n1', kind: 'notice', text: 'Sub-agents finished' } as unknown as ChatItem
     const on = [note, tool('t1'), text('x1', 'The rows'), tool('t2'), text('x2', 'The headers')]
-    const before = [user('u1'), text('x0', 'On it'), turn('e1')]
+    const before = [user('u1'), text('x0', 'On it'), stopped('e1')]
     const { rows, starts } = chatRowsOf([...before, ...on])
     const start = starts.at(-1)!
     const shown = foldEarlier(rows, start, sightOf(rows, start)).slice(start)
@@ -691,7 +693,7 @@ describe('the earlier work of a turn that goes on', () => {
   })
 
   describe('in a turn the agent began by itself', () => {
-    const before = [user('u1'), tool('t0'), turn('turn0')]
+    const before = [user('u1'), tool('t0'), stopped('turn0')]
     const woke = { id: 'n1', kind: 'notice', text: 'Sub-agents finished' } as ChatItem
     const parts = (count: number, from = 0) =>
       Array.from({ length: count }, (_, n) => [

@@ -83,12 +83,16 @@ const step = (id: string, over: Partial<Extract<ChatItem, { kind: 'tool' }>> = {
   state: 'done',
   ...over,
 })
-const ended = (id = 'turn:t1'): ChatItem => ({
+const ended = (
+  id = 'turn:t1',
+  over: Partial<Extract<ChatItem, { kind: 'turn' }>> = {},
+): ChatItem => ({
   id,
   kind: 'turn',
   state: 'done',
   ms: 5000,
   files: [],
+  ...over,
 })
 
 let root: Root | null = null
@@ -291,7 +295,7 @@ describe('where the working line stands', () => {
       await history([
         asked('u0', 'Fix it'),
         step('t0'),
-        ended('turn:t0'),
+        ended('turn:t0', { state: 'stopped' }),
         said('w', 'On it.', true),
       ])
       await draw()
@@ -301,6 +305,32 @@ describe('where the working line stands', () => {
       await state('idle')
       expect(rows()).toEqual(['work', 'w', 'turn'])
       expect(page.querySelector('[data-item="w"]')).toBe(words)
+    })
+  })
+
+  describe('in a turn that goes on by itself after its answer', () => {
+    const all = () => [...page.querySelectorAll('.yl-thread__col [data-turn]')]
+    const first = [asked('u0', 'Fix it'), step('t0'), said('a', 'I started the tests.')]
+
+    it('is under your message again, and the answer stands until there is a new one', async () => {
+      await history([...first, ended('turn:t0')])
+      await draw()
+      await state('idle')
+      expect(rows()).toEqual(['u0', 'work', 'a', 'turn'])
+      const words = page.querySelector('[data-item="a"]')
+      await state('running')
+      // Nothing came of it yet: the answer and its line stay as they are.
+      expect(rows()).toEqual(['u0', 'work', 'a', 'turn'])
+      await event({ item: step('t1') })
+      expect(all()).toHaveLength(1)
+      expect(rows()).toEqual(['u0', 'line', 'steps', 'a', 'steps'])
+      expect(page.querySelector('[data-item="a"]')).toBe(words)
+      await event({ item: said('b', 'All tests pass.') }, { item: ended('turn:t1') })
+      await state('idle')
+      expect(all()).toHaveLength(1)
+      expect(rows()).toEqual(['u0', 'work', 'b', 'turn'])
+      expect(page.querySelectorAll('.yl-work__head')).toHaveLength(1)
+      expect(page.querySelector('.yl-work__head')?.textContent).toMatch(/^Worked for 10s/)
     })
   })
 

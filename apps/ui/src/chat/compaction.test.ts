@@ -226,7 +226,8 @@ describe('a compaction among the rows', () => {
   })
 
   it('leaves the line of a turn that has nothing but its end', () => {
-    expect(kinds(chatRowsOf([end('t1'), end('t2')]).rows)).toEqual(['work', 't1', 'work', 't2'])
+    const list = [end('t1', { state: 'stopped' }), end('t2')]
+    expect(kinds(chatRowsOf(list).rows)).toEqual(['work', 't1', 'work', 't2'])
   })
 })
 

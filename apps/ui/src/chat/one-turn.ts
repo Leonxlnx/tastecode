@@ -10,10 +10,17 @@
  * pressed, nothing was said. A turn that was cut and did not go on keeps its end, and with it that
  * card.
  *
+ * An agent also goes on by itself after it has answered: a command or a subagent it left running is
+ * done, or a time it set has come. Nobody asked anything new, so that is the same turn as well, as
+ * soon as the agent does something: one line for all of the work, and its newest answer under it.
+ * What it had answered before is said again with the work, or stays in sight (rows.ts). A turn the
+ * person stopped, one that failed and one that ended at a limit end there.
+ *
  * Only what is drawn (and copied) of the items changes, as with a compaction (compaction.ts). Old
  * chats that hold such lines read the same way.
  */
 import type { ChatFile, ChatItem } from '@yolren/contracts'
+import { isCompactCommand } from './compaction'
 import { CONTINUE } from './resume'
 
 type TurnEnd = Extract<ChatItem, { kind: 'turn' }>
@@ -39,6 +46,15 @@ const isContinue = (item: ChatItem) =>
     the turn to end (it stands where it was sent until it goes). */
 const isNothingYet = (item: ChatItem) =>
   item.kind === 'notice' || (item.kind === 'user' && item.queued === true)
+
+/** Something the agent did, which only a turn has. Not what a helper that went on after the turn
+    asks for (engine/chat/mirror.ts names its row), nor a step of such a helper. */
+const isWork = (item: ChatItem) =>
+  item.kind === 'text' ||
+  item.kind === 'thinking' ||
+  item.kind === 'question' ||
+  item.kind === 'turn' ||
+  (item.kind === 'tool' && !item.id.startsWith('ask:') && item.parent === undefined)
 
 /** The cut turn's end that something said now goes on from: the last thing in the list, but for
     lines of the app's own and messages that wait. */
@@ -67,8 +83,25 @@ function filesOf(parts: readonly TurnEnd[]): ChatFile[] {
 /** The ends made last, by the last part's own: the same object while its parts are the same, so
     the rows made from it are not drawn anew with each piece of an answer. */
 const made = new WeakMap<TurnEnd, { before: TurnEnd; whole: TurnEnd }>()
-/** A whole turn's earlier parts: their ends, oldest first, and whether they changed files. */
-const earlier = new WeakMap<TurnEnd, { ends: readonly string[]; changed: boolean }>()
+/** A whole turn's earlier parts: their ends, oldest first, and the one part that changed files
+    (none where several did). */
+const earlier = new WeakMap<TurnEnd, { ends: readonly string[]; changed: TurnEnd | undefined }>()
+/** The last words of each answer the agent went on after by itself. */
+const answers = new WeakSet<ChatItem>()
+
+/** Whether an answer ends with these words, and the agent went on after it by itself. */
+export const endsAnswer = (item: { id: string }) => answers.has(item as ChatItem)
+
+/** Marks the last words of the part that ended at `end` (its place in `list`). */
+function markAnswer(list: readonly ChatItem[], end: number) {
+  for (let at = end - 1; at >= 0; at--) {
+    const item = list[at]!
+    if (item.kind === 'turn' || (item.kind === 'user' && !item.queued)) return
+    if (item.kind !== 'text' || !item.text.trim()) continue
+    if (!item.plan) answers.add(item)
+    return
+  }
+}
 
 function whole(before: TurnEnd, end: TurnEnd): TurnEnd {
   const was = made.get(end)
@@ -76,17 +109,17 @@ function whole(before: TurnEnd, end: TurnEnd): TurnEnd {
   const tokens = (before.tokens ?? 0) + (end.tokens ?? 0)
   // What another agent found in the first part's changes is said of the turn, too.
   const checks = [...(before.checks ?? []), ...(end.checks ?? [])]
+  const changed =
+    before.files.length === 0 ? end : end.files.length === 0 ? changesOf(before) : undefined
   const one: TurnEnd = {
     ...end,
     ms: before.ms + end.ms,
     files: filesOf([before, end]),
     ...(tokens > 0 ? { tokens } : {}),
     ...(checks.length > 0 ? { checks } : {}),
+    ...(changed?.undone ? { undone: true } : {}),
   }
-  earlier.set(one, {
-    ends: [...partsBefore(before), before.id],
-    changed: before.files.length > 0,
-  })
+  earlier.set(one, { ends: [...partsBefore(before), before.id], changed })
   made.set(end, { before, whole: one })
   return one
 }
@@ -94,9 +127,13 @@ function whole(before: TurnEnd, end: TurnEnd): TurnEnd {
 /** The ends of the parts a turn had before its last, which it is named by; none for most. */
 export const partsBefore = (end: TurnEnd): readonly string[] => earlier.get(end)?.ends ?? []
 
-/** Whether a part before a turn's last changed files: what the server can do with the changes of
-    the last part alone (undo them, have them checked) is then not all of what the turn shows. */
-export const changedBefore = (end: TurnEnd) => earlier.get(end)?.changed === true
+/** The part of a turn whose changes are all that the turn shows: what the server can do with one
+    part's changes (undo them, have them checked) is done with that one's. None where several parts
+    changed files; most turns are one part. */
+export function changesOf(end: TurnEnd): TurnEnd | undefined {
+  const parts = earlier.get(end)
+  return parts ? parts.changed : end
+}
 
 /**
  * The chat's items with each turn that went on as one. `worked`: how long the turn under way had
@@ -113,6 +150,10 @@ export function asOneTurn(
   // Where the end of that part stood, and whether the app was to go on from it by itself.
   let place = 0
   let byItself = false
+  // Where a turn ended that nothing was said after yet: the agent may go on from it by itself.
+  let ended = -1
+  // Whether that turn is a compaction the person asked for, which is a line of its own.
+  let compacts = false
   const join = (upTo: number, said = items ?? list.slice(0, upTo)) => {
     const cut = cutEnd(said)
     if (cut < 0) return false
@@ -132,11 +173,24 @@ export function asOneTurn(
       byItself = false
       continue
     }
-    if (!items) continue
+    if (item.kind === 'user' && !item.queued) {
+      ended = -1
+      compacts = isCompactCommand(item)
+    } else if (ended >= 0 && isWork(item)) {
+      items ??= list.slice(0, at)
+      markAnswer(items, ended)
+      before = items.splice(ended, 1)[0] as TurnEnd
+      byItself = false
+      ended = -1
+    }
+    let now = item
     if (item.kind === 'turn' && before) {
-      items.push(whole(before, item))
+      now = whole(before, item)
       before = undefined
-    } else items.push(item)
+    }
+    items?.push(now)
+    if (now.kind === 'turn' && now.state === 'done' && !now.cut && !now.limit && !compacts)
+      ended = items ? items.length - 1 : at
   }
   if (goesOn) {
     if (!before && cutEnd(items ?? list) >= 0) join(list.length)

@@ -1,7 +1,7 @@
 import type { ChatHunk, ChatItem } from '@yolren/contracts'
 import { joinedWaits } from '../engine/core/dev'
 import { saysCompacted, withCompactions, type Compaction } from './compaction'
-import { asOneTurn } from './one-turn'
+import { asOneTurn, endsAnswer } from './one-turn'
 import type { Tool } from './items'
 
 type Step = Tool | Extract<ChatItem, { kind: 'thinking' }>
@@ -94,13 +94,18 @@ const isShowing = (row: Row) =>
   row.kind === 'item' && row.item.kind === 'text' && /```visual|!\[[^\]]*\]\(/.test(row.item.text)
 const isAsking = (row: Row) =>
   row.kind === 'steps' && row.items.some((step) => step.kind === 'tool' && step.state === 'asking')
+/** The line that says why the agent went on by itself (WAKE_PREFIX in the server's orchestrator.ts). */
+const isWakeLine = (row: Row) =>
+  row.kind === 'item' && row.item.kind === 'notice' && row.item.id.startsWith('subagents-done-')
 /** What folds into a finished turn's work: its steps (except any still asking for an answer),
-    the texts it wrote on the way (a plan stays out: it has its own card to build from) and a
-    question it asked and got answered (one it stopped waiting for stays out: that it decided by
-    itself is there to be seen). What doesn't fold stays in sight under the work's line. */
+    the texts it wrote on the way (a plan stays out: it has its own card to build from), the line
+    that says why it went on by itself, and a question it asked and got answered (one it stopped
+    waiting for stays out: that it decided by itself is there to be seen). What doesn't fold stays
+    in sight under the work's line. */
 const folds = (row: Row) =>
   (row.kind === 'steps' && !isAsking(row)) ||
   isAnswer(row) ||
+  isWakeLine(row) ||
   (row.kind === 'item' &&
     row.item.kind === 'question' &&
     row.item.state !== 'open' &&
@@ -166,6 +171,52 @@ function stays(rows: Row[]) {
   return kept
 }
 
+/** The last row of an answer after which the agent went on by itself (one-turn.ts). */
+const endsOne = (row: Row) => row.kind === 'item' && endsAnswer(row.item)
+
+const wordsOf = (rows: Row[]) =>
+  rows
+    .map((row) => (row.kind === 'item' && row.item.kind === 'text' ? row.item.text.trim() : ''))
+    .join('\n')
+
+/** Whether the person is asked something: its last line is a question, or it has choices or a form
+    to answer with (Visual.tsx). */
+const asks = (words: string) =>
+  /\?[\s*_)"'”’]*$/.test(words) || /"type"\s*:\s*"(?:choices|form)"/.test(words)
+
+const PICTURE = /!\[[^\]]*\]\(/
+
+/** A shorter answer than this says nothing that a later one has to leave in sight. */
+const LONG_ANSWER = 300
+
+/** Whether an answer stays in sight over the one that came after it: it says far more (the agent
+    reported, and then only remarked that a command had ended), it asks for something, or it has a
+    picture, which no words replace. */
+const outweighs = (was: string, now: string) =>
+  (was.length > LONG_ANSWER && was.length > now.length * 2) ||
+  (asks(was) && !asks(now)) ||
+  (PICTURE.test(was) && !PICTURE.test(now))
+
+/**
+ * What of the answers a turn gave before its last one stays in sight (`rows`: what comes before
+ * that, `last`: its rows; none yet, or none at all: the newest of those before is the last). Each
+ * says where the work stood then, so the newest replaces them, but for one that outweighs it.
+ */
+function answersBefore(rows: Row[], last: Row[]): Row[] {
+  const before: Row[][] = []
+  for (let at = rows.length - 1; at >= 0; at--) {
+    if (!endsOne(rows[at]!)) continue
+    const to = at + 1
+    while (at > 0 && isAnswer(rows[at - 1]!) && !endsOne(rows[at - 1]!)) at--
+    before.unshift(rows.slice(at, to))
+  }
+  if (before.length === 0) return []
+  const newest = last.some(hasWords) ? last : before.pop()!
+  const words = wordsOf(newest)
+  const kept = before.findLast((answer) => outweighs(wordsOf(answer), words)) ?? []
+  return newest === last ? kept : [...kept, ...newest]
+}
+
 /** Where a turn's own rows begin (`from`): after the message it answers (all of them, if more were
     sent before it began), which a notice may stand over, and what the helpers of the turn before
     asked for once that had ended; or after the compaction it goes on from.
@@ -225,7 +276,9 @@ export function sightOf(rows: ChatRowOf[], start: number) {
   const from = opening(rows, start)
   for (let at = rows.length - 1; at > from; at--) {
     const row = rows[at] as Row
-    if (row.kind === 'item' && isAnswer(row) && !isAnswer(rows[at - 1] as Row)) return row.item.id
+    const above = rows[at - 1] as Row
+    if (row.kind === 'item' && isAnswer(row) && (!isAnswer(above) || endsOne(above)))
+      return row.item.id
   }
   return undefined
 }
@@ -283,7 +336,12 @@ function earlierOf(rows: ChatRowOf[], start: number, sight = sightOf(rows, start
     return { at, row: was }
   const from = rows.slice(at, to) as Row[]
   const out = stays(from)
-  const kept = from.filter((one) => out.includes(one) || underWay(one))
+  // The answer it went on from by itself is still the newest, until this part has one of its own.
+  let end = to
+  while (end < rows.length && isAnswer(rows[end] as Row) && !endsOne(rows[end] as Row)) end++
+  const ended = end < rows.length && endsOne(rows[end] as Row)
+  const answers = answersBefore(from, ended ? (rows.slice(to, end + 1) as Row[]) : [])
+  const kept = from.filter((one) => out.includes(one) || underWay(one) || answers.includes(one))
   const shown = from.filter((one) => !kept.includes(one) && !drawsNothing(one))
   const steps = stepsIn(shown)
   if (steps === 0 || !shown.some(isAnswer)) return undefined
@@ -339,18 +397,19 @@ export const isUntimed = (end: TurnEnd) => end.elsewhere === true && end.ms <= 0
  * too: the line and the answer are what is left. What must stay in sight (a plan, a notice, a
  * question still open) is not folded: it follows the work's line, in its order, over the answer. So
  * does the agent's reply to a message sent meanwhile, right under that one, and the last picture it
- * showed, where the answer shows none. A turn whose last words had more steps after them (it was
- * stopped, it failed, or it tidied up last) keeps those words in sight the same way: they are all
- * the answer there is. Where the line would have nothing to say (no times and no steps), all it
- * wrote and thought stays in sight, in its order. Only the turn's tail moves (its answer), and a
- * turn already folded is handed back as the same row when its rows are the same objects (items are
- * never changed in place): a settled turn costs a comparison per row while an answer streams under
- * it, no new arrays.
+ * showed, where the answer shows none. An answer it had given before it went on by itself folds as
+ * well, unless it outweighs the last (`answersBefore`). A turn whose last words had more steps after
+ * them (it was stopped, it failed, or it tidied up last) keeps those words in sight the same way:
+ * they are all the answer there is. Where the line would have nothing to say (no times and no
+ * steps), all it wrote and thought stays in sight, in its order. Only the turn's tail moves (its
+ * answer), and a turn already folded is handed back as the same row when its rows are the same
+ * objects (items are never changed in place): a settled turn costs a comparison per row while an
+ * answer streams under it, no new arrays.
  */
 function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) {
   const from = opening(rows, start)
   let to = rows.length
-  while (to > from && isAnswer(rows[to - 1] as Row)) to--
+  while (to > from && isAnswer(rows[to - 1] as Row) && !endsOne(rows[to - 1] as Row)) to--
   const was = works.get(end)
   if (
     was &&
@@ -367,8 +426,12 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
   const wordless = isUntimed(end) && end.state !== 'stopped' && !inner.some(hasTool)
   const answered = answer.some(hasWords) || inner.some(isPlan)
   const words = answered ? undefined : inner.findLast(hasWords)
-  const shows = answer.some(isShowing) ? undefined : inner.findLast(isShowing)
-  const staying = stays(inner)
+  const answers = answersBefore(inner, answer)
+  // What an answer before the last showed goes with that answer.
+  const shows = answer.some(isShowing)
+    ? undefined
+    : inner.slice(inner.findLastIndex(endsOne) + 1).findLast(isShowing)
+  const staying = [...stays(inner), ...answers]
   // A turn that only thought, and didn't say what, has nothing to open.
   const drawn = inner.filter((one) => !drawsNothing(one))
   const kept = drawn.filter(
@@ -461,6 +524,9 @@ function rowsWith(list: readonly ChatItem[], fold: boolean, working: boolean) {
   let turn = 0
   let changed: Tool[] = []
   let words: string[] = []
+  // Those of the part before, in a turn that went on by itself after an answer: Copy takes what
+  // was said since, as long as anything was.
+  let wordsBefore: string[] = []
   const begin = () => {
     if (turn === started) return
     if (carded) {
@@ -509,6 +575,10 @@ function rowsWith(list: readonly ChatItem[], fold: boolean, working: boolean) {
     }
     rows.push(keptItem(item, turn))
     if (item.kind === 'text' && item.text.trim()) words.push(item.text.trim())
+    if (endsAnswer(item)) {
+      wordsBefore = words
+      words = []
+    }
     if (item.kind === 'turn') {
       const was = changes.get(item)
       if (was && same(was.from, changed)) patches.set(item.id, was.changed)
@@ -519,9 +589,10 @@ function rowsWith(list: readonly ChatItem[], fold: boolean, working: boolean) {
         changes.set(item, { from: changed, changed: byFile })
         patches.set(item.id, byFile)
       }
-      said.set(item.id, words.join('\n\n'))
+      said.set(item.id, (words.length > 0 ? words : wordsBefore).join('\n\n'))
       changed = []
       words = []
+      wordsBefore = []
       turn++
     }
   }
