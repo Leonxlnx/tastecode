@@ -60,6 +60,35 @@ describe('what a name in the words stands for', () => {
     expect(picks.lookOf('$tidy')).toBeUndefined()
   })
 
+  it('is in a box only what its own agent and project have, once their list is read', () => {
+    const here = { cwd: 'E:/p', agent: 'codex', account: '' }
+    const shop = { ...here, cwd: 'E:/shop' }
+    picks.learn(list('servers', github))
+    picks.learn(list('skills', item('$pdf')))
+    const named = (whose: typeof here | { cwd: null; agent: string; account: string }) =>
+      picks.picksIn('$pdf to @github:create_issue', whose).map((one) => one.token)
+    expect(named(here)).toEqual(['$pdf', '@github:create_issue'])
+    // Servers are a project's: with none there are none.
+    expect(named({ ...here, cwd: null })).toEqual(['$pdf'])
+    // Not read there yet, it may well be there too.
+    expect(named(shop)).toEqual(['$pdf', '@github:create_issue'])
+    picks.learn({ ...list('servers'), cwd: 'E:/shop', loading: true })
+    expect(named(shop)).toEqual(['$pdf', '@github:create_issue'])
+    picks.learn({ ...list('servers', item('@linear')), cwd: 'E:/shop' })
+    expect(named(shop)).toEqual(['$pdf'])
+    // One that hasn't started doesn't say its tools yet.
+    picks.learn({ ...list('servers', { ...github, tools: [] }), cwd: 'E:/shop' })
+    expect(named(shop)).toEqual(['$pdf', '@github:create_issue'])
+    // A skill only the agent's commands name stands beside its list.
+    picks.learn(list('skills', item('$tidy')))
+    expect(picks.lookOf('$pdf', here)).toBeUndefined()
+    picks.learn(list('skills', item('$pdf')), true)
+    expect(picks.lookOf('$pdf', here)).toBeDefined()
+    expect(picks.lookOf('$tidy', here)).toBeDefined()
+    // A message sent from there, or kept from before, is drawn by all that was ever known.
+    expect(picks.picksIn('@github')).toHaveLength(1)
+  })
+
   it('has a mark where its company is known, and a skill of nobody’s the skills’ own', () => {
     picks.learn(list('servers', github, item('@mine')))
     expect(picks.markFor(picks.lookOf('@github')!)).toBeTruthy()
@@ -166,6 +195,68 @@ describe('the chips in the box', () => {
     expect(box.querySelector('.yl-inline .yl-inline__lead')).not.toBeNull()
     const caret = getSelection()!.getRangeAt(0)
     expect([caret.startContainer.textContent, caret.startOffset]).toEqual([' now', 4])
+  })
+
+  it('go in all at once, however many, with the words between them', () => {
+    picks.learn(list('skills', item('$pdf')))
+    picks.learn(list('servers', github))
+    const words = 'a <b> & $pdf,\n$pdf and @github\n'.repeat(3)
+    const box = boxWith(words)
+    box.tabIndex = 0
+    box.contentEditable = 'plaintext-only'
+    box.focus()
+    caretIn(box.firstChild!, 2)
+    let steps = 0
+    const was = document.execCommand
+    document.execCommand = ((_command: string, _ui: boolean, html: string) => {
+      steps += 1
+      const range = getSelection()!.getRangeAt(0)
+      range.deleteContents()
+      range.insertNode(range.createContextualFragment(html))
+      return true
+    }) as typeof document.execCommand
+    chips.drawPicks(box)
+    document.execCommand = was
+    expect(steps).toBe(1)
+    expect(box.textContent).toBe(words)
+    expect(named(box)).toEqual([
+      '$pdf',
+      '$pdf',
+      '@github',
+      '$pdf',
+      '$pdf',
+      '@github',
+      '$pdf',
+      '$pdf',
+      '@github',
+    ])
+    expect(box.querySelectorAll('.yl-inline .yl-inline__lead')).toHaveLength(9)
+  })
+
+  it('leave what is selected selected', () => {
+    picks.learn(list('skills', item('$pdf')))
+    const box = boxWith('use $pdf here')
+    const all = document.createRange()
+    all.selectNodeContents(box)
+    getSelection()!.removeAllRanges()
+    getSelection()!.addRange(all)
+    chips.drawPicks(box)
+    expect(named(box)).toEqual(['$pdf'])
+    expect(getSelection()!.toString()).toBe('use $pdf here')
+  })
+
+  it('go back to words where the chat has nothing of the name', () => {
+    const shop = { cwd: 'E:/shop', agent: 'codex', account: '' }
+    picks.learn(list('servers', github))
+    const box = boxWith('ask @github now')
+    caretIn(box.firstChild!, 13)
+    chips.drawPicks(box, false, shop)
+    expect(named(box)).toEqual(['@github'])
+    picks.learn({ ...list('servers'), cwd: 'E:/shop' })
+    chips.dropPicks(box, shop)
+    expect(named(box)).toEqual([])
+    expect(box.textContent).toBe('ask @github now')
+    expect(getSelection()!.getRangeAt(0).startOffset).toBe(2)
   })
 
   it('say what it is called where its words are its id', () => {

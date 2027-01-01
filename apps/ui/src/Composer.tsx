@@ -770,12 +770,11 @@ export function Composer({
 
   // What you typed and didn't send stays with the chat (TasteCode's, features/drafts).
   useKeptDraft(field, boxKey, parts, setParts, attachments, shown)
+  const whose = { cwd, agent: info?.setup?.agent ?? agent?.agent ?? '', account }
   useBoxPicks({
     field,
     box: boxKey,
-    cwd,
-    agent: info?.setup?.agent ?? agent?.agent ?? '',
-    account,
+    ...whose,
     drawn: () => {
       const box = field.current
       if (!box) return
@@ -1349,7 +1348,7 @@ export function Composer({
       : now
     // Without a base a private checkout starts at the commit its folder is on, branch or not.
     const other = startsFrom && startsFrom !== repo?.branch ? { base: startsFrom } : {}
-    used(wordsOfBox(box))
+    used(wordsOfBox(box), whose)
     const typed = [...box.childNodes]
     const from = form.current?.getBoundingClientRect()
     const files = clearBox()
@@ -1778,7 +1777,7 @@ export function Composer({
                 replaceBefore(2, '• ')
               // What Undo took back to words stays words until something is typed.
               if (!typed.isComposing && !typed.inputType?.startsWith('history'))
-                drawPicks(e.currentTarget, putInWhole(typed))
+                drawPicks(e.currentTarget, putInWhole(typed), whose)
               sync()
             }}
             onFocus={() => {
