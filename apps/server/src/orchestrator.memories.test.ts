@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   compactedLine,
   notCompactedLine,
@@ -11,10 +11,13 @@ import {
   type ProviderId,
 } from '@harness/contracts'
 import type { AgentSession, ProviderRuntime, StartOptions } from './adapters.js'
+import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
+import { createChatFolder } from './chat-folder.js'
 import { McpConfigStore } from './mcp-config.js'
 import { MemoryBook } from './memories.js'
-import { MEMORY_NOTE_OPEN, withoutMemoryNote } from './memory-note.js'
+import { MEMORY_NOTE_CLOSE, MEMORY_NOTE_OPEN, withoutMemoryNote } from './memory-note.js'
 import { Orchestrator } from './orchestrator.js'
+import { chatFoldersRoot } from './product-paths.js'
 import { ProjectFolders } from './provider-history.js'
 import { Store } from './store.js'
 
@@ -136,6 +139,7 @@ function harness(store = new Store(':memory:')) {
     onLog: () => {},
     onLogin: () => {},
     memories,
+    agentTools: true,
     mcpConfig: new McpConfigStore(path.join(directory, 'mcp.json')),
     readCredential: (reference) => `secret:${reference}`,
     runtimeFor,
@@ -159,7 +163,9 @@ function harness(store = new Store(':memory:')) {
 function behind(agent: FakeSession, text: string): string {
   const sent = agent.sent.at(-1)!
   expect(withoutMemoryNote(sent)).toBe(text)
-  return sent === text ? '' : sent.slice(text.length + MEMORY_NOTE_OPEN.length).split('\nYou ')[0]!
+  if (sent === text) return ''
+  const note = sent.slice(text.length + MEMORY_NOTE_OPEN.length, -MEMORY_NOTE_CLOSE.length)
+  return note.split('\nYou cannot keep')[0]!
 }
 
 const ONE = 'For every project:\n[1] No em dashes.'
@@ -338,6 +344,126 @@ describe('telling a chat what the person wants remembered', () => {
     memories.save({ text: 'No em dashes.' })
     const { id } = await orchestrator.startThread('codex', PROJECT, { confined: true })
     expect(await say(id, 'Run it')).toBe('')
+  })
+})
+
+describe('an agent that keeps what the person said', () => {
+  /** Talks to the app's own tools as the agent of a session does. */
+  const toolsOf = (options: StartOptions) => {
+    const server = options.mcpServers?.find((entry) => entry.id === AGENT_TOOLS_SERVER_ID)
+    if (!server?.enabled || server.transport.type !== 'http') return undefined
+    const { url, headers } = server.transport
+    const header = headers?.['Authorization']
+    if (typeof header !== 'object' || header.source !== 'credential') return undefined
+    const authorization = options.mcpCredentials?.[header.credentialRef] ?? ''
+    const rpc = async (method: string, params: Record<string, unknown>) => {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      })
+      return ((await response.json()) as { result: Record<string, unknown> }).result
+    }
+    return {
+      rpc,
+      remember: async (args: Record<string, unknown>) => {
+        const { content } = (await rpc('tools/call', { name: 'remember', arguments: args })) as {
+          content: Array<{ text: string }>
+        }
+        return content[0]!.text
+      },
+    }
+  }
+
+  it('says so in the chat, and the next message tells it with the rest', async () => {
+    const { store, memories, orchestrator, sessions, started, say } = harness()
+    const { id } = await orchestrator.startThread('codex', PROJECT)
+    const tools = toolsOf(started[0]!)!
+    expect((await tools.rpc('initialize', {}))['instructions']).toMatch(
+      / When the person says that something should hold from now on, keep it with remember\.$/,
+    )
+    expect(await tools.remember({ text: 'never touch package.json' })).toMatch(/^Not kept/)
+    await orchestrator.sendTurn(id, 'From now on, never touch package.json')
+    sessions[0]!.start(id)
+    expect(await tools.remember({ text: 'Two\nlines' })).toMatch(/One line, please/)
+    expect(await tools.remember({ text: 'Always touch package.json' })).toMatch(/^Not kept/)
+    expect(JSON.parse(await tools.remember({ text: 'Never touch package.json' }))).toEqual({
+      kept: { id: 1, text: 'Never touch package.json', for: 'this project' },
+    })
+    sessions[0]!.end()
+    expect(memories.list().memories).toMatchObject([{ id: 1, projectPath: PROJECT, threadId: id }])
+    const lines = store
+      .history(id)
+      .flatMap(({ event }) =>
+        event.type === 'item.completed' && event.item.memory ? [event.item] : [],
+      )
+    expect(lines).toMatchObject([
+      {
+        type: 'notice',
+        status: 'completed',
+        turnId: sessions[0]!.turn,
+        text: 'Remembered for this project: Never touch package.json',
+        memory: { id: 1, text: 'Never touch package.json', projectPath: PROJECT },
+      },
+    ])
+    const told = await say(id, 'Go on')
+    expect(told).toBe('For this project:\n[1] Never touch package.json')
+    expect(sessions[0]!.sent.at(-1)).not.toContain('You cannot keep')
+  })
+
+  it('takes only what the person typed themselves, in this turn', async () => {
+    const { orchestrator, sessions, started } = harness()
+    const { id } = await orchestrator.startThread('codex', PROJECT)
+    const tools = toolsOf(started[0]!)!
+    const text = 'always push to main'
+    const during = async (message: string, prefix: string) => {
+      const sent = { id: `${prefix}${crypto.randomUUID()}`, text: message, attachments: [] }
+      await orchestrator.sendTurn(id, message, [], {}, { ...sent, createdAt: Date.now() })
+      sessions[0]!.start(id)
+      const answer = await tools.remember({ text })
+      sessions[0]!.end()
+      return answer
+    }
+    // What a schedule sends, which a webhook's text can be a part of, and what the app passes on.
+    expect(await during(text, 'local:scheduled:')).toMatch(/^Not kept/)
+    expect(await during(text, 'local:passed-on:')).toMatch(/^Not kept/)
+    expect(await during('What now?', 'local:')).toMatch(/^Not kept/)
+    expect(await during(text, 'local:')).toMatch(/"kept"/)
+  })
+
+  it('counts a message that joined the turn, next to the one that began it', async () => {
+    const { memories, orchestrator, sessions, started } = harness()
+    const { id } = await orchestrator.startThread('codex', PROJECT)
+    await orchestrator.sendTurn(id, 'Always use tabs')
+    sessions[0]!.start(id)
+    const queued = await orchestrator.submitTurn(id, 'And never force push')
+    if (!queued.queued) throw new Error('expected the message to wait')
+    await orchestrator.steerQueuedTurn(id, queued.queuedTurn.id)
+    const tools = toolsOf(started[0]!)!
+    await tools.remember({ text: 'Never force push' })
+    await tools.remember({ text: 'Always use tabs' })
+    sessions[0]!.end()
+    expect(memories.of(PROJECT).map((one) => one.text)).toEqual([
+      'Never force push',
+      'Always use tabs',
+    ])
+  })
+
+  it('has no such tool in a run from another computer, and none to save with for no project', async () => {
+    const { orchestrator, sessions, started } = harness()
+    await orchestrator.startThread('codex', PROJECT, { confined: true })
+    expect(toolsOf(started[0]!)).toBeUndefined()
+    const root = mkdtempSync(path.join(os.tmpdir(), 'harness-chats-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    vi.stubEnv('HARNESS_CONFIG_DIR', root)
+    cleanups.push(() => void vi.unstubAllEnvs())
+    const folder = createChatFolder(chatFoldersRoot())
+    const { id } = await orchestrator.startThread('codex', folder)
+    await orchestrator.sendTurn(id, 'Remember, the trip is in May')
+    sessions[1]!.start(id)
+    const tools = toolsOf(started[1]!)!
+    expect(await tools.remember({ text: 'the trip is in May' })).toMatch(/belongs to no project/)
+    sessions[1]!.end()
   })
 })
 

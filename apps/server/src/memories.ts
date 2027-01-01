@@ -5,6 +5,11 @@ import type { Store } from './store.js'
 
 const GONE = 'This one is not remembered any more.'
 
+/** Why one is not kept or changed, in words for the person. */
+export class MemoryRefusedError extends Error {
+  override readonly name = 'MemoryRefusedError'
+}
+
 export interface MemoryBookHost {
   store: Pick<
     Store,
@@ -69,10 +74,11 @@ export class MemoryBook {
     const { store, project } = this.#host
     const all = store.memories()
     const before = all.find((memory) => memory.id === id)
-    if (id !== undefined && !before) throw new Error(GONE)
-    if (id === undefined && !this.on) throw new Error('Memory is off. Turn it on first.')
+    if (id !== undefined && !before) throw new MemoryRefusedError(GONE)
+    if (id === undefined && !this.on)
+      throw new MemoryRefusedError('Memory is off. Turn it on first.')
     if (holdsSecret(text))
-      throw new Error(
+      throw new MemoryRefusedError(
         'This looks like a key or a password. Every agent would be told it, so it is not kept.',
       )
     const projectPath = request.projectPath === undefined ? undefined : project(request.projectPath)
@@ -83,7 +89,7 @@ export class MemoryBook {
     // One that stays where it is takes no more room, also where a merge brought in too many.
     const stays = before !== undefined && this.#key(before.projectPath) === key
     if (!stays && beside.length >= MEMORIES_MAX)
-      throw new Error(
+      throw new MemoryRefusedError(
         key === undefined
           ? `There is room for ${MEMORIES_MAX} that hold for every project. Remove one first.`
           : `There is room for ${MEMORIES_MAX} in each project. Remove one first.`,
@@ -92,7 +98,7 @@ export class MemoryBook {
     const kept = before
       ? store.changeMemory(before.id, { text, projectPath, at })
       : store.addMemory({ text, projectPath, threadId, at })
-    if (!kept) throw new Error(GONE)
+    if (!kept) throw new MemoryRefusedError(GONE)
     this.#tell()
     return kept
   }

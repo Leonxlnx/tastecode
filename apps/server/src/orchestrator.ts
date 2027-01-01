@@ -12,6 +12,7 @@ import {
   type PickedName,
 } from './picked.js'
 import { memoryMark, memoryNote, runsAsCommand, saysCompacted } from './memory-note.js'
+import { MemoryTools, type MemoryToolsHost } from './memory-tools.js'
 import type { MemoryBook } from './memories.js'
 import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import {
@@ -28,6 +29,7 @@ import type {
   BackgroundTask,
   EndedBackgroundTask,
   LostBackground,
+  Remembered,
   ThreadBackground,
 } from '@harness/contracts'
 import {
@@ -41,7 +43,12 @@ import {
   type TurnOptions,
 } from './runtime-loader.js'
 import { existsSync, lstatSync } from 'node:fs'
-import { createChatFolder, isChatFolder, removeEmptyChatFolder } from './chat-folder.js'
+import {
+  createChatFolder,
+  isBorrowedChatFolder,
+  isChatFolder,
+  removeEmptyChatFolder,
+} from './chat-folder.js'
 import { chatFoldersRoot } from './product-paths.js'
 import { rm } from 'node:fs/promises'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -254,7 +261,8 @@ import { AppAsks, type AppAsk } from './app-asks.js'
 import { saveWork } from './run-keep.js'
 import { runGitCommand } from './workspace-git.js'
 import { SUBAGENT_LIMITS, subagentSlots } from './subagent-limits.js'
-import { formAnswers, typedWords } from './typed-words.js'
+import { SCHEDULED_PREFIX } from './schedules.js'
+import { formAnswers, typedText, withoutPlaces } from './typed-words.js'
 import { readsOnlyBy, turnCheckTask } from './turn-check.js'
 import { QUESTION_DEFAULTS, QuestionWait } from './question-wait.js'
 import { endedByRestart, runUntilCheck, UntilRuns } from './until.js'
@@ -900,7 +908,7 @@ export class Orchestrator {
    */
   #wrappedPrompts = new Set<string>()
   /** What the person wants every agent to hold to; without it agents are told nothing. */
-  #memories: Pick<MemoryBook, 'of'> | undefined
+  #memories: Pick<MemoryBook, 'on' | 'of' | 'save'> | undefined
   /** The turn whose message carried that list to a chat's agent, until the turn ends. */
   #memoryTurns = new Map<
     string,
@@ -913,8 +921,12 @@ export class Orchestrator {
   #discardedSideThreads = new Map<string, symbol>()
   /** Sub-agent chats this process runs, and the chat that started each. */
   #subagentParents = new Map<string, string>()
-  /** What the user typed last in each chat, which may ask for a sub-agent on another provider. */
-  #latestUserPrompts = new Map<string, string>()
+  /**
+   * What the user wrote last in each chat, without what it quotes: it may ask for a sub-agent on
+   * another provider. `typed` has every message of the turn that they typed themselves, which a
+   * schedule's prompt is not: a webhook's text can be a part of that.
+   */
+  #latestUserPrompts = new Map<string, { text: string; typed: readonly string[] }>()
   #onSubagentEvent: SubagentEventHandler
   #subagents: SubagentBroker
   /** The chats that work until a command passes. */
@@ -1326,8 +1338,8 @@ export class Orchestrator {
       accounts?: AccountDirectory
       /** The schedules of a chat's project, for its agent; without it agents get no tool for them. */
       scheduleTools?: ScheduleToolsBroker
-      /** What the person wants remembered, which agents are told with the next message. */
-      memories?: Pick<MemoryBook, 'of'>
+      /** What the person wants remembered: agents are told it, and keep what the person says. */
+      memories?: Pick<MemoryBook, 'on' | 'of' | 'save'>
       /** The user's paired devices, for a chat's agent; without it agents get no tool for them. */
       fleetTools?: FleetToolsBroker
       /** Test override for the memory-scaled number of sub-agents that work at once. */
@@ -1537,6 +1549,12 @@ export class Orchestrator {
           handlers.scheduleTools,
           handlers.fleetTools && this.#fleetToolsOfChats(handlers.fleetTools),
           (caller, args, signal) => this.#startIndependentThread(caller.threadId, args, signal),
+          handlers.memories &&
+            new MemoryTools({
+              memories: handlers.memories,
+              chat: (threadId) => this.#chatThatKeeps(threadId),
+              say: (threadId, turnId, kept) => this.#sayRemembered(threadId, turnId, kept),
+            }),
         )
       : undefined
     this.#memories = handlers.memories
@@ -4134,7 +4152,48 @@ export class Orchestrator {
     if (mark === this.#store.memoryTold(threadId)) return undefined
     const { readsSkillNames } = PROVIDER_CAPABILITIES[thread.provider]
     if (runsAsCommand(text, readsSkillNames)) return undefined
-    return { mark, note: memoryNote(memories, { canKeep: false }) }
+    const canKeep = this.#agentToolGrants.has(threadId) && !this.#subagentParents.has(threadId)
+    return { mark, note: memoryNote(memories, { canKeep }) }
+  }
+
+  /** A chat of the person's whose agent works now, and what they typed in this turn's messages. */
+  #chatThatKeeps(threadId: string): ReturnType<MemoryToolsHost['chat']> {
+    const thread = this.#store.thread(threadId)
+    const turnId = this.#activeTurnIds.get(threadId)
+    if (
+      !thread ||
+      turnId === undefined ||
+      thread.closedAt !== undefined ||
+      thread.ephemeral ||
+      thread.ownerThreadId !== undefined ||
+      this.#sideParents.has(threadId) ||
+      this.#subagentParents.has(threadId) ||
+      this.#confinedThreads.has(threadId)
+    )
+      return undefined
+    const { projectPath } = thread
+    return {
+      projectPath,
+      standalone: isChatFolder(chatFoldersRoot(), projectPath) || isBorrowedChatFolder(projectPath),
+      turnId,
+      typed: this.#latestUserPrompts.get(threadId)?.typed ?? [],
+    }
+  }
+
+  /** The line that says what was kept. The window offers Undo on it by `memory`. */
+  #sayRemembered(threadId: string, turnId: string, memory: Remembered): void {
+    this.#record(threadId, {
+      type: 'item.completed',
+      item: {
+        id: `memory-${crypto.randomUUID()}`,
+        turnId,
+        type: 'notice',
+        status: 'completed',
+        text: `Remembered for ${memory.projectPath === undefined ? 'every' : 'this'} project: ${memory.text}`,
+        memory,
+        createdAt: Date.now(),
+      },
+    })
   }
 
   /**
@@ -4990,7 +5049,7 @@ export class Orchestrator {
         'Only a regular chat with no native subagent running can start a new chat.',
       )
     }
-    if (!this.#activeTurnIds.has(threadId) || !this.#latestUserPrompts.get(threadId))
+    if (!this.#activeTurnIds.has(threadId) || !this.#latestUserPrompts.get(threadId)?.text)
       throw new AgentToolError('A user message in a running chat is required to start a new chat.')
     const parent = this.#subagentParent(threadId)
     if (parent.planning) throw new AgentToolError('This turn only plans. Do not start a new chat.')
@@ -5090,6 +5149,7 @@ export class Orchestrator {
       throw new AgentToolError('This chat cannot start sub-agents. Do the work yourself.')
     const turnId = this.#activeTurnIds.get(threadId)
     if (turnId === undefined) throw new AgentToolError('Sub-agents start from a running turn.')
+    const prompt = this.#latestUserPrompts.get(this.#subagentRoot(threadId))
     return {
       provider: stored.provider,
       ...(stored.agent !== undefined ? { agent: stored.agent } : {}),
@@ -5099,7 +5159,7 @@ export class Orchestrator {
         this.#threadApprovals.get(threadId) ?? this.#store.threadApproval(threadId) ?? 'ask',
       planning: this.isPlanning(threadId),
       // A sub-agent's own prompts are agents' words; the user's are in the chat it works for.
-      prompt: this.#latestUserPrompts.get(this.#subagentRoot(threadId)),
+      prompt: prompt && withoutPlaces(prompt.text),
     }
   }
 
@@ -5856,7 +5916,11 @@ export class Orchestrator {
       return
     }
     const own = submissionId?.startsWith(FORM_REPLY_PREFIX) ? formAnswers(text) : text
-    this.#latestUserPrompts.set(threadId, typedWords(own))
+    const said = typedText(own)
+    const before =
+      into === 'running turn' ? this.#latestUserPrompts.get(threadId)?.typed : undefined
+    const typed = submissionId?.startsWith(SCHEDULED_PREFIX) ? [] : [...(before ?? []), said]
+    this.#latestUserPrompts.set(threadId, { text: said, typed })
   }
 
   async sendTurn(

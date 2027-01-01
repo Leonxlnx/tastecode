@@ -31,6 +31,8 @@ const BUDGET = {
   toolsAgent: 4_422,
   /** The schedule tools, which only the desktop app's own server offers. */
   toolsSchedules: 6_601,
+  /** What keeps a sentence the person wants to hold from now on: every chat of theirs has it. */
+  toolsMemory: 4_587,
   /** The device tools, only for a chat of the user's with a paired device to send work to. */
   toolsDevices: 5_773,
   toolsBrowser: 7_928,
@@ -85,7 +87,14 @@ async function toolsList(
     computer = false,
     schedules = false,
     devices = false,
-  }: { browser?: boolean; computer?: boolean; schedules?: boolean; devices?: boolean } = {},
+    memory = false,
+  }: {
+    browser?: boolean
+    computer?: boolean
+    schedules?: boolean
+    devices?: boolean
+    memory?: boolean
+  } = {},
 ): Promise<string> {
   const broker = {
     listModels: async () => ({}),
@@ -112,6 +121,7 @@ async function toolsList(
         }
       : undefined,
     async () => ({}),
+    memory ? { remember: async () => ({}) } : undefined,
   )
   try {
     const url = await endpoint.url()
@@ -168,6 +178,7 @@ async function snapshot(root: string) {
     creatify: catalog.creatify,
     toolsAgent: await toolsList(modules),
     toolsSchedules: await toolsList(modules, { schedules: true }),
+    toolsMemory: await toolsList(modules, { memory: true }),
     toolsDevices: await toolsList(modules, { devices: true }),
     toolsBrowser: await toolsList(modules, { browser: true }),
     toolsComputer: await toolsList(modules, { browser: true, computer: true }),
@@ -189,6 +200,7 @@ describe('what Syntax adds to every agent session', () => {
     for (const line of catalogLines) expect(line.length).toBeLessThanOrEqual(BUDGET.catalogPerSkill)
     expect(added.toolsAgent.length).toBeLessThanOrEqual(BUDGET.toolsAgent)
     expect(added.toolsSchedules.length).toBeLessThanOrEqual(BUDGET.toolsSchedules)
+    expect(added.toolsMemory.length).toBeLessThanOrEqual(BUDGET.toolsMemory)
     expect(added.toolsDevices.length).toBeLessThanOrEqual(BUDGET.toolsDevices)
     expect(added.toolsBrowser.length).toBeLessThanOrEqual(BUDGET.toolsBrowser)
     expect(added.toolsComputer.length).toBeLessThanOrEqual(BUDGET.toolsComputer)
@@ -242,6 +254,7 @@ describe('what Syntax adds to every agent session', () => {
       added.subagent,
       added.toolsAgent,
       added.toolsSchedules,
+      added.toolsMemory,
       added.toolsDevices,
       added.toolsBrowser,
       added.toolsComputer,
