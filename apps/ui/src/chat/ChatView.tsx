@@ -64,7 +64,7 @@ import { bringStep, stepAt } from './to-step'
 import { warmCode } from './highlight'
 import { useLast } from './last'
 import { NO_INTERNET, useOffline } from './offline'
-import { followEnd, PUT, readFrom, type Follower } from './follow'
+import { followEnd, PUT, readFrom, readsRun, type Follower } from './follow'
 import { Compacting } from './Compacting'
 import { Counts } from './Counts'
 import {
@@ -506,6 +506,10 @@ function renamed(opened: ReadonlySet<string>, was: string, is: string): Readonly
   return next
 }
 
+/** What a turn that ended without an answer did after its last words, which stay in sight. */
+const afterWords = (row: WorkRow) =>
+  new Set(row.words ? row.from.slice(row.from.indexOf(row.words)) : [])
+
 /** A finished turn's work. It folds up from what the reader had of the turn as it ended: what
     had folded by then (`under`) stays away. Taken once: the next turn may begin while they still
     read here. */
@@ -525,7 +529,13 @@ function WorkView({
   const [away] = useState(() => new Set(under?.rows.map(rowKey)))
   const [pinned, setPinned] = useState(keep)
   if (keep && pinned !== keep) setPinned(keep)
-  const stood = row.rows.filter((one) => !away.has(rowKey(one)))
+  // What stood under the turn's last words leaves from there: put over them to fold up with the rest,
+  // it pushed them down for a moment. Whoever reads in it has it until they are back at the end.
+  const after = afterWords(row)
+  const [reads] = useState(
+    () => gather && [...after].some((one) => one.kind === 'steps' && readsRun(one.id)),
+  )
+  const stood = row.rows.filter((one) => !away.has(rowKey(one)) && (reads || !after.has(one)))
   const kept = keepChunkOf(row.rows, pinned)
   return (
     <Work
