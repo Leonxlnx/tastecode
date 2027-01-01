@@ -73,7 +73,11 @@ pasted into the release body of v0.6.0.
   chat box, also while its agent works, and the `/` menu lists that account's own commands. The
   box stays on one row in a small window.
 - **Memory.** Say "from now on, no semicolons" in a chat, and every agent is told so from then on,
-  in this project or in all of them. Only your own words are kept, and the chat says what was.
+  in this project or in all of them. Only your own words are kept, and the chat says what was, with
+  Undo and a way to have it hold in every project or only in this one. Settings > Memory has all of
+  it, each project under its name: add a sentence, change it, move it, take it away, or turn it all
+  off. A project's menu and a chat's info lead there. Projects have their menu behind three dots as
+  well now, not only behind a right-click.
 - **Questions.** The Mode menu turns an agent's questions off or on, and sets how long one waits
   for you. With no answer by then, the agent is told so, decides and carries on, and the chat
   says so. Without a time set, it waits as long as it takes.
@@ -696,7 +700,7 @@ from the notes if it is not seen working before the release.
 | The limit card in dots; going on with another agent                     | round of 2027-01-01; `apps/ui/src/features/limit`, `chat/Cards.tsx`                        |
 | `$` and `/`; known MCP servers; off and on                              | round of 2027-01-01; `apps/server/src/picked.ts`, `apps/ui/src/features/composer`          |
 | Clouds; Glass                                                           | round of 2027-01-01; `features/backdrop`, `apps/desktop/src/window-glass.ts`               |
-| Memory                                                                  | round of 2027-01-01; `apps/server/src/memories.ts`, `memory-note.ts`, `memory-tools.ts`    |
+| Memory                                                                  | round of 2027-01-01; `apps/server/src/memories.ts`, `apps/ui/src/settings/Memories.tsx`    |
 | The project under a chat's name                                         | round of 2027-01-01; `apps/ui/src/features/sidebar/ProjectLine.tsx`                        |
 | Your other computers                                                    | round of 2027-01-01; `apps/ui/src/settings/Devices.tsx`, #3148, #3149                      |
 
