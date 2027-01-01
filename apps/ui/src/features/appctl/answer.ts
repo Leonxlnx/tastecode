@@ -130,6 +130,9 @@ export async function answer(
       ok: true,
       used: await useTheme(command.theme, command.look, command.show),
     }
+  // The contract comes first: until this page can ping, the agent is told that it did not.
+  if (command.action === 'ping')
+    return { commandId: command.commandId, ok: false, error: 'This version cannot ping yet.' }
   const done = applyAppSetting(command.change)
   if ('refused' in done) return { commandId: command.commandId, ok: false, error: done.refused }
   return {

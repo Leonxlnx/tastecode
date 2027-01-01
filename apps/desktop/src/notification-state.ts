@@ -13,7 +13,7 @@ import { powershell } from './office-hold.js'
 
 /** As the page hears it (`NotificationState`, packages/host-contracts). */
 export type NotificationState =
-  'on' | 'quiet' | 'list-only' | 'app-off' | 'all-off' | 'unasked' | 'unknown'
+  'on' | 'quiet' | 'urgent-only' | 'list-only' | 'app-off' | 'all-off' | 'unasked' | 'unknown'
 
 /** What the script says (`focus=1 setting=0 banner=1`). Switched off comes before Do not disturb:
     that one ends by itself. */

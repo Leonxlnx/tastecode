@@ -41,6 +41,7 @@ import {
   PhonePairingSchema,
   ProjectBrowseResultSchema,
 } from './phone.js'
+import { MemoriesSchema, MemorySchema } from './memories.js'
 import { SavedPromptSchema } from './saved-prompts.js'
 import { ScheduleSchema, ScheduleSetupSchema } from './schedules.js'
 import {
@@ -528,7 +529,14 @@ export type McpResourceTemplate = z.infer<typeof McpResourceTemplateSchema>
 
 /** A project entry either hides an inherited server or defines its replacement. */
 export const McpServerConfigSchema = z.discriminatedUnion('enabled', [
-  z.object({ id: z.string().min(1), enabled: z.literal(false) }),
+  z.object({
+    id: z.string().min(1),
+    enabled: z.literal(false),
+    /** One added in TasteCode that is switched off keeps what it runs, to be switched on again.
+        Absent: one of the provider's own, hidden in this project. */
+    displayName: z.string().min(1).optional(),
+    transport: McpTransportSchema.optional(),
+  }),
   z.object({
     id: z.string().min(1),
     enabled: z.literal(true),
@@ -550,6 +558,8 @@ export const McpServerSchema = z.object({
    */
   origin: McpServerOriginSchema.optional(),
   enabled: z.boolean(),
+  /** Added in TasteCode, which keeps what it runs: `mcp.update` switches it off and on. */
+  added: z.boolean().optional(),
   /** A phone can replace HTTP settings without receiving the original address or secrets. */
   httpEditable: z.boolean().optional(),
   configuredHeaders: z.number().int().nonnegative().optional(),
@@ -1576,6 +1586,12 @@ export const methods = {
       serverVersion: z.string(),
       protocolVersion: z.number(),
       platform: z.enum(['win32', 'darwin', 'linux']),
+      /**
+       * For a paired phone only: where it can reach this computer now, as in the pairing code.
+       * An address that came after the link opened (Tailscale switched on, another Wi-Fi) is
+       * learnt from here instead of at the next connection.
+       */
+      hosts: z.array(z.string().min(1).max(253)).max(16).optional(),
     }),
   },
   'system.panicStop': {
@@ -3802,6 +3818,24 @@ export const methods = {
     params: z.object({ id: z.string().min(1).max(64) }),
     result: z.object({}),
   },
+  /** What the person wants every agent to hold to, of every project, and whether it is on. */
+  'memories.list': {
+    params: z.object({}),
+    result: MemoriesSchema,
+  },
+  /** Keep a new one, or change the one `id` names: its words, and the project it holds for. */
+  'memories.save': {
+    params: MemorySchema.pick({ id: true, text: true, projectPath: true }).partial({ id: true }),
+    result: MemorySchema,
+  },
+  'memories.remove': {
+    params: MemorySchema.pick({ id: true }),
+    result: z.object({}),
+  },
+  'memories.setOn': {
+    params: MemoriesSchema.pick({ on: true }),
+    result: z.object({}),
+  },
   /** Every scheduled chat, of every project, with its next and last run. */
   'schedules.list': {
     params: z.object({}),
@@ -4091,6 +4125,8 @@ export const channels = {
   'simulator.opened': SimulatorOpenedEventSchema,
   /** A saved prompt was made, changed or removed: the whole list again. */
   'savedPrompts.changed': z.object({ prompts: z.array(SavedPromptSchema) }),
+  /** A memory was made, changed or removed, or all of them switched on or off: the whole list again. */
+  'memories.changed': MemoriesSchema,
   /** A schedule was made, changed, removed, or ran or was skipped: the whole list again. */
   'schedules.changed': z.object({ schedules: z.array(ScheduleSchema) }),
   ...themeChannels,

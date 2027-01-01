@@ -131,12 +131,16 @@ export const FleetStateSchema = z.object({
   address: z.string(),
   port: z.number(),
   addresses: z.array(z.string()),
+  /** Reached at every private address this device has, whichever come and go. */
+  auto: z.boolean().optional(),
   error: z.string().optional(),
   peers: z.array(
     z.object({
       id,
       name: title,
       direction: z.enum(['incoming', 'outgoing']),
+      /** When it was linked, or linked again with a new code: a known device keeps its id then. */
+      linkedAt: z.number().optional(),
       online: z.boolean(),
       lastSeen: z.number().optional(),
       targets: z.array(FleetTargetSchema),
@@ -152,9 +156,19 @@ export const FleetStateSchema = z.object({
 })
 export type FleetState = z.infer<typeof FleetStateSchema>
 export const FleetActionSchema = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('listen'), address: id, port: z.number().int().min(0).max(65535) }),
+  z.object({
+    op: z.literal('listen'),
+    address: id,
+    port: z.number().int().min(0).max(65535),
+    /** Every private address this device has, instead of only `address`. */
+    auto: z.boolean().optional(),
+  }),
   z.object({ op: z.literal('disable') }),
-  z.object({ op: z.literal('invite') }),
+  z.object({
+    op: z.literal('invite'),
+    /** The code already shown, with the addresses of now. Without it every invite is a new code. */
+    again: z.boolean().optional(),
+  }),
   z.object({ op: z.literal('cancelInvite') }),
   z.object({ op: z.literal('pair'), code: z.string().trim().min(1).max(4096) }),
   z.object({ op: z.literal('forget'), peerId: id }),
