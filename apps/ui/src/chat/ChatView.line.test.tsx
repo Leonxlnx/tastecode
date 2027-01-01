@@ -433,8 +433,12 @@ describe('where the working line stands', () => {
     it('is forked with its newest answer, too, where a restart cut off what came after it', async () => {
       const before = [asked('u', 'Hi'), said('x', 'Hello.'), ended('turn:t', { point: 'p0' })]
       await history([
-        ...[...before, ...first, ended('turn:t0', { point: 'p1' }), step('t1')],
-        ...[ended('turn:t1', { state: 'stopped', cut: true }), step('t2')],
+        ...before,
+        ...first,
+        ended('turn:t0', { point: 'p1' }),
+        step('t1'),
+        ended('turn:t1', { state: 'stopped', cut: true }),
+        step('t2'),
       ])
       await draw()
       act(() => void box.command?.('fork'))
@@ -449,8 +453,12 @@ describe('where the working line stands', () => {
           .map((el) => el.getAttribute('data-item'))
       const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
       const work = [
-        ...[asked('u1', 'Fix it'), said('x0', 'The rows.'), step('t0')],
-        ...[said('x1', 'The footer.'), step('t1'), said('x2', 'Fixed.')],
+        asked('u1', 'Fix it'),
+        said('x0', 'The rows.'),
+        step('t0'),
+        said('x1', 'The footer.'),
+        step('t1'),
+        said('x2', 'Fixed.'),
       ]
       const woken: ChatItem = { id: 'subagents-done-1', kind: 'notice', text: 'A subagent is done' }
       beforeEach(() => void vi.useFakeTimers())

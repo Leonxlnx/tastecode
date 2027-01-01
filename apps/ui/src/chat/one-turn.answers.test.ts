@@ -9,7 +9,7 @@ type TurnEnd = Extract<ChatItem, { kind: 'turn' }>
 
 const user = (id: string): ChatItem => ({ id, kind: 'user', at: 1, parts: [{ text: id }] })
 const text = (id: string, words = `${id}.`): ChatItem => ({ id, kind: 'text', text: words })
-const plan = (id: string): ChatItem => ({ id, kind: 'text', text: '1. do it', plan: true })
+const plan = (id: string): ChatItem => ({ id, kind: 'text', text: '1. do it', plan: 'native' })
 const ran = (id: string, more: object = {}): ChatItem =>
   ({
     id,
@@ -47,9 +47,16 @@ describe('an answer that stays in sight', () => {
     const report = text('report', words(2000))
     const remark = text('remark', words(130))
     const list = [
-      ...[user('ask'), ran('1'), report, end('t1')],
-      ...[ran('2'), remark, end('t2')],
-      ...[ran('3'), text('last'), end('t3')],
+      user('ask'),
+      ran('1'),
+      report,
+      end('t1'),
+      ran('2'),
+      remark,
+      end('t2'),
+      ran('3'),
+      text('last'),
+      end('t3'),
     ]
     expect(seen(list.slice(0, 7))).toEqual(['ask', 'work', 'report', 'remark', 't2'])
     expect(seen(list)).toEqual(['ask', 'work', 'report', 'remark', 'last', 't3'])
@@ -105,8 +112,13 @@ describe('an answer that stays in sight', () => {
   describe('because it asks', () => {
     const over = (question: string) =>
       seen([
-        ...[user('ask'), ran('1'), text('q', question), end('t1')],
-        ...[ran('2'), text('note', 'The tests pass.'), end('t2')],
+        user('ask'),
+        ran('1'),
+        text('q', question),
+        end('t1'),
+        ran('2'),
+        text('note', 'The tests pass.'),
+        end('t2'),
       ]).includes('q')
 
     it.each([
@@ -185,10 +197,13 @@ describe('the changes of a turn', () => {
 
   it('are not those undone before Continue', () => {
     const { files, hunks } = changes([
-      ...[user('ask'), edit('one', 'a.ts')],
+      user('ask'),
+      edit('one', 'a.ts'),
       end('t1', { state: 'stopped', cut: true, undone: true, files: [file('a.ts')] }),
       { id: 'went-on-1', kind: 'notice', text: 'Went on after the app restarted' },
-      ...[edit('two', 'a.ts'), text('done'), end('t2', { files: [file('a.ts')] })],
+      edit('two', 'a.ts'),
+      text('done'),
+      end('t2', { files: [file('a.ts')] }),
     ])
     expect(files).toEqual(['a.ts'])
     expect(hunks).toEqual([['a.ts', 'two']])
@@ -196,17 +211,26 @@ describe('the changes of a turn', () => {
 
   it('are not those undone where the last edit had failed', () => {
     const { hunks } = changes([
-      ...[user('ask'), edit('one', 'a.ts'), edit('bad', 'a.ts', { state: 'failed' }), text('ok')],
+      user('ask'),
+      edit('one', 'a.ts'),
+      edit('bad', 'a.ts', { state: 'failed' }),
+      text('ok'),
       end('t1', { undone: true, files: [file('a.ts')] }),
-      ...[edit('two', 'a.ts'), text('done'), end('t2', { files: [file('a.ts')] })],
+      edit('two', 'a.ts'),
+      text('done'),
+      end('t2', { files: [file('a.ts')] }),
     ])
     expect(hunks).toEqual([['a.ts', 'two']])
   })
 
   it('leave out the undone part alone, and no change that still stands', () => {
     const list = [
-      ...[user('ask'), edit('one', 'a.ts'), text('ok'), end('t1', { files: [file('a.ts')] })],
-      ...[edit('two', 'b.ts'), text('so')],
+      user('ask'),
+      edit('one', 'a.ts'),
+      text('ok'),
+      end('t1', { files: [file('a.ts')] }),
+      edit('two', 'b.ts'),
+      text('so'),
       end('t2', { files: [file('b.ts')], undone: true }),
     ]
     const two = changes(list)
@@ -224,9 +248,12 @@ describe('the changes of a turn', () => {
 
   it('are shown as undone where nothing of them stands', () => {
     const list = [
-      ...[user('ask'), edit('one', 'a.ts'), text('ok')],
+      user('ask'),
+      edit('one', 'a.ts'),
+      text('ok'),
       end('t1', { files: [file('a.ts')], undone: true }),
-      ...[text('nothing more'), end('t2')],
+      text('nothing more'),
+      end('t2'),
     ]
     expect(changes(list).end.undone).toBe(true)
     expect(changes(list).files).toEqual(['a.ts'])
