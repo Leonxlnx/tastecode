@@ -18,7 +18,8 @@ pasted into the release body of v0.6.0.
   0.5.1 app that updates, the old taskbar name, or the download file names.
 - Only merged pull requests are described, but for the work on a tester's feedback of 2026-12-30:
   it has no numbers yet, and its source reads "tester feedback, 2026-12-30", and for the round
-  after it, "round of 2026-12-31". Fixes of things that are new in this release are folded into
+  after it, "round of 2026-12-31", with its second part and the night to 2027-01-01 as "round of
+  2027-01-01". Fixes of things that are new in this release are folded into
   their feature's line, not listed as fixes: 0.5.1 users never met those bugs.
 - The second part, "For Leon", is not for the release page: it lists what was not seen working
   in a packaged app, and where each line comes from.
@@ -58,11 +59,14 @@ pasted into the release body of v0.6.0.
   off. Point at a message to see when it was sent, or at an answer to see when it ended. New chat
   says when no agent is set up yet, and a chat of an agent this version doesn't offer stays
   readable and says so.
-- **Chat box.** Type `$` for skills and `@` for MCP servers. Voice dictation is in the chat
-  box. `/status` shows the chat's account, limits and context, and `/goal` keeps
-  a goal in sight. Pick the account a chat runs on right in the chat box, also while its agent
-  works, and the `/` menu lists that account's own commands. The box stays on one row in a small
-  window.
+- **Chat box.** Type `$` for your skills and MCP servers, in one list that also searches a
+  server's tools. What you pick stands in your message as a small chip with its logo, and it works
+  with every agent, not only Codex. A server that needs a sign-in or is turned off says so, with
+  the button that helps. Type `/` for commands, in groups: Syntax's own, your saved prompts, yours
+  and the agent's. Voice dictation is in the chat box. `/status` shows the chat's account, limits
+  and context, and `/goal` keeps a goal in sight. Pick the account a chat runs on right in the
+  chat box, also while its agent works, and the `/` menu lists that account's own commands. The
+  box stays on one row in a small window.
 - **Questions.** The Mode menu turns an agent's questions off or on, and sets how long one waits
   for you. With no answer by then, the agent is told so, decides and carries on, and the chat
   says so. Without a time set, it waits as long as it takes.
@@ -71,16 +75,17 @@ pasted into the release body of v0.6.0.
   Settings › Appearance has a color for the picker, the slider and Send, or one for each model.
 - **Agents and accounts.** Settings has an Accounts page: every sign-in with its name, plan and
   limits. Agents keeps versions, models, connections and skills. The + there lists the agents you
-  can add, those on your computer first, and an install from Settings shows what it will run before
-  it does. Update all brings every agent up to date with one press, and waits for chats that are
-  still working. Hide models you don't use, and pick the Fast tier where an agent offers it. Name
-  your accounts, and switch a chat's account from the chat box, also while the agent works. A
-  failed chat can carry on in another agent, or as another signed-in account of the same agent. An
-  agent can hand a part of its work to your other agents, until you switch that off in Settings.
-  When a turn stops at a usage limit, a card says which account ran out and when it is back, with
-  Switch account to go on in the same chat, and Syntax lets you know when an account runs out. A
-  chat says when it is still starting its agent, and an agent gets the time it needs to start on a
-  busy computer.
+  can add, those on your computer first, and an install from Settings shows what it will run
+  before it does. Update all brings every agent up to date with one press, and waits for chats
+  that are still working. Hide models you don't use, and pick the Fast tier where an agent offers
+  it. Name your accounts, and switch a chat's account from the chat box, also while the agent
+  works. A failed chat can carry on in another agent, or as another signed-in account of the same
+  agent. An agent can hand a part of its work to your other agents, until you switch that off in
+  Settings. When a turn stops at a usage limit, a card says in large figures how long it takes
+  until the account is back, beside its agent's logo in dots that fill as the time passes. Switch
+  account goes on in the same chat, also with another agent, and Syntax lets you know when an
+  account runs out. A chat says when it is still starting its agent, and an agent gets the time it
+  needs to start on a busy computer.
 - **Subagents, workflows and commands.** Everything that works beside a chat is in one list, the
   Tasks tab (Ctrl Shift T, ⇧⌘T on Mac). You see at a glance what is a subagent, a workflow, a
   command or a scheduled chat, on which model it runs, what it does now and how it ended. What
@@ -90,7 +95,9 @@ pasted into the release body of v0.6.0.
   in Settings. What runs now stands on top, then the chat's to-do list, then what ended by day,
   also after a restart. A task that failed says so, with the reason where there is one, whichever
   chat it belongs to; where an agent doesn't say how a task ended, it has no check mark. Open a
-  task to see what it printed last.
+  task to see what it printed last. A command is named by what it does, such as Dev server, with the
+  exact line one press away. What goes on after an answer stands under it as a small card that opens
+  to each one's name.
 - **Projects, Git and pull requests.** Switch a folder's branch from the chat box, start a chat
   in a private checkout, and commit, push and open a pull request from Changes. Changes says
   when Git isn't installed, and offers Start a repository here in a folder without one. A new
@@ -112,8 +119,9 @@ pasted into the release body of v0.6.0.
   the rest in one line. Set up installs an agent and signs you in. Schedules has a few ideas to
   begin with. Browser lists the pages you opened, kept on this computer only. A project keeps the
   icon you gave it. Connections and Skills list the agent's own MCP servers and skills, with sign
-  in, sign out, reconnect, turn off and remove per server. Adding a server for every project at
-  once, New skill and Move to Trash are not there yet. Browsers, connections and code editors carry
+  in, sign out, reconnect, turn off and remove per server. Add Notion, Linear, Supabase and
+  other known servers with two clicks, and switch one off without losing it. New skill and Move to
+  Trash are not there yet. Browsers, connections and code editors carry
   their real logos. Usage shows what is left of your plans, and what you used over a period you
   choose, by agent, account and model, in tokens where a model's price isn't known. Feedback from
   the app. About can keep a diagnostics log on this computer and open its folder, and opens the
@@ -123,9 +131,11 @@ pasted into the release body of v0.6.0.
   you want, a sleeping pixel cat or the days until New Year, choose the model that draws, and it
   shows up there.
 - **Your own look.** Settings › Appearance shows the app in small, with everything you choose.
-  Light and dark are pictures to press. Put a picture of your own behind New chat or behind your
-  chats and the sidebar. The words stay readable by themselves; you can dim it, blur it and move
-  it. Choose the font for code. Reset puts the whole page back, with Undo.
+  Light and dark are pictures to press. Switch on Picture behind the app for clouds, by day and by
+  night, or use a picture of your own, behind New chat or behind your chats and the sidebar. The
+  words stay readable by themselves; you can dim it, blur it and move it. Glass lets what is
+  behind the window shine softly through the sidebar (Windows 11 and macOS). Choose the font for
+  code. Reset puts the whole page back, with Undo.
 - **Notifications that arrive.** Syntax tells you inside the window when another chat is done or
   needs you. Settings says when Windows or macOS holds notifications back, and leads you to the
   right page. Choose what you hear about: done, needs you, errors, with a sound or without.
@@ -155,11 +165,16 @@ pasted into the release body of v0.6.0.
 - **Sidebar order.** What works or waits for you stands on top, then the chats used last, and no
   row moves away as you reach for it. The chat you open is brought into sight. Drag a chat to a
   new place in its project, or a project to a new place; Alt+Up and Alt+Down do the same. The
-  order stays after a restart.
+  order stays after a restart. Pinned chats, and every chat in Activity, Timeline and All chats,
+  show their project under their name: press it to start a new chat there or to go to another one.
+  A project leaves the list while its only chats are pinned.
 - **Several chats at once.** Select several chats and pin, archive, mark, snooze or delete them
   together, with one Undo. Ctrl click (⌘ on Mac) now selects a chat; the middle mouse button opens
   it in a new tab. Rename a chat from its title, its tab or with F2. Drop folders anywhere in the
   window to open them as projects.
+- **Your other computers.** Let one computer work for another: turn it on with one switch in
+  Settings › Devices, paste the code on the other one and choose what it may run there. It works
+  on the same Wi-Fi, anywhere else with Tailscale on both, and changes over by itself.
 - **Computer use (Windows).** An agent can look at your screen and click, type and scroll, once
   you turn it on in Settings › Agents; it is off until then. An agent asks before it first uses
   the computer in a turn, unless you chose Always for that chat, and only the window on your
@@ -471,6 +486,19 @@ from the notes if it is not seen working before the release.
   packaged Windows app was then driven from start to quit with stand-ins, and updated from the
   testers' build of 2026-12-30 with a filled data folder: chats at work, accounts with names,
   prompts, schedules, open tabs, and an own picture over a restart.
+- The round of 2027-01-01 (running work as a card, the limit card in dots, names for commands, going
+  on with another agent, the one list under `$`, MCP servers in two clicks, clouds and glass, the
+  project under a chat's name, phones and other computers) was seen in demo builds in a headless
+  browser and in tests. No real agent was asked: whether each one follows the note that says what a
+  picked skill or server is, and a real move from Claude Code to Codex with real sign-ins, are still
+  to be seen. A server that needs a key, a header or a variable still goes through the agent's own
+  settings, which is why GitHub is not among the known ones.
+- Phones and other computers (2027-01-01): no packaged build before could link, as the encryption
+  they used is missing in the packaged app; it is another one now (#3148, #3149), so both sides
+  must be updated together. The phone's whole way was driven with a stand-in phone made of the
+  phone app's own code. No real iPhone has been linked to a packaged build. Settings › Phone is
+  offered in every build now, off until turned on, but there is no iPhone app to install yet, so
+  New has no line for it.
 - The form for API connections (2026-12-31) shows in the demo only: the server has had no part for
   them since 2026-10-20 (71c1d4f57), and the window hides them where the server does.
 - How a background task ended (2026-12-30) was seen in tests and demo builds with made-up tasks,
@@ -528,9 +556,9 @@ from the notes if it is not seen working before the release.
 - Dictation, the usage page, feedback (needs the inbox key in the build), branch switch with a
   real repository's PRs, commit/push/PR from Changes, PR merge and review: built and covered by
   the packaged flow script (78 flows), no real-use QA verdict.
-- Phone pairing (#2717) is left out of this list on purpose: phone access is off unless
-  `HARNESS_PHONE_ACCESS=1` is set, so a normal user does not see Settings > Phone. Whether that
-  stays so for the release is your call.
+- Phone pairing (#2717) is left out of this list on purpose: since 2027-01-01 every build shows
+  Settings › Phone, off until it is turned on, but the iPhone app can't be installed by anybody yet.
+  Whether the page stays in the release before the app is there is your call.
 - "Kept / not kept" is from QA run 2 (pure 0.5.1 data) plus the fix verdicts of round 2
   (#2726, #2731, #2733 partly, #2745, #2746, #2752). #2733 (new chats start on the saved
   defaults) and the hidden-model part of #2731 in the picker were NOT checkable (Claude signed
@@ -646,6 +674,12 @@ from the notes if it is not seen working before the release.
 | Your own look                                                           | round of 2026-12-31; `apps/ui/src/features/looks`, `features/backdrop`                     |
 | Notifications that arrive                                               | round of 2026-12-31; `apps/ui/src/features/notify`                                         |
 | Several chats at once; renaming; dropped folders                        | round of 2026-12-31; `apps/ui/src/features/sidebar`                                        |
+| Running work as a card; names of commands                               | round of 2027-01-01; `apps/ui/src/chat`, `features/work/commands.ts`                       |
+| The limit card in dots; going on with another agent                     | round of 2027-01-01; `apps/ui/src/features/limit`, `chat/Cards.tsx`                        |
+| `$` and `/`; known MCP servers; off and on                              | round of 2027-01-01; `apps/server/src/picked.ts`, `apps/ui/src/features/composer`          |
+| Clouds; Glass                                                           | round of 2027-01-01; `features/backdrop`, `apps/desktop/src/window-glass.ts`               |
+| The project under a chat's name                                         | round of 2027-01-01; `apps/ui/src/features/sidebar/ProjectLine.tsx`                        |
+| Your other computers                                                    | round of 2027-01-01; `apps/ui/src/settings/Devices.tsx`, #3148, #3149                      |
 
 ## Wording choices left to you
 

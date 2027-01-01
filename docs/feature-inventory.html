@@ -5998,25 +5998,25 @@
 
       <section id="phone">
         <header>
-          <h2>Phone (dev builds only)</h2>
+          <h2>Phone</h2>
           <span class="count"></span>
         </header>
         <ul class="check">
           <li>
             <label
               ><input type="checkbox" /><span
-                >Phone access only in builds started with HARNESS_PHONE_ACCESS=1
+                >Phone access in every build, off until it is turned on
                 <span
                   class="ui ui-yes"
-                  title="Settings › Phone shows only when the server has phone access (#2717)."
+                  title="Settings › Phone (#2717); in every build since 2027-01-01."
                   >new UI</span
                 >
                 <span class="d"
-                  >pnpm dev sets it; every other build hides Settings › Phone and never opens the
-                  phone port, even when an earlier dev build left access on, and refuses turning it
-                  on or pairing with "Phone access is not part of this build."; turning it off and
-                  removing a paired phone still work. Packaged desktop pairing waits for #3148,
-                  #3149 and #3057</span
+                  >Nothing listens until somebody turns it on or asks for a code; an "on" that an
+                  older build kept for developers reads as off. HARNESS_PHONE_ACCESS=0 takes it out
+                  of a build: then Settings › Phone is hidden, the phone port never opens, and
+                  turning it on or pairing is refused with "Phone access is not part of this
+                  build."; turning it off and removing a paired phone still work</span
                 ></span
               ></label
             >
@@ -6052,14 +6052,14 @@
                   >server or adapter</span
                 >
                 <span class="d"
-                  >Noise IK (X25519, ChaCha20-Poly1305, SHA-256) pins the computer's key. The
-                  computer keeps its key in the OS credential store per data folder. The listener
-                  accepts only private, link-local, loopback and 100.64.0.0/10 peers. It refuses an
-                  Origin header and limits failed handshakes. Pairing requires proof of the new
-                  session keys. Each direction rotates its key every 4,096 records. Invalid records
-                  close the link. The phone probes idle links and checks on wake. It can verify a
-                  new route before dropping the old one. Large replies travel in parts. Selected
-                  reads and pushes use compression. A short gap replays missed events, a longer one
+                  >Noise IK (X25519, AES-256-GCM, SHA-256) pins the computer's key. The computer
+                  keeps its key in the OS credential store per data folder. The listener accepts
+                  only private, link-local, loopback and 100.64.0.0/10 peers. It refuses an Origin
+                  header and limits failed handshakes. Pairing requires proof of the new session
+                  keys. Each direction rotates its key every 4,096 records. Invalid records close
+                  the link. The phone probes idle links and checks on wake. It can verify a new
+                  route before dropping the old one. Large replies travel in parts. Selected reads
+                  and pushes use compression. A short gap replays missed events, a longer one
                   reloads state.</span
                 ></span
               ></label
@@ -8665,6 +8665,214 @@
                   installs in one press. The browser connections, MCP servers, code editors and API
                   connections carry their real logos, a quiet first letter where none could be had.
                   Not one of the agents was started for this, nor an install run</span
+                ></span
+              ></label
+            >
+          </li>
+        </ul>
+        <h3 id="new-0101">New on 1 January 2027</h3>
+        <ul class="check">
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >What goes on after an answer stands in a card
+                <span class="ui ui-yes" title="chat/ChatView.tsx, features/work">new UI</span>
+                <span class="d"
+                  >Under the answer, as wide as the text and apart from its Copy and time: one sign
+                  for each kind (subagents, workflows, commands), how many and for how long. A press
+                  opens it to each one’s name, and from there the Tasks tab. It stays open while
+                  rows end</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Commands are named by what they do
+                <span class="ui ui-yes" title="features/work/commands.ts">new UI</span>
+                <span class="d"
+                  >Dev server, Tests or the script’s name, in Tasks, the card and a subagent’s
+                  steps, also behind PowerShell, loops and long lines. The exact line shows at rest
+                  under the pointer and in the opened row</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The limit card in large figures and dots
+                <span
+                  class="ui ui-yes"
+                  title="chat/Cards.tsx LimitCard, features/limit/LogoDots.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >How long until the account is back, in large figures, when that is and who has
+                  room. At the right the agent’s own logo in dots fills from left to right with the
+                  time that has passed; a soft light goes over it once when it appears, none with
+                  reduced motion. The failed line above it is gone</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Go on with another agent from every account menu
+                <span class="ui ui-yes" title="features/accounts, chat/Cards.tsx">new UI</span>
+                <span class="d"
+                  >Under the agent’s own accounts stand the other agents that can run. The chat
+                  moves with the next message, from the limit card at once. What was picked stays
+                  while the other agent is not ready yet. Messages already waiting at a limit have
+                  to be sent or removed first</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >The agent’s logo before the model
+                <span class="ui ui-yes" title="chat/Composer.tsx">new UI</span>
+                <span class="d"
+                  >In the chat box’s row, for every agent; it gives way first where the row is
+                  narrow</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >One list under $ for skills and MCP servers
+                <span class="ui ui-yes" title="features/composer">new UI</span>
+                <span class="d"
+                  >Recent, Skills and MCP servers, each with its mark and a line on what it does;
+                  two letters search the servers’ tools too, and the group with the best match comes
+                  first. What needs a sign-in, is off or didn’t start stands last in its group with
+                  the button that helps. A pick is a chip in the box and in the sent message, and
+                  stays plain words underneath, so drafts, copies and old chats work as before.
+                  Without a project the skills are there</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Every agent is told what a picked skill or server is
+                <span class="ui ui-na" title="apps/server/src/picked.ts">server or adapter</span>
+                <span class="d"
+                  >A short note behind the words names the skill’s file, or the server and tool by
+                  the name that agent knows. Agents that read their own skills’ names are not told
+                  twice. The note is left out where a prompt is shown from an agent’s history. Pi
+                  and API connections take no servers, and none are listed there</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Commands under / in groups
+                <span class="ui ui-yes" title="features/composer">new UI</span>
+                <span class="d"
+                  >Syntax, Saved prompts, Yours and the agent’s, each name once; what begins with
+                  the letters comes before aliases and middles</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Known MCP servers in two clicks, and off without losing them
+                <span class="ui ui-yes" title="settings/McpServers.tsx">new UI</span>
+                <span class="d"
+                  >Thirteen known ones (Notion, Linear, Supabase, Figma and more) fill in their name
+                  and address. A server added in Syntax can be switched off and on. Any name with a
+                  letter or number works; errors are plain words. The form has no field for a key,
+                  header or variable yet</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Clouds as the picture behind the app
+                <span class="ui ui-yes" title="features/backdrop">new UI</span>
+                <span class="d"
+                  >Picture behind the app is a switch; the first time it shows clouds, one picture
+                  for dark and one for light. Clouds or Your own can be chosen under it, and an own
+                  picture is kept while it is off. Nobody’s page changes with the update</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Glass
+                <span class="ui ui-yes" title="features/glass, apps/desktop/src/window-glass.ts"
+                  >new UI</span
+                >
+                <span class="d"
+                  >A switch under Settings › Appearance, off until it is taken: what is behind the
+                  window shines through the sidebar, the tab strip and the frame, and the page stays
+                  solid. Acrylic on Windows 11 22H2 and later, vibrancy on macOS; on other systems
+                  the row is not there. Plain in full screen, and where the system’s transparency is
+                  off, which the row says</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A chat away from its project says which one it is
+                <span class="ui ui-yes" title="features/sidebar/ProjectLine.tsx, WhereMenu.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >Pinned chats, and every chat in Activity, Timeline, All chats, Snoozed and
+                  Archived, show their project under the name. It is a menu: New chat there, its
+                  five latest other chats, the editor and folder, and the project’s own options. A
+                  project whose only chats are pinned leaves the list and comes back with the next
+                  chat</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Linking works in packaged builds
+                <span class="ui ui-na" title="apps/server/src/phone-noise.ts, phone-access.ts"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >Phones and computers link with AES-256-GCM, which the packaged app has (#3148,
+                  #3149). Saved keys still work; both sides must be updated together</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Phone and Devices: one switch, one code
+                <span class="ui ui-yes" title="settings/Phone.tsx, settings/Devices.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >Both are off until turned on. The same Wi-Fi comes first, Tailscale otherwise,
+                  and the link changes over by itself and back; both pages say which of the two is
+                  ready. A computer is reached at every private address it has, the code is made
+                  again when the network changes, and hosting comes back when its port is free
+                  again. The iPhone app is not in the App Store yet</span
                 ></span
               ></label
             >
