@@ -164,12 +164,23 @@ export function serverOf(server: McpServer, caps: McpCapabilities): AgentMcpServ
   }
 }
 
+/** Whose sign-in began, or ended without one: the chat box lists the same servers
+    (engine/resources/service.ts). */
+export type SignInNews = {
+  provider: ProviderId
+  cwd: string
+  account: string | undefined
+  server: string
+  failed: boolean
+}
+
 export function createMcpService(deps: {
   connection: Connection
   roster: RosterStore
   emit: Emit
+  onSignIn?: (news: SignInNews) => void
 }): { handle(message: McpClientMessage): void } {
-  const { connection, roster, emit } = deps
+  const { connection, roster, emit, onSignIn } = deps
   const lease = createLease(connection, 'mcp')
   /** The last list read for each agent, folder and account. */
   const lists = new Map<string, Inventory>()
@@ -295,6 +306,9 @@ export function createMcpService(deps: {
   const showsAccount = (provider: ProviderId, projectPath: string, account: string | undefined) =>
     isShown(provider, projectPath, account ?? DEFAULT_ACCOUNT_ID)
 
+  const tellSignIn = ({ provider, cwd, account, server, state }: SignIn) =>
+    onSignIn?.({ provider, cwd, account, server, failed: state === 'failed' })
+
   const end = (result: OAuthEnd) => {
     if (!signIn) return
     signIn = {
@@ -303,6 +317,7 @@ export function createMcpService(deps: {
       ...(result.error ? { error: result.error } : {}),
     }
     delete signIn.early
+    tellSignIn(signIn)
     if (result.success && showsAccount(result.provider, result.projectPath, signIn.account)) read()
     else say()
   }
@@ -411,6 +426,7 @@ export function createMcpService(deps: {
       })
     const mine: SignIn = { agent, cwd, provider, account, server, state: 'waiting' }
     signIn = mine
+    tellSignIn(mine)
     say()
     try {
       const { loginId, authUrl } = await connection.request('mcp.startOAuth', {

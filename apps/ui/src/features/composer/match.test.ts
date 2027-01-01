@@ -80,7 +80,7 @@ describe('the rows', () => {
         { name: 'search', token: '@github:search', description: '' },
       ],
     }),
-    item('@linear', { off: 'Needs sign-in', fix: 'signIn' }),
+    item('@linear', { off: 'Not signed in', fix: 'signIn' }),
     item('@design-board'),
   ]
   const rows = (typed: string, taken: string[] = [], lately: string[] = []) =>

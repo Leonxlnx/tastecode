@@ -18,7 +18,7 @@ import { AgentPicker } from '../features/mcp/AgentPicker'
 import { SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
 import { fromText, removeText, setText } from '../features/mcp/origin'
 import { KnownOnes, knownLeft } from '../features/mcp/known'
-import { addressIn } from '../engine/mcp/words'
+import { addressIn, NOT_SIGNED_IN, HAS_FAILED, IS_OFF, SIGN_IN_FAILED } from '../engine/mcp/words'
 import {
   addServer,
   type McpDone,
@@ -57,11 +57,17 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '
 /** Where it answers; nothing for one that runs on this computer. */
 const addressOf = (server: AgentMcpServer) => (server.kind === 'http' ? server.detail : undefined)
 
-function stateOf(server: AgentMcpServer, waiting: boolean): { text: string; high?: boolean } {
-  if (waiting) return { text: 'Waiting for your browser' }
-  if (!server.on) return { text: 'Off' }
-  if (server.state === 'failed') return { text: 'Failed', high: true }
-  if (server.auth === 'needed') return { text: server.can.signIn ? '' : 'Not signed in' }
+function stateOf(
+  server: AgentMcpServer,
+  signIn?: 'waiting' | 'done' | 'failed',
+): { text: string; high?: boolean } {
+  if (signIn === 'waiting') return { text: 'Waiting for your browser' }
+  if (!server.on) return { text: IS_OFF }
+  if (server.state === 'failed') return { text: HAS_FAILED, high: true }
+  if (server.auth === 'needed')
+    return signIn === 'failed'
+      ? { text: SIGN_IN_FAILED, high: true }
+      : { text: server.can.signIn ? '' : NOT_SIGNED_IN }
   if (server.state === 'starting') return { text: 'Connecting' }
   if (server.tools.length) return { text: plural(server.tools.length, 'tool') }
   if (server.state === 'ready') return { text: 'Connected' }
@@ -119,7 +125,7 @@ function ServerRow({
   useEscapeCloses(again, () => setAgain(false))
   const signIn = state.signIn?.server === server.id ? state.signIn : undefined
   const waiting = signIn?.state === 'waiting'
-  const end = stateOf(server, waiting)
+  const end = stateOf(server, signIn?.state)
   const ours = server.from === 'tastecode'
   // One line for a single tool would only hide it.
   const whole = allTools || server.tools.length <= TOOLS + 1
@@ -679,7 +685,7 @@ export function McpServers({
                   <span className="yl-set__icon yl-set__status" data-status="disabled">
                     <span className="yl-set__dot" />
                   </span>
-                  <span className="yl-set__name">Not signed in</span>
+                  <span className="yl-set__name">{NOT_SIGNED_IN}</span>
                   <span className="yl-set__state">{asleep.length}</span>
                   <ChevronIcon className="yl-dd__chevron" />
                 </button>

@@ -154,7 +154,7 @@ describe('a skill or a server as the box lists it', () => {
         token: '$release',
         description: 'Cut a release',
         scope: 'Project',
-        off: 'Turned off',
+        off: 'Off',
       },
       // What it needs and doesn't have.
       {
@@ -187,7 +187,7 @@ describe('a skill or a server as the box lists it', () => {
         token: '@linear',
         description: 'Issues and projects',
         scope: 'Project',
-        off: 'Needs sign-in',
+        off: 'Not signed in',
         fix: 'signIn',
       },
       {
@@ -196,7 +196,7 @@ describe('a skill or a server as the box lists it', () => {
         token: '@figma',
         description: 'It exited with code 1',
         scope: 'Personal',
-        off: 'Didn’t start',
+        off: 'Failed',
       },
       {
         id: 'old',
@@ -204,7 +204,7 @@ describe('a skill or a server as the box lists it', () => {
         token: '@old',
         description: '',
         scope: 'Personal',
-        off: 'Turned off',
+        off: 'Off',
         fix: 'turnOn',
       },
     ])
@@ -379,6 +379,25 @@ describe('the box’s lists in the engine', () => {
     t.transport.emit('mcp.oauth', { ...end, success: true, error: null })
     await settle()
     expect(t.requests()).toHaveLength(2)
+  })
+
+  // The row said "Sign in on the page that opened" for good.
+  it('says at a server that its sign-in failed, until another one begins', async () => {
+    const t = setup(() => SERVERS)
+    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'servers', agent: 'codex' })
+    await settle()
+    const why = () => t.lists.at(-1)!.items.map((item) => item.off)
+    const news = { provider: 'codex' as const, cwd: CWD, account: undefined, server: 'linear' }
+    t.service.signIn({ ...news, account: 'work', failed: true })
+    expect(why()).toEqual([undefined, 'Not signed in', 'Failed', 'Off'])
+    t.service.signIn({ ...news, failed: true })
+    expect(why()).toEqual([undefined, 'Sign-in failed', 'Failed', 'Off'])
+    // Read again meanwhile, as coming back to the box does.
+    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'servers', agent: 'codex' })
+    await settle()
+    expect(why()[1]).toBe('Sign-in failed')
+    t.service.signIn({ ...news, failed: false })
+    expect(why()[1]).toBe('Not signed in')
   })
 
   it('shows the last list at once when asked again, and keeps it when a read fails', async () => {

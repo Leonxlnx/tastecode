@@ -207,6 +207,27 @@ describe('Settings › Connections: an agent without MCP', () => {
     ).toEqual(['Cancel'])
   })
 
+  // The reason stood only inside the folded row: outside, "Sign in" was there as if nothing was.
+  it('says on the row itself that the sign-in failed, until the next one', () => {
+    const at = (signIn: object) => {
+      shown.state = {
+        ...state('claude-code', 'Claude Code', { listed: true, add: true, hide: false }),
+        servers: [
+          one('figma', { auth: 'needed', can: { signIn: true } }),
+          one('docs', { auth: 'needed', can: { signIn: true } }),
+        ],
+        signIn,
+      } as unknown as AgentMcpState
+      act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+      return [...page.querySelectorAll('.yl-set__row > .yl-set__state')].map((s) => s.textContent)
+    }
+    expect(at({ server: 'figma', state: 'failed', error: 'access_denied' })).toEqual([
+      'Sign-in failed',
+      '',
+    ])
+    expect(at({ server: 'figma', state: 'waiting' })).toEqual(['Waiting for your browser', ''])
+  })
+
   it('says before "Sign in again" that the sign-in it has may end', async () => {
     shown.asked = []
     shown.state = {

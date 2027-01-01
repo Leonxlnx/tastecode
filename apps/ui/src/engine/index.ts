@@ -256,7 +256,12 @@ export function startEngine(
   void readComposerDefaults(connection)
   const phone = createPhoneService({ connection, emit })
   const repo = createRepoService({ connection, projects, kept, emit })
-  const mcp = createMcpService({ connection, roster, emit })
+  const mcp = createMcpService({
+    connection,
+    roster,
+    emit,
+    onSignIn: (news) => resources.signIn(news),
+  })
   const skills = createSkillsService({
     connection,
     roster,

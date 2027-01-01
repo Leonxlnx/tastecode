@@ -30,6 +30,12 @@ export function addressIn(typed: string): string | undefined {
   return HOST.test(text) ? `https://${text}` : undefined
 }
 
+/** What a server is, in the same word wherever it is listed (Settings, the chat box's `$`). */
+export const IS_OFF = 'Off'
+export const HAS_FAILED = 'Failed'
+export const NOT_SIGNED_IN = 'Not signed in'
+export const SIGN_IN_FAILED = 'Sign-in failed'
+
 /** What starting a command that isn't there says, whoever tried: Node, Rust, Windows, Go, Bun. */
 const NOT_STARTED =
   /\bspawn .+ ENOENT|program not found|\(os error 2\)|cannot find the (file|path) specified|executable (file )?not found/i

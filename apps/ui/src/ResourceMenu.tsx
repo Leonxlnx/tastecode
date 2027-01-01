@@ -25,6 +25,7 @@ import { foldOf, GROUPS, pickRows, restText, triggerAt, type Row } from './featu
 import { learn, markFor, usedLately } from './features/composer/picks'
 import { tokenFor, tokensIn } from './features/composer/tokens'
 import { insertPick } from './features/composer/pick-chip'
+import { SIGN_IN_FAILED } from './engine/mcp/words'
 import { keepAgent, openPage, serverDo } from './features/mcp/store'
 import { MoreIcon, PlugIcon, PlusIcon, RunningIcon, ToolIcon } from './icons'
 import { caretAt, selectionIn, textAround } from './message'
@@ -35,11 +36,11 @@ const WIDTH = 440
 const NONE: readonly ChatCommand[] = []
 
 /** What helps with one that can't be used, as its row offers it. */
-const STEPS = { signIn: 'Sign in', turnOn: 'Turn on', reconnect: 'Try again' } as const
+const STEPS = { signIn: 'Sign in', turnOn: 'Turn on', reconnect: 'Reconnect' } as const
 const DOES = {
   signIn: 'Opens its sign-in page',
   turnOn: 'Turns it on in this project',
-  reconnect: 'Starts it again',
+  reconnect: 'Connects it again',
 } as const
 
 /** With nothing to list: where one is added, in the list's place. */
@@ -344,7 +345,9 @@ export function useResourceMenu({
 /** A row as the sheet draws it. */
 function toMenu(row: Row, told: Told | null): MenuRow {
   const mark = markFor(row)
-  const about = row.off ? told?.text || row.off : row.description
+  // "Sign in on the page that opened" is over once that sign-in has failed.
+  const over = !told?.busy && row.off === SIGN_IN_FAILED
+  const about = row.off ? (!over && told?.text) || row.off : row.description
   return {
     id: row.token,
     name: row.name,
