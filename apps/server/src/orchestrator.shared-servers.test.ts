@@ -231,7 +231,12 @@ describe('servers for every project in chats', { timeout: 30_000 }, () => {
       expect(ids(work.options)).toEqual(['syntax-github', 'syntax-notion'])
       expect(ids((await h.start('opencode', folder)).options)).toEqual([])
     }
-    // Nor does one that is held to its folder, as work sent from another computer is.
+    // A side chat runs as its chat's account.
+    const work = await h.start('claude-code', 'one', { accountId: 'work' })
+    await h.turn(work.id)
+    await h.orchestrator.startSideThread(work.id)
+    expect(ids(h.started.at(-1)!.options)).toEqual(['syntax-github', 'syntax-notion'])
+    // None goes to one that is held to its folder, as work sent from another computer is.
     const held = await h.start('claude-code', 'one', { confined: true })
     expect(ids(held.options)).toEqual([])
   })
