@@ -3075,6 +3075,41 @@ describe('phone links', () => {
     }
   })
 
+  it('keeps memories for the window and tells every window the whole list', async () => {
+    state.projects.push({ path: '/p' })
+    const { port } = await listen()
+    const one = await desktopClient(port)
+    const other = await desktopClient(port)
+    try {
+      const calls = [
+        ['first', 'memories.save', { text: ' No em dashes. ' }],
+        ['second', 'memories.save', { text: 'Tabs here.', projectPath: '/p' }],
+        ['two lines', 'memories.save', { text: 'One\nTwo' }],
+        ['remove', 'memories.remove', { id: 1 }],
+        ['off', 'memories.setOn', { on: false }],
+        ['list', 'memories.list', {}],
+      ] as const
+      for (const [id, method, params] of calls)
+        one.client.send(JSON.stringify({ id, method, params }))
+      const replies = await vi.waitFor(() => {
+        const found = one.messages.filter((message) => 'id' in message)
+        expect(found).toHaveLength(calls.length)
+        return Object.fromEntries(found.map((message) => [message['id'], message]))
+      })
+      const second = { id: 2, text: 'Tabs here.', projectPath: '/p' }
+      expect(replies['first']).toMatchObject({ result: { id: 1, text: 'No em dashes.' } })
+      expect(replies['second']).toMatchObject({ result: second })
+      expect(replies['two lines']).toHaveProperty('error')
+      expect(replies['list']).toMatchObject({ result: { on: false, memories: [second] } })
+      const told = other.messages.filter((message) => message['channel'] === 'memories.changed')
+      expect(told).toHaveLength(4)
+      expect(told.at(-1)).toMatchObject({ data: { on: false, memories: [second] } })
+    } finally {
+      one.client.terminate()
+      other.client.terminate()
+    }
+  })
+
   it('refuses schedule changes from a local client without the window token', async () => {
     // As under `pnpm dev`, a headless server, or a process on this computer (an agent's shell).
     const { port } = await listen()

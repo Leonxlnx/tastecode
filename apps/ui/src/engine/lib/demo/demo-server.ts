@@ -40,6 +40,7 @@ import {
   type DemoTurn,
 } from './demo-data.js'
 import { CREATIFY_ATTACHMENT } from './creatify.js'
+import { askedToKeep, DemoMemories, type DemoKept } from './demo-memories.js'
 import { DemoImports, demoProfile, DemoSchedules } from './demo-pages.js'
 import { burstsOf, sceneOf, scenePartsOf, type ScenePart } from './demo-scenes.js'
 import { DemoThemes } from './demo-themes.js'
@@ -76,6 +77,8 @@ export type DemoServerOptions = {
   chats?: DemoChats
   /** How many accounts Claude Code has. Absent: one. */
   accounts?: number
+  /** What is remembered at first. Absent: a few sentences. */
+  memories?: DemoKept
 }
 
 /** Claude Code's accounts after the first: one with room, one at its limit. */
@@ -212,6 +215,7 @@ export class DemoServer {
   #skillOverrides = new Map<string, boolean>()
   readonly #imports: DemoImports
   readonly #schedules: DemoSchedules
+  readonly #memories: DemoMemories
   readonly #handlers: Handlers
 
   constructor(options: DemoServerOptions) {
@@ -223,6 +227,14 @@ export class DemoServer {
     this.#timing = { ...DEMO_TIMING, ...options.timing }
     this.platform = options.platform ?? detectDemoPlatform()
     this.home = demoHome(this.platform)
+    this.#memories = new DemoMemories(
+      {
+        platform: this.platform,
+        home: this.home,
+        changed: (kept) => this.#push('memories.changed', kept),
+      },
+      options.memories,
+    )
     this.#seed()
     if (this.#usageResetAt !== undefined) {
       const thread = this.#thread('demo-focus-ring')
@@ -577,6 +589,8 @@ export class DemoServer {
       return scenePartsOf(scene, demoReply('specimen', '').answer).flatMap((part) =>
         this.#sceneSteps(thread, run, part),
       )
+    const wish = this.#memories.list().on ? askedToKeep(prompt) : undefined
+    if (wish) return this.#rememberSteps(thread, run, wish)
     if (provider?.status.capabilities?.reasoningItems) {
       steps.push(
         ...this.#streamSteps(thread, run, { type: 'reasoning' }, reply.thinking, {
@@ -596,6 +610,62 @@ export class DemoServer {
     })
     steps.push(...this.#answerSteps(thread, run, reply.answer))
     return steps
+  }
+
+  /** As the real server does it: the agent's own step, and the line in the chat from the server. */
+  #rememberSteps(
+    thread: DemoThread,
+    run: Run,
+    wish: { text: string; everywhere: boolean },
+  ): Step[] {
+    const id = `item-${randomId()}`
+    const args = { text: wish.text, ...(wish.everywhere ? { everywhere: true } : {}) }
+    const call = `mcp__tastecode__remember\n${JSON.stringify(args)}`
+    return [
+      {
+        delay: this.#timing.stepMs,
+        run: () => this.#startItem(thread, run, id, { type: 'tool_call', text: call }),
+      },
+      {
+        delay: this.#timing.toolMs,
+        run: () => {
+          let kept: ReturnType<DemoMemories['save']>
+          try {
+            if (!wish.everywhere && this.#project(thread.projectPath).chat)
+              throw new Error('This chat belongs to no project.')
+            kept = this.#memories.save({
+              text: wish.text,
+              ...(wish.everywhere ? {} : { projectPath: thread.projectPath }),
+            })
+          } catch (error) {
+            const why = (error as Error).message
+            this.#completeItem(thread, run, id, {
+              text: `${call}\nNot kept: ${why} Tell the person.`,
+            })
+            run.steps = this.#answerSteps(thread, run, `I could not keep that. ${why}`)
+            return
+          }
+          this.#record(thread, {
+            type: 'item.completed',
+            item: {
+              id: `memory-${randomId()}`,
+              turnId: run.turnId,
+              type: 'notice',
+              status: 'completed',
+              text: `Remembered for ${wish.everywhere ? 'every' : 'this'} project: ${wish.text}`,
+              memory: {
+                id: kept.id,
+                text: wish.text,
+                ...(kept.projectPath ? { projectPath: kept.projectPath } : {}),
+              },
+              createdAt: this.#now(),
+            },
+          })
+          this.#completeItem(thread, run, id, { text: `${call}\n{"kept":{"id":${kept.id}}}` })
+        },
+      },
+      ...this.#answerSteps(thread, run, 'I will keep to it from now on.'),
+    ]
   }
 
   #sceneSteps(thread: DemoThread, run: Run, part: ScenePart): Step[] {
@@ -1267,6 +1337,16 @@ export class DemoServer {
       'savedPrompts.remove': ({ id }) => {
         this.#savedPrompts = this.#savedPrompts.filter((one) => one.id !== id)
         this.#push('savedPrompts.changed', { prompts: this.#savedPrompts })
+        return {}
+      },
+      'memories.list': () => this.#memories.list(),
+      'memories.save': (memory) => this.#memories.save(memory),
+      'memories.remove': ({ id }) => {
+        this.#memories.remove(id)
+        return {}
+      },
+      'memories.setOn': ({ on }) => {
+        this.#memories.setOn(on)
         return {}
       },
       // Each way into your own browser, connected, shows another of the states there are.

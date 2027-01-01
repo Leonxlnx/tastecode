@@ -24,6 +24,7 @@ import { compactHistoryReplay } from './history-replay.js'
 import { orderProviderHistory } from './provider-history-order.js'
 import { createProjectListProjector, type ProjectListState } from './project-list.js'
 import { creatifyNote } from './creatify.js'
+import { memoryNote } from './memory-note.js'
 import { pickedNote } from './picked.js'
 import { SUBAGENT_WAKE_END } from './subagent-broker.js'
 import {
@@ -173,6 +174,61 @@ describe('provider history integration', () => {
     expect(await reloaded.history.load(id)).toBe(false)
     expect(agents()[0]?.subagent?.state).toBe('interrupted')
     expect(events[5]).toMatchObject({ item: { subagent: { state: 'running' } } })
+  })
+
+  it('names a chat by what the person wrote, not by what they want remembered', async () => {
+    const note = memoryNote([{ id: 1, text: 'No dashes', createdAt: 1, changedAt: 1 }], {
+      canKeep: true,
+    })
+    // As agents make a name of the first prompt: in one line, and cut short.
+    const named = (text: string, length = 200) => text.replace(/\s+/g, ' ').trim().slice(0, length)
+    const sessions = [
+      { ...metadata('long'), title: named(`Mend the gate${note}`) },
+      { ...metadata('short'), title: named(`Mend the gate${note}`, 24) },
+      { ...metadata('pictures'), title: named(note) },
+      { ...metadata('about'), title: 'What is <tastecode_memory> for?' },
+    ]
+    await setup(sessions).history.refresh()
+    const titles = sessions.map(({ id }) => store.thread(`external:codex:${id}`)?.title)
+    expect(titles).toEqual([
+      'Mend the gate',
+      'Mend the gate',
+      'New session',
+      'What is <tastecode_memory> for?',
+    ])
+  })
+
+  it('takes a chat’s own turns, read back with the list in them, for no turns outside', async () => {
+    const note = memoryNote([{ id: 1, text: 'No dashes', createdAt: 1, changedAt: 1 }], {
+      canKeep: true,
+    })
+    const { history, source } = setup()
+    store.addThread({ id: 'native', projectPath: process.cwd(), provider: 'codex', title: 'Mine' })
+    const turn = (name: string, prompts: string[], at: number) => {
+      const [, started, user, answer, end] = withPrompt(transcript(name, 'Done', at), prompts[0]!)
+      const joined = prompts.slice(1).map((text, index) => {
+        if (user?.type !== 'item.completed') throw new Error('a prompt')
+        return { ...user, item: { ...user.item, id: `${name}-joined-${index}`, text } }
+      })
+      return [started!, user!, ...joined, answer!, end!]
+    }
+    for (const event of turn('mine', ['Hello', 'And this'], 1000)) store.append('native', event)
+    store.noteMemoryTold('native', 'abc')
+    const [thread] = transcript()
+    const own = [thread!, ...turn('theirs', [`Hello${note}`, `And this${note}`], 1000)]
+    vi.mocked(source.read).mockResolvedValue(own)
+    await history.refresh()
+    await history.load('native')
+    expect(source.read).toHaveBeenCalled()
+    expect(messages('native').map(({ text }) => text)).toEqual(['Hello', 'And this', 'Done'])
+    expect(store.memoryTold('native')).toBe('abc')
+
+    vi.mocked(source.read).mockResolvedValue([...own, ...turn('outside', ['On my own'], 5000)])
+    vi.mocked(source.list).mockResolvedValue([{ ...metadata(), updatedAt: 6000, revision: '2' }])
+    await history.refresh()
+    await history.load('native')
+    expect(messages('native').map(({ text }) => text)).toContain('On my own')
+    expect(store.memoryTold('native')).toBe('again')
   })
 
   it('reports whether a refresh changed any chat, so the server can poll less', async () => {
@@ -3272,12 +3328,20 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     )
   })
 
-  it('shows and matches the user’s words without the note that says what they picked', () => {
+  it('shows and matches the user’s words without the notes that say what they picked and keep', () => {
     const note = pickedNote([{ as: { marker: '@', name: 'linear' }, server: 'linear' }])
     const creative = creatifyNote([
       { name: 'cinetic', summary: 'motion design made in code', file: '/skills/cinetic/SKILL.md' },
     ])
-    for (const behind of [note, `${creative}${note}`]) {
+    const remembered = memoryNote([{ id: 1, text: 'No dashes', createdAt: 1, changedAt: 1 }], {
+      canKeep: true,
+    })
+    for (const behind of [
+      note,
+      `${creative}${note}`,
+      remembered,
+      `${creative}${note}${remembered}`,
+    ]) {
       expect(imported(`${words}${behind}`)[0]).toEqual(['user', words])
       // Run here, the chat has the prompt already: the provider's copy may not come in again.
       expect(

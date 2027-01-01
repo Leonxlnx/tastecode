@@ -175,7 +175,13 @@ import {
   SimulatorMcpServer,
 } from './simulator/mcp.js'
 import { unlistCheckoutProjects } from './checkout-owner.js'
-import { addProjectFolder, ProviderHistory, withOpenTurn } from './provider-history.js'
+import { MemoryBook } from './memories.js'
+import {
+  addProjectFolder,
+  ProjectFolders,
+  ProviderHistory,
+  withOpenTurn,
+} from './provider-history.js'
 import { createThemeTools } from './theme-tools.js'
 import { ThemeLibrary } from './themes.js'
 import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
@@ -629,6 +635,12 @@ export function startServer(
           onServers: () => void orchestrator.ownBrowserChanged(),
         })
       : undefined
+  const memories = new MemoryBook({
+    store,
+    project: (folder) => new ProjectFolders(store).project(folder) ?? folder,
+    folderGone: (projectPath) => projectFolders.folderMissing(resolveWorkspacePath(projectPath)),
+    changed: (list) => push.broadcast('memories.changed', list),
+  })
   const orchestrator = new Orchestrator(store, {
     onEvent: (threadId, event, seq, serializedEvent) => {
       if (event.type === 'item.delta') streamQuiet.noteDelta()
@@ -730,6 +742,8 @@ export function startServer(
               : `Computer use works only in the ${PRODUCT_NAME} desktop app. Continue without it.`,
         }),
     onComputerUseChanged: (status) => push.broadcast('computerUse.changed', status),
+    // A computer that only works for another has no list of its own person.
+    ...(options.deviceWorker ? {} : { memories }),
     ...(ownBrowser ? { ownBrowser } : {}),
     simulatorAgent: {
       serverId: SIMULATOR_MCP_SERVER_ID,
@@ -934,8 +948,18 @@ export function startServer(
         .projects()
         // A chat's own folder is made again when its chat needs it (as a send does).
         .filter((project) => !isChatFolder(chatFolders, project.path))
-        .map((project) => ({ path: project.path, folder: resolveWorkspacePath(project.path) })),
-    onChange: () => announceListChange(),
+        .map((project) => ({ path: project.path, folder: resolveWorkspacePath(project.path) }))
+        // What is remembered stays when its project is taken off the list.
+        .concat(
+          memories
+            .folders()
+            .filter((folder) => store.project(folder) === undefined)
+            .map((folder) => ({ path: folder, folder: resolveWorkspacePath(folder) })),
+        ),
+    onChange: () => {
+      announceListChange()
+      memories.foldersChanged()
+    },
   })
   /** Lets a client that holds the list apply what changed instead of reading it again. */
   const listRevisions = createProjectListRevisions({
@@ -1376,7 +1400,10 @@ export function startServer(
   // chats: reading those takes minutes on some computers.
   startWork.add('tidying worktrees', () => orchestrator.recoverWorktrees())
   startWork.add('taking checkouts off the project list', () => {
-    if (unlistCheckoutProjects(store)) announceListChange()
+    if (!unlistCheckoutProjects(store)) return
+    announceListChange()
+    // What was remembered for such a checkout holds for its project now.
+    memories.foldersChanged()
   })
   // Turns that moving an imported chat to another provider hid in builds up to 0.5.1. Before
   // the saved chats are read, which goes by the same rows, and before replaced ones are removed.
@@ -4341,6 +4368,20 @@ export function startServer(
 
       case 'savedPrompts.remove':
         savedPrompts.remove(parseParams(method, params).id)
+        return {}
+
+      case 'memories.list':
+        return memories.list()
+
+      case 'memories.save':
+        return memories.save(parseParams(method, params))
+
+      case 'memories.remove':
+        memories.remove(parseParams(method, params).id)
+        return {}
+
+      case 'memories.setOn':
+        memories.setOn(parseParams(method, params).on)
         return {}
 
       case 'schedules.list':

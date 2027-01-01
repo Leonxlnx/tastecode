@@ -1,0 +1,70 @@
+/* The line in the chat that says something was kept in memory (chat/Remembered.tsx): one of the chat's
+   quiet lines, on the column's edge like the work it came of, with its two ways out at its end. Its
+   words keep clear of the sign where they take more than a line. */
+
+.yl-note.f-kept {
+  display: flex;
+  gap: 6px;
+  /* As high with its buttons as without them: pressing Undo moves nothing under it. */
+  line-height: 20px;
+  text-align: left;
+  /* It takes the keyboard from the Undo that went: nothing of it can be pressed then. */
+  outline: none;
+}
+
+.f-kept__sign {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+}
+
+.f-kept__sign > svg {
+  display: block;
+}
+
+/* What can be done stands behind a sentence of one line, and under a longer one at its left edge. */
+.f-kept__words {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 14px;
+  min-width: 0;
+}
+
+.f-kept__text {
+  color: var(--nd-text-2);
+}
+
+.f-kept__acts {
+  display: flex;
+  gap: 4px;
+  /* Their words are in line with the sentence's, not their fields. */
+  margin-left: -6px;
+  white-space: nowrap;
+}
+
+.f-kept__acts > button {
+  padding: 0 6px;
+  border-radius: calc(var(--yl-r-control) - 3px);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 20px var(--font-ui);
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
+}
+
+.f-kept__acts > button:hover {
+  background: rgb(var(--yl-fg) / 6%);
+  color: var(--nd-text);
+}
+
+.f-kept__acts > button:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
+}
+
+.f-kept__why {
+  flex-basis: 100%;
+  color: var(--yl-warn);
+}

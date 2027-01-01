@@ -386,6 +386,8 @@ export function ChatList({
   const [snoozedOpen, setSnoozedOpen] = useState(false)
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null)
   const [menuKeys, setMenuKeys] = useState(false)
+  /** The project's menu hangs from the three dots on its row, not from the row. */
+  const [menuDots, setMenuDots] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
   // A project being dragged to a new place: its copy under the pointer.
@@ -1216,8 +1218,16 @@ export function ChatList({
     setMenuPoint(point)
     setMenuProject(id)
     setLine(at)
+    setMenuDots(false)
     setMenuKeys(point === null)
     setMenu('project')
+  }
+
+  /** The same, from the three dots on the project's row. */
+  const openProjectDots = (id: string, dots: HTMLElement, fromKeys: boolean) => {
+    openProjectMenu(id, dots, dots, null)
+    setMenuDots(true)
+    setMenuKeys(fromKeys)
   }
 
   /** What a chat's project opens, pressed on the chat's row. */
@@ -1284,6 +1294,7 @@ export function ChatList({
     menuAnchor.current = button
     menuReturn.current = button
     setLine(at)
+    setMenuDots(false)
     setMenu('project')
   }
 
@@ -2362,7 +2373,16 @@ export function ChatList({
                     data-project={section.project.id}
                     data-dragged={lifted?.id === section.project.id || undefined}
                   >
-                    <div className="yl-cproj__row" data-flip={section.key}>
+                    <div
+                      className="yl-cproj__row"
+                      data-flip={section.key}
+                      data-menu={
+                        (menu === 'project' &&
+                          menuProject === section.project.id &&
+                          line === null) ||
+                        undefined
+                      }
+                    >
                       <button
                         className="yl-cproj"
                         aria-expanded={unfolded}
@@ -2450,6 +2470,26 @@ export function ChatList({
                             endProjectRename(section.project.id, name, keys)
                           }
                         />
+                      )}
+                      {/* What a right-click on the row opens, for who looks for it. */}
+                      {placeOf(section.project.id) && (
+                        <button
+                          className={`yl-crow__act yl-cproj__more${renamingProject === section.project.id && line === null ? ' f-sidebar-away' : ''}`}
+                          aria-label={`Options for ${section.project.name}`}
+                          aria-haspopup="dialog"
+                          aria-expanded={
+                            menu === 'project' &&
+                            menuProject === section.project.id &&
+                            line === null
+                          }
+                          onClick={(e) => {
+                            if (menu === 'project' && menuProject === section.project.id)
+                              return closeMenu(false)
+                            openProjectDots(section.project.id, e.currentTarget, e.detail === 0)
+                          }}
+                        >
+                          <DotsIcon />
+                        </button>
                       )}
                       <button
                         className={`yl-crow__act yl-cproj__new${renamingProject === section.project.id && line === null ? ' f-sidebar-away' : ''}`}
@@ -2792,7 +2832,7 @@ export function ChatList({
           anchor={menuAnchor}
           point={menuPoint}
           fromKeys={menuKeys}
-          iconMid={line === null ? undefined : LINE_ICON}
+          iconMid={line !== null ? LINE_ICON : menuDots ? MORE_ICON : undefined}
           onRename={renameProject}
           onLook={lookProject}
           onMove={() => moving()}

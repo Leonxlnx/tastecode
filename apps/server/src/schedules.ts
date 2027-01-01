@@ -388,6 +388,9 @@ export async function startScheduledRun(
   return thread.id
 }
 
+/** Begins the submission id of a schedule's prompt, which nobody typed when it is sent. */
+export const SCHEDULED_PREFIX = 'local:scheduled:'
+
 /** Send a prompt to a run's chat with nobody at the window: its first, or a later step's. */
 export async function sendScheduledPrompt(
   server: Pick<ScheduledRunServer, 'closing' | 'trackSubmission' | 'loadHistory' | 'submitTurn'>,
@@ -408,7 +411,7 @@ export async function sendScheduledPrompt(
       [],
       { model: settings.model, effort: settings.effort, serviceTier: settings.serviceTier },
       // The form the window's own messages have: without it the message has no restore point.
-      `local:${crypto.randomUUID()}`,
+      `${SCHEDULED_PREFIX}${crypto.randomUUID()}`,
       'unknown',
     )
   })

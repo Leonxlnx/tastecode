@@ -7,8 +7,8 @@
  * and the button that does it, on the same line where there is room.
  *
  * The keys are the same in all of them: Enter in a line goes on to what is still missing, and does it
- * once nothing is; in words that run on it begins a new line, and Ctrl or ⌘ Enter does it from
- * anywhere. Escape puts the form away; once something was written in it, it asks for a second press,
+ * once nothing is; in words that run on it begins a new line (not in those that are one sentence), and
+ * Ctrl or ⌘ Enter does it from anywhere. Escape puts the form away; once something was written in it, it asks for a second press,
  * with the keyboard on Cancel meanwhile.
  */
 import {
@@ -96,7 +96,10 @@ export function Form({
     if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.shiftKey || e.altKey) return
     // Menus are drawn elsewhere, but their keys come by here too.
     if (!(e.target as Element).closest('.f-form')) return
-    if (!(e.ctrlKey || e.metaKey) && !(e.target instanceof HTMLInputElement)) return
+    const line =
+      e.target instanceof HTMLInputElement ||
+      (e.target as HTMLElement).dataset['sentence'] !== undefined
+    if (!(e.ctrlKey || e.metaKey) && !line) return
     e.preventDefault()
     send()
   }
@@ -226,6 +229,9 @@ export function Title({
   )
 }
 
+/** What can't stand in one line: a break that was pasted, a tab. */
+const BREAKS = /\s*[\p{Cc}\p{Zl}\p{Zp}]+\s*/gu
+
 /** Words that run on (a prompt): as many lines as they take. */
 export function Text({
   label,
@@ -234,6 +240,8 @@ export function Text({
   max,
   focus,
   small,
+  sentence,
+  disabled,
   field: given,
   onChange,
 }: {
@@ -244,6 +252,9 @@ export function Text({
   focus?: boolean
   /** A further one in a form that has its main one. */
   small?: boolean
+  /** One sentence, however long: Enter does it, and a break in it is a space. */
+  sentence?: boolean
+  disabled?: boolean
   field?: RefObject<HTMLTextAreaElement | null>
   onChange: (value: string) => void
 }) {
@@ -257,11 +268,13 @@ export function Text({
       aria-label={label}
       rows={small ? 1 : 3}
       data-small={small || undefined}
+      data-sentence={sentence || undefined}
+      disabled={disabled}
       data-missing={value.trim() === '' || undefined}
       maxLength={max}
       value={value}
       placeholder={placeholder}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={(e) => onChange(sentence ? e.target.value.replace(BREAKS, ' ') : e.target.value)}
     />
   )
 }

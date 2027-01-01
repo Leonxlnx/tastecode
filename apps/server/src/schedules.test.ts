@@ -570,7 +570,7 @@ describe('starting a run', () => {
       trackSubmission: (_threadId, submit) => submit(),
       submitTurn: async (threadId, text, attachments, options, clientId, origin) => {
         ids.push(clientId)
-        const id = /^local:[0-9a-f-]{36}$/.test(clientId) ? 'fresh-id' : String(clientId)
+        const id = /^local:scheduled:[0-9a-f-]{36}$/.test(clientId) ? 'fresh-id' : String(clientId)
         calls.push(
           `submit ${threadId} ${text} ${attachments.length} ${JSON.stringify(options)} ${id} ${origin}`,
         )

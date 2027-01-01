@@ -9,6 +9,7 @@ import { Store } from './store.js'
 import {
   THREAD_DELETE_STEP_TABLES,
   THREAD_DELETE_TURN_BUDGET,
+  THREAD_OUTLIVING_TABLES,
   THREAD_ROW_TABLES,
   ThreadDeletes,
 } from './thread-deletes.js'
@@ -818,6 +819,10 @@ it('removes every table that names a chat, in the hide or in a step', () => {
   )
   raw.close()
   expect(naming.length).toBeGreaterThan(0)
-  const covered = new Set([...THREAD_ROW_TABLES, ...THREAD_DELETE_STEP_TABLES])
+  const covered = new Set<string>([
+    ...THREAD_ROW_TABLES,
+    ...THREAD_DELETE_STEP_TABLES,
+    ...THREAD_OUTLIVING_TABLES,
+  ])
   expect(naming.filter((table) => !covered.has(table))).toEqual([])
 })

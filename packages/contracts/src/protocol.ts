@@ -41,6 +41,7 @@ import {
   PhonePairingSchema,
   ProjectBrowseResultSchema,
 } from './phone.js'
+import { MemoriesSchema, MemorySchema } from './memories.js'
 import { SavedPromptSchema } from './saved-prompts.js'
 import { ScheduleSchema, ScheduleSetupSchema } from './schedules.js'
 import {
@@ -3817,6 +3818,24 @@ export const methods = {
     params: z.object({ id: z.string().min(1).max(64) }),
     result: z.object({}),
   },
+  /** What the person wants every agent to hold to, of every project, and whether it is on. */
+  'memories.list': {
+    params: z.object({}),
+    result: MemoriesSchema,
+  },
+  /** Keep a new one, or change the one `id` names: its words, and the project it holds for. */
+  'memories.save': {
+    params: MemorySchema.pick({ id: true, text: true, projectPath: true }).partial({ id: true }),
+    result: MemorySchema,
+  },
+  'memories.remove': {
+    params: MemorySchema.pick({ id: true }),
+    result: z.object({}),
+  },
+  'memories.setOn': {
+    params: MemoriesSchema.pick({ on: true }),
+    result: z.object({}),
+  },
   /** Every scheduled chat, of every project, with its next and last run. */
   'schedules.list': {
     params: z.object({}),
@@ -4106,6 +4125,8 @@ export const channels = {
   'simulator.opened': SimulatorOpenedEventSchema,
   /** A saved prompt was made, changed or removed: the whole list again. */
   'savedPrompts.changed': z.object({ prompts: z.array(SavedPromptSchema) }),
+  /** A memory was made, changed or removed, or all of them switched on or off: the whole list again. */
+  'memories.changed': MemoriesSchema,
   /** A schedule was made, changed, removed, or ran or was skipped: the whole list again. */
   'schedules.changed': z.object({ schedules: z.array(ScheduleSchema) }),
   ...themeChannels,

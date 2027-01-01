@@ -445,6 +445,7 @@ test('all push channels have an explicit phone decision', async () => {
     'simulator.changed',
     'simulator.opened',
     'themes.changed',
+    'memories.changed',
   ]
   expect([...PHONE_CHANNELS, ...denied].sort()).toEqual(Object.keys(channels).sort())
   for (const c of [...denied, 'unknown.event'])

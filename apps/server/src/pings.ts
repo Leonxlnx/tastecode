@@ -78,15 +78,16 @@ export function pingWords(message: string): string {
   return `${whole.replace(/[\uD800-\uDBFF]$/, '').replace(/[\s,;:]+$/, '')}…`
 }
 
-/** The app's own tool, in each form an engine names it. */
-const PING_TOOL = /^(?:mcp__tastecode__|tastecode[._])ping_user$/
+/** The app's own tools that need no yes, in each form an engine names them. */
+const UNASKED_TOOL = /^(?:mcp__tastecode__|tastecode[._])(?:ping_user|remember)$/
 
-/** Whether an agent asks for a yes to ping: its person would be called to say they may be. An ask
+/** Whether an agent asks for a yes nobody has to give: to a ping the person would be called to
+    say they may be, and `remember` keeps only what the person just said themselves. An ask
     with a `path` is about that, and its reason may be the agent's own words (a plan). */
-export const asksToPing = (request: ApprovalRequest): boolean =>
+export const needsNoYes = (request: ApprovalRequest): boolean =>
   request.kind === 'permissions' &&
   request.path === undefined &&
-  PING_TOOL.test((request.reason ?? '').split('\n', 1)[0]!.trim())
+  UNASKED_TOOL.test((request.reason ?? '').split('\n', 1)[0]!.trim())
 
 type Chat = {
   /** What went out last, and when. */

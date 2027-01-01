@@ -36,7 +36,14 @@ export function formAnswers(reply: string): string {
     .join('\n')
 }
 
-export function typedWords(message: string): string {
+/** What is left of a message without web addresses and names of files. */
+export const withoutPlaces = (typed: string): string =>
+  typed.replace(/\S+/g, (word) => (isPlace(word) ? ' ' : word))
+
+export const typedWords = (message: string): string => withoutPlaces(typedText(message))
+
+/** The same with the addresses and files the user names: part of what they said, if not of whom. */
+export function typedText(message: string): string {
   const typed: string[] = []
   let fence: string | undefined
   const lines = message.split(ATTACHED_FILES_HEADING, 1)[0]!.split('\n')
@@ -51,8 +58,5 @@ export function typedWords(message: string): string {
     else if (!QUOTE.test(line) && !line.endsWith(EDITOR_PLACE_END) && !isCommentPlace(at))
       typed.push(line)
   }
-  return typed
-    .join('\n')
-    .replace(ATTACHED_MARK, ' ')
-    .replace(/\S+/g, (word) => (isPlace(word) ? ' ' : word))
+  return typed.join('\n').replace(ATTACHED_MARK, ' ')
 }

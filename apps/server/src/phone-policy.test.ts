@@ -152,21 +152,20 @@ thread.untilChanged
   .trim()
   .split(/\s+/)
 const denied = `
-app.result attachments.saveVoice browser.result chatImport.scan chatImport.start chatImport.stop client.capabilities
-computerUse.setEnabled computerUse.status computerUse.stop connections.list connections.models
-connections.remove connections.setCredential connections.upsert feedback.preview
-feedback.status feedback.submit fleet.act fleet.status harnesses.list harnesses.remove
-harnesses.upsert harnesses.verify ownBrowser.set ownBrowser.status phone.cancelPairing phone.removeDevice phone.setEnabled
-phone.startPairing phone.status preview.captureResult providers.executablePaths
-providers.updateExecutablePath providers.watch pullRequests.setup
+app.result attachments.saveVoice browser.result chatImport.scan chatImport.start
+chatImport.stop client.capabilities computerUse.setEnabled computerUse.status computerUse.stop
+connections.list connections.models connections.remove connections.setCredential
+connections.upsert feedback.preview feedback.status feedback.submit fleet.act fleet.status
+harnesses.list harnesses.remove harnesses.upsert harnesses.verify memories.list memories.remove
+memories.save memories.setOn ownBrowser.set ownBrowser.status phone.cancelPairing
+phone.removeDevice phone.setEnabled phone.startPairing phone.status preview.captureResult
+providers.executablePaths providers.updateExecutablePath providers.watch pullRequests.setup
 schedules.webhook simulator.action simulator.close simulator.configure simulator.create
 simulator.detail simulator.hubAccess simulator.installAndroid simulator.list
 simulator.newOptions simulator.open simulator.remove simulator.shutdown simulator.state
 simulator.uninstallAndroidImage system.updateCheck themes.delete themes.duplicate themes.list
 themes.picture themes.save thread.close thread.prepare thread.questionWait thread.setQuestions
-usage.consumeReset usage.openLimitReset
-voice.cancel voice.status
-voice.transcribe
+usage.consumeReset usage.openLimitReset voice.cancel voice.status voice.transcribe
 `
   .trim()
   .split(/\s+/)

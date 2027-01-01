@@ -4248,7 +4248,8 @@ html[data-away] .yl-working {
   display: none;
 }
 
-.yl-cproj__new {
+.yl-cproj__new,
+.yl-cproj__more {
   position: absolute;
   top: 3px;
   right: 3px;
@@ -4257,15 +4258,31 @@ html[data-away] .yl-working {
   transition: opacity 120ms ease;
 }
 
-.yl-cproj__row:is(:hover, :has(:focus-visible)) .yl-cproj__room {
+.yl-cproj__more {
+  right: 25px;
+}
+
+.yl-cproj__row:is(:hover, [data-menu], :has(:focus-visible)) .yl-cproj__room {
   width: 18px;
 }
 
-.yl-cproj__row:is(:hover, :has(:focus-visible)) .yl-cproj__mark {
+.yl-cproj__row:is(:hover, [data-menu], :has(:focus-visible)):has(.yl-cproj__more) .yl-cproj__room {
+  width: 40px;
+}
+
+/* The + comes where the mark was; the dots beside it need room of their own. */
+.yl-cproj__row:is(:hover, [data-menu], :has(:focus-visible)):has(.yl-cproj__more)
+  .yl-cproj__mark
+  + .yl-cproj__room {
+  display: block;
+  width: 22px;
+}
+
+.yl-cproj__row:is(:hover, [data-menu], :has(:focus-visible)) .yl-cproj__mark {
   opacity: 0;
 }
 
-.yl-cproj__row:is(:hover, :has(:focus-visible)) .yl-cproj__new {
+.yl-cproj__row:is(:hover, [data-menu], :has(:focus-visible)) :is(.yl-cproj__new, .yl-cproj__more) {
   opacity: 1;
   pointer-events: auto;
 }

@@ -2025,6 +2025,19 @@ hidden; elsewhere, and where that window can't be had, in the main one. In his f
   when its words are gone; in a window under 500 px high the working line scrolls with the chat (it
   stood on the question of the card that waits).
 
+### `apps/ui/src`: Memory (2027-01-01)
+
+- `ChatList.tsx`, `styles/desktop.css`: a project's row has his three dots (`yl-crow__act
+yl-cproj__more`) before its plus, and both stand in the room the plus had alone
+  (`openProjectDots`, `data-menu`). Why: what a right-click opens was nowhere to be seen, and Memory
+  is found there.
+- `Settings.tsx`, `settings/SettingsSearch.tsx`: the page `memory` (ours, `settings/Memories.tsx`) in
+  Workspace after Agents, left out where the server keeps none.
+- `panel/Info.tsx`: one row at the end of its first part leads there (`.yl-info__to`,
+  `styles/features/info.css`, ours).
+- `chat/items.tsx`: `Notice` takes the chat it stands in and draws a line with `memory` by our
+  `chat/Remembered.tsx`; `chat/ChatView.tsx` and `panel/SideChat.tsx` pass it on.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

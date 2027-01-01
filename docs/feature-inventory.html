@@ -8822,6 +8822,64 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Every agent is told what you want remembered
+                <span class="ui ui-na" title="apps/server/src/memories.ts">server or adapter</span>
+                <span class="d"
+                  >Up to 20 short sentences for each project and 20 for every project. A chat gets
+                  them behind your next message, and again after a change or a compaction. Its agent
+                  keeps a new one only in your own words (remember), and the chat says so</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Memory in Settings, for every project and for each
+                <span class="ui ui-yes" title="settings/Memories.tsx">new UI</span>
+                <span class="d"
+                  >A switch for all of it, a line to add one sentence with where it holds, and the
+                  sentences under their project’s icon and name. One is changed or moved in place
+                  and removed with Undo. A folder that is gone is said. Off, nothing is added, and
+                  the rest still works. An older server has no such page</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >What was remembered is said in the chat, with Undo
+                <span class="ui ui-yes" title="chat/Remembered.tsx">new UI</span>
+                <span class="d"
+                  >One line that stays when the work folds, with a way to have the sentence hold in
+                  every project or only in this one. It says what is true now, also after a restart
+                  and after a change in Settings: undone or removed there, it is no longer
+                  remembered. What was refused says why</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Memory from a project’s menu and from a chat’s info
+                <span
+                  class="ui ui-yes"
+                  title="features/sidebar/ProjectMenu.tsx, ChatList.tsx, panel/Info.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >The menu opens by right-click and by three dots on the project’s row. Chat info
+                  says how many sentences hold in the chat. Both open the page at that project, with
+                  the line to add one set to it</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Commands under / in groups
                 <span class="ui ui-yes" title="features/composer">new UI</span>
                 <span class="d"

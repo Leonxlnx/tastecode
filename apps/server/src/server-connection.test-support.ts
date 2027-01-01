@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { vi, type Mock } from 'vitest'
+import type { Memory } from '@harness/contracts'
 import type { ServerOptions, WebSocketServer } from 'ws'
 import type { Store } from './store.js'
 
@@ -142,6 +143,30 @@ vi.mock('./store.js', () => ({
       return undefined
     }
     setSchedulesSnapshot() {}
+    #memories: Memory[] = []
+    #memoryOn = true
+    memories() {
+      return this.#memories
+    }
+    addMemory({ text, projectPath }: { text: string; projectPath?: string }) {
+      const memory = { id: this.#memories.length + 1, text, createdAt: 1, changedAt: 1 }
+      this.#memories.push({ ...memory, ...(projectPath ? { projectPath } : {}) })
+      return this.#memories.at(-1)
+    }
+    removeMemory(id: number) {
+      const before = this.#memories.length
+      this.#memories = this.#memories.filter((memory) => memory.id !== id)
+      return this.#memories.length < before
+    }
+    memoryOn() {
+      return this.#memoryOn
+    }
+    setMemoryOn(on: boolean) {
+      this.#memoryOn = on
+    }
+    project(folder: string) {
+      return state.projects.find(({ path }) => path === folder)
+    }
     worktrees() {
       return []
     }
@@ -613,6 +638,12 @@ vi.mock('./runtime-loader.js', () => ({
   },
 }))
 vi.mock('./provider-history.js', () => ({
+  ProjectFolders: class {
+    project() {
+      return undefined
+    }
+  },
+  folderKey: (folder: string) => folder,
   withOpenTurn: <T extends { event: { type: string; turnId?: string } }>(
     events: T[],
     turnId: string | undefined,

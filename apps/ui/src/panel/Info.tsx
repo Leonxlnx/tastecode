@@ -14,6 +14,8 @@ import { useRepo } from '../features/git/where'
 import { inFolder, openFileLink } from '../features/links/open'
 import { LimitBars } from '../features/usage/LimitBar'
 import { InfoAccount } from '../features/accounts/InfoAccount'
+import { MemoryIcon } from '../features/memories/MemoryIcon'
+import { showMemoryOf, useHasMemory, useHeldIn } from '../features/memories/memories'
 import { useLimitDisplay } from '../features/usage/limitDisplay'
 import {
   COMMIT,
@@ -34,6 +36,7 @@ import { dayAndTime } from '../when'
 import { PERMISSIONS } from '../places'
 import { ProviderLogo } from '../ProviderLogo'
 import type { PaneProps } from '../RightPanel'
+import { GoSign } from '../settings/parts'
 import { Fold, FoldEach } from '../Fold'
 import { Empty } from './parts'
 import { baseName, dirName, shortPath } from '../paths'
@@ -64,6 +67,27 @@ function Row({ name, title, children }: { name: string; title?: string; children
       <span className="yl-info__key">{name}</span>
       <span className="yl-info__value">{children}</span>
     </div>
+  )
+}
+
+/** How many sentences this chat's agent is told (features/memories), and the way to them. */
+function MemoryRow({ project }: { project: string }) {
+  const held = useHeldIn(project)
+  return (
+    <button
+      type="button"
+      className="yl-info__row yl-info__to yl-hov"
+      onClick={() => showMemoryOf(project || undefined)}
+    >
+      <span className="yl-info__key">
+        <MemoryIcon size={14} />
+        Memory
+      </span>
+      <span className="yl-info__value">
+        {held === null ? 'Off' : held || 'None yet'}
+        <GoSign />
+      </span>
+    </button>
   )
 }
 
@@ -162,6 +186,7 @@ export function InfoPane({ open }: PaneProps) {
   const now = useNow()
   const tint = useTint()
   const [all, setAll] = useState<string | null>(null)
+  const memory = useHasMemory()
   const folder = chat ? chatFolder(chat) : null
   // A folder git doesn't know has nothing to commit to: the two ways are left out there.
   const repo = useRepo(info?.files.length ? folder : null, 0)
@@ -229,6 +254,7 @@ export function InfoPane({ open }: PaneProps) {
           <Row name="Model">{model || 'Its default'}</Row>
           {effort && <Row name="Effort">{effort}</Row>}
           <Row name="Mode">{mode?.label ?? info.setup.mode}</Row>
+          {memory && <MemoryRow project={chat.cwd} />}
         </Part>
 
         <Part title="Where">

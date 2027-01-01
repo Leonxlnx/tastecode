@@ -1,3 +1,5 @@
+import type { Memory } from './memories-extra'
+
 /**
  * What a chat's agent can't do here, told with the chat (`ChatInfo.can`), so a control whose
  * feature isn't there stays away instead of doing nothing. Only `false` hides: a flag that's
@@ -40,6 +42,8 @@ export type ChatInfoExtras = {
 export type ChatNoticeExtras = {
   /** The chat moved to this account of its agent; the line names it (`text` alone does not). */
   account?: { agent: string; id: string }
+  /** It says that this was kept in memory, as it was then (`text` says the same in words). */
+  memory?: Memory
 }
 
 /** What a question carries beyond the designer's fields. */

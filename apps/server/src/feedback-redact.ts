@@ -74,6 +74,35 @@ function redactSecrets(text: string, counter: Counter): string {
   )
 }
 
+/** `bearer` with what looks like its value: "use bearer tokens" names none. */
+const BEARER_VALUE = /(?<![A-Za-z0-9_])bearer\s+(?=\S*\d)\S{8,}/i
+/** "The password is hunter2", "Passwort: hunter2": the value is the next word, with a digit. */
+const SAID_SECRET =
+  /(?<!\p{L})(?:(?:password|passwort|kennwort|passwd|pwd|passphrase|secret|api[ _-]?key|mot de passe|contraseña|senha)(?:(?:\s+\S+){0,3}?\s+(?:is|ist|lautet|est|es)\s+|\s*[:=]\s*)(?=\S*\d)|(?:passwort|kennwort|pwd)[:=](?=\S)|token(?:\s+\S+){0,3}?\s+(?:is|ist|lautet)\s+(?=\S*\d)(?=\S*\p{L}))\S{4,}/iu
+/** "My PIN is 4821", but not "pin React, it is 18.2". */
+const SAID_PIN =
+  /(?<!\p{L})pin(?:(?:\s+\S+){0,3}?\s+(?:is|ist|lautet)\s+|\s*[:=]\s*)\d{4,8}(?![\d.]*\d)/iu
+/** A run of letters and digits with no word in it, at least three of them digits. */
+const MIXED_RUN = /(?<![A-Za-z0-9])(?=(?:[A-Za-z]*\d){3})(?=\d*[A-Za-z])[A-Za-z0-9]{24,}/
+
+/**
+ * Whether a short text seems to hold a key or a password. Stricter than what is taken out of
+ * feedback: a sentence an agent is told again and again must not carry one at all.
+ */
+export function holdsSecret(text: string): boolean {
+  return [
+    PRIVATE_KEY,
+    STANDALONE_SECRET,
+    URL_CREDENTIAL,
+    BASIC_AUTH_SECRET,
+    KEYED_SECRET,
+    BEARER_VALUE,
+    SAID_SECRET,
+    SAID_PIN,
+    MIXED_RUN,
+  ].some((pattern) => text.search(pattern) >= 0)
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

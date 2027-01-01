@@ -3,6 +3,7 @@
  * a scripted agent that answers a message as the real server would push it. Loaded only by a
  * build that asks for it (`VITE_ENGINE_TRANSPORT=demo`), to try the engine with no server.
  */
+import { DEMO_KEPT, type DemoKept } from '../lib/demo/demo-memories.js'
 import { DEMO_CHATS, type DemoChats } from '../lib/demo/demo-server.js'
 import { DemoTransport } from '../lib/demo/demo-transport.js'
 import type { Transport } from './dev'
@@ -30,13 +31,22 @@ const chats = (): DemoChats | undefined => {
   return DEMO_CHATS.find((one) => one === asked)
 }
 
+/** `?memories=<which>` in the address: the sandbox remembers nothing yet, or as much as it can. */
+const memories = (): DemoKept | undefined => {
+  if (typeof location === 'undefined') return undefined
+  const asked = new URLSearchParams(location.search).get('memories')
+  return DEMO_KEPT.find((one) => one === asked)
+}
+
 export const demoTransport = (): Transport => {
   const minutes = limitMinutes()
   const which = chats()
   const many = accounts()
+  const kept = memories()
   return new DemoTransport({
     ...(minutes === undefined ? {} : { usageResetMs: minutes * 60_000 }),
     ...(which ? { chats: which } : {}),
     ...(many === undefined ? {} : { accounts: many }),
+    ...(kept ? { memories: kept } : {}),
   })
 }
