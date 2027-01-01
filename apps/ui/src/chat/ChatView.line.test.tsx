@@ -222,22 +222,28 @@ describe('where the working line stands', () => {
         [...page.querySelectorAll('.yl-say')]
           .filter((el) => !el.closest('.yl-acc:not([data-open])'))
           .map((el) => el.getAttribute('data-item'))
+      const did = () => page.querySelector<HTMLElement>('.yl-now__did')
       const head = () => page.querySelector<HTMLElement>('.yl-work__head')
       await history([asked('u1', 'Fix it'), said('x1', 'The rows.'), step('t1')])
       await draw()
-      expect(head()).toBeNull()
+      // Nothing has folded: no steps, and the line is no button.
+      expect(page.querySelector('.yl-now')!.querySelector('button')).toBeNull()
       await event({ item: said('x2', 'The headers.') }, { item: step('t2') })
       await event({ item: said('x3', 'The foot', true) })
       // Folds up in front of the reader: still there for a moment, then gone.
       await pass(20)
-      expect(head()?.textContent).toBe('Earlier · 2 steps')
+      expect(did()?.textContent).toBe('· 2 steps')
+      expect(head()).toBeNull()
       expect(inSight()).toEqual(['x1', 'x2', 'x3'])
       await pass(500)
       expect(inSight()).toEqual(['x3'])
       expect(rows()).toEqual(['u1', 'line', 'work', 'x3'])
-      await act(() => head()!.click())
+      expect(did()!.getAttribute('aria-expanded')).toBe('false')
+      await act(() => did()!.click())
+      expect(did()!.getAttribute('aria-expanded')).toBe('true')
       expect(inSight()).toEqual(['x1', 'x2', 'x3'])
-      await act(() => head()!.click())
+      await act(() => did()!.click())
+      expect(inSight()).toEqual(['x3'])
       // It ends well: "Worked for" opens to all of it.
       await event({ item: said('x3', 'The footer.') }, { item: ended() })
       await state('idle')
@@ -271,7 +277,7 @@ describe('where the working line stands', () => {
       await event(...parts(4).map((item) => ({ item })))
       await act(async () => void (await new Promise((done) => setTimeout(done, 500))))
       expect(rows()).toEqual(['u0', 'line', 'work', 'w3', 'steps'])
-      expect(page.querySelector('.yl-work__head')?.textContent).toBe('Earlier · 5 steps')
+      expect(page.querySelector('.yl-now__did')?.textContent).toBe('· 5 steps')
       await event({ item: said('w', 'Done.') }, { item: { ...ended('turn:t1'), ms: 60_000 } })
       await state('idle')
       expect(rows()).toEqual(['u0', 'work', 'w', 'turn'])
@@ -283,8 +289,7 @@ describe('where the working line stands', () => {
       await history([...before, went, ...parts(300)])
       await draw()
       expect(rows()).toEqual(['u0', 'line', 'work', 'w299', 'steps'])
-      const heads = [...page.querySelectorAll('.yl-work__head')]
-      expect(heads.at(-1)!.textContent).toBe('Earlier · 300 steps')
+      expect(page.querySelector('.yl-now__did')!.textContent).toBe('· 300 steps')
       // Nothing of it stands there first to fold up in front of the reader.
       expect(page.querySelector('.yl-work__stood')).toBeNull()
     })
@@ -435,8 +440,9 @@ describe('where the working line stands', () => {
       await history([asked('u1', 'Fix it'), ...stretches(0, 4)])
       await draw()
       await pass(500)
-      expect(heads()[0]!.textContent).toBe('Earlier · 3 steps')
-      await act(() => heads()[0]!.click())
+      const did = page.querySelector<HTMLElement>('.yl-now__did')!
+      expect(did.textContent).toBe('· 3 steps')
+      await act(() => did.click())
       const had = ['x0', 'x1', 'x2', 'x3']
       expect(inSight()).toEqual(had)
       view.reading = true

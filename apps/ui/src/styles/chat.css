@@ -2393,7 +2393,8 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* A compaction (Compacting.tsx): one of the lines of the work, on the column's edge like them. It
    keeps its line from the moment it runs until it says how it went; the words come in where the
-   others stood. Only while it runs has it a mark, in the margin as the working line has. */
+   others stood. Only while it runs has it a mark, in the chat hung into the margin as the working
+   line's is; the panel has no room there. */
 .yl-compact {
   position: relative;
   display: flex;
@@ -2411,14 +2412,18 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-compact__mark {
-  position: absolute;
-  top: 50%;
-  left: -24px;
   display: grid;
+  flex: none;
   place-items: center;
   width: 16px;
   height: 16px;
   color: var(--nd-text);
+}
+
+.yl-thread__col .yl-compact__mark {
+  position: absolute;
+  top: 50%;
+  left: -24px;
   translate: 0 -50%;
 }
 

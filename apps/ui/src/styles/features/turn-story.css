@@ -46,7 +46,19 @@
 .yl-now__did::before {
   content: '';
   position: absolute;
-  inset: 0;
+  inset: 0 -8px 0 16px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+/* The focus is on the line, as on that one. */
+.yl-thread .yl-now__did:focus-visible {
+  outline: none;
+}
+
+.yl-now__did:focus-visible::before {
+  outline: 2px solid var(--nd-accent);
+  outline-offset: -2px;
 }
 
 .yl-now__did > .yl-tl__chev {

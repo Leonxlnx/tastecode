@@ -365,6 +365,28 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('goes up from the end to what was opened, and follows again once that is closed', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    follower.hold(true)
+    // The first step of the way up is no way from the end yet; what opens comes in meanwhile.
+    size.top = 490
+    box.dispatchEvent(new Event('scroll'))
+    size.tall = 1600
+    layout()
+    for (let i = 0; i < 40; i++) frame()
+    expect(size.top).toBe(490)
+    // Closed again, the end is where the view is.
+    size.tall = 990
+    layout()
+    for (let i = 0; i < 4; i++) frame()
+    size.tall = 1010
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(510)
+    follower.stop()
+  })
+
   it('stays at the end when a card is measured at its shorter height before it walks there', () => {
     const { box, inner, size } = scroller(1000, 500)
     const follower = followEnd(box, inner)

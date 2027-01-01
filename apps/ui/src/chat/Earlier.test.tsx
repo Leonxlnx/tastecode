@@ -12,7 +12,8 @@ vi.mock('./follow', async (original) => ({
   gliding: () => view.glides,
 }))
 
-const { Earlier, useSight } = await import('./Earlier')
+const { Earlier, leadToLine, useSight } = await import('./Earlier')
+const { Folds } = await import('./folds')
 
 let root: Root
 let page: HTMLDivElement
@@ -65,29 +66,51 @@ describe('where the newest stretches of a running turn begin', () => {
   })
 })
 
-describe('the line over the earlier work of a running turn', () => {
+describe('the earlier work of a running turn, under the working line', () => {
+  const opened = new Set<string>()
+  beforeEach(() => opened.clear())
   const rows = (count: number, prefix: string) =>
     Array.from({ length: count }, (_, n) => <p key={n}>{`${prefix}${n}`}</p>)
   const show = (count: number, gather: boolean) =>
     act(() =>
       root.render(
-        <Earlier id="work:t1" steps={count} gather={gather} stood={rows(count, 'stood ')}>
-          {rows(count, 'small ')}
-        </Earlier>,
+        <Folds value={{ opened: new Set(opened), set: () => {} }}>
+          <Earlier id="work:t1" gather={gather} stood={rows(count, 'stood ')}>
+            {rows(count, 'small ')}
+          </Earlier>
+        </Folds>,
       ),
     )
   const said = () => [...page.querySelectorAll('p')].map((row) => row.textContent)
 
   it('folds what leaves in front of the reader, and only that', async () => {
     await show(2, false)
-    expect(page.querySelector('button')?.textContent).toBe('Earlier · 2 steps')
+    // No line of its own: the working line says the steps, and opens it.
+    expect(page.querySelector('button')).toBeNull()
     expect(said()).toEqual([])
     await show(3, true)
     expect(said()).toEqual(['stood 2'])
     await pass(400)
     expect(said()).toEqual([])
-    await act(() => page.querySelector('button')!.click())
+    opened.add('work:t1')
+    await show(3, true)
     expect(said()).toEqual(['small 0', 'small 1', 'small 2'])
+  })
+
+  it('has a line of its own where no working line stands over it', async () => {
+    await act(() =>
+      root.render(
+        <Earlier id="work:t2" head="Worked for 5m 2s · 2 steps" gather={false} stood={[]}>
+          {rows(2, 'small ')}
+        </Earlier>,
+      ),
+    )
+    const head = page.querySelector('button')!
+    expect(head.textContent).toBe('Worked for 5m 2s · 2 steps')
+    expect(head.getAttribute('aria-expanded')).toBe('false')
+    await act(() => head.click())
+    expect(head.getAttribute('aria-expanded')).toBe('true')
+    expect(said()).toEqual(['small 0', 'small 1'])
   })
 
   it('stays shut as rows from before those it has come in', async () => {
@@ -95,7 +118,7 @@ describe('the line over the earlier work of a running turn', () => {
       const rows = names.map((name) => <p key={name}>{name}</p>)
       return act(() =>
         root.render(
-          <Earlier id="work:u1" steps={9} gather={false} stood={rows}>
+          <Earlier id="work:u1" gather={false} stood={rows}>
             {rows}
           </Earlier>,
         ),
@@ -108,5 +131,48 @@ describe('the line over the earlier work of a running turn', () => {
     // One that leaves meanwhile is the only one that folds.
     await of('a', 'b', 'c', 'd', 'e')
     expect(said()).toEqual(['e'])
+  })
+})
+
+describe('the working line pressed while it sticks to the top', () => {
+  /** A column in a view of 500 px: the line's own place is 200 px down, and it sticks at 10. */
+  function stuckAt(top: number) {
+    const box = document.createElement('div')
+    box.innerHTML = '<main><div><p></p><section></section></div></main>'
+    page.append(box)
+    const [line, under] = [box.querySelector('p')!, box.querySelector('section')!]
+    box.scrollTop = top
+    const rect = (top: number) => ({ top, bottom: top + 28 }) as DOMRect
+    line.getBoundingClientRect = () => rect(Math.max(10, 200 - box.scrollTop))
+    under.getBoundingClientRect = () => rect(228 - box.scrollTop)
+    return { box, line }
+  }
+
+  it('has the view go up to where the line stands, step by step', async () => {
+    const { box, line } = stuckAt(5000)
+    leadToLine(box, line)
+    expect(box.scrollTop).toBe(5000)
+    await pass(100)
+    expect(box.scrollTop).toBeLessThan(5000)
+    expect(box.scrollTop).toBeGreaterThan(190)
+    await pass(400)
+    expect(box.scrollTop).toBe(190)
+  })
+
+  it('leaves the view where the line is in its place', async () => {
+    const { box, line } = stuckAt(120)
+    leadToLine(box, line)
+    await pass(400)
+    expect(box.scrollTop).toBe(120)
+  })
+
+  it('gives way to your own scrolling', async () => {
+    const { box, line } = stuckAt(5000)
+    leadToLine(box, line)
+    await pass(60)
+    window.dispatchEvent(new Event('wheel'))
+    const now = box.scrollTop
+    await pass(400)
+    expect(box.scrollTop).toBe(now)
   })
 })

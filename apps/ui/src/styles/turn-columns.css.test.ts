@@ -17,13 +17,41 @@ describe('the rows of a turn under way', () => {
     expect(hung.map((rule) => rule[1])).toEqual(['.yl-thread__now > .yl-now'])
     // What it is hung out by, it has again on the other side.
     expect(story).toMatch(/margin-left: -24px;\s*max-width: calc\(100% \+ 24px\);/)
-    expect(/\n\.yl-now \{([^}]*)\}/.exec(css)?.[1]).toMatch(/gap: 8px;/)
     expect(/\n\.yl-now__mark \{([^}]*)\}/.exec(css)?.[1]).toMatch(/width: 16px;/)
+    expect(story).toMatch(/\.yl-thread__now > \.yl-now \{\s*column-gap: 4px;/)
+    expect(story).toMatch(/\.yl-thread__now \.yl-now__mark \{\s*margin-right: 4px;/)
+    // So has a compaction while it runs, out of its words' way.
+    expect(/\n\.yl-thread__col \.yl-compact__mark \{([^}]*)\}/.exec(css)?.[1]).toMatch(
+      /left: -24px;/,
+    )
     // What opens under a line starts under its words, and a row's own words 8 px in, which the
     // box of the steps takes back.
-    expect(/\n\.yl-steps \{([^}]*)\}/.exec(css)?.[1]).toContain('margin: -2px -8px;')
+    expect(/\n\.yl-steps \{([^}]*)\}/.exec(css)?.[1]).toMatch(/margin: calc\([^;]*\) -8px\s/)
     for (const part of ['.yl-tl__out', '.yl-tl__full', '.yl-tl__says', '.yl-tl__thought'])
       expect(css.split(`\n${part} {`)[1]?.split('}')[0], part).toContain('var(--yl-tl-in, 8px)')
+  })
+
+  it('stand as far from each other, whatever they are', () => {
+    const story = read('features/turn-story.css')
+    const rule = (from: string, name: string) => from.split(`\n${name} {`)[1]?.split('}')[0] ?? ''
+    const px = (body: string, what: string) =>
+      Number(new RegExp(`${what}: (\\d+)px;`).exec(body)?.[1])
+    const line = px(rule(css, '.yl-tl__row'), 'height')
+    for (const other of ['.yl-thread__now > .yl-now', '.yl-compact'])
+      expect(rule(css, other), other).toMatch(new RegExp(`height: ${line}px;`))
+    // In the column and in an opened turn: between two lines of a stretch there is as much as
+    // between two lines of their own, which take some of the gap back on both sides.
+    const column = rule(css, '.yl-thread__col')
+    const inward = px(column, '--yl-line-in')
+    expect(px(column, '--yl-line-gap')).toBe(px(column, '\\n  gap') - 2 * inward)
+    const body = rule(story, '.yl-work__body')
+    expect(px(body, '--yl-line-gap')).toBe(px(body, '\\n  gap') - 2 * inward)
+    for (const own of ['.yl-thread__now', '.yl-work', '.yl-compact'])
+      expect(rule(css, own), own).toMatch(/margin: calc\(0px - var\(--yl-line-in, 2px\)\)/)
+    // What opens under the working line begins at its edge, and takes no room while it is empty.
+    expect(rule(css, '.yl-work[data-under]')).toContain(
+      `margin-top: calc(var(--yl-line-in, 2px) - ${px(column, '\\n  gap')}px);`,
+    )
   })
 
   it('stand on the edge of the text in the panel, too', () => {
