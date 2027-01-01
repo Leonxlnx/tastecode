@@ -29,6 +29,7 @@ vi.mock('./features/mcp/store', () => did)
 vi.mock('./settingsAsk', () => ({ askSettings: did.askSettings }))
 
 const { useResourceMenu } = await import('./ResourceMenu')
+const { lookOf, usePicks } = await import('./features/composer/picks')
 
 const item = (token: string, extra: Partial<ResourceItem> = {}): ResourceItem => ({
   id: token.slice(1),
@@ -188,6 +189,38 @@ describe('$', () => {
     await type('$rel')
     await press('Enter')
     expect(field().textContent).toBe('$release ')
+  })
+
+  it('lets two boxes know a skill of one name by different descriptions', async () => {
+    const box = { current: null }
+    /** As the chat box, drawn again whenever more names are known. */
+    function Chat({ cwd, about }: { cwd: string; about: string }) {
+      usePicks()
+      const commands: ChatCommand[] = [{ name: 'ship', description: about, skill: true }]
+      const place = () => document.createRange()
+      useResourceMenu({ field: box, form: box, cwd, agent: 'claude', commands, place })
+      return null
+    }
+    const draw = (one: [string, string], other: [string, string]) =>
+      act(async () =>
+        root.render([one, other].map(([cwd, about], at) => <Chat key={at} {...{ cwd, about }} />)),
+      )
+    const about = (cwd: string) => lookOf('$ship', { cwd, agent: 'claude', account: '' })?.about
+    await draw(['E:/shop', 'Ships the shop'], ['E:/site', 'Ships the site'])
+    expect([about('E:/shop'), about('E:/site')]).toEqual(['Ships the shop', 'Ships the site'])
+    // In one project, while one of them still has the words from before they were changed.
+    await draw(['E:/shop', 'Ships the shop'], ['E:/shop', 'Ships it all'])
+    expect(about('E:/shop')).toBe('Ships it all')
+  })
+
+  it('goes on over a name that begins with another, and closes where a sentence ends', async () => {
+    lists.skills = [item('$pdf'), item('$pdf-tools')]
+    await type('$pdf-')
+    expect(rows()).toEqual(['pdf-tools'])
+    await type('$pdf.')
+    expect(sheet()).toBeNull()
+    await type('$pfd.')
+    expect(sheet()!.textContent).toContain('No skill or MCP server by that name')
   })
 
   it('leaves a typed @ to the files', async () => {

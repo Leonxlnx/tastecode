@@ -23,7 +23,7 @@ import { SlashMenu, type MenuKind, type MenuRow } from './SlashMenu'
 import { askResources, useResources } from './features/composer/resources'
 import { foldOf, GROUPS, pickRows, restText, triggerAt, type Row } from './features/composer/match'
 import { learn, markFor, usedLately } from './features/composer/picks'
-import { tokenFor, tokensIn } from './features/composer/tokens'
+import { spellings, tokenFor, tokensIn } from './features/composer/tokens'
 import { insertPick } from './features/composer/pick-chip'
 import { keepAgent, openPage, serverDo } from './features/mcp/store'
 import { MoreIcon, PlugIcon, PlusIcon, RunningIcon, ToolIcon } from './icons'
@@ -116,8 +116,13 @@ export function useResourceMenu({
         typing.lately,
       )
     : []
-  const open = typing !== null && shut !== typing.query
   const query = typing?.query ?? ''
+  // "Use $pdf.": the sentence ended, not a name nobody has.
+  const ended =
+    rows.length === 0 &&
+    /[.:]$/.test(query) &&
+    spellings(`$${query}`).some((token) => [...listed, ...also].some((one) => one.token === token))
+  const open = typing !== null && shut !== typing.query && !ended
   const rest = restText(query, cwd, skills, servers, rows.length)
   // Nothing there at all, and nothing still coming.
   const bare = rows.length === 0 && !query && !rest
@@ -189,10 +194,16 @@ export function useResourceMenu({
         }),
   }
 
+  // Told once for each change of them. Another box may describe the same name otherwise (another
+  // project, or a list it read a moment earlier): two that answered each other would never end.
+  const named = useRef('')
   useEffect(() => {
-    if (also.length > 0)
-      learn({ cwd: cwd ?? '', agent, account, kind: 'skills', items: also }, true)
-  })
+    if (also.length === 0) return
+    const now = JSON.stringify([cwd, agent, account, also])
+    if (named.current === now) return
+    named.current = now
+    learn({ cwd: cwd ?? '', agent, account, kind: 'skills', items: also }, true)
+  }, [also, cwd, agent, account])
 
   const ask = (again = false) => {
     askResources('skills', cwd ?? '', agent, account, again)

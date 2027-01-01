@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { wordsOfBox } from '../drafts/kept'
 import { selectionIn } from '../../message'
 import { isInserting } from './insert'
-import { drawPicks, dropPicks, putInWhole } from './pick-chip'
+import { afterHistory, drawPicks, dropPicks, putInWhole } from './pick-chip'
 import { isRead, picksIn, usePicks } from './picks'
 import { askResources } from './resources'
 import { tokensIn } from './tokens'
@@ -72,6 +72,28 @@ export function useBoxPicks({
       clearTimeout(wait)
     }
   }, [field, key, known, cwd, agent, account])
+
+  // Undo and Redo (afterHistory) say what they did to the chips only by those there before.
+  useEffect(() => {
+    const box = field.current
+    if (!box) return
+    let before: Element[] = []
+    const isStep = (type: string) => type === 'historyUndo' || type === 'historyRedo'
+    const onBefore = ({ inputType }: InputEvent) => {
+      if (isStep(inputType)) before = [...box.querySelectorAll('.yl-inline')]
+    }
+    const onInput = (e: Event) => {
+      const { inputType } = e as InputEvent
+      if (isStep(inputType)) afterHistory(box, inputType, before)
+      before = []
+    }
+    box.addEventListener('beforeinput', onBefore)
+    box.addEventListener('input', onInput)
+    return () => {
+      box.removeEventListener('beforeinput', onBefore)
+      box.removeEventListener('input', onInput)
+    }
+  }, [field])
 
   // A draft from before a restart, or words pasted in, may name something nobody has listed
   // since. So may a chip drawn by what its name is elsewhere.

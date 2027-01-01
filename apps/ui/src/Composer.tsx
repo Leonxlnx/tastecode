@@ -1129,6 +1129,10 @@ export function Composer({
     setIn([mentionFor(joinPath(root, relative), relative)], selectionIn(box))
   }
 
+  /** The chips on their way out. A key pressed meanwhile first takes them out at once: what it
+      types goes where they stood, not behind them. */
+  const chipsLeaving = useRef(new Set<() => void>())
+
   const takeOut = async (chip: HTMLElement) => {
     const box = field.current
     if (!box || chip.dataset['leaving'] !== undefined) return
@@ -1145,10 +1149,16 @@ export function Composer({
       gone.setStart(prev, prev.length - 1)
       beside.before = widthOf(prev, prev.length - 1)
     }
+    const out = () => {
+      // The box may hold another chat's words by now.
+      if (!chipsLeaving.current.delete(out) || !box.contains(chip)) return
+      box.focus({ preventScroll: true })
+      caretAt(gone)
+      document.execCommand('delete')
+    }
+    chipsLeaving.current.add(out)
     const motion = await foldOut(chip, beside)
-    box.focus({ preventScroll: true })
-    caretAt(gone)
-    document.execCommand('delete')
+    out()
     motion?.cancel()
     delete chip.dataset['leaving']
     delete chip.dataset['moving']
@@ -1789,6 +1799,7 @@ export function Composer({
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return
+              for (const out of [...chipsLeaving.current]) out()
               // Before the menus: a message put back that starts with a command, or ends in a file's
               // name, opens one, and the keys then went through that instead of on through what was said.
               const steps = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0
