@@ -46,7 +46,7 @@ function Workflows({ state }: { state: FleetState }) {
           <Fold>
             {state.workflows.length === 0 && none && (
               <p className="yl-set__loading">
-                Your devices offer nothing to run yet. Share a check or an agent on one of them.
+                Your computers offer nothing to run yet. Share a check or an agent on one of them.
               </p>
             )}
           </Fold>

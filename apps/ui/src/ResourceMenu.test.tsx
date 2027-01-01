@@ -94,7 +94,7 @@ beforeEach(async () => {
   did.serverDo.mockResolvedValue({ ok: true })
   lists.skills = [item('$tidy'), item('$pdf')]
   lists.servers = [
-    item('@linear', { off: 'Needs sign-in', fix: 'signIn' }),
+    item('@linear', { off: 'Not signed in', fix: 'signIn' }),
     item('@github', { name: 'GitHub' }),
   ]
   shell = document.createElement('div')
@@ -146,7 +146,7 @@ describe('$', () => {
     await type('use $')
     expect(headings()).toEqual(['Skills', 'MCP servers'])
     expect(rows()).toEqual(['tidy', 'pdf', 'GitHub', 'linear'])
-    expect(row('linear').textContent).toContain('Needs sign-in')
+    expect(row('linear').textContent).toContain('Not signed in')
     expect(asked.mock.calls.map(([kind]) => kind)).toEqual(['skills', 'servers'])
   })
 
@@ -279,6 +279,21 @@ describe('one that can’t be used', () => {
     expect(row('linear').textContent).toContain('Sign in on the page that opened')
   })
 
+  it('says that the sign-in failed, not to go on with it, and takes another try', async () => {
+    did.serverDo.mockResolvedValue({ ok: true, url: 'https://linear.app/sign-in' })
+    await type('$lin')
+    await press('Enter')
+    lists.servers = [item('@linear', { off: 'Sign-in failed', fix: 'signIn' })]
+    await act(async () => root.render(<Box />))
+    expect(row('linear').textContent).toContain('Sign-in failed')
+    expect(row('linear').textContent).not.toContain('page that opened')
+    let answer: (done: object) => void = () => {}
+    did.serverDo.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    await press('Enter')
+    expect(row('linear').textContent).toContain('Opening its page')
+    await act(async () => answer({ ok: true }))
+  })
+
   it('says what went wrong with the step', async () => {
     did.serverDo.mockResolvedValue({ ok: false, error: 'It took too long' })
     await type('$lin')
@@ -287,10 +302,10 @@ describe('one that can’t be used', () => {
   })
 
   it('opens its page in Settings where nothing can be done from here', async () => {
-    lists.skills = [item('$old', { off: 'Turned off' })]
+    lists.skills = [item('$old', { off: 'Off' })]
     await type('$old')
     await press('Enter')
-    expect(did.askSettings).toHaveBeenCalledWith('skills')
+    expect(did.askSettings).toHaveBeenCalledWith('skills', false)
     expect(did.serverDo).not.toHaveBeenCalled()
   })
 
@@ -312,6 +327,7 @@ describe('with nothing to list', () => {
     await press('ArrowDown')
     await press('Enter')
     expect(did.keepAgent).toHaveBeenCalledWith('claude')
-    expect(did.askSettings).toHaveBeenCalledWith('connections')
+    // With its form open: "Add" was pressed already.
+    expect(did.askSettings).toHaveBeenCalledWith('connections', true)
   })
 })

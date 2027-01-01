@@ -24,7 +24,7 @@ syntax-host start --allow-control --background --invite
 ```
 
 The host prints its address and a private code. In Syntax on your desktop, open
-**Settings → Devices → Link to a device** and paste the code. It works once and expires
+**Settings → Devices → Enter a code from another computer** and paste the code. It works once and expires
 in ten minutes. Keep it out of tickets and logs. To issue a new one, run `syntax-host invite`.
 
 ## Run work

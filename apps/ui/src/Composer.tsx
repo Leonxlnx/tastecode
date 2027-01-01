@@ -129,7 +129,15 @@ import { boxes, isForgotten, useKeptDraft, wordsOfBox } from './features/drafts/
 import { firstRunUp } from './pages/focusReturn'
 import { host } from './host'
 import { joinPath } from './paths'
-import { BranchIcon, NoFolderIcon, PlusIcon, QuestionIcon, SendIcon, StopIcon } from './icons'
+import {
+  BranchIcon,
+  NoFolderIcon,
+  PlusIcon,
+  ProfileIcon,
+  QuestionIcon,
+  SendIcon,
+  StopIcon,
+} from './icons'
 import {
   attachmentOf,
   mentionFor,
@@ -1576,7 +1584,10 @@ export function Composer({
       aria-expanded={tray?.which === 'account' || undefined}
       onClick={openTray('account')}
     >
-      <ProviderLogo src={logoFor(runner)} />
+      {/* Not the agent's logo: that stands before its model, and twice it said two things. */}
+      <span className="yl-chat__chip-icon">
+        <ProfileIcon />
+      </span>
       <SwapText text={accountSaid} />
     </button>
   )

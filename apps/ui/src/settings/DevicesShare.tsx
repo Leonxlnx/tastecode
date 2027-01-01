@@ -69,7 +69,7 @@ export function RecipeLine({ recipe }: { recipe: FleetRecipe }) {
   return recipe.kind === 'check' ? (
     <Command executable={recipe.executable} args={recipe.args} />
   ) : (
-    <p className="yl-set__note">{recipeName(agents, recipe)}, on this device’s own sign-in</p>
+    <p className="yl-set__note">{recipeName(agents, recipe)}, on this computer’s own sign-in</p>
   )
 }
 
@@ -90,8 +90,8 @@ export function Shares({
   useEscapeCloses(open, close)
   return (
     <>
-      <Heading title="Shared from this device" />
-      <p className="yl-set__hint">A linked device can run only what is listed here for it.</p>
+      <Heading title="Shared from this computer" />
+      <p className="yl-set__hint">A linked computer can run only what is listed here for it.</p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           <FoldEach items={shares} keyOf={(share) => share.id}>
@@ -107,7 +107,9 @@ export function Shares({
         <AddRow
           label="Share a check or an agent"
           end={
-            incoming.length === 0 ? 'Link a device first' : shares.length === 0 && 'Nothing shared'
+            incoming.length === 0
+              ? 'Link a computer first'
+              : shares.length === 0 && 'Nothing shared'
           }
           open={open}
           disabled={incoming.length === 0}
@@ -137,7 +139,7 @@ function ShareRow({
   const [open, setOpen] = useState(false)
   const { busy, error, run } = useFleetDo()
   const { recipe } = share
-  const device = peer ?? 'a device that is no longer linked'
+  const device = peer ?? 'a computer that is no longer linked'
   return (
     <div className="yl-set__account" data-open={open || undefined}>
       <div className="yl-set__line">
@@ -260,8 +262,8 @@ export function ShareForm({
       error={error}
       note={
         form.kind === 'agent'
-          ? 'Uses the sign-ins and API keys saved on this device. They stay here.'
-          : here && 'No other device can start it.'
+          ? 'Uses the sign-ins and API keys saved on this computer. They stay here.'
+          : here && 'No other computer can start it.'
       }
       choices={
         <>
@@ -275,9 +277,9 @@ export function ShareForm({
           {!here && (
             <Choice word="for">
               <Pick
-                label="Device"
+                label="Computer"
                 value={peer ? form.peerId : ''}
-                none="Choose a device"
+                none="Choose a computer"
                 options={incoming.map((one) => ({ id: one.id, label: one.name }))}
                 onChange={(id) => change({ peerId: id, autoApprove: false })}
               />
@@ -321,7 +323,7 @@ export function ShareForm({
             <span>
               {here
                 ? 'A run can execute any code in the project on this computer, as you. A workflow starts it without asking, unless its step asks you first.'
-                : 'A run can execute any code in the project on this computer, as you, including changes the other device sends. Share only with a device you trust.'}
+                : 'A run can execute any code in the project on this computer, as you, including changes the other one sends. Share only with a computer you trust.'}
             </span>
           </p>
           <Fold>
@@ -329,7 +331,7 @@ export function ShareForm({
               <p className="f-dev-warn" role="status">
                 <WarningIcon size={14} />
                 <span>
-                  {peer?.name ?? 'The device'} can then run this at any time, with nobody here to
+                  {peer?.name ?? 'The computer'} can then run this at any time, with nobody here to
                   stop it first.
                 </span>
               </p>

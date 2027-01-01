@@ -30,6 +30,12 @@ export function addressIn(typed: string): string | undefined {
   return HOST.test(text) ? `https://${text}` : undefined
 }
 
+/** What a server is, in the same word wherever it is listed (Settings, the chat box's `$`). */
+export const IS_OFF = 'Off'
+export const HAS_FAILED = 'Failed'
+export const NOT_SIGNED_IN = 'Not signed in'
+export const SIGN_IN_FAILED = 'Sign-in failed'
+
 /** What starting a command that isn't there says, whoever tried: Node, Rust, Windows, Go, Bun. */
 const NOT_STARTED =
   /\bspawn .+ ENOENT|program not found|\(os error 2\)|cannot find the (file|path) specified|executable (file )?not found/i
@@ -76,6 +82,11 @@ const SAID: [RegExp, (at: string, command: boolean) => string | undefined][] = [
   ],
 ]
 
+/** A report that is no more than the system's own name for what the sentence before it says:
+    after it, it only said the same again, in words for programmers. */
+const SAYS_NO_MORE =
+  /^(?:.*: )?(?:spawn .+ ENOENT|program not found|getaddrinfo (?:ENOTFOUND|EAI_AGAIN) \S+|connect ECONNREFUSED \S+|fetch failed)$/i
+
 /** Why a server didn't start: what it means first, then what was reported, for whoever can do
     something with it. */
 export function failedWords(
@@ -92,5 +103,6 @@ export function failedWords(
         ? SAID.flatMap(([like, words]) => (like.test(said) ? (words(at, command) ?? []) : []))[0]
         : undefined
   if (!plain) return said
+  if (SAYS_NO_MORE.test(said)) return plain
   return `${plain} It said: ${said}`
 }

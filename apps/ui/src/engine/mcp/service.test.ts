@@ -103,9 +103,11 @@ function setup(
   const said: AgentMcpState[] = []
   const done: Extract<HostMessage, { type: 'agentMcp.done' }>[] = []
   const agents = roster(sources, active)
+  const signIns: [server: string, failed: boolean][] = []
   const mcp = createMcpService({
     connection,
     roster: agents,
+    onSignIn: ({ server, failed }) => signIns.push([server, failed]),
     emit: (message: HostMessage) => {
       if (message.type === 'agentMcp.state') said.push(message.mcp)
       if (message.type === 'agentMcp.done') done.push(message)
@@ -117,6 +119,7 @@ function setup(
     mcp,
     said,
     done,
+    signIns,
     agents,
     last: () => said.at(-1)!,
     calls: () => transport.requests.map((request) => request.method),
@@ -702,6 +705,11 @@ describe('the mcp half of the engine', () => {
     await settle()
     // Already over: no page to open.
     expect(t.done).toEqual([{ type: 'agentMcp.done', id: 'i', ok: true }])
+    // The chat box, which lists it too, hears that it began and that it failed.
+    expect(t.signIns).toEqual([
+      ['linear', false],
+      ['linear', true],
+    ])
     expect(t.last().signIn).toEqual({
       server: 'linear',
       state: 'failed',

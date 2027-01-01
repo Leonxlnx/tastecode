@@ -19,7 +19,8 @@ import type { ClientMessage, ResourceItem, ResourceKind, ResourceList } from '@y
 import type { ProviderId, ResultOf } from '../core/dev'
 import { parseSourceId, sourceId } from '../core/sources'
 import { accountField, accountOf, pushedFor } from '../mcp/agents'
-import { serverOf } from '../mcp/service'
+import { serverOf, type SignInNews } from '../mcp/service'
+import { NOT_SIGNED_IN, HAS_FAILED, IS_OFF, SIGN_IN_FAILED } from '../mcp/words'
 import { isIncluded } from '../skills/service'
 import { tokenFor } from '../../features/composer/tokens'
 import type {
@@ -39,9 +40,6 @@ type Capabilities = ResultOf<'mcp.list'>['capabilities']
 
 /* ---------- Words ---------- */
 
-const OFF = 'Turned off'
-const SIGN_IN = 'Needs sign-in'
-const FAILED = 'Didn’t start'
 const SCOPES: Record<Skill['scope'], string> = {
   project: 'Project',
   user: 'Personal',
@@ -54,7 +52,7 @@ const tools = (count: number) =>
 /* ---------- Mapping ---------- */
 
 export function skillItem(skill: Skill): ResourceItem {
-  const off = !skill.enabled ? OFF : skill.dependencyErrors[0]?.message
+  const off = !skill.enabled ? IS_OFF : skill.dependencyErrors[0]?.message
   return {
     id: skill.id,
     name: skill.displayName ?? skill.name,
@@ -69,7 +67,7 @@ export function serverItem(server: Server, caps: Capabilities): ResourceItem {
   const { can, detail, kind, name } = serverOf(server, caps)
   const waits = server.auth?.status === 'sign_in_required'
   const failed = server.startup?.state === 'failed' ? server.startup.message : undefined
-  const off = !server.enabled ? OFF : waits ? SIGN_IN : failed ? FAILED : undefined
+  const off = !server.enabled ? IS_OFF : waits ? NOT_SIGNED_IN : failed ? HAS_FAILED : undefined
   const fix =
     !server.enabled && can.turnOn
       ? 'turnOn'
@@ -133,9 +131,16 @@ export function createResourcesService(deps: {
   projects: ProjectsStore
   roster: RosterStore
   emit: Emit
-}): { handle(message: ResourcesClientMessage): void } {
+}): { handle(message: ResourcesClientMessage): void; signIn(news: SignInNews): void } {
   const { connection, projects, roster, emit } = deps
   const asked = new Map<string, Asked>()
+  /** The last sign-in to a server, where it failed: its row says so until another one begins. */
+  let refused: SignInNews | undefined
+  const isOf = (entry: Asked, { provider, cwd, account }: SignInNews) =>
+    entry.kind === 'servers' &&
+    entry.provider === provider &&
+    entry.cwd === cwd &&
+    (entry.included || entry.account === account)
 
   /** The agent a folder's lists are read for when the window names none. */
   function sourceFor(cwd: string): SourceId | undefined {
@@ -155,7 +160,14 @@ export function createResourcesService(deps: {
       agent: entry.agent,
       ...(entry.named ? { account: entry.named } : {}),
       kind: entry.kind,
-      items: entry.items,
+      items:
+        refused && isOf(entry, refused)
+          ? entry.items.map((item) =>
+              item.id === refused?.server && item.fix === 'signIn'
+                ? { ...item, off: SIGN_IN_FAILED }
+                : item,
+            )
+          : entry.items,
       ...(extra.loading ? { loading: true } : {}),
       ...(extra.failed ? { failed: true } : {}),
     }
@@ -276,6 +288,12 @@ export function createResourcesService(deps: {
   return {
     handle(message) {
       if (message.type === 'resources.read') ask(message)
+    },
+    signIn(news) {
+      const was = refused
+      refused = news.failed ? news : undefined
+      for (const entry of asked.values())
+        if ((was && isOf(entry, was)) || (refused && isOf(entry, refused))) tell(entry)
     },
   }
 }

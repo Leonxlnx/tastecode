@@ -136,7 +136,7 @@ describe('the workflows', () => {
     await draw(fleet({ peers: [laptop] }))
     expect(el.innerHTML).toBe('')
     await draw(fleet({ peers: [{ ...studio, targets: [] }] }))
-    expect(el.textContent).toContain('Your devices offer nothing to run yet')
+    expect(el.textContent).toContain('Your computers offer nothing to run yet')
     expect(button('New workflow').disabled).toBe(true)
   })
 

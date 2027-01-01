@@ -17,6 +17,7 @@ const shown = vi.hoisted(() => ({
   state: null as AgentMcpState | null,
   asked: [] as string[],
   agents: [] as { id: string; name: string; installed: boolean }[],
+  added: { ok: true, applies: 'running' } as object,
 }))
 vi.mock('../agents', async (original) => ({
   ...(await original<object>()),
@@ -29,11 +30,13 @@ vi.mock('../features/mcp/store', async (original) => ({
     shown.asked.push(action)
     return { ok: true }
   },
+  addServer: async () => shown.added,
   watchMcp: () => {},
   unwatchMcp: () => {},
 }))
 
 const { McpServers } = await import('./McpServers')
+const { askSettings } = await import('../settingsAsk')
 const { PRODUCT_NAME } = await import('../product')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -204,6 +207,27 @@ describe('Settings › Connections: an agent without MCP', () => {
     ).toEqual(['Cancel'])
   })
 
+  // The reason stood only inside the folded row: outside, "Sign in" was there as if nothing was.
+  it('says on the row itself that the sign-in failed, until the next one', () => {
+    const at = (signIn: object) => {
+      shown.state = {
+        ...state('claude-code', 'Claude Code', { listed: true, add: true, hide: false }),
+        servers: [
+          one('figma', { auth: 'needed', can: { signIn: true } }),
+          one('docs', { auth: 'needed', can: { signIn: true } }),
+        ],
+        signIn,
+      } as unknown as AgentMcpState
+      act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+      return [...page.querySelectorAll('.yl-set__row > .yl-set__state')].map((s) => s.textContent)
+    }
+    expect(at({ server: 'figma', state: 'failed', error: 'access_denied' })).toEqual([
+      'Sign-in failed',
+      '',
+    ])
+    expect(at({ server: 'figma', state: 'waiting' })).toEqual(['Waiting for your browser', ''])
+  })
+
   it('says before "Sign in again" that the sign-in it has may end', async () => {
     shown.asked = []
     shown.state = {
@@ -273,6 +297,46 @@ describe('Settings › Connections: adding one', () => {
     // Several words are a name as any other (engine/mcp/words.ts makes its id).
     await type('Name', 'My tools')
     expect(add.disabled).toBe(false)
+  })
+
+  it('opens with its form where the chat box asked to add one, once', () => {
+    shown.state = state('codex', 'Codex', { listed: true, add: true, hide: false })
+    askSettings('connections', true)
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    expect(page.querySelector('form')).not.toBeNull()
+    act(() => root.render(null))
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    expect(page.querySelector('form')).toBeNull()
+  })
+
+  it('says what comes next as the list knows it, and promises nothing for one that failed', async () => {
+    open()
+    await type('Name', 'Notion')
+    await type('Address or command', 'https://mcp.notion.com/mcp')
+    await act(async () => page.querySelector<HTMLElement>('form [type="submit"]')!.click())
+    const said = (servers: AgentMcpState['servers'], listed = true, checking = false) => {
+      shown.state = {
+        ...state('codex', 'Codex', { listed, add: true, hide: false }),
+        servers,
+        checking,
+      }
+      act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+      return page.querySelector('.yl-set__made')!.textContent
+    }
+    const mine = (more: object) => [one('notion', { name: 'Notion', from: 'tastecode', ...more })]
+    const picksUp = 'Added Notion. Running chats pick it up once they finish what they’re on.'
+    expect(said([])).toBe('Added Notion.')
+    expect(said(mine({ state: 'starting' }))).toBe('Added Notion.')
+    expect(said(mine({ state: 'unknown' }), true, true)).toBe('Added Notion.')
+    expect(said(mine({ state: 'stopped', auth: 'needed', can: { signIn: true } }))).toBe(
+      'Added Notion. Sign in to use it.',
+    )
+    expect(said(mine({ state: 'failed' }))).toBe(
+      'Added Notion, but it doesn’t work yet. Open it to see why.',
+    )
+    expect(said(mine({}))).toBe(picksUp)
+    // An agent that lists none has nothing to say of it later.
+    expect(said([], false)).toBe(picksUp)
   })
 
   it('fills in a known one, and offers none that is there already', async () => {

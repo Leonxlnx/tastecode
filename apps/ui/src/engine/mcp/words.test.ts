@@ -36,9 +36,18 @@ describe('what was typed as an address', () => {
 describe('why one didn’t start', () => {
   const run = { type: 'stdio' as const, command: 'npx', args: ['tool'] }
   const call = { type: 'http' as const, url: 'https://mcp.example.com/mcp' }
-  it('says what it means, then what was reported', () => {
-    expect(failedWords('spawn npx ENOENT', run, 'npx')).toBe(
-      'The command npx isn’t on this computer. Install it, or remove the connection and add it with the command’s full path. It said: spawn npx ENOENT',
+  it('says what it means, and what was reported only where that says more', () => {
+    const missing =
+      'The command npx isn’t on this computer. Install it, or remove the connection and add it with the command’s full path.'
+    expect(failedWords('spawn npx ENOENT', run, 'npx')).toBe(missing)
+    expect(failedWords('npx: command not found\nTry nvm use 22', run, 'npx')).toBe(
+      `${missing} It said: npx: command not found\nTry nvm use 22`,
+    )
+    expect(failedWords('getaddrinfo ENOTFOUND mcp.example.com', call, 'mcp.example.com')).toBe(
+      'There is nothing at mcp.example.com. Check the address and your connection.',
+    )
+    expect(failedWords('It exited with code 1', run, 'npx')).toBe(
+      'npx ended before it answered. It said: It exited with code 1',
     )
     expect(failedWords('request timed out after 30s', call, 'mcp.example.com')).toMatch(
       /^mcp\.example\.com took too long to answer\./,

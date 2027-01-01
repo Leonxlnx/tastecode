@@ -18,7 +18,7 @@ import { AgentPicker } from '../features/mcp/AgentPicker'
 import { SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
 import { fromText, removeText, setText } from '../features/mcp/origin'
 import { KnownOnes, knownLeft } from '../features/mcp/known'
-import { addressIn } from '../engine/mcp/words'
+import { addressIn, NOT_SIGNED_IN, HAS_FAILED, IS_OFF, SIGN_IN_FAILED } from '../engine/mcp/words'
 import {
   addServer,
   type McpDone,
@@ -38,6 +38,7 @@ import { ProviderLogo } from '../ProviderLogo'
 import { FailedIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { PageTop } from '../Settings'
+import { takeAdd } from '../settingsAsk'
 import { AddRow, Form, Line, Title } from './Form'
 import { Nothing } from './parts'
 import { Tip } from '../Tip'
@@ -56,11 +57,17 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '
 /** Where it answers; nothing for one that runs on this computer. */
 const addressOf = (server: AgentMcpServer) => (server.kind === 'http' ? server.detail : undefined)
 
-function stateOf(server: AgentMcpServer, waiting: boolean): { text: string; high?: boolean } {
-  if (waiting) return { text: 'Waiting for your browser' }
-  if (!server.on) return { text: 'Off' }
-  if (server.state === 'failed') return { text: 'Failed', high: true }
-  if (server.auth === 'needed') return { text: server.can.signIn ? '' : 'Not signed in' }
+function stateOf(
+  server: AgentMcpServer,
+  signIn?: 'waiting' | 'done' | 'failed',
+): { text: string; high?: boolean } {
+  if (signIn === 'waiting') return { text: 'Waiting for your browser' }
+  if (!server.on) return { text: IS_OFF }
+  if (server.state === 'failed') return { text: HAS_FAILED, high: true }
+  if (server.auth === 'needed')
+    return signIn === 'failed'
+      ? { text: SIGN_IN_FAILED, high: true }
+      : { text: server.can.signIn ? '' : NOT_SIGNED_IN }
   if (server.state === 'starting') return { text: 'Connecting' }
   if (server.tools.length) return { text: plural(server.tools.length, 'tool') }
   if (server.state === 'ready') return { text: 'Connected' }
@@ -78,6 +85,24 @@ export const applies = (when: 'running' | 'new' | undefined, gone = false) =>
     : when === 'running'
       ? 'Running chats pick it up once they finish what they’re on.'
       : 'New and resumed chats get it.'
+
+/** One that was just added, by the name it was given. */
+type Added = { name: string; applies: 'running' | 'new' | undefined }
+
+/** What is said under the list after adding one: what comes next, which the list knows only a
+    moment later. `server`: as it has it by now; for an agent that lists none there is no more. */
+function addedWords(
+  { name, applies: when }: Added,
+  server: AgentMcpServer | undefined,
+  { listed = false, checking = false }: Partial<AgentMcpState>,
+) {
+  const added = `Added ${name}`
+  const open = server?.state === 'starting' || (server?.state === 'unknown' && checking)
+  if (server ? open : listed) return `${added}.`
+  if (server?.state === 'failed') return `${added}, but it doesn’t work yet. Open it to see why.`
+  if (server?.auth === 'needed') return `${added}. Sign in to use it.`
+  return `${added}. ${applies(when)}`
+}
 
 function ServerRow({
   server,
@@ -101,7 +126,7 @@ function ServerRow({
   useEscapeCloses(again, () => setAgain(false))
   const signIn = state.signIn?.server === server.id ? state.signIn : undefined
   const waiting = signIn?.state === 'waiting'
-  const end = stateOf(server, waiting)
+  const end = stateOf(server, signIn?.state)
   const ours = server.from === 'tastecode'
   // One line for a single tool would only hide it.
   const whole = allTools || server.tools.length <= TOOLS + 1
@@ -377,13 +402,17 @@ function AddServer({
   state: AgentMcpState
   agentName: string
   project: string | null
-  onDone: (text: string) => void
+  onDone: (added: Added) => void
 }) {
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState({ name: '', target: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEscapeCloses(adding, () => setAdding(false))
+  // "Add" was pressed in the chat box: not once more here.
+  useEffect(() => {
+    if (takeAdd()) setAdding(true)
+  }, [])
   const name = form.name.trim()
   const nameOk = /[\p{L}\p{N}]/u.test(name) && name.length <= 64
   // Add only stayed gray, and nothing said why.
@@ -405,7 +434,7 @@ function AddServer({
     setBusy(false)
     if (!done.ok) return setError(done.error ?? 'It couldn’t be added.')
     setAdding(false)
-    onDone(`Added ${name}. ${applies(done.applies)}`)
+    onDone({ name, applies: done.applies })
     setForm({ name: '', target: '' })
   }
   return (
@@ -525,7 +554,7 @@ export function McpServers({
   const state = useAgentMcp()
   const [picked, setAgent] = useState(keptAgent)
   const agent = only ?? picked
-  const [made, setMade] = useState('')
+  const [made, setMade] = useState<string | Added>('')
   const [more, setMore] = useState(false)
   const { name: agentName, others, none } = useToolsOf(state, only)
 
@@ -555,6 +584,14 @@ export function McpServers({
     server.from !== 'tastecode' &&
     current?.signIn?.server !== server.id
   const all = servers ?? NONE
+  const said =
+    typeof made === 'string'
+      ? made
+      : addedWords(
+          made,
+          all.find((server) => server.from === 'tastecode' && server.name === made.name),
+          current ?? {},
+        )
   const many = all.filter(waits).length > 3 && !all.every(waits)
   const inUse = many ? all.filter((server) => !waits(server)) : all
   const asleep = many ? all.filter(waits) : NONE
@@ -649,7 +686,7 @@ export function McpServers({
                   <span className="yl-set__icon yl-set__status" data-status="disabled">
                     <span className="yl-set__dot" />
                   </span>
-                  <span className="yl-set__name">Not signed in</span>
+                  <span className="yl-set__name">{NOT_SIGNED_IN}</span>
                   <span className="yl-set__state">{asleep.length}</span>
                   <ChevronIcon className="yl-dd__chevron" />
                 </button>
@@ -662,8 +699,8 @@ export function McpServers({
         </div>
         <Fold>
           {made && (
-            <div className="yl-set__made" key={made}>
-              <span>{made}</span>
+            <div className="yl-set__made" key={typeof made === 'string' ? made : made.name}>
+              <span>{said}</span>
             </div>
           )}
         </Fold>
