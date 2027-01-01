@@ -580,6 +580,8 @@ export type ChatCommand = {
   aliases?: string[]
   /** A saved prompt of yours: what picking it puts into the box. */
   text?: string
+  /** The agent says it is a skill: the chat box lists it under `$` too. */
+  skill?: true
 }
 
 export type ChatState = 'idle' | 'running' | 'waiting' | 'failed'
