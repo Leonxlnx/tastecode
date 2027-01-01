@@ -71,7 +71,10 @@ const subscribe = (listener: () => void) => {
 }
 
 export const useMemories = () => useSyncExternalStore(subscribe, () => state)
-/** Whether there is a memory to show at all: an older server has none. */
+/** Whether the ways to the page are there: until the list is read, as if there were a memory, so that a
+    menu opened for the first time doesn't grow. Only an older server has none. */
+export const useMemoryOffered = () => useSyncExternalStore(subscribe, () => state.available)
+/** Whether what is remembered has been read, and there is something to say about it. */
 export const useHasMemory = () =>
   useSyncExternalStore(subscribe, () => state.known && state.available)
 /** One of them as it is now; undefined once it is removed, and until they have been read. */

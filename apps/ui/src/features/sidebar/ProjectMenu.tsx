@@ -20,7 +20,7 @@ import { REVEAL } from '../../system'
 import { openInEditor, useEditors } from '../editors/editors'
 import { EditorIcon } from '../editors/EditorIcon'
 import { MemoryIcon } from '../memories/MemoryIcon'
-import { showMemoryOf, useHasMemory } from '../memories/memories'
+import { showMemoryOf, useMemoryOffered } from '../memories/memories'
 import { showSchedulesOf } from '../schedules/schedules'
 import { RemoveFolderIcon } from './icons'
 import { pinPlace, removePlace } from './store'
@@ -71,7 +71,7 @@ export function ProjectMenu({
   onClose: (returnFocus: boolean) => void
 }) {
   const [editor] = useEditors(open)
-  const memory = useHasMemory()
+  const memory = useMemoryOffered()
   const choices: Choice[] = place
     ? [
         {

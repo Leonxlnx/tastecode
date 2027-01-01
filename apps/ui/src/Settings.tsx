@@ -33,7 +33,7 @@ import { Devices } from './settings/Devices'
 import { GitHub } from './settings/GitHub'
 import { GoRow, Heading, Nothing, Pick, SettingRow, Sign, ToolsPlace } from './settings/parts'
 import { usePhone } from './features/phone/phone'
-import { useMemories } from './features/memories/memories'
+import { useMemoryOffered } from './features/memories/memories'
 import { Phone } from './settings/Phone'
 import { NewChats } from './settings/NewChats'
 import { Notifications } from './settings/Notifications'
@@ -643,10 +643,10 @@ export function Settings({
   // A build without phone access has no page about it.
   const phone = usePhone()
   // Nor one about memory where the server keeps none.
-  const memory = useMemories()
+  const memory = useMemoryOffered()
   const without = [
     ...(phone.known && !phone.available ? ['phone'] : []),
-    ...(memory.known && !memory.available ? ['memory'] : []),
+    ...(memory ? [] : ['memory']),
   ]
   const sections = without.length ? SECTIONS.filter((one) => !without.includes(one.id)) : SECTIONS
   const { agents } = useAgents()
