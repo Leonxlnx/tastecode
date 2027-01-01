@@ -425,6 +425,7 @@
 /* Under the words; where they do not fit in one line, what is done with an own picture is the second. */
 .f-ground__acts {
   flex-wrap: wrap;
+  column-gap: 14px;
   margin-top: auto;
   padding-top: 12px;
 }
