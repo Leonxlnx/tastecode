@@ -1668,6 +1668,8 @@ export function startServer(
   const phoneKeyCredential = `phone-link.server-key.${createHash('sha256').update(databasePath).digest('hex').slice(0, 12)}`
   const fleetKey =
     'paired-devices.' + createHash('sha256').update(databasePath).digest('hex').slice(0, 20)
+  // Tests keep the phone and device listeners on loopback; others need this computer's networks.
+  const linkHost = process.env['HARNESS_PHONE_HOST']
   const fleet = deviceWindow
     ? FleetService.open({
         workerOnly: !!options.deviceWorker,
@@ -1680,6 +1682,7 @@ export function startServer(
           ...store.projects(),
           ...store.worktrees().map((tree) => ({ path: tree.path, name: tree.branch })),
         ],
+        ...(linkHost ? { addresses: () => [linkHost] } : {}),
         keys: {
           get() {
             try {
@@ -1752,6 +1755,7 @@ export function startServer(
       write: (value) => writeCredential(phoneKeyCredential, value),
     },
     port: Number(process.env['HARNESS_PHONE_PORT'] ?? DEFAULT_PHONE_PORT),
+    ...(linkHost ? { host: linkHost } : {}),
     onConnection: (link: PhoneLinkSocket) => {
       phoneLinks.add(link)
       acceptConnection(link, (message, closed) => {
@@ -2273,6 +2277,7 @@ export function startServer(
           serverVersion: SERVER_VERSION,
           protocolVersion: PROTOCOL_VERSION,
           platform: process.platform,
+          ...(phoneLinks.has(socket) ? { hosts: phoneAccess.hosts() } : {}),
         }
 
       case 'system.panicStop':

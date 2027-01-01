@@ -242,9 +242,10 @@ async function serve(folder: string, args: string[], interactive: boolean) {
       return code
     }
     const status = () => {
-      const { peers, jobs } = worker.status()
+      const { peers, jobs, auto, addresses, port } = worker.status()
+      const at = auto ? addresses.join(', ') || 'no network' : config.address
       return [
-        `${config.name} is hosting on ${config.address} port ${config.port}.`,
+        `${config.name} is hosting on ${at} port ${port}.`,
         'Projects: ' + projects.map((project) => project.name).join(', '),
         'Installed agents: ' + (providers.map((p) => p.name).join(', ') || 'none'),
         'Paired desktops: ' + peers.length,
@@ -277,7 +278,9 @@ async function serve(folder: string, args: string[], interactive: boolean) {
       banner.push(
         'This address is local only. For a second computer, restart with --listen and a private IP.',
       )
-    if (invite || (interactive && worker.status().peers.length === 0)) {
+    if (config.auto && worker.status().addresses.length === 0)
+      banner.push('No network yet. This host is reached as soon as there is one.')
+    else if (invite || (interactive && worker.status().peers.length === 0)) {
       banner.push(
         'Paste this one-time code in Settings > Devices > Link to a device within 10 minutes.',
         await makeInvite(),

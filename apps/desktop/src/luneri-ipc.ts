@@ -268,6 +268,8 @@ export type LuneriIpcDependencies = {
   setGrounds: (grounds: LuneriGrounds) => void
   /** The main window as glass (window-glass.ts); undefined only asks. */
   glass: (on: boolean | undefined) => WindowGlass
+  /** The page applied a zoom; macOS moves the traffic lights onto the zoomed top row. */
+  followZoom: (window: BrowserWindow, zoom: number) => void
 }
 
 export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
@@ -353,6 +355,12 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
     else window.maximize()
   })
   on(C.close, (event) => deps.windowOf(event.sender)?.close())
+  on(C.zoom, (event, zoom) => {
+    const window = deps.windowOf(event.sender)
+    // The page's own bounds (luneri-bridge.ts zoom.set).
+    if (window && typeof zoom === 'number' && Number.isFinite(zoom) && zoom >= 0.25 && zoom <= 5)
+      deps.followZoom(window, zoom)
+  })
 }
 
 /**

@@ -1,0 +1,40 @@
+/* ---------- Where it works (settings/WhereItWorks.tsx) ---------- */
+
+/* Whether it does, at the end of its row, where a switch would be. */
+.f-where-state {
+  flex: none;
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+/* What the code is for, above its steps. */
+:is(.f-phone-words, .f-dev-invite) > .yl-ghsign__lead {
+  color: var(--nd-text);
+}
+
+/* What to do on the other device, in order: the numbers stand in a column of their own. */
+.f-where-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  color: var(--nd-text);
+  font: 400 13px / 18px var(--font-ui);
+  list-style: none;
+  counter-reset: step;
+}
+
+.f-where-steps > li {
+  display: flex;
+  gap: 8px;
+  counter-increment: step;
+}
+
+.f-where-steps > li::before {
+  flex: none;
+  width: 1ch;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
+  content: counter(step);
+}

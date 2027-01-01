@@ -46,11 +46,14 @@ requires the same base commit on both computers. You select which edits to send.
 
 ## Network and startup
 
-The first start prefers a tailnet address, then a private LAN address. If only loopback
-is available, a second machine cannot reach the host. Use `--listen` to select a private IP
-of the host. The default port is 4319. Allow connections from your desktop on that private
-network only. To change the address, stop the host and start it again with `--listen auto`
-or an explicit IP. Issue another invite so the desktop learns the new address.
+The host is reached at every private address it has: its local network and Tailscale. It goes
+along when one comes or goes, and a linked desktop learns the new ones with the next answer.
+It never listens on a public address. If only loopback is available at the first start, a
+second machine cannot reach the host. Use `--listen` with a private IP of the host to be
+reached at that one alone, and `--listen auto` to go back to all of them. A host set up with
+one address by an earlier version keeps it until then. The default port is 4319. Allow
+connections from your desktop on that private network only. After a change of `--listen`,
+issue another invite if the desktop can't reach the host any more.
 
 Repeat `--project` to offer several checkouts. Supplying any project paths replaces the
 previous list. The host saves the list, address, port and name for its next start.

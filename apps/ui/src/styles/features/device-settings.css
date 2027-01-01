@@ -2,20 +2,6 @@
    Settings › Devices, built from Settings' own sheets, rows, forms and tray (desktop.css).
    Only what those don't have is here: every class is f-dev-*, every value one of theirs. */
 
-/* This device's name gives way to whether it hosts: some computers have a very long one. */
-.f-set__body .f-dev-this > .yl-set__agent-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  margin-block: -2px;
-  padding-block: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.f-set__body .f-dev-this > .yl-set__version {
-  flex: none;
-}
-
 /* A reason gives way to a long name (desktop.css), down to nothing: "Offline" before it went too. */
 .f-set__body .yl-set__state.f-dev-state {
   min-width: 64px;
@@ -24,25 +10,6 @@
 /* As "Offline" is: whether a share starts by itself or asks first stays, beside any names. */
 .f-set__body .yl-set__state.f-dev-asks {
   min-width: 120px;
-}
-
-/* Where others reach this device, under its name and lined up with it. */
-.f-dev-reach {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 0 4px 6px 39px;
-  color: var(--nd-text-3);
-  font: 400 12px / 16px var(--font-ui);
-}
-
-.f-dev-reach > .yl-set__path {
-  margin-top: 0;
-}
-
-.f-dev-reach > .yl-set__btn {
-  margin-left: auto;
 }
 
 /* Why something didn't happen: under a tray's row with the row's words, in a form or an open

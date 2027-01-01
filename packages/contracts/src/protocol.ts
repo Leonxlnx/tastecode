@@ -1585,6 +1585,12 @@ export const methods = {
       serverVersion: z.string(),
       protocolVersion: z.number(),
       platform: z.enum(['win32', 'darwin', 'linux']),
+      /**
+       * For a paired phone only: where it can reach this computer now, as in the pairing code.
+       * An address that came after the link opened (Tailscale switched on, another Wi-Fi) is
+       * learnt from here instead of at the next connection.
+       */
+      hosts: z.array(z.string().min(1).max(253)).max(16).optional(),
     }),
   },
   'system.panicStop': {

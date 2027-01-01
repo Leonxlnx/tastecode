@@ -174,22 +174,32 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   phone: [
     { label: 'Use your chats on your iPhone', words: 'phone access mobile remote pair qr' },
     { label: 'Pair a phone', words: 'code iphone connect' },
+    { label: 'On the same Wi-Fi', words: 'home network reach' },
+    { label: 'Anywhere else', words: 'tailscale away travel outside internet reach' },
     { label: 'Paired phones', words: 'devices remove' },
   ],
   devices: [
-    { label: 'This device', words: 'host hosting listen remote computer network address port' },
-    { label: 'Host on this device', words: 'listen remote server network address port' },
+    { label: 'This device', words: 'host hosting remote computer network' },
+    {
+      label: 'Let your other computers use this one',
+      words: 'host on this device hosting listen remote server network address port',
+    },
     {
       label: 'Invite a device',
       words: 'pair code link computer connect',
-      behind: 'Host on this device',
+      behind: 'Let your other computers use this one',
     },
     {
       label: 'Share a check or an agent',
       words: 'permissions allow remote run tests recipe',
-      behind: 'Host on this device',
+      behind: 'Let your other computers use this one',
     },
     { label: 'Add a check or an agent', words: 'local workflow run test this computer' },
+    {
+      label: 'Anywhere else',
+      words: 'tailscale away travel outside internet reach',
+      behind: 'Let your other computers use this one',
+    },
     { label: 'Devices you can use', words: 'remote computers targets online offline' },
     { label: 'Link to a device', words: 'pair code enter computer connect' },
     {

@@ -131,6 +131,8 @@ export const FleetStateSchema = z.object({
   address: z.string(),
   port: z.number(),
   addresses: z.array(z.string()),
+  /** Reached at every private address this device has, whichever come and go. */
+  auto: z.boolean().optional(),
   error: z.string().optional(),
   peers: z.array(
     z.object({
@@ -152,7 +154,13 @@ export const FleetStateSchema = z.object({
 })
 export type FleetState = z.infer<typeof FleetStateSchema>
 export const FleetActionSchema = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('listen'), address: id, port: z.number().int().min(0).max(65535) }),
+  z.object({
+    op: z.literal('listen'),
+    address: id,
+    port: z.number().int().min(0).max(65535),
+    /** Every private address this device has, instead of only `address`. */
+    auto: z.boolean().optional(),
+  }),
   z.object({ op: z.literal('disable') }),
   z.object({ op: z.literal('invite') }),
   z.object({ op: z.literal('cancelInvite') }),

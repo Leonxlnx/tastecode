@@ -300,7 +300,7 @@ const fleetWindowToken = randomBytes(24).toString('base64url')
 run('server', 'apps/server', ['run', 'dev'], {
   HARNESS_FLEET_WINDOW_TOKEN: fleetWindowToken,
   HARNESS_RENDERER_ORIGIN: new URL(VITE_URL).origin,
-  // Phone access is a dev-only feature for now; builds started any other way leave it off.
+  // Offered in every build now, off until turned on in Settings › Phone; '0' would remove it.
   HARNESS_PHONE_ACCESS: '1',
 })
 run('ui', RENDERER.dir, ['run', 'dev'])

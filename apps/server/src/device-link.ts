@@ -20,6 +20,7 @@ import {
   HANDSHAKE_TIMEOUT_MS,
   isDeviceAddress,
   MAX_DEVICE_FRAME_BYTES,
+  MAX_OTHER_ADDRESSES,
   MessageReader,
   PROGRESS_TIMEOUT_MS,
   sendMessage,
@@ -34,6 +35,7 @@ import {
   type NoiseKeyPair,
   type NoiseSession,
 } from './phone-noise.js'
+import { ADDRESS_CHECK_MS, isTailnet, reachableAddresses } from './reachable.js'
 
 export { DeviceLinkError, type DeviceLinkErrorCode } from './device-link-wire.js'
 
@@ -66,6 +68,9 @@ const StoredStateSchema = z.object({
   enabled: z.boolean(),
   address: z.string().refine(isDeviceAddress),
   port: z.number().int().min(0).max(65_535),
+  /** Every private address this device has, whichever come and go. `address` is then the first
+      of them, which is all a version from before this listens on. */
+  auto: z.boolean().optional(),
   peers: z.array(StoredPeerSchema),
 })
 type StoredState = z.infer<typeof StoredStateSchema>
@@ -77,6 +82,9 @@ export type DeviceLinkStatus = {
   enabled: boolean
   address: string
   port: number
+  /** Present while it listens on every private address; `addresses` are the ones it has now. */
+  auto?: true
+  addresses: string[]
   peers: Array<{ id: string; name: string; direction: StoredPeer['direction'] }>
 }
 
@@ -96,16 +104,20 @@ export type DeviceLinkOptions = {
   onRequest: (peerId: string, request: unknown) => Promise<unknown>
   /** `status()` changed. */
   onChange: () => void
+  /** Where others can reach this device now, best first. */
+  addresses?: () => string[]
 }
 
 export type DeviceLink = {
   /** Listens again if it was left on. Rejects if it cannot, and may be called again. */
   resume(): Promise<void>
   status(): DeviceLinkStatus
+  /** On one address, or on every private one this device has (`auto`). */
   listen(address: string, port: number): Promise<void>
   /** Stops accepting connections. Paired devices are kept, and `request` still works. */
   disable(): Promise<void>
-  /** A code that lets one device send requests here. Replaces the previous one. */
+  /** A code that lets one device send requests here. Replaces the previous one, unless that one
+      only lacks an address this device has by now: then it is the same code, with it. */
   invite(): string
   cancelInvite(): void
   /** Uses another device's code, so that this one may send requests to it. */
@@ -117,7 +129,7 @@ export type DeviceLink = {
 }
 
 type Listener = { server: Server; address: string; port: number }
-type Connection = { socket: WebSocket; publicKey?: string }
+type Connection = { socket: WebSocket; server: Server; publicKey?: string }
 
 const NOT_PAIRED: DeviceAnswer = {
   ok: false,
@@ -132,7 +144,8 @@ const INVITE_INVALID: DeviceAnswer = {
 
 /**
  * The link between a user's own computers. Off until `listen`, then it answers
- * only on the one private address it was given.
+ * only on the one private address it was given or, on `auto`, on each private
+ * address this device has: its local network and its tailnet, never a public one.
  *
  * Trust goes one way: the device that uses an invite may send requests to the
  * device that made it, never the reverse. A request reaches `onRequest` and
@@ -142,13 +155,22 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
   const label = cleanName(options.label)
   let state = readState(options.read())
   let identityKey: NoiseKeyPair | undefined
-  let listener: Listener | undefined
-  let openInvite: { secretHash: Buffer; expiresAt: number } | undefined
+  /** Best address first. More than one only on `auto`, and all on one port. */
+  let listeners: Listener[] = []
+  /** Set while it listens on `auto`, even with no network to listen on. */
+  let watch: ReturnType<typeof setInterval> | undefined
+  let openInvite: { secret: string; at: string; expiresAt: number } | undefined
   let closed = false
   /** Listening changes run one after another. */
   let listening: Promise<unknown> = Promise.resolve()
   const connections = new Set<Connection>()
   const asking = new Set<{ peerId?: string; controller: AbortController }>()
+  const ownAddresses = () =>
+    (options.addresses?.() ?? reachableAddresses().map(({ host }) => host)).slice(
+      0,
+      MAX_OTHER_ADDRESSES + 1,
+    )
+  const heldAddresses = () => listeners.map(({ address }) => address)
   function commit(next: StoredState): void {
     options.write(JSON.stringify(next))
     state = next
@@ -210,7 +232,7 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
         refuse(socket)
         return
       }
-      websockets.handleUpgrade(request, socket, head, serve)
+      websockets.handleUpgrade(request, socket, head, (client) => serve(client, server))
     })
     await new Promise<void>((resolve, reject) => {
       server.once('error', (error: NodeJS.ErrnoException) =>
@@ -227,28 +249,129 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
     }
   }
 
-  async function stop(target: Listener | undefined): Promise<void> {
-    openInvite = undefined
-    if (!target) return
-    if (listener === target) listener = undefined
-    const stopped = new Promise<void>((resolve) => target.server.close(() => resolve()))
-    for (const connection of connections) connection.socket.terminate()
-    target.server.closeAllConnections()
-    await stopped
+  async function stop(targets: Listener[]): Promise<void> {
+    listeners = listeners.filter((one) => !targets.includes(one))
+    await Promise.all(
+      targets.map(async ({ server }) => {
+        const stopped = new Promise<void>((resolve) => server.close(() => resolve()))
+        for (const connection of connections) {
+          if (connection.server === server) connection.socket.terminate()
+        }
+        server.closeAllConnections()
+        await stopped
+      }),
+    )
+  }
+
+  /** Listens on exactly these addresses. What already does stays as it is, with its connections. */
+  async function hold(addresses: string[], port: number): Promise<unknown> {
+    const held = listeners.filter((one) => one.port === port && addresses.includes(one.address))
+    const made: Listener[] = []
+    let failure: unknown
+    for (const address of addresses) {
+      if (held.some((one) => one.address === address)) continue
+      try {
+        // Port 0 is any free one; the others take the same.
+        made.push(await bind(address, made[0]?.port ?? port))
+      } catch (error) {
+        failure ??= error
+      }
+    }
+    const gone = listeners.filter((one) => !held.includes(one))
+    // Nothing of what was asked for: what was there stays.
+    if (addresses.length > 0 && held.length + made.length === 0) throw failure
+    listeners = [
+      ...addresses.flatMap((address) =>
+        [...held, ...made].filter((one) => one.address === address),
+      ),
+      ...gone,
+    ]
+    await stop(gone)
+    return failure
+  }
+
+  function save(port: number, auto: boolean): void {
+    const { auto: _, ...kept } = state
+    commit({
+      ...kept,
+      enabled: true,
+      address: listeners[0]?.address ?? state.address,
+      port: listeners[0]?.port ?? port,
+      ...(auto ? { auto } : {}),
+    })
   }
 
   /** Takes over from the previous listener only once the new one is up and saved. */
   async function start(address: string, port: number): Promise<void> {
     const next = await bind(address, port)
+    const previous = listeners
     try {
-      commit({ ...state, enabled: true, address, port: next.port })
+      listeners = [next]
+      save(next.port, false)
     } catch (error) {
-      await stop(next)
+      listeners = previous
+      await stop([next])
       throw error
     }
-    const previous = listener
-    listener = next
+    clearInterval(watch)
+    watch = undefined
+    openInvite = undefined
     await stop(previous)
+    options.onChange()
+  }
+
+  /** Listens wherever this device can be reached, and goes along as its networks change. */
+  async function startAuto(port: number, resuming = false): Promise<void> {
+    // A key that cannot be read should fail here, also with no network yet.
+    identity()
+    // Somebody who already has this device's port would look for it in vain on another.
+    const ports =
+      state.peers.some(({ direction }) => direction === 'incoming') || port === 0
+        ? [port]
+        : [port, port + 1, port + 2, port + 3].filter((one) => one <= 65_535)
+    let failure: unknown
+    for (const [index, candidate] of ports.entries()) {
+      try {
+        await hold(ownAddresses(), candidate)
+        break
+      } catch (error) {
+        if (index < ports.length - 1) continue
+        if (!resuming) throw error
+        failure = error
+      }
+    }
+    if (!failure) save(port, true)
+    openInvite = undefined
+    clearInterval(watch)
+    let checking = false
+    watch = setInterval(() => {
+      if (checking) return
+      checking = true
+      void exclusive(follow).finally(() => (checking = false))
+    }, ADDRESS_CHECK_MS)
+    watch.unref()
+    options.onChange()
+    // Left on, so it goes on trying, as while the app it was updated from is still closing.
+    if (failure) throw failure
+  }
+
+  /** An address that came is listened on; one that went is let go. */
+  async function follow(): Promise<void> {
+    if (!watch) return
+    const before = heldAddresses().join()
+    const now = ownAddresses()
+    if (now.join() === before) return
+    try {
+      await hold(now, state.port)
+    } catch {
+      // None can be listened on yet, as while Windows still sets one up. The next check asks again.
+    }
+    if (heldAddresses().join() === before) return
+    try {
+      save(state.port, true)
+    } catch {
+      // The choice itself is saved; only its first address is older there.
+    }
     options.onChange()
   }
 
@@ -277,7 +400,7 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
     if (
       !openInvite ||
       openInvite.expiresAt <= Date.now() ||
-      !timingSafeEqual(openInvite.secretHash, digest(secret))
+      !timingSafeEqual(digest(openInvite.secret), digest(secret))
     ) {
       return INVITE_INVALID
     }
@@ -290,7 +413,28 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
     })
     openInvite = undefined
     options.onChange()
-    return { ok: true, value: { name: label } }
+    return { ok: true, value: { name: label }, ...here() }
+  }
+
+  /** Told with every answer, so the other device finds this one again after either moved. */
+  function here(): { at?: string[] } {
+    return watch && listeners.length > 0 ? { at: heldAddresses() } : {}
+  }
+
+  /** Keeps where a host is reached. Its tailnet address stays known while that is switched off. */
+  function learn(peerId: string, at: string[]): void {
+    const peer = state.peers.find((one) => one.id === peerId)
+    if (peer?.direction !== 'outgoing') return
+    const known = [peer.address, ...(peer.also ?? [])]
+    const before = at.some(isTailnet) ? [] : known.filter(isTailnet)
+    const [address, ...also] = [...at, ...before]
+    if (!address || [address, ...also].join() === known.join()) return
+    const next = { ...peer, address, also: also.slice(0, MAX_OTHER_ADDRESSES) }
+    try {
+      commit({ ...state, peers: state.peers.map((one) => (one === peer ? next : one)) })
+    } catch {
+      // The addresses it has still work, or the next answer tells them again.
+    }
   }
 
   async function answer(publicKey: string, message: DeviceMessage): Promise<DeviceAnswer> {
@@ -299,7 +443,8 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
       // Looked up now, not when the connection opened: it may have been revoked since.
       const peer = incomingPeer(publicKey)
       if (!peer) return NOT_PAIRED
-      return { ok: true, value: await options.onRequest(peer.id, message.payload) }
+      const value = await options.onRequest(peer.id, message.payload)
+      return { ok: true, value, ...here() }
     } catch (error) {
       return {
         ok: false,
@@ -313,8 +458,8 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
   }
 
   /** The host's side of one connection. */
-  function serve(socket: WebSocket): void {
-    const connection: Connection = { socket }
+  function serve(socket: WebSocket, server: Server): void {
+    const connection: Connection = { socket, server }
     const deadline = new Deadline(() => socket.terminate())
     const responder = new NoiseResponder({
       staticKey: identity(),
@@ -399,6 +544,7 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
         signal: open.controller.signal,
       })
       if (!result.ok) throw new DeviceLinkError(result.code, result.message)
+      if (peerId !== undefined && result.at) learn(peerId, result.at)
       return result.value
     } finally {
       asking.delete(open)
@@ -421,20 +567,24 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
     resume: () =>
       exclusive(async () => {
         requireOpen()
-        if (state.enabled && !listener) await start(state.address, state.port)
+        if (!state.enabled || watch || listeners.length > 0) return
+        if (state.auto) await startAuto(state.port, true)
+        else await start(state.address, state.port)
       }),
 
     status: () => ({
-      enabled: listener !== undefined,
-      address: listener?.address ?? state.address,
-      port: listener?.port ?? state.port,
+      enabled: watch !== undefined || listeners.length > 0,
+      address: listeners[0]?.address ?? state.address,
+      port: listeners[0]?.port ?? state.port,
+      ...(watch ? { auto: true as const } : {}),
+      addresses: heldAddresses(),
       peers: state.peers.map(({ id, name, direction }) => ({ id, name, direction })),
     }),
 
     listen: (address, port) =>
       exclusive(async () => {
         requireOpen()
-        if (!isDeviceAddress(address)) {
+        if (address !== 'auto' && !isDeviceAddress(address)) {
           throw new DeviceLinkError(
             'invalid',
             'Choose a loopback, local network or tailnet IP address of this device',
@@ -443,14 +593,23 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
         if (!Number.isInteger(port) || port < 0 || port > 65_535) {
           throw new DeviceLinkError('invalid', 'Choose a port between 0 and 65535')
         }
-        if (listener?.address === address && listener.port === port) return
+        if (address === 'auto') {
+          if (!watch || port !== state.port) await startAuto(port)
+          return
+        }
+        if (!watch && listeners[0]?.address === address && listeners[0].port === port) return
+        // The same one is among those it has: let go of it first, or it would be in its own way.
+        await stop(listeners.filter((one) => one.address === address && one.port === port))
         await start(address, port)
       }),
 
     disable: () =>
       exclusive(async () => {
         // Stop first: a failed save must not leave the listener open.
-        await stop(listener)
+        clearInterval(watch)
+        watch = undefined
+        openInvite = undefined
+        await stop(listeners)
         try {
           if (state.enabled) {
             state = { ...state, enabled: false }
@@ -463,16 +622,27 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
 
     invite() {
       requireOpen()
-      if (!listener) {
-        throw new DeviceLinkError('invalid', 'Turn on device access before inviting a device')
+      const [address, ...also] = heldAddresses()
+      if (address === undefined) {
+        throw new DeviceLinkError(
+          'invalid',
+          watch
+            ? 'This computer is not on a network. Connect it to your Wi-Fi and try again'
+            : 'Turn on device access before inviting a device',
+        )
       }
-      const secret = randomBytes(32).toString('base64url')
-      openInvite = { secretHash: digest(secret), expiresAt: Date.now() + DEVICE_INVITE_TTL_MS }
+      const at = heldAddresses().join()
+      if (!openInvite || openInvite.expiresAt <= Date.now() || openInvite.at === at) {
+        const secret = randomBytes(32).toString('base64url')
+        openInvite = { secret, at, expiresAt: Date.now() + DEVICE_INVITE_TTL_MS }
+      }
+      openInvite.at = at
       return encodeInvite({
-        address: listener.address,
-        port: listener.port,
+        address,
+        port: listeners[0]?.port ?? state.port,
         publicKey: identity().publicKey.toString('base64url'),
-        secret,
+        ...(also.length > 0 ? { also } : {}),
+        secret: openInvite.secret,
       })
     },
 
@@ -526,7 +696,10 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
       for (const { controller } of asking) {
         controller.abort(new DeviceLinkError('closed', 'The device link is closed'))
       }
-      return exclusive(() => stop(listener))
+      clearInterval(watch)
+      watch = undefined
+      openInvite = undefined
+      return exclusive(() => stop(listeners))
     },
   }
 }

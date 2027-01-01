@@ -35,6 +35,7 @@ afterEach(async () => {
 })
 
 async function client(kind = 'local') {
+  vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
   vi.stubEnv('HARNESS_PHONE_PORT', '0')
   vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
   const accessToken = kind === 'headless' ? 'test' : undefined
@@ -603,7 +604,7 @@ it('allows every RPC sent by mobile source, including bridge wrappers and native
   const root = path.resolve(import.meta.dirname, '../../mobile/src')
   const calls = new Set<string>()
   for (const name of await readdir(root, { recursive: true })) {
-    if (!/\.tsx?$/.test(name) || name.endsWith('.test.ts')) continue
+    if (!/\.tsx?$/.test(name) || /\.test(?:-support)?\.ts$/.test(name)) continue
     const code = await readFile(path.join(root, name), 'utf8')
     const source = ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true)
     function record(expr: import('typescript').Expression) {

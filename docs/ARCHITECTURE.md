@@ -151,16 +151,15 @@ to the usual folder). Dropping everything that starts with `HARNESS_`.
 ### Phones connect over an end-to-end encrypted link
 
 **A paired phone is one more client of the same protocol, reached directly over the local
-network or a tailnet, with every frame encrypted end to end.** For now phone access is a dev
-feature: a build offers it only when the server runs with `HARNESS_PHONE_ACCESS=1`, which
-`pnpm dev` sets. Without it nothing can open the phone listener (resuming a state an earlier dev
-build stored as on, turning access on and pairing all refuse with "Phone access is not part of
-this build."), `phone.status` answers `available: false`, and the desktop hides Settings › Phone.
-Use a matching dev checkout on the computer. Pairing with the packaged desktop still waits
-for #3148, #3149 and #3057. Access starts off. Pair a phone in Settings or the command palette
-turns it on. Then a second listener (`HARNESS_PHONE_PORT`, default 4317) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
+network or a tailnet, with every frame encrypted end to end.** Every build offers it and none starts it: access is off
+until a person turns it on or asks for a code in Settings › Phone, and an "on" that an older build
+stored for developers only reads as off. `HARNESS_PHONE_ACCESS=0` takes it out of a build: then
+nothing can open the phone listener (resuming, turning access on and pairing all refuse with
+"Phone access is not part of this build."), `phone.status` answers `available: false`, and the
+desktop hides Settings › Phone. Once on, a second listener (`HARNESS_PHONE_PORT`, default 4317;
+`HARNESS_PHONE_HOST` binds it to one address, for tests) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
 (100.64.0.0/10) addresses only, refuses any request carrying an `Origin` header (no page can
-reach it), and speaks nothing but a **Noise IK** handshake (`Noise_IK_25519_ChaChaPoly_SHA256`,
+reach it), and speaks nothing but a **Noise IK** handshake (`Noise_IK_25519_AESGCM_SHA256`,
 prologue `tastecode-link/1`) until the phone has proved its key. The pairing code is a
 `tastecode://pair` link holding the computer's static X25519 key, its port, its addresses (local
 name, Wi-Fi, Tailscale) and a one-time secret that expires after ten minutes. The code must
@@ -174,7 +173,12 @@ in the first encrypted transport record. The computer checks that record against
 pairing and revocation state before admitting the phone. The computer's answer, including
 any refusal reason, is encrypted. Both apps must be updated together. The QR format and saved
 keys stay the same. The WebSocket upgrade, timing and traffic sizes remain visible on the
-network. The protection for app data comes from [Noise IK](https://noiseprotocol.org/noise.html).
+network. The protection for app data comes from [Noise IK](https://noiseprotocol.org/noise.html). Both
+implementations (Node's crypto in `apps/server/src/phone-noise.ts`, CryptoKit in
+`apps/mobile/modules/tastecode-link`) reproduce the published cacophony vector byte for byte.
+The cipher is AES-256-GCM because packaged builds run the server inside Electron, whose crypto
+(BoringSSL) has no ChaCha20-Poly1305; the release gate's native proof runs a whole handshake in
+the packaged app.
 
 **Framing.** A binary WebSocket message carries up to 64 MiB of plaintext in full
 65,535-byte Noise records and a shorter authenticated final record. An exact multiple of
@@ -198,7 +202,12 @@ terminal traffic never use DEFLATE. Compressed sizes round up to 256 bytes and m
 space. An observer still sees timing, counts and approximate lengths. Repeated inputs
 can reveal a change across a size boundary. Chat text itself can contain secrets.
 
-**Keeping the link.** The phone refreshes the address list from the authenticated
+**Keeping the link.** The code and the phone hold every address of the computer
+([reachable.ts](../apps/server/src/reachable.ts)): its local name, the local network, Tailscale,
+then networks that only exist inside the computer. While access is on the computer looks at its
+addresses every few seconds. One that comes or goes (Tailscale switched on, another Wi-Fi) changes
+the page, makes the code on screen anew, and reaches a connected phone with `system.info`.
+The phone refreshes the address list from the authenticated
 computer. The last good address for this network leads. Others start 180 ms
 apart or sooner after failure. A verified refusal ends the race. The phone can authenticate
 a new route while the old one still works, switch pushes to it and let old replies finish.
@@ -307,8 +316,7 @@ stay on the device. Android can bundle the shared code but lacks both native mod
 
 **Shared transcript.** `apps/mobile/src/view/steps.ts` imports tool rows, step wording,
 file changes and word differences from `apps/ui/src/engine/chat` and `apps/ui/src/chat`.
-The phone's `didWhat` still computes the work summary locally. Its test compares the result
-with the desktop's `summary` in `chat/items.tsx`. Metro watches the UI and contracts source
+The line over a run of steps is the desktop's too (`chat/work-summary.ts`). Metro watches the UI and contracts source
 folders. For imports from the UI it resolves relative JavaScript paths to TypeScript, maps
 the product name to the contracts source and uses `src/view/engine-dev.ts` for the two tool
 helpers so the app does not load all protocol schemas.
@@ -1830,8 +1838,12 @@ the sender looks up the same job. A host that restarts during a step records an 
 outcome and waits for a human to check it. A retry uses the original input.
 
 **Desktop hosting.** Only the desktop window with this launch's token can manage devices. Hosting is
-off by default. Choose a private network address under Settings → Devices and make a
-single-use invitation. It lasts ten minutes. Pairing grants access in one direction. The
+off by default. Turned on under Settings → Devices, it listens on every private address this
+computer has (local network and tailnet, never a public one), looks again every four seconds
+and follows the ones that come and go; an invitation and every answer carry them, so a linked
+computer tries the local one first, the next 250 ms later, and sends its question only over
+the connection that proved the host's key. A host set up with one chosen address keeps it.
+A single-use invitation lasts ten minutes. Pairing grants access in one direction. The
 host grants each action separately for one peer and project. The transport uses the existing
 Noise IK implementation with a separate identity in the OS credential store, a distinct
 protocol identifier and its own listener. The peer can list shared actions, submit one,
@@ -1971,6 +1983,7 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
 | 2026-12-14 | Moved phone pairing into the authenticated Noise session, bounded and rekeyed transport records, and added connection checks on network changes.                                                                                                                                                          |
 | 2026-12-18 | Speed pass: sidebar cache kept on subagent starts and settings, per-delta zod fast paths, no schemas in the launch chunk, one chat render per batch. Pi tool updates no longer repeat output.                                                                                                             |
+| 2026-12-18 | Phone link cipher changed from ChaChaPoly to AESGCM (`Noise_IK_25519_AESGCM_SHA256`): Electron's BoringSSL has no ChaCha20-Poly1305, so no phone could link to a packaged build; AES-256-GCM is native on every side and needs no JavaScript cipher.                                                      |
 | 2026-12-22 | Added themes people write themselves: files in the data folder, three colours or everything by name, a checked GLSL wallpaper in a worker, live edits, and agent tools; the app's own look is unchanged.                                                                                                  |
 | 2026-12-22 | Started git from one place that takes no commands from the opened folder, and every program by its full path.                                                                                                                                                                                             |
 | 2026-12-22 | Bounded history pages by size as well as turns: a page can begin inside a turn (`page.opening`), long texts travel shortened, and imported chats are paged from the log through `history_runs` instead of the full read.                                                                                  |

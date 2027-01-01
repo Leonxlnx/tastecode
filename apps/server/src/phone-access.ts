@@ -30,19 +30,34 @@ import {
 import { removalProof, type AlertVault, type Subscription } from './push-alerts-phone.js'
 import { PhoneReplay, PhoneWriter, unpackReads } from './phone-transport.js'
 import type { PushSocket } from './push-bus.js'
+import {
+  ADDRESS_CHECK_MS,
+  inRange,
+  isPrivateLan,
+  isTailnet,
+  reachableAddresses,
+  type NetworkInterfaces,
+} from './reachable.js'
 
 export const DEFAULT_PHONE_PORT = 4317
 /**
- * Phone access is a dev-only feature for now: a build offers it only when this
- * variable is exactly `1`. `pnpm dev` sets it; a tester of a dev installer sets
- * it as a user environment variable before starting the app.
+ * Every build offers phone access, off until the person turns it on in Settings › Phone.
+ * This variable set to exactly `0` takes it out of a build.
  */
 export const PHONE_ACCESS_ENV = 'HARNESS_PHONE_ACCESS'
 export const PHONE_ACCESS_UNAVAILABLE = 'Phone access is not part of this build.'
 
 export function phoneAccessAvailable(env: NodeJS.ProcessEnv): boolean {
-  return env[PHONE_ACCESS_ENV] === '1'
+  return env[PHONE_ACCESS_ENV] !== '0'
 }
+
+/**
+ * The stored state's version. Version 2 is written by builds that offer phone access to
+ * everyone. An "on" stored without it came from a build that offered it to developers only, so
+ * an update never opens the listener for somebody who did not turn it on here. Their phones
+ * stay paired.
+ */
+const STATE_VERSION = 2
 
 const PAIRING_TTL_MS = 10 * 60 * 1_000
 const HANDSHAKE_TIMEOUT_MS = 30_000
@@ -50,6 +65,8 @@ const MAX_HANDSHAKE_BYTES = 4_096
 const MAX_PENDING_HANDSHAKES = 32
 const FAILED_HANDSHAKES_PER_MINUTE = 30
 const PING_INTERVAL_MS = 20_000
+/** As many addresses as a phone keeps for one computer. */
+const MAX_HOSTS = 16
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
 const StoredDeviceSchema = z.object({
@@ -64,6 +81,7 @@ const StoredDeviceSchema = z.object({
 type StoredDevice = z.infer<typeof StoredDeviceSchema>
 
 const StoredStateSchema = z.object({
+  version: z.number().int().optional(),
   eraseAlerts: z.array(z.string()).optional(),
   enabled: z.boolean(),
   devices: z.array(StoredDeviceSchema),
@@ -291,7 +309,7 @@ export class PhoneLinkSocket implements PushSocket {
  *
  * In a build without phone access (`available: false`) nothing can open the
  * listener: resuming, turning access on and pairing all refuse, and a state
- * stored as on by an earlier build is left as it is but never acted on.
+ * stored as on is left as it is but never acted on.
  * Turning access off, cancelling a code and forgetting a phone still work.
  */
 export class PhoneAccess {
@@ -307,7 +325,10 @@ export class PhoneAccess {
   #port: number
   #host: string
   #serverName: string | undefined
-  #interfaces: () => NodeJS.Dict<NetworkInterfaceInfo[]>
+  #interfaces: NetworkInterfaces
+  /** The addresses told last, and the watch for one that comes or goes. */
+  #told = ''
+  #addressTimer: ReturnType<typeof setInterval> | undefined
   #onConnection: (socket: PhoneLinkSocket) => void
   #removalNote: ((id: string) => string | undefined) | undefined
   #onChanged: (status: PhoneAccessStatus) => void
@@ -318,7 +339,8 @@ export class PhoneAccess {
   #listening = false
   #starting: Promise<void> | undefined
   #error: string | undefined
-  #pairing: { secretHash: Buffer; expiresAt: number } | undefined
+  /** `before` is the code this one replaced because an address changed. */
+  #pairing: { secretHash: Buffer; before?: Buffer; expiresAt: number } | undefined
   #pairingTimer: ReturnType<typeof setTimeout> | undefined
   #replays = new Map<string, PhoneReplay>()
   #links = new Map<string, Set<PhoneLinkSocket>>()
@@ -341,7 +363,7 @@ export class PhoneAccess {
     port?: number
     host?: string
     serverName?: string
-    networkInterfaces?: () => NodeJS.Dict<NetworkInterfaceInfo[]>
+    networkInterfaces?: NetworkInterfaces
   }) {
     this.#available = options.available
     this.#store = options.store
@@ -448,7 +470,7 @@ export class PhoneAccess {
       listening: this.#listening,
       port: this.#port,
       serverName: this.#name(),
-      addresses: this.#listening ? phoneAddresses(this.#interfaces()) : [],
+      addresses: this.#listening ? this.#addresses() : [],
       devices: this.#state.devices.map((device) => this.#publicDevice(device)),
       ...(this.#pairing ? { pairingExpiresAt: this.#pairing.expiresAt } : {}),
       ...(this.#state.enabled && this.#error ? { error: this.#error } : {}),
@@ -488,13 +510,16 @@ export class PhoneAccess {
     }
     await this.#start()
     if (!this.#listening) throw new Error(this.#error ?? 'Phone access could not start')
-    const addresses = phoneAddresses(this.#interfaces())
-    if (addresses.length === 0) {
-      throw new Error('This computer has no local network or Tailscale address a phone can reach')
+    const hosts = this.hosts()
+    if (hosts.length === 0) {
+      throw new Error('This computer is not on a network. Connect it to your Wi-Fi and try again.')
     }
     const secret = randomBytes(32).toString('base64url')
     const expiresAt = Date.now() + PAIRING_TTL_MS
-    this.#pairing = { secretHash: digest(secret), expiresAt }
+    // An address that came or went makes the open code anew. A phone may have read the one on
+    // screen a moment ago, so that one stays good until either is used or the code ends.
+    const before = this.#pairing?.secretHash
+    this.#pairing = { secretHash: digest(secret), ...(before ? { before } : {}), expiresAt }
     clearTimeout(this.#pairingTimer)
     this.#pairingTimer = setTimeout(() => this.#closePairing(), PAIRING_TTL_MS)
     this.#pairingTimer.unref()
@@ -503,7 +528,7 @@ export class PhoneAccess {
       name: this.#name(),
       key: this.#key().publicKey.toString('base64url'),
       port: this.#port,
-      hosts: addresses.map((address) => address.host).slice(0, 16),
+      hosts,
       secret,
       expiresAt,
     }
@@ -660,6 +685,7 @@ export class PhoneAccess {
   }
 
   #save(): void {
+    this.#state = { ...this.#state, version: STATE_VERSION }
     try {
       this.#store.setPhoneAccessState(JSON.stringify(this.#state))
       this.#dirty = false
@@ -671,7 +697,21 @@ export class PhoneAccess {
   }
 
   #changed(): void {
-    this.#onChanged(this.status())
+    const status = this.status()
+    this.#told = hostList(status.addresses)
+    this.#onChanged(status)
+  }
+
+  /** Where a phone can reach this computer now. */
+  #addresses(): PhoneAddress[] {
+    return phoneAddresses(this.#interfaces())
+  }
+
+  /** The addresses a phone keeps, as in the pairing code. */
+  hosts(): string[] {
+    return this.#addresses()
+      .map((address) => address.host)
+      .slice(0, MAX_HOSTS)
   }
 
   #closePairing(): void {
@@ -738,11 +778,18 @@ export class PhoneAccess {
     this.#error = undefined
     this.#pingTimer = setInterval(() => this.#ping(), PING_INTERVAL_MS)
     this.#pingTimer.unref()
+    // Tailscale switched on, another Wi-Fi: the page and its code follow while it is open.
+    this.#told = hostList(this.#addresses())
+    this.#addressTimer = setInterval(() => {
+      if (hostList(this.#addresses()) !== this.#told) this.#changed()
+    }, ADDRESS_CHECK_MS)
+    this.#addressTimer.unref()
   }
 
   async #stop(): Promise<void> {
     if (this.#starting) await this.#starting.catch(() => undefined)
     clearInterval(this.#pingTimer)
+    clearInterval(this.#addressTimer)
     this.#closePairing()
     const server = this.#server
     const wss = this.#wss
@@ -753,7 +800,12 @@ export class PhoneAccess {
     for (const links of this.#links.values()) for (const link of links) link.terminate()
     this.#links.clear()
     for (const replay of this.#replays.values()) replay.terminate()
-    if (server) await new Promise<void>((resolve) => server.close(() => resolve()))
+    if (server) {
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+      // A connection that never finished its request would hold close() until it times out.
+      server.closeAllConnections()
+      await closed
+    }
   }
 
   #ping(): void {
@@ -865,9 +917,7 @@ export class PhoneAccess {
             if (answer.ok) {
               const hello = HelloSchema.parse(JSON.parse(utf8.decode(payload)))
               const id = answer.deviceId
-              options.hosts = phoneAddresses(this.#interfaces())
-                .map((address) => address.host)
-                .slice(0, 16)
+              options.hosts = this.hosts()
               if (hello.transport === 'parts1') {
                 replay =
                   this.#replays.get(id) ??
@@ -941,7 +991,8 @@ export class PhoneAccess {
       hello.pair !== undefined &&
       pairing &&
       pairing.expiresAt > now &&
-      sameSecret(pairing.secretHash, hello.pair)
+      (sameSecret(pairing.secretHash, hello.pair) ||
+        (pairing.before !== undefined && sameSecret(pairing.before, hello.pair)))
     if (known) {
       this.#updateDevice(known.id, { name, lastSeenAt: now })
       if (validCode) this.#closePairing()
@@ -957,7 +1008,11 @@ export class PhoneAccess {
       lastSeenAt: now,
     }
     // A failed save must not leave an unregistered key trusted in memory.
-    const next = { ...this.#state, devices: [...this.#state.devices, device] }
+    const next = {
+      ...this.#state,
+      version: STATE_VERSION,
+      devices: [...this.#state.devices, device],
+    }
     this.#store.setPhoneAccessState(JSON.stringify(next))
     this.#state = next
     // One code pairs one phone.
@@ -1004,7 +1059,8 @@ export class PhoneAccess {
 function readState(value: string | undefined): StoredState {
   if (value === undefined) return { enabled: false, devices: [] }
   try {
-    return StoredStateSchema.parse(JSON.parse(value))
+    const state = StoredStateSchema.parse(JSON.parse(value))
+    return state.version === STATE_VERSION ? state : { ...state, enabled: false }
   } catch {
     return { enabled: false, devices: [] }
   }
@@ -1036,28 +1092,6 @@ export function computerName(hostname = os.hostname()): string {
   return name.slice(0, 120) || `${PRODUCT_NAME} computer`
 }
 
-function ipv4Number(address: string): number {
-  return address.split('.').reduce((total, part) => total * 256 + Number(part), 0)
-}
-
-function inRange(address: string, base: string, bits: number): boolean {
-  const mask = bits === 0 ? 0 : 2 ** 32 - 2 ** (32 - bits)
-  return (ipv4Number(address) & mask) >>> 0 === (ipv4Number(base) & mask) >>> 0
-}
-
-function isTailnet(address: string): boolean {
-  return isIPv4(address) && inRange(address, '100.64.0.0', 10)
-}
-
-function isPrivateLan(address: string): boolean {
-  return (
-    isIPv4(address) &&
-    (inRange(address, '10.0.0.0', 8) ||
-      inRange(address, '172.16.0.0', 12) ||
-      inRange(address, '192.168.0.0', 16))
-  )
-}
-
 /** Who may even attempt a handshake: this machine, the LAN, link-local, a tailnet. */
 export function isReachableAddress(remote: string): boolean {
   const address = remote.startsWith('::ffff:') ? remote.slice('::ffff:'.length) : remote
@@ -1081,21 +1115,15 @@ export function phoneAddresses(
   interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>,
   hostname = os.hostname(),
 ): PhoneAddress[] {
-  const lan: PhoneAddress[] = []
-  const tailnet: PhoneAddress[] = []
-  const seen = new Set<string>()
-  for (const entries of Object.values(interfaces)) {
-    for (const entry of entries ?? []) {
-      if (entry.internal || entry.family !== 'IPv4' || seen.has(entry.address)) continue
-      seen.add(entry.address)
-      if (isTailnet(entry.address)) tailnet.push({ host: entry.address, kind: 'tailscale' })
-      else if (isPrivateLan(entry.address)) lan.push({ host: entry.address, kind: 'lan' })
-    }
-  }
+  const found = reachableAddresses(interfaces)
   const localName = hostname.replace(/\.local$/i, '')
   const named: PhoneAddress[] =
-    lan.length > 0 && /^[A-Za-z0-9-]{1,63}$/.test(localName)
+    found.some(({ kind }) => kind === 'lan') && /^[A-Za-z0-9-]{1,63}$/.test(localName)
       ? [{ host: `${localName}.local`, kind: 'hostname' }]
       : []
-  return [...named, ...lan, ...tailnet]
+  return [...named, ...found]
+}
+
+function hostList(addresses: readonly PhoneAddress[]): string {
+  return addresses.map(({ host }) => host).join(' ')
 }

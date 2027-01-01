@@ -147,7 +147,7 @@ describe('thread rows', () => {
     model.apply({ type: 'turn.completed', turnId: 't1', status: 'completed', completedAt: 43_000 })
     const view = model.view()
     expect(rowView(buildRows(view)[0]!, view)).toMatchObject({
-      summary: 'Worked for 42s · Edited 2 files, ran 1 command',
+      summary: 'Worked for 42s · Edited 2 files, listed files, 1 failed',
       failed: false,
       runs: [{ steps: [{ icon: 'edit' }, { icon: 'edit' }, { failed: true, note: 'Failed' }] }],
     })
@@ -229,7 +229,7 @@ describe('thread rows', () => {
     const rows = buildRows(view)
     expect(rows.map((row) => row.key)).toEqual(['u', 'work:t1', 'f', 'files:t1'])
     expect(rowView(rows[1]!, view)).toMatchObject({
-      summary: 'Worked for 3m 18s · Edited 1 file, ran 1 command',
+      summary: 'Worked for 3m 18s · Edited 1 file, listed files',
       runs: [
         { steps: [{ icon: 'run' }] },
         { steps: [{ icon: 'note', title: 'Found it, fixing now.' }] },
