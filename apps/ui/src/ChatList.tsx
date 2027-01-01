@@ -79,6 +79,7 @@ import {
 } from './icons'
 import { eachFew } from './each-few'
 import { NameField } from './NameField'
+import { cleanName } from './names'
 import { bezier, reducedMotion, tween } from './pages/motion'
 import { isCut, whenCut } from './settings/cut'
 import { allProjects, setProjectLook, useWorkspace } from './workspace'
@@ -409,6 +410,8 @@ export function ChatList({
   const keepFocus = useRef(false)
   const editing = useRef<string | null>(null)
   const projectEditing = useRef<string | null>(null)
+  /** The field a name is being written in, as it stood after the last change, and whose it is. */
+  const nameField = useRef<{ of: string; field: HTMLInputElement } | null>(null)
   const slideBack = useRef<{ id: string; by: number } | null>(null)
   const refocus = useRef<string | null>(null)
   const refocusProject = useRef<string | null>(null)
@@ -679,7 +682,13 @@ export function ChatList({
   useEffect(() => beforeChatsChange(() => holdPlaces(() => placesNow(chats))))
   useEffect(() => beforeMove(() => moving()))
   // While several are chosen as well: a row that moved would be pressed in another's place.
-  const busy = menu !== null || renaming !== null || drag !== null || lifted !== null || choosing
+  const busy =
+    menu !== null ||
+    renaming !== null ||
+    renamingProject !== null ||
+    drag !== null ||
+    lifted !== null ||
+    choosing
   useEffect(() => {
     keep(busy)
     return () => keep(false)
@@ -1356,6 +1365,38 @@ export function ChatList({
     // Not after a press elsewhere: that has the focus now.
     if (keys) refocus.current = id
   }
+
+  // The row a name is written on can go meanwhile: its chat is unpinned, archived or deleted on the
+  // phone or in another window. A field React takes away never says that it is over, so the renaming
+  // would go on without one. Made anew in another list it goes on with what was written; with no
+  // place left, that is kept, as when one goes elsewhere (NameField).
+  useLayoutEffect(() => {
+    const was = nameField.current
+    const of =
+      renamingProject !== null
+        ? `project:${renamingProject}`
+        : renaming !== null
+          ? `chat:${renaming}`
+          : null
+    const field =
+      of === null
+        ? null
+        : list.current?.querySelector<HTMLInputElement>(
+            renamingProject !== null ? '.f-where-name, .f-sidebar-rename' : '.yl-crow__input',
+          )
+    nameField.current = of !== null && field ? { of, field } : null
+    if (!was || was.of !== of || was.field === field) return
+    const { value, defaultValue, selectionStart, selectionEnd } = was.field
+    const written = value === defaultValue ? null : value
+    if (!field) {
+      const name = (written && cleanName(written)) || null
+      if (renamingProject !== null) endProjectRename(renamingProject, name, false)
+      else endRename(name)
+    } else if (written !== null) {
+      field.value = written
+      field.setSelectionRange(selectionStart, selectionEnd)
+    }
+  })
 
   /** The place among the pinned ones a dragged chat would land in, counted without it. `middle`: that
       of the row that is held, wherever in it the pointer has it. */

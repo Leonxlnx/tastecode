@@ -2,7 +2,7 @@
 import type { ChatSummary, Place } from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Organize } from './chats'
 
 // The project under a chat's name, where the chat doesn't stand under it (ProjectLine, WhereMenu).
@@ -14,11 +14,17 @@ vi.mock('./running', () => ({ drawRunning: () => {} }))
 const server = vi.hoisted(() => ({
   chats: [] as ChatSummary[],
   places: null as Place[] | null,
+  /** Those who hear that the chats are about to change. */
+  before: new Set<() => void>(),
 }))
 vi.mock('./chat/store', async (original) => ({
   ...(await original<typeof import('./chat/store')>()),
   useChats: () => server.chats,
   useChatsKnown: () => true,
+  beforeChatsChange: (hear: () => void) => {
+    server.before.add(hear)
+    return () => server.before.delete(hear)
+  },
 }))
 const renamePlace = vi.hoisted(() => vi.fn())
 vi.mock('./features/sidebar/store', async (original) => ({
@@ -179,6 +185,101 @@ it('leads to the project’s own menu, and renames it where it was pressed', asy
   )
   expect(renamePlace).toHaveBeenCalledExactlyOnceWith('/shop', 'Store')
   expect(document.activeElement).toBe(line('mid'))
+})
+
+describe('a name that is being written on a row', () => {
+  const field = () => host.querySelector<HTMLInputElement>('.yl-crow input')
+  const write = (words: string) => {
+    field()!.value = words
+    field()!.setSelectionRange(words.length, words.length)
+  }
+  const renameOn = async (id: string) => {
+    await press(line(id)!)
+    await pick('Project options')
+    await pick('Rename')
+  }
+
+  it('stays on it while its chat ends its turn', async () => {
+    const chats = (state: ChatSummary['state']) => [
+      chat('runs', '/shop', 90, { state }),
+      chat('b', '/api', 80),
+    ]
+    const draw = await show(chats('running'), 'activity', [place('/shop'), place('/api')])
+    await renameOn('runs')
+    write('My better shop')
+    const before = field()
+    const group = row('runs').parentElement
+    await act(async () => server.before.forEach((hear) => hear()))
+    server.chats = chats('idle')
+    await draw()
+    expect(row('runs').dataset['status']).not.toBe('running')
+    expect(row('runs').parentElement).toBe(group)
+    expect(field()).toBe(before)
+    expect(field()!.value).toBe('My better shop')
+  })
+
+  it('goes on in another list when its chat goes there', async () => {
+    const places = [place('/shop'), place('/api')]
+    const draw = await show(WORK, 'list', places)
+    await renameOn('old')
+    write('My bet')
+    const before = field()
+    server.chats = WORK.map((one) => (one.id === 'old' ? { ...one, pinned: false } : one))
+    await draw()
+    expect(field()).not.toBe(before)
+    expect([field()!.value, field()!.selectionStart, field()!.selectionEnd]).toEqual([
+      'My bet',
+      6,
+      6,
+    ])
+    expect(document.activeElement).toBe(field())
+    expect(renamePlace).not.toHaveBeenCalled()
+  })
+
+  it('is kept and over when its place is gone', async () => {
+    const places = [place('/shop'), place('/api')]
+    const pinned = (on: boolean) =>
+      WORK.map((one) => (one.id === 'old' ? { ...one, pinned: on } : one))
+    const draw = await show(pinned(true), 'project', places)
+    await renameOn('old')
+    write(' My better  shop ')
+    server.chats = pinned(false)
+    await draw()
+    expect(renamePlace).toHaveBeenCalledExactlyOnceWith('/shop', 'My better shop')
+    // Back again it is a row like any other, and takes no focus.
+    server.chats = pinned(true)
+    await draw()
+    expect(field()).toBeNull()
+
+    // With nothing written, nothing changes.
+    await renameOn('old')
+    expect(field()).not.toBeNull()
+    server.chats = pinned(false)
+    await draw()
+    server.chats = pinned(true)
+    await draw()
+    expect(field()).toBeNull()
+    expect(renamePlace).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the other chats free to be moved when its own was deleted', async () => {
+    const draw = await show(WORK, 'project', [place('/shop'), place('/api')])
+    const first = () => row('mid').querySelector<HTMLElement>('.yl-crow__main')!
+    await act(async () =>
+      row('new')
+        .querySelector('.yl-crow__main')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true })),
+    )
+    write('Another')
+    server.chats = WORK.filter((one) => one.id !== 'new')
+    await draw()
+    const move = (type: string, x: number) =>
+      new PointerEvent(type, { clientX: x, clientY: 5, button: 0, buttons: 1, bubbles: true })
+    await act(async () => first().dispatchEvent(move('pointerdown', 5)))
+    await act(async () => window.dispatchEvent(move('pointermove', 25)))
+    expect(all('.yl-chats__ghost')).toHaveLength(1)
+    await act(async () => window.dispatchEvent(move('pointercancel', 25)))
+  })
 })
 
 it('chooses among the project’s chats from there, wherever they stand', async () => {

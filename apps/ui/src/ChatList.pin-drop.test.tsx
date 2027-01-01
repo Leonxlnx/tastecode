@@ -51,7 +51,12 @@ beforeEach(() => {
       const at = rows.indexOf(row)
       const room = (one: HTMLElement) => (one.dataset['tall'] === undefined ? ROW : TALL)
       const top = rows.slice(0, Math.max(0, at)).reduce((sum, one) => sum + room(one), 0)
-      return new DOMRect(0, top, 240, at < 0 ? 0 : row.dataset['tall'] === undefined ? ROW : TALL - 2)
+      return new DOMRect(
+        0,
+        top,
+        240,
+        at < 0 ? 0 : row.dataset['tall'] === undefined ? ROW : TALL - 2,
+      )
     }
     return realRect.call(this)
   }
