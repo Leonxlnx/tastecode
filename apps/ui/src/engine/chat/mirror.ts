@@ -26,6 +26,7 @@ import type {
   ChatItem,
   ChatQuestion,
   ChatSetup,
+  ChatTask,
 } from '@yolren/contracts'
 import type {
   ApprovalMode,
@@ -369,6 +370,8 @@ export class ChatMirror {
   private above: string[] = []
   /** Which of the agent's tasks are about your newest message. */
   private readonly toDo = new ToDo()
+  /** The list as the turn before this one left it, until it is known who began this one. */
+  private leftTasks: ChatTask[] = []
   /** The turns that ended with the files their steps changed, the agent having told none. */
   private readonly countedBySteps = new Set<string>()
 
@@ -528,6 +531,7 @@ export class ChatMirror {
           ...(plan ? { plan } : {}),
         }
         // A new turn starts with no plan: the last one's described work that's done.
+        this.leftTasks = this.info.tasks
         this.tell({ since: startedAt, ...this.atRest(), tasks: [] })
         break
       }
@@ -661,6 +665,7 @@ export class ChatMirror {
       this.turn.lastAt = Math.max(this.turn.lastAt ?? 0, item.createdAt)
     }
     if (item.type === 'message' && item.role === 'user') return this.said(item)
+    if (item.turnId === this.turn?.id && item.type !== 'notice') this.goesOnWithTasks()
     if (item.type === 'message' || item.type === 'plan') return this.wrote(item, was)
     if (item.type === 'reasoning') return this.thought(item, was)
     if (item.type === 'error') {
@@ -879,13 +884,26 @@ export class ChatMirror {
     return { ...row, checks: waiting.reduce(withCheck, row.checks ?? []) }
   }
 
+  /** The agent does something in a turn no message began: it went on by itself, and what it was on
+      in its list it is on still. Without, its tasks were gone until it changed the next one. */
+  private goesOnWithTasks(): void {
+    const left = this.leftTasks
+    if (left.length === 0) return
+    this.leftTasks = []
+    // It may have told the list already.
+    if (this.info.tasks.length === 0 && left.some((task) => task.state === 'running'))
+      this.tell({ tasks: [...left] })
+  }
+
   /** A message of yours: in place of the one shown when it was sent, if it was sent here. */
   private said(item: Item): void {
     // Once, as it is first heard of: what was finished by then was about the messages before it.
+    // One that comes before its turn has none of them: the turn starts without.
     if (!this.devs.has(item.id)) {
       this.toDo.asked()
-      if (this.info.tasks.some((task) => task.state === 'done'))
-        this.tell({ tasks: this.info.tasks.filter((task) => task.state !== 'done') })
+      this.leftTasks = []
+      const open = this.turn ? this.info.tasks.filter((task) => task.state !== 'done') : []
+      if (open.length !== this.info.tasks.length) this.tell({ tasks: open })
     }
     // One that waited goes where the server says it: after what the agent did meanwhile.
     if (this.waiting.has(item.id)) this.toEnd(item.id)

@@ -107,6 +107,67 @@ describe('the list a chat shows', () => {
     expect(words(chat.info.tasks)).toBe('glass✓ line✓ check…')
   })
 
+  const said = (id: string, turnId: string): DomainEvent => ({
+    type: 'item.completed',
+    item: {
+      id,
+      turnId,
+      type: 'message',
+      role: 'assistant',
+      text: id,
+      status: 'completed',
+      createdAt: 1,
+    },
+  })
+
+  it('stays as the agent goes on by itself, from the first thing it does, live and read back', () => {
+    const log = [
+      turn('t1'),
+      you('u1', 't1'),
+      plan('t1', 'read✓ build… check'),
+      ended('t1'),
+      turn('t2'),
+      said('The build is done.', 't2'),
+    ]
+    const live = mirror()
+    for (const [at, event] of log.slice(0, -1).entries()) live.apply(event, at + 1)
+    // Who began the turn is not known yet.
+    expect(live.info.tasks).toEqual([])
+    live.apply(log.at(-1)!, log.length)
+    const read = mirror()
+    read.replay(log.map((event, at) => ({ seq: at + 1, event })))
+    for (const chat of [live, read]) {
+      expect(words(chat.info.tasks)).toBe('read✓ build… check')
+      // And through one turn after the other, until you say something.
+      for (const event of [ended('t2'), turn('t3'), said('So is the check.', 't3'), ended('t3')])
+        chat.apply(event)
+      expect(words(chat.info.tasks)).toBe('read✓ build… check')
+      for (const event of [turn('t4'), you('u4', 't4'), said('Yes.', 't4')]) chat.apply(event)
+      expect(chat.info.tasks).toEqual([])
+    }
+  })
+
+  it('does not come back where the agent was on none of them, or has told another', () => {
+    const chat = mirror()
+    const go = (...log: DomainEvent[]) => log.forEach((event) => chat.apply(event))
+    go(turn('t1'), you('u1', 't1'), plan('t1', 'read✓ build'), ended('t1'))
+    go(turn('t2'), said('Hello.', 't2'))
+    expect(chat.info.tasks).toEqual([])
+    go(plan('t2', 'read✓ build…'), ended('t2'), turn('t3'), plan('t3', 'read✓ build✓ ship…'))
+    go(said('On it.', 't3'))
+    expect(words(chat.info.tasks)).toBe('read✓ build✓ ship…')
+  })
+
+  it('has nothing of the turn before for a message told ahead of its own turn', () => {
+    const chat = mirror()
+    for (const event of [turn('t1'), you('u1', 't1'), plan('t1', 'a✓ b…'), ended('t1')])
+      chat.apply(event)
+    chat.apply(you('u2', 't2'))
+    expect(chat.info.tasks).toEqual([])
+    for (const event of [turn('t2'), said('Yes.', 't2')]) chat.apply(event)
+    expect(chat.info.tasks).toEqual([])
+  })
+
   it('drops what is finished as you write into a turn under way, and is told once of it', () => {
     const chat = mirror()
     for (const [at, event] of [turn('t1'), you('u1', 't1'), plan('t1', 'a✓ b✓ c…')].entries())
