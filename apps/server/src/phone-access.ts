@@ -67,6 +67,8 @@ const FAILED_HANDSHAKES_PER_MINUTE = 30
 const PING_INTERVAL_MS = 20_000
 /** As many addresses as a phone keeps for one computer. */
 const MAX_HOSTS = 16
+/** How many ports after its own are tried, while no phone looks for this computer at one. */
+const SPARE_PORTS = 3
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
 const StoredDeviceSchema = z.object({
@@ -84,6 +86,8 @@ const StoredStateSchema = z.object({
   version: z.number().int().optional(),
   eraseAlerts: z.array(z.string()).optional(),
   enabled: z.boolean(),
+  /** Where the paired phones look for this computer. Absent: at the usual one. */
+  port: z.number().int().min(1).max(65_535).optional(),
   devices: z.array(StoredDeviceSchema),
 })
 type StoredState = z.infer<typeof StoredStateSchema>
@@ -322,7 +326,9 @@ export class PhoneAccess {
   #available: boolean
   #store: PhoneStateStore
   #keys: PhoneKeyStore
-  #port: number
+  /** The one this computer should have, and the one it listens on. */
+  #usualPort: number
+  #port = 0
   #host: string
   #serverName: string | undefined
   #interfaces: NetworkInterfaces
@@ -338,6 +344,8 @@ export class PhoneAccess {
   #wss: WebSocketServer | undefined
   #listening = false
   #starting: Promise<void> | undefined
+  /** Set while access is on but could not listen. */
+  #again: ReturnType<typeof setTimeout> | undefined
   #error: string | undefined
   /** `before` is the code this one replaced because an address changed. */
   #pairing: { secretHash: Buffer; before?: Buffer; expiresAt: number } | undefined
@@ -376,13 +384,14 @@ export class PhoneAccess {
     this.#onConnection = options.onConnection
     this.#removalNote = options.removalNote
     this.#onChanged = options.onChanged
-    this.#port = options.port ?? DEFAULT_PHONE_PORT
+    this.#usualPort = options.port ?? DEFAULT_PHONE_PORT
     this.#host = options.host ?? '0.0.0.0'
     this.#serverName = options.serverName
     this.#interfaces = options.networkInterfaces ?? os.networkInterfaces
     this.#vault = options.vault
     const saved = this.#store.phoneAccessState()
     this.#state = readState(saved)
+    this.#port = this.#ports()[0]!
     // The preview stored raw grants inline. The new schema strips them.
     if (saved && /"push"\s*:/.test(saved) && this.#state.devices.length) this.#save()
     this.#restoreAlerts()
@@ -762,6 +771,20 @@ export class PhoneAccess {
     return this.#starting
   }
 
+  /**
+   * The ports to try. A paired phone looks at the one its code named, so with phones it is that
+   * one or none. Without, it may be another: the next code names it.
+   */
+  #ports(): number[] {
+    const usual = this.#usualPort
+    if (usual === 0) return [this.#port]
+    const last = Math.min(usual + SPARE_PORTS, 65_535)
+    const { port: known = usual, devices } = this.#state
+    // One outside was saved while HARNESS_PHONE_PORT named another.
+    if (devices.length > 0) return [known > usual && known <= last ? known : usual]
+    return Array.from({ length: last - usual + 1 }, (_, more) => usual + more)
+  }
+
   async #listen(): Promise<void> {
     // Read or create the key before accepting anyone, so a keychain failure is
     // reported here rather than as a handshake that never completes.
@@ -771,6 +794,25 @@ export class PhoneAccess {
       this.#error = 'The phone link key could not be read from the system keychain'
       return
     }
+    let failed: string | undefined
+    for (const port of this.#ports()) {
+      const why = await this.#bind(port)
+      if (why === undefined) return
+      failed ??= why
+    }
+    this.#error = failed
+    // Left on, so it goes on trying, as while the app it was updated from is still closing.
+    clearTimeout(this.#again)
+    this.#again = setTimeout(() => {
+      void this.#start().then(() => {
+        if (this.#listening) this.#changed()
+      })
+    }, ADDRESS_CHECK_MS)
+    this.#again.unref()
+  }
+
+  /** Listens on this port, or says why not. */
+  async #bind(port: number): Promise<string | undefined> {
     const server = createServer((_request, response) => {
       response.writeHead(404).end()
     })
@@ -787,20 +829,19 @@ export class PhoneAccess {
       server.once('error', (error: NodeJS.ErrnoException) =>
         resolve(
           error.code === 'EADDRINUSE'
-            ? `Port ${this.#port} is already in use, so phones cannot connect`
+            ? `Port ${port} is already in use, so phones cannot connect`
             : `Phone access could not start: ${error.message}`,
         ),
       )
-      server.listen(this.#port, this.#host, () => resolve(undefined))
+      server.listen(port, this.#host, () => resolve(undefined))
     })
-    if (started) {
-      this.#error = started
+    if (started !== undefined) {
       server.close()
-      return
+      return started
     }
     server.on('error', () => undefined)
     const address = server.address()
-    if (address !== null && typeof address === 'object') this.#port = address.port
+    this.#port = address !== null && typeof address === 'object' ? address.port : port
     this.#server = server
     this.#wss = wss
     this.#listening = true
@@ -813,10 +854,12 @@ export class PhoneAccess {
       if (hostList(this.#addresses()) !== this.#told) this.#changed()
     }, ADDRESS_CHECK_MS)
     this.#addressTimer.unref()
+    return undefined
   }
 
   async #stop(): Promise<void> {
     if (this.#starting) await this.#starting.catch(() => undefined)
+    clearTimeout(this.#again)
     clearInterval(this.#pingTimer)
     clearInterval(this.#addressTimer)
     this.#closePairing()
@@ -1041,6 +1084,7 @@ export class PhoneAccess {
     const next = {
       ...this.#state,
       version: STATE_VERSION,
+      port: this.#port,
       devices: [...this.#state.devices, device],
     }
     this.#store.setPhoneAccessState(JSON.stringify(next))

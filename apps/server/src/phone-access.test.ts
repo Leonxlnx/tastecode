@@ -2,7 +2,7 @@ import { agentMethods } from './agent-settings.js'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { connect, Server } from 'node:net'
+import { connect, createServer, Server, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -59,6 +59,8 @@ function harness(
     beforeSave?: () => void
     available?: boolean
     stored?: string
+    key?: string
+    port?: number
     onLink?: (link: PhoneLinkSocket) => void
     networkInterfaces?: NetworkInterfaces
   } = {},
@@ -67,7 +69,7 @@ function harness(
   const changes: PhoneAccessStatus[] = []
   const state: StoredValue = { value: options.stored }
   const keyWrites: string[] = []
-  let key: string | undefined
+  let key = options.key
   const access = new PhoneAccess({
     available: options.available ?? true,
     store: {
@@ -84,7 +86,7 @@ function harness(
         keyWrites.push(value)
       },
     },
-    port: 0,
+    port: options.port ?? 0,
     host: '127.0.0.1',
     serverName: 'Studio Mac',
     networkInterfaces: options.networkInterfaces ?? lanInterfaces,
@@ -291,6 +293,94 @@ describe('phone access', () => {
       await linked.closed
       await vi.waitFor(() => expect(access.ownsLink(current)).toBe(false))
     }
+  })
+
+  describe('when its port is taken', () => {
+    const taken: Server[] = []
+    afterEach(() => {
+      for (const server of taken.splice(0)) server.close()
+    })
+    /** Another program on the port this computer would use. */
+    async function other(port = 0) {
+      const server = createServer().listen(port, '127.0.0.1')
+      taken.push(server)
+      await once(server, 'listening')
+      return { server, port: (server.address() as AddressInfo).port }
+    }
+
+    it('takes the next one for the first phone, and stays there for it', async () => {
+      const { server, port } = await other()
+      const first = harness({ port })
+      const { status, pairing } = await first.access.startPairing()
+      const moved = status.port
+      expect(moved).toBeGreaterThan(port)
+      const code = payloadOf(pairing.uri)
+      expect(code.port).toBe(moved)
+      const phone = generateNoiseKeyPair()
+      const paired = await link(moved, code.key, phone, { v: 1, name: 'One', pair: code.secret })
+      expect(paired.answer['ok']).toBe(true)
+      await first.access.close()
+      server.close()
+
+      // The usual one is free by now, but the phone would look for this computer in vain there.
+      const again = harness({ port, stored: first.state.value!, key: first.keyWrites[0]! })
+      await again.access.resume()
+      expect(again.access.status()).toMatchObject({ listening: true, port: moved })
+      // Without a phone nobody does.
+      again.access.removeDevice(again.access.status().devices[0]!.id)
+      await again.access.setEnabled(false)
+      expect(await again.access.setEnabled(true)).toMatchObject({ listening: true, port })
+    })
+
+    it('waits for the one its phones know, and comes back by itself', async () => {
+      const { server, port } = await other()
+      const phone = { id: 'd1', name: 'iPhone', publicKey: 'A'.repeat(43), pairedAt: 1 }
+      const { access, changes } = harness({
+        port,
+        key: generateNoiseKeyPair().privateKey.toString('base64url'),
+        stored: JSON.stringify({ version: 2, enabled: true, devices: [phone] }),
+      })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        await access.resume()
+        expect(access.status()).toMatchObject({
+          enabled: true,
+          listening: false,
+          error: `Port ${port} is already in use, so phones cannot connect`,
+        })
+        vi.advanceTimersByTime(ADDRESS_CHECK_MS)
+        await access.setEnabled(true)
+        expect(access.status().listening).toBe(false)
+        server.close()
+        await once(server, 'close')
+        const told = changes.length
+        vi.advanceTimersByTime(ADDRESS_CHECK_MS)
+        await vi.waitFor(() => expect(changes.length).toBeGreaterThan(told))
+        expect(changes.at(-1)).toMatchObject({ enabled: true, listening: true, port })
+        expect(changes.at(-1)?.error).toBeUndefined()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('stops trying once it is turned off or closed', async () => {
+      const { port } = await other()
+      const phone = { id: 'd1', name: 'iPhone', publicKey: 'A'.repeat(43), pairedAt: 1 }
+      const { access } = harness({
+        port,
+        key: generateNoiseKeyPair().privateKey.toString('base64url'),
+        stored: JSON.stringify({ version: 2, enabled: true, devices: [phone] }),
+      })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        await access.resume()
+        expect(vi.getTimerCount()).toBe(1)
+        await access.setEnabled(false)
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 
   describe('turned on by the code button alone', () => {
