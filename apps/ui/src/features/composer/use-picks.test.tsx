@@ -2,6 +2,7 @@
 import { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { drawPicks } from './pick-chip'
 import { learn } from './picks'
 import { useBoxPicks } from './use-picks'
 
@@ -92,6 +93,44 @@ it('waits with words that were typed until the box is written in again, for Undo
   await act(async () => learn(servers('other')))
   expect(box.querySelector('.yl-inline')).toBeNull()
   expect(box.textContent).toBe('ask @later now')
+})
+
+it('leaves the caret where it stood when Undo takes a chip back, and nothing selected', async () => {
+  const item = { id: 'pdf', name: 'pdf', token: '$pdf', description: '', scope: 'Personal' }
+  learn({ cwd: 'E:/p', agent: 'codex', kind: 'skills', items: [item] })
+  await act(async () => root.render(<Box words="" />))
+  const box = field()
+  box.tabIndex = 0
+  box.textContent = 'use $pdf and $pdf on it'
+  box.focus()
+  getSelection()!.collapse(box.firstChild, 20)
+  const was = document.execCommand
+  document.execCommand = ((_command: string, _ui: boolean, html: string) => {
+    const range = getSelection()!.getRangeAt(0)
+    range.deleteContents()
+    range.insertNode(range.createContextualFragment(html))
+    return true
+  }) as typeof document.execCommand
+  drawPicks(box)
+  document.execCommand = was
+  expect(box.querySelectorAll('.yl-inline')).toHaveLength(2)
+  /** As the browser takes a step back: what it went in over is there again, and selected. */
+  const undo = (change: () => void) => {
+    const say = (type: string) =>
+      box.dispatchEvent(new InputEvent(type, { inputType: 'historyUndo', bubbles: true }))
+    say('beforeinput')
+    change()
+    say('input')
+  }
+  undo(() => {
+    box.textContent = 'use $pdf and $pdf on it'
+    getSelection()!.setBaseAndExtent(box.firstChild!, 4, box.firstChild!, 17)
+  })
+  expect(getSelection()!.isCollapsed).toBe(true)
+  expect(getSelection()!.focusOffset).toBe(20)
+  // A step of its own before that is the browser's to put back.
+  undo(() => getSelection()!.setBaseAndExtent(box.firstChild!, 0, box.firstChild!, 3))
+  expect(getSelection()!.toString()).toBe('use')
 })
 
 it('asks whether a name known from elsewhere is there for this chat', async () => {

@@ -213,13 +213,33 @@ function rangeAt(pieces: readonly Piece[], from: number, to: number): Range | nu
 const escaped = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
+/** Puts the caret behind so many characters of the box. */
+const caretTo = (box: HTMLElement, at: number) =>
+  caretAt(rangeAt(readBox(box).pieces, at, at) ?? endOf(box))
+
+/** Where the caret stood when chips went in, by the first of them. */
+const stoodAt = new WeakMap<Element, number>()
+
+/** Undo takes chips back to words and selects all that they went in over, so the next letter
+    typed would take its place: the caret goes back to where it stood. `before`: the chips there
+    were before Undo. */
+export function afterUndo(box: HTMLElement, before: readonly Element[]) {
+  const gone = before.find((chip) => stoodAt.has(chip) && !box.contains(chip))
+  if (gone) caretTo(box, stoodAt.get(gone)!)
+}
+
 /**
  * Puts chips, and the words between them, in the box over `range`, as one step that Undo takes
- * back. The box takes no markup when it is pasted or typed, only for this. Where the browser
- * won't (the box isn't being written in, or this is part of another step) nothing is changed:
- * false.
+ * back; `caret`: how many characters are before the caret now. The box takes no markup when it is
+ * pasted or typed, only for this. Where the browser won't (the box isn't being written in, or
+ * this is part of another step) nothing is changed: false.
  */
-function setChips(box: HTMLElement, range: Range, put: readonly (string | HTMLElement)[]): boolean {
+function setChips(
+  box: HTMLElement,
+  range: Range,
+  put: readonly (string | HTMLElement)[],
+  caret: number,
+): boolean {
   if (document.activeElement !== box) return false
   const chips = put.filter((one) => one instanceof HTMLElement)
   // Their words alone; what is drawn goes in by hand, as the page takes no styles out of markup.
@@ -240,17 +260,18 @@ function setChips(box: HTMLElement, range: Range, put: readonly (string | HTMLEl
     [...box.querySelectorAll<HTMLElement>('.yl-inline')].map((one) => [one.dataset['id'], one]),
   )
   for (const chip of chips) there.get(chip.dataset['id'])?.replaceChildren(...chip.childNodes)
-  return there.has(chips[0]?.dataset['id'])
+  const first = there.get(chips[0]?.dataset['id'])
+  if (first) stoodAt.set(first, caret)
+  return first !== undefined
 }
 
 /** Puts a pick from the menu in the box over `range`, a space behind it, and the caret there. */
 export function insertPick(box: HTMLElement, range: Range, token: string) {
   const look = lookOf(token)
   const [at = 0] = readBox(box, [{ node: range.startContainer, at: range.startOffset }]).offsets
-  if (look && setChips(box, range, [chipOf(token, look), ' '])) {
-    const behind = at + token.length + 1
-    const caret = rangeAt(readBox(box).pieces, behind, behind)
-    if (caret) caretAt(caret)
+  const caret = keepSelection(box)?.at ?? at
+  if (look && setChips(box, range, [chipOf(token, look), ' '], caret)) {
+    caretTo(box, at + token.length + 1)
     box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
     return
   }
@@ -269,6 +290,7 @@ function keepSelection(box: HTMLElement) {
     { node: focusNode!, at: focusOffset },
   ]).offsets
   return {
+    at: to,
     caret: from === to ? from : null,
     putBack(more = 0) {
       const { pieces } = readBox(box)
@@ -356,7 +378,7 @@ export function drawPicks(box: HTMLElement, whole = false, whose?: Whose) {
     // A caret right behind a chip at the very end can't be seen in every browser.
     if (end === words.length) put.push(' ')
     const over = rangeAt(readBox(box).pieces, at, end)
-    if (!over || setChips(box, over, put)) continue
+    if (!over || setChips(box, over, put, selected?.at ?? end)) continue
     over.deleteContents()
     const all = document.createDocumentFragment()
     all.append(...put)

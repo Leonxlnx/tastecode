@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { wordsOfBox } from '../drafts/kept'
 import { selectionIn } from '../../message'
 import { isInserting } from './insert'
-import { drawPicks, dropPicks, putInWhole } from './pick-chip'
+import { afterUndo, drawPicks, dropPicks, putInWhole } from './pick-chip'
 import { isRead, picksIn, usePicks } from './picks'
 import { askResources } from './resources'
 import { tokensIn } from './tokens'
@@ -72,6 +72,25 @@ export function useBoxPicks({
       clearTimeout(wait)
     }
   }, [field, key, known, cwd, agent, account])
+
+  // Undo (afterUndo) says which chips it took back only by those that were there before it.
+  useEffect(() => {
+    const box = field.current
+    if (!box) return
+    let before: Element[] = []
+    const onBefore = (e: InputEvent) => {
+      before = e.inputType === 'historyUndo' ? [...box.querySelectorAll('.yl-inline')] : []
+    }
+    const onInput = (e: Event) => {
+      if ((e as InputEvent).inputType === 'historyUndo') afterUndo(box, before)
+    }
+    box.addEventListener('beforeinput', onBefore)
+    box.addEventListener('input', onInput)
+    return () => {
+      box.removeEventListener('beforeinput', onBefore)
+      box.removeEventListener('input', onInput)
+    }
+  }, [field])
 
   // A draft from before a restart, or words pasted in, may name something nobody has listed
   // since. So may a chip drawn by what its name is elsewhere.
