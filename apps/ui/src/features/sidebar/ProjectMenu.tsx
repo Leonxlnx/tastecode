@@ -34,6 +34,7 @@ export function ProjectMenu({
   anchor,
   point,
   fromKeys,
+  iconMid = PROJECT_ICON,
   onRename,
   onLook,
   onMove,
@@ -52,6 +53,8 @@ export function ProjectMenu({
   anchor: RefObject<HTMLElement | null>
   point: { x: number; y: number } | null
   fromKeys: boolean
+  /** From the anchor's left edge to the middle of its icon, where that is no project's row. */
+  iconMid?: number | undefined
   onRename: () => void
   onLook: () => void
   /** The list is about to change: its rows glide to where they go. */
@@ -152,7 +155,7 @@ export function ProjectMenu({
       anchor={anchor}
       label="Project"
       width={232}
-      iconMid={PROJECT_ICON}
+      iconMid={iconMid}
       point={point}
       choices={choices}
       value=""

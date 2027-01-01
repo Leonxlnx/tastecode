@@ -448,7 +448,9 @@ const RESTS: ChatStatus[] = ['idle', 'ready', 'failed', 'stopped']
  * the rest in sections, highest first by the sort (`rankOf`), then the snoozed ones (the next to come back
  * first) and the archived ones. Projects come in
  * the order `projectsOf` gives them. In the
- * Projects view, a project whose chats you moved keeps your `order` (features/sidebar/order).
+ * Projects view, a project whose chats you moved keeps your `order` (features/sidebar/order), and
+ * one with nothing to list because its chats are pinned has no heading: those say their project and
+ * lead to it. One that you pinned itself (`stays`) has it always.
  */
 export function organize(
   chats: Chat[],
@@ -459,6 +461,7 @@ export function organize(
   projects: Project[],
   order: ChatOrder = {},
   held: Places | null = null,
+  stays: (project: Project) => boolean = () => false,
 ): { pinned: Chat[]; sections: Section[]; snoozed: Chat[]; archived: Chat[] } {
   const rank = (chat: Chat) => rankOf(chat, view.sort, held)
   const pins = pinned.flatMap((id) => chats.find((chat) => chat.id === id) ?? [])
@@ -485,12 +488,15 @@ export function organize(
       if (list) list.push(chat)
       else byProject.set(chat.project, [chat])
     }
-    sections = projects.map((project) => ({
-      kind: 'project',
-      key: `project:${project.id}`,
-      project,
-      chats: applyChatOrder(byProject.get(project.id) ?? [], order[project.id], rank),
-    }))
+    const above = new Set(pins.map((chat) => chat.project))
+    sections = projects
+      .filter((one) => byProject.has(one.id) || !above.has(one.id) || stays(one))
+      .map((project) => ({
+        kind: 'project',
+        key: `project:${project.id}`,
+        project,
+        chats: applyChatOrder(byProject.get(project.id) ?? [], order[project.id], rank),
+      }))
   } else if (view.organize === 'activity') {
     sections = ACTIVITY.map(({ key, label, holds }) => ({
       kind: 'group' as const,
