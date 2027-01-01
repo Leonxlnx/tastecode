@@ -252,9 +252,40 @@ export class Deadline {
   }
 }
 
+/** The addresses behind a local name; rejects or is empty when nobody answers to it. */
+export type NameLookup = (name: string) => Promise<string[]>
+
 /** Asks the computer's own network, as for a printer; what is not on one is no answer. */
-async function byName(name: string): Promise<string[]> {
-  return (await lookup(name, { family: 4, all: true })).map(({ address }) => address)
+export const byName: NameLookup = async (name) =>
+  (await lookup(name, { family: 4, all: true })).map(({ address }) => address)
+
+/** An answer is kept this many times as long as it took, so a slow one is rarely asked for. */
+const KEPT_TIMES = 20
+const MAX_KEPT_MS = 60_000
+
+/**
+ * Asks for one name after another, and for none again right after a slow answer. Nobody answers
+ * for a computer that is off, which takes seconds and cannot be stopped, and Node asks for two
+ * names at a time in the whole server: more of these would hold up every other request in it.
+ */
+export function oneByOne(ask: NameLookup): NameLookup {
+  const asked = new Map<string, { answer: Promise<string[]>; until: number }>()
+  let last: Promise<unknown> = Promise.resolve()
+  return (name) => {
+    const before = asked.get(name)
+    if (before && performance.now() < before.until) return before.answer
+    const answer = last.then(async () => {
+      const began = performance.now()
+      const addresses = await ask(name).catch(() => [])
+      const now = performance.now()
+      entry.until = now + Math.min((now - began) * KEPT_TIMES, MAX_KEPT_MS)
+      return addresses
+    })
+    const entry = { answer, until: Infinity }
+    asked.set(name, entry)
+    last = answer
+    return answer
+  }
 }
 
 /**
@@ -270,8 +301,7 @@ export function askHost(options: {
   identity: NoiseKeyPair
   message: DeviceMessage
   signal: AbortSignal
-  /** The addresses behind a local name; rejects or is empty when nobody answers to it. */
-  lookup?: ((name: string) => Promise<string[]>) | undefined
+  lookup: NameLookup
 }): Promise<DeviceAnswer> {
   const { host, identity, signal } = options
   const body = encodeMessage(options.message)
@@ -336,7 +366,7 @@ export function askHost(options: {
         tryNext()
       }
       looking = setTimeout(() => found([]), HANDSHAKE_TIMEOUT_MS)
-      ;(options.lookup ?? byName)(local).then(found, () => found([]))
+      options.lookup(local).then(found, () => found([]))
     }
 
     const connect = (address: string) => {

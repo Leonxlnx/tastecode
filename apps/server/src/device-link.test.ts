@@ -12,6 +12,7 @@ import {
   isDeviceAddress,
   MAX_DEVICE_MESSAGE_BYTES,
   MessageReader,
+  oneByOne,
   sendMessage,
   type DeviceHost,
 } from './device-link-wire.js'
@@ -477,6 +478,66 @@ describe('a device on every address it has', () => {
       await expect(silent.link.request(peerOf(silent, 'outgoing').id, 1)).rejects.toMatchObject(
         gone,
       )
+    })
+
+    it('holds up no other request while several computers are off', async () => {
+      const asked: string[] = []
+      const open: Array<(addresses: string[]) => void> = []
+      const lookup = (name: string) => {
+        asked.push(name)
+        return new Promise<string[]>((resolve) => open.push(resolve))
+      }
+      const mac = device('Studio Mac', { lookup })
+      const names = ['One.local', 'Two.local', 'Three.local']
+      const all = names.map((name) => roaming([WIFI], { localName: () => name }))
+      for (const pc of all) {
+        await pc.link.listen('auto', 0)
+        await mac.link.pair(pc.link.invite())
+        await pc.link.close()
+      }
+      const ids = mac.link.status().peers.map(({ id }) => id)
+      const everyone = () => Promise.allSettled(ids.map((id) => mac.link.request(id, 1)))
+
+      const first = everyone()
+      for (const [index, name] of names.entries()) {
+        await vi.waitFor(() => expect(asked).toHaveLength(index + 1))
+        // Long enough for another one to be asked for beside it, and to count as slow.
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        expect(asked[index]).toBe(name)
+        expect(asked).toHaveLength(index + 1)
+        open[index]!([])
+      }
+      await first
+      // Each was just asked for, which took a while.
+      await everyone()
+      expect(asked).toEqual(names)
+    })
+
+    it('asks for a name again after a slow answer once that is some time ago', async () => {
+      vi.useFakeTimers()
+      const ask = vi.fn(async (name: string) => {
+        if (name === 'quick.local') throw new Error('ENOTFOUND')
+        await new Promise((resolve) => setTimeout(resolve, 2_000))
+        return [WIFI]
+      })
+      const find = oneByOne(ask)
+      const slow = find('slow.local')
+      // Behind it, and not held up by it for good.
+      await vi.advanceTimersByTimeAsync(1_000)
+      const quick = find('quick.local')
+      await vi.advanceTimersByTimeAsync(1_000)
+      await expect(slow).resolves.toEqual([WIFI])
+      await expect(quick).resolves.toEqual([])
+      await vi.advanceTimersByTimeAsync(39_000)
+      await expect(find('slow.local')).resolves.toEqual([WIFI])
+      expect(ask).toHaveBeenCalledTimes(2)
+      // That took no time, as without a network: it may be there by now.
+      await find('quick.local')
+      expect(ask).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(1_000)
+      void find('slow.local')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(ask).toHaveBeenCalledTimes(4)
     })
   })
 

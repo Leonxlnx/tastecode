@@ -6,6 +6,7 @@ import { z } from 'zod'
 import {
   askHost,
   binaryFrame,
+  byName,
   CALL_TIMEOUT_MS,
   Deadline,
   decodeInvite,
@@ -22,11 +23,13 @@ import {
   MAX_DEVICE_FRAME_BYTES,
   MAX_OTHER_ADDRESSES,
   MessageReader,
+  oneByOne,
   PROGRESS_TIMEOUT_MS,
   sendMessage,
   type DeviceAnswer,
   type DeviceHost,
   type DeviceMessage,
+  type NameLookup,
 } from './device-link-wire.js'
 import {
   generateNoiseKeyPair,
@@ -115,7 +118,7 @@ export type DeviceLinkOptions = {
   /** What this device answers to on its local network, if it has such a name. */
   localName?: () => string | undefined
   /** The addresses another device's local name stands for now. */
-  lookup?: (name: string) => Promise<string[]>
+  lookup?: NameLookup
 }
 
 export type DeviceLink = {
@@ -175,6 +178,7 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
   let listening: Promise<unknown> = Promise.resolve()
   const connections = new Set<Connection>()
   const asking = new Set<{ peerId?: string; controller: AbortController }>()
+  const lookup = oneByOne(options.lookup ?? byName)
   const ownAddresses = () =>
     (options.addresses?.() ?? reachableAddresses().map(({ host }) => host)).slice(
       0,
@@ -564,7 +568,7 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
         identity: identity(),
         message,
         signal: open.controller.signal,
-        lookup: options.lookup,
+        lookup,
       })
       if (!result.ok) throw new DeviceLinkError(result.code, result.message)
       if (peerId !== undefined && result.at) learn(peerId, result.at, result.local)
