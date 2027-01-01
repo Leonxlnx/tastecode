@@ -35,7 +35,7 @@ import {
   type NoiseKeyPair,
   type NoiseSession,
 } from './phone-noise.js'
-import { ADDRESS_CHECK_MS, isTailnet, reachableAddresses } from './reachable.js'
+import { ADDRESS_CHECK_MS, isTailnet, localName, reachableAddresses } from './reachable.js'
 
 export { DeviceLinkError, type DeviceLinkErrorCode } from './device-link-wire.js'
 
@@ -106,6 +106,10 @@ export type DeviceLinkOptions = {
   onChange: () => void
   /** Where others can reach this device now, best first. */
   addresses?: () => string[]
+  /** What this device answers to on its local network, if it has such a name. */
+  localName?: () => string | undefined
+  /** The addresses another device's local name stands for now. */
+  lookup?: (name: string) => Promise<string[]>
 }
 
 export type DeviceLink = {
@@ -171,6 +175,11 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
       MAX_OTHER_ADDRESSES + 1,
     )
   const heldAddresses = () => listeners.map(({ address }) => address)
+  /** Only where it listens wherever it can be reached; else a new address has nothing on it. */
+  const ownName = (): { local?: string } => {
+    const local = watch && (options.localName ?? localName)()
+    return local ? { local } : {}
+  }
   function commit(next: StoredState): void {
     options.write(JSON.stringify(next))
     state = next
@@ -417,19 +426,26 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
   }
 
   /** Told with every answer, so the other device finds this one again after either moved. */
-  function here(): { at?: string[] } {
-    return watch && listeners.length > 0 ? { at: heldAddresses() } : {}
+  function here(): { at?: string[]; local?: string } {
+    return watch && listeners.length > 0 ? { at: heldAddresses(), ...ownName() } : {}
   }
 
   /** Keeps where a host is reached. Its tailnet address stays known while that is switched off. */
-  function learn(peerId: string, at: string[]): void {
+  function learn(peerId: string, at: string[], local = ''): void {
     const peer = state.peers.find((one) => one.id === peerId)
     if (peer?.direction !== 'outgoing') return
     const known = [peer.address, ...(peer.also ?? [])]
     const before = at.some(isTailnet) ? [] : known.filter(isTailnet)
     const [address, ...also] = [...at, ...before]
-    if (!address || [address, ...also].join() === known.join()) return
-    const next = { ...peer, address, also: also.slice(0, MAX_OTHER_ADDRESSES) }
+    const same = [address, ...also].join() === known.join() && local === (peer.local ?? '')
+    if (!address || same) return
+    const { local: _, ...kept } = peer
+    const next = {
+      ...kept,
+      address,
+      also: also.slice(0, MAX_OTHER_ADDRESSES),
+      ...(local ? { local } : {}),
+    }
     try {
       commit({ ...state, peers: state.peers.map((one) => (one === peer ? next : one)) })
     } catch {
@@ -542,9 +558,10 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
         identity: identity(),
         message,
         signal: open.controller.signal,
+        lookup: options.lookup,
       })
       if (!result.ok) throw new DeviceLinkError(result.code, result.message)
-      if (peerId !== undefined && result.at) learn(peerId, result.at)
+      if (peerId !== undefined && result.at) learn(peerId, result.at, result.local)
       return result.value
     } finally {
       asking.delete(open)
@@ -642,6 +659,7 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
         port: listeners[0]?.port ?? state.port,
         publicKey: identity().publicKey.toString('base64url'),
         ...(also.length > 0 ? { also } : {}),
+        ...ownName(),
         secret: openInvite.secret,
       })
     },

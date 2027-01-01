@@ -47,6 +47,9 @@ function device(label: string, options: Partial<DeviceLinkOptions> & { disk?: Di
       },
     },
     label,
+    // No test asks the real network for a name.
+    localName: () => undefined,
+    lookup: async () => [],
     onRequest: async (_peerId, request) => ({ from: label, request }),
     onChange: () => {
       changes += 1
@@ -397,6 +400,80 @@ describe('a device on every address it has', () => {
     await expect(mac.link.request(id, 3)).rejects.toMatchObject({ code: 'unreachable' })
     await pc.move([TAILNET])
     await expect(mac.link.request(id, 4)).resolves.toEqual({ from: 'Office PC', request: 4 })
+  })
+
+  describe('with another address than the one that is known', () => {
+    const LOCAL = 'Office-PC.local'
+
+    it('is found by its name, and known there from then on', async () => {
+      const pc = roaming([WIFI], { localName: () => LOCAL })
+      await pc.link.listen('auto', 0)
+      const lookup = vi.fn(async () => pc.at.now)
+      const mac = device('Studio Mac', { lookup })
+      await mac.link.pair(pc.link.invite())
+      const { id } = peerOf(mac, 'outgoing')
+      await mac.link.request(id, 1)
+      expect(lookup).not.toHaveBeenCalled()
+
+      // Another lease or another Wi-Fi, and nobody asked it anything in between.
+      await pc.move([TAILNET])
+      await expect(mac.link.request(id, 2)).resolves.toEqual({ from: 'Office PC', request: 2 })
+      expect(lookup.mock.calls).toEqual([[LOCAL]])
+      await expect(mac.link.request(id, 3)).resolves.toMatchObject({ request: 3 })
+      expect(lookup).toHaveBeenCalledTimes(1)
+
+      // Kept over a restart of the one that asks.
+      await pc.move([WIFI])
+      await mac.link.close()
+      const again = device('Studio Mac', { disk: mac.disk, lookup })
+      await expect(again.link.request(id, 4)).resolves.toMatchObject({ request: 4 })
+    })
+
+    it('tells its name to one that was linked before it had one to tell', async () => {
+      const pc = roaming([WIFI])
+      await pc.link.listen('auto', 0)
+      const mac = device('Studio Mac', { lookup: async () => [TAILNET] })
+      await mac.link.pair(pc.link.invite())
+      const { id } = peerOf(mac, 'outgoing')
+      await pc.link.close()
+      const updated = roaming([WIFI], { disk: pc.disk, localName: () => LOCAL })
+      await updated.link.resume()
+      await mac.link.request(id, 1)
+      await updated.move([TAILNET])
+      await expect(mac.link.request(id, 2)).resolves.toMatchObject({ request: 2 })
+    })
+
+    it('is not taken for another that answers to its name', async () => {
+      const pc = roaming([WIFI], { localName: () => LOCAL })
+      await pc.link.listen('auto', 0)
+      const onRequest = vi.fn(async () => 'mine')
+      const other = device('Another computer', { onRequest })
+      await other.link.listen(TAILNET, pc.link.status().port)
+      // A public address is never tried, whoever names it.
+      const mac = device('Studio Mac', { lookup: async () => ['8.8.8.8', TAILNET] })
+      await mac.link.pair(pc.link.invite())
+      await pc.link.close()
+      await expect(mac.link.request(peerOf(mac, 'outgoing').id, 1)).rejects.toMatchObject({
+        code: 'unreachable',
+        message: expect.stringMatching(/firewall.*link it again with a new code/),
+      })
+      expect(onRequest).not.toHaveBeenCalled()
+    })
+
+    it('is given up on when nobody answers to its name', async () => {
+      const pc = roaming([WIFI], { localName: () => LOCAL })
+      await pc.link.listen('auto', 0)
+      const silent = device('Studio Mac', { lookup: () => new Promise(() => undefined) })
+      await silent.link.pair(pc.link.invite())
+      const deaf = device('Laptop', { lookup: () => Promise.reject(new Error('ENOTFOUND')) })
+      await deaf.link.pair(pc.link.invite())
+      await pc.link.close()
+      const gone = { code: 'unreachable' }
+      await expect(deaf.link.request(peerOf(deaf, 'outgoing').id, 1)).rejects.toMatchObject(gone)
+      await expect(silent.link.request(peerOf(silent, 'outgoing').id, 1)).rejects.toMatchObject(
+        gone,
+      )
+    })
   })
 
   it('keeps an open question going while another address comes and goes', async () => {
