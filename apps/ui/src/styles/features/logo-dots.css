@@ -32,12 +32,12 @@
     linear-gradient(
       to right,
       #000 calc(var(--f-dots-edge) - 8%),
-      rgb(0 0 0 / 34%) calc(var(--f-dots-edge) + 8%)
+      rgb(0 0 0 / 46%) calc(var(--f-dots-edge) + 8%)
     ),
     linear-gradient(
       100deg,
       transparent calc(var(--f-dots-light) - 22%),
-      rgb(0 0 0 / 42%) var(--f-dots-light),
+      rgb(0 0 0 / 60%) var(--f-dots-light),
       transparent calc(var(--f-dots-light) + 22%)
     );
   opacity: 0;

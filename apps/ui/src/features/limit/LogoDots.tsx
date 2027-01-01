@@ -40,24 +40,38 @@ export function pictureOf(style: {
   return shape ? { src: shape, ink: style.color, turned } : undefined
 }
 
+function sheet() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = DOTS
+  return canvas.getContext('2d')
+}
+
 /**
  * The logo as small as it has dots, each pixel then one dot. Nothing is read back: the app's page is
  * a file, and a canvas with a picture from another file on it can be shown but not read.
  */
 function draw(canvas: HTMLCanvasElement, image: HTMLImageElement, { ink, turned }: LogoPicture) {
-  const small = document.createElement('canvas')
-  small.width = small.height = DOTS
-  const dots = small.getContext('2d')
+  const dots = sheet()
+  const shape = sheet()
   const page = canvas.getContext('2d')
-  if (!dots || !page) return
+  if (!dots || !shape || !page) return
   const [w, h] = [image.naturalWidth || 1, image.naturalHeight || 1]
   const fit = DOTS / Math.max(w, h)
   const at = [(DOTS - w * fit) / 2, (DOTS - h * fit) / 2, w * fit, h * fit] as const
-  dots.imageSmoothingQuality = 'high'
+  dots.imageSmoothingQuality = shape.imageSmoothingQuality = 'high'
   if (turned) dots.filter = 'invert(1)'
-  // Twice: a dot half on the logo is on it.
-  dots.drawImage(image, ...at)
-  dots.drawImage(image, ...at)
+  // Over itself, so a dot only part of the logo is on has all of its colour.
+  for (let times = 0; times < 4; times++) dots.drawImage(image, ...at)
+  // And whether a dot is there is nearly yes or no: what is faint falls away (its share to the
+  // fourth), the rest comes up (sixteen times over itself).
+  shape.drawImage(image, ...at)
+  shape.globalCompositeOperation = 'destination-in'
+  for (let times = 0; times < 2; times++) shape.drawImage(shape.canvas, 0, 0)
+  shape.globalCompositeOperation = 'source-over'
+  for (let times = 0; times < 4; times++) shape.drawImage(shape.canvas, 0, 0)
+  dots.filter = 'none'
+  dots.globalCompositeOperation = 'destination-in'
+  dots.drawImage(shape.canvas, 0, 0)
   if (ink) {
     dots.globalCompositeOperation = 'source-in'
     dots.fillStyle = ink
@@ -66,7 +80,7 @@ function draw(canvas: HTMLCanvasElement, image: HTMLImageElement, { ink, turned 
   const side = Math.round(SIDE * (window.devicePixelRatio || 1))
   canvas.width = canvas.height = side
   page.imageSmoothingEnabled = false
-  page.drawImage(small, 0, 0, side, side)
+  page.drawImage(dots.canvas, 0, 0, side, side)
   const room = side / DOTS
   page.beginPath()
   for (let y = 0; y < DOTS; y++)
