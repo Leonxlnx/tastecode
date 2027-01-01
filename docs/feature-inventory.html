@@ -4980,6 +4980,23 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >An agent can ping you (ping_user)
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >a notification named by the chat, in one plain line: something is ready, or the
+                  agent needs you. A press opens the chat; with the window in front on another chat
+                  it comes up inside it. At most one a minute for each chat, the newest waiting its
+                  turn; none while you look at that chat, for a muted chat, with notifications off,
+                  or from a subagent. The agent is told what became of it. Claude Code's own
+                  PushNotification does the same. On Windows 11, pings, questions and approvals come
+                  up during Do not disturb once allowed; a chat that is done does not</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Every chat is told what the app is
                 <span class="ui ui-na">server or adapter</span>
                 <span class="d"
@@ -7499,7 +7516,8 @@
                   >Settings › General › Notifications: When a chat is done, needs you or hits an
                   error, each on or off; Play a sound; Send a test, which says what came of it; and
                   a line with Open while the system holds notifications back (Do not disturb, or
-                  switched off for the app)</span
+                  switched off for the app). When one that needs you was held back, the window says
+                  so once, with a button to the system's page; again only after it was solved</span
                 ></span
               ></label
             >

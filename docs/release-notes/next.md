@@ -142,8 +142,10 @@ pasted into the release body of v0.6.0.
   behind the window shine softly through the sidebar (Windows 11 and macOS). Choose the font for
   code. Reset puts the whole page back, with Undo.
 - **Notifications that arrive.** Syntax tells you inside the window when another chat is done or
-  needs you. Settings says when Windows or macOS holds notifications back, and leads you to the
-  right page. Choose what you hear about: done, needs you, errors, with a sound or without.
+  needs you. An agent can ping you when something is ready or it needs you. On Windows 11, a ping
+  or a question also comes up while Do not disturb is on, once you allow it. If your system still
+  keeps one back, Syntax tells you and opens the right page. Choose what you hear about: done,
+  needs you, errors, with a sound or without.
 - **Skills that come with Syntax.** tasteskill is now 2.6.0 (design-taste-frontend, for
   websites) and cinetic 3.0.0: the cinetic Remotion kit (needs Node 22 and ffmpeg) and the new
   cinetic-studio, for launch films and motion graphics with their music and sound (its tools
@@ -679,6 +681,7 @@ from the notes if it is not seen working before the release.
 | Forms on one sheet; rows with a gap                                     | round of 2026-12-31; `apps/ui/src/settings/Form.tsx`                                       |
 | Your own look                                                           | round of 2026-12-31; `apps/ui/src/features/looks`, `features/backdrop`                     |
 | Notifications that arrive                                               | round of 2026-12-31; `apps/ui/src/features/notify`                                         |
+| Pings, and what comes up during Do not disturb                          | round of 2027-01-01; `apps/server/src/pings.ts`, `apps/desktop/src/system-notes.ts`        |
 | Several chats at once; renaming; dropped folders                        | round of 2026-12-31; `apps/ui/src/features/sidebar`                                        |
 | Running work as a card; names of commands                               | round of 2027-01-01; `apps/ui/src/chat`, `features/work/commands.ts`                       |
 | The limit card in dots; going on with another agent                     | round of 2027-01-01; `apps/ui/src/features/limit`, `chat/Cards.tsx`                        |
