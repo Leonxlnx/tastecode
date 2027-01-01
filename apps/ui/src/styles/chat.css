@@ -528,6 +528,11 @@ html[data-render='soft'] .yl-thread__scroll {
   text-align: left;
 }
 
+/* One task alone: there is nothing to open. */
+.yl-plan__head:disabled {
+  cursor: default;
+}
+
 /* Opened it is the top of the card. */
 .yl-plan__head[aria-expanded='true'] {
   border-radius: calc(var(--yl-r-panel) - 1px) calc(var(--yl-r-panel) - 1px) 0 0;
