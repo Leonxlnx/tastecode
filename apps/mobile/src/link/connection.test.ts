@@ -380,6 +380,76 @@ describe('negotiated link', () => {
     }
   })
 
+  it('comes back from Tailscale to the local network, and learns an address under way', async () => {
+    const { TasteLink } = await import('../../modules/tastecode-link')
+    const hostsOf = (call: unknown[]) => (call[0] as { hosts: string[] }).hosts
+    let route = 1
+    const prepare = vi.fn((_options: unknown) => ++route)
+    const retire = vi.fn()
+    Object.assign(TasteLink, { prepareRoute: prepare, useRoute: () => true, retireRoute: retire })
+    const c = new Connection()
+    const local = { ...pairing, hosts: ['mac.local', '192.168.1.2'] }
+    const wifi = { satisfied: true, wifi: true, expensive: false }
+    try {
+      c.start(local)
+      native.emit('onPathChange', wifi)
+      native.emit('onLinkState', { ...ready, attempt: 1, hosts: local.hosts })
+      // Tailscale was switched on at the computer while the link was open.
+      await vi.advanceTimersByTimeAsync(20_000)
+      const probe = JSON.parse(native.send.mock.calls.at(-1)![0])
+      expect(probe.method).toBe('system.info')
+      native.emit('onLinkFrames', {
+        attempt: 1,
+        frames: [
+          JSON.stringify({ id: probe.id, result: { hosts: [...local.hosts, '100.64.1.2'] } }),
+        ],
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(c.pairing?.hosts).toContain('100.64.1.2')
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(prepare).not.toHaveBeenCalled()
+
+      // The local way is gone: the link runs over Tailscale.
+      c.reconnectNow()
+      native.emit('onLinkState', {
+        ...ready,
+        attempt: native.attempts.length,
+        host: '100.64.1.2',
+        hosts: c.pairing!.hosts,
+      })
+      expect(c.status.get()).toMatchObject({ phase: 'open', path: 'Tailscale' })
+      const overTailscale = native.attempts.length
+      route = overTailscale
+      native.send.mockImplementation((frame) => {
+        queueMicrotask(() => answer(JSON.parse(frame).id, overTailscale))
+        return true
+      })
+      // It tries the local addresses alone, now and again, while the link goes on.
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(prepare).toHaveBeenCalledTimes(1)
+      expect(hostsOf(prepare.mock.calls[0]!)).toEqual(['192.168.1.2', 'mac.local'])
+      native.emit('onLinkState', { attempt: route, state: 'failed', error: 'No', code: 'timeout' })
+      expect(c.status.get()).toMatchObject({ phase: 'open', path: 'Tailscale' })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(prepare).toHaveBeenCalledTimes(2)
+      native.emit('onLinkState', { ...ready, attempt: route, hosts: c.pairing!.hosts })
+      expect(c.status.get()).toMatchObject({ phase: 'open', path: 'Wi-Fi', host: '192.168.1.2' })
+      expect(retire).toHaveBeenCalledWith(overTailscale)
+      // Back on the local network there is nothing better to look for.
+      native.send.mockImplementation((frame) => {
+        queueMicrotask(() => answer(JSON.parse(frame).id, route))
+        return true
+      })
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(prepare).toHaveBeenCalledTimes(2)
+    } finally {
+      native.send.mockImplementation(() => true)
+      c.stop()
+      for (const key of ['prepareRoute', 'useRoute', 'retireRoute'])
+        Reflect.deleteProperty(TasteLink, key)
+    }
+  })
+
   it('drains a write on the old route and filters replayed pushes without going offline', async () => {
     const { TasteLink } = await import('../../modules/tastecode-link')
     const retire = vi.fn()
