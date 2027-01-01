@@ -31,21 +31,22 @@ afterEach(() => {
 const labels = () => [...page.querySelectorAll('.yl-set__label')].map((one) => one.textContent)
 
 describe('Settings › Appearance', () => {
-  it('has the colors, a picture of one’s own, the text and the headline', () => {
+  it('has the colors, the picture behind the app, the text and the headline', () => {
     expect([...page.querySelectorAll('.yl-set__heading h2')].map((one) => one.textContent)).toEqual(
       expect.arrayContaining(['Colors', 'Background', 'Text', 'New chat']),
     )
     expect(labels()).toEqual(
       expect.arrayContaining([
         'Color',
-        'Your own picture',
+        'Picture behind the app',
         'Text size in chats',
         'Code font',
         'Headline',
       ]),
     )
-    // How it lies is asked once there is one.
+    // How it lies is asked once there is one, and a browser has no window to make glass.
     expect(labels()).not.toContain('Dim')
+    expect(labels()).not.toContain('Glass')
   })
 
   it('shows light and dark as pictures to press, which a key goes through too', () => {
