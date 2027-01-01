@@ -54,13 +54,16 @@ import { useComposerExtras } from './features/composer'
 import { useFieldGlide } from './features/composer/field-glide'
 import { useChatReadStatus, useFilesFirst, useHeldSend } from './features/composer/held'
 import { insertHere, insertInField, isInserting } from './features/composer/insert'
+import { drawPicks, putInWhole } from './features/composer/pick-chip'
+import { used } from './features/composer/picks'
+import { useBoxPicks } from './features/composer/use-picks'
 import { WorkflowButton } from './features/fleet/WorkflowButton'
 import { useServerStartFailure } from './features/sidebar/server-start'
 import { useEngineState } from './features/sidebar/store'
 import { WAITS_FOR_LINE } from './engine/chat/words'
 import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
-import { matching, SlashMenu } from './SlashMenu'
+import { listed as inMenu, SlashMenu } from './SlashMenu'
 import { MentionMenu } from './MentionMenu'
 import { useRowFit } from './features/composer/row-fit'
 import { useSlowFiles } from './features/composer/slowFiles'
@@ -122,7 +125,7 @@ import { changedNote, real, startBranch, switchBranch, useRepo } from './feature
 import { DraftBack } from './features/answers/DraftBack'
 import { handToBox } from './features/answers/drafts'
 import { pathOf } from './features/answers/paths'
-import { boxes, isForgotten, useKeptDraft } from './features/drafts/kept'
+import { boxes, isForgotten, useKeptDraft, wordsOfBox } from './features/drafts/kept'
 import { firstRunUp } from './pages/focusReturn'
 import { host } from './host'
 import { joinPath } from './paths'
@@ -629,11 +632,12 @@ export function Composer({
     ...(parallel ? { parallel: true } : {}),
   }
   const commands = slash
-    ? matching(
+    ? inMenu(
         slash.mid
           ? midCommands(!!chat, context, saved)
           : commandsFor(listed, !!chat, context, saved),
         slash.typed,
+        runner?.name,
         { mid: slash.mid },
       )
     : []
@@ -724,6 +728,7 @@ export function Composer({
     place: () => placeFor(),
     hears: inUse.audio === true,
     attach: (files) => attach(files),
+    commands: listed,
   })
 
   useLayoutEffect(() => {
@@ -765,6 +770,20 @@ export function Composer({
 
   // What you typed and didn't send stays with the chat (TasteCode's, features/drafts).
   useKeptDraft(field, boxKey, parts, setParts, attachments, shown)
+  useBoxPicks({
+    field,
+    box: boxKey,
+    cwd,
+    agent: info?.setup?.agent ?? agent?.agent ?? '',
+    account,
+    drawn: () => {
+      const box = field.current
+      if (!box) return
+      for (const chip of box.querySelectorAll<HTMLElement>('.yl-inline'))
+        shown.current.add(Number(chip.dataset['id']))
+      setParts(partsOf(box))
+    },
+  })
 
   // Files dropped anywhere on this chat's page, not only on the box, are attached here, as
   // they would be on the box. (The window refuses a drop nowhere taken, so it never opens
@@ -852,7 +871,7 @@ export function Composer({
   /** What's typed at the caret, for the @ sheet and the slash menu. */
   const readMenus = (box: HTMLElement) => {
     const named = root ? mentionTyped(lineBefore(box) ?? '') : null
-    if (named !== null && !extras.serving()) {
+    if (named !== null) {
       if (!mention) readFiles(root)
       setSlash(null)
       return setMention((was) => (was?.typed === named ? was : { typed: named, active: 0 }))
@@ -1330,6 +1349,7 @@ export function Composer({
       : now
     // Without a base a private checkout starts at the commit its folder is on, branch or not.
     const other = startsFrom && startsFrom !== repo?.branch ? { base: startsFrom } : {}
+    used(wordsOfBox(box))
     const typed = [...box.childNodes]
     const from = form.current?.getBoundingClientRect()
     const files = clearBox()
@@ -1756,6 +1776,9 @@ export function Composer({
                 lineBefore(e.currentTarget) === '- '
               )
                 replaceBefore(2, '• ')
+              // What Undo took back to words stays words until something is typed.
+              if (!typed.isComposing && !typed.inputType?.startsWith('history'))
+                drawPicks(e.currentTarget, putInWhole(typed))
               sync()
             }}
             onFocus={() => {
@@ -1772,7 +1795,9 @@ export function Composer({
               const steps = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0
               if (steps && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
                 const box = e.currentTarget
-                const chips = box.querySelector('.yl-inline') !== null
+                // A picked skill or server is its words (features/composer/pick-chip.tsx).
+                const chips = box.querySelector('.yl-inline:not([data-kind="pick"])') !== null
+                const held = (box.textContent ?? '').trimEnd()
                 const was = recalled.current
                 const at = selectionIn(box)
                 const above = at?.cloneRange()
@@ -1782,7 +1807,7 @@ export function Composer({
                 const same =
                   was !== null &&
                   !chips &&
-                  box.textContent === was.text &&
+                  held === was.text?.trimEnd() &&
                   (!at ||
                     (steps > 0 && was.text.includes('\n')
                       ? !above!.toString().includes('\n')
@@ -1878,7 +1903,8 @@ export function Composer({
               if (e.key === 'Escape' && recalled.current !== null) {
                 const box = e.currentTarget
                 const same =
-                  box.textContent === recalled.current.text && !box.querySelector('.yl-inline')
+                  (box.textContent ?? '').trimEnd() === recalled.current.text?.trimEnd() &&
+                  !box.querySelector('.yl-inline:not([data-kind="pick"])')
                 recalled.current = null
                 if (same) {
                   // Taken out again: the Escape is spent here, so it stops no turn.
@@ -2300,7 +2326,7 @@ export function Composer({
         anchor={plus}
         onFiles={() => fileInput.current?.click()}
         onSlash={startSlash}
-        onResource={extras.start}
+        onPicks={extras.start}
         onClose={(returnFocus) => {
           setMenu(null)
           if (returnFocus) plus.current?.focus({ preventScroll: true })

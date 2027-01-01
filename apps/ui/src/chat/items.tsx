@@ -111,6 +111,8 @@ import { OwnAnswer } from '../features/answers/OwnAnswer'
 import { isPoll } from '../engine/chat/known-tools'
 import { ALLOW_TURN, rowTitle, TOOL, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
+import { withPicks } from '../features/composer/pick-chip'
+import { usePicks } from '../features/composer/picks'
 import { SaidAt } from './SaidAt'
 import { VoiceMessage } from '../features/voice/VoiceMessage'
 import { FilesRoot as ChatFolder } from '../features/links/ChatLinks'
@@ -1537,11 +1539,11 @@ const LIST_LINE = /^\s*(?:[•*-]|\d{1,3}[.)])\s/
     item hangs its marker (its wrapped lines start under its words). */
 export function promptLines(text: string): ReactNode {
   const lines = text.split('\n')
-  if (!lines.some((line) => LIST_LINE.test(line))) return text
+  if (!lines.some((line) => LIST_LINE.test(line))) return withPicks(text)
   return lines.map((line, i) =>
     line ? (
       <span key={i} className={lineKind(line, lines[i + 1])}>
-        {line}
+        {withPicks(line)}
       </span>
     ) : (
       // A blank line between them: a small gap, not a whole empty line.
@@ -1569,6 +1571,8 @@ function PromptFold({ long, children }: { long: boolean; children: ReactNode }) 
     the space that kept them apart in the box would only push them in. */
 export function PromptWords({ text, under }: { text: string; under: boolean }) {
   const words = under ? text.trimStart() : text
+  // Drawn again once what a name in it stands for is known.
+  usePicks()
   return words || !under ? <span dir={directionOf(words)}>{promptLines(words)}</span> : null
 }
 

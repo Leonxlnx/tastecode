@@ -56,6 +56,7 @@ import { DESIGN_BRIEF_ATTACHMENT } from '@harness/design-agent'
 import { encodeHistoryCursor } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
 import { CREATIFY_ATTACHMENT, CREATIFY_NOTE_CLOSE, CREATIFY_NOTE_OPEN } from './creatify.js'
+import { PICKED_NOTE_OPEN } from './picked.js'
 import { writeDefaultSkillsFixture } from './default-skills.test-support.js'
 import { serializeLimitSnapshot } from './limit-snapshot.js'
 import { McpConfigStore } from './mcp-config.js'
@@ -3369,6 +3370,122 @@ describe('default skills', () => {
     await orchestrator.disposeAll()
   })
 
+  describe('names picked in a message', () => {
+    const own = {
+      id: '/home/skills/pdf/SKILL.md',
+      name: 'pdf',
+      description: 'Read PDF files',
+      source: { type: 'folder' as const, path: path.join(path.sep, 'home', 'skills', 'pdf') },
+      scope: 'user' as const,
+      enabled: true,
+      dependencyErrors: [],
+    }
+    const listsOwn = (provider: ProviderId) => ({
+      [provider]: {
+        listSkills: async () => ({
+          capabilities: { inventory: true, configure: false, install: false },
+          skills: [own],
+          errors: [],
+        }),
+      },
+    })
+    const words = (store: Store, threadId: string) =>
+      store
+        .history(threadId)
+        .flatMap(({ event }) =>
+          event.type === 'item.completed' && event.item.role === 'user' ? [event.item.text] : [],
+        )
+
+    it('tells an agent that does not read $name what the skill is, and shows only the words', async () => {
+      const { orchestrator, sessions, store, project } = await skillsHarness(
+        listsOwn('claude-code'),
+      )
+      try {
+        const thread = await orchestrator.startThread('claude-code', project)
+        const turnId = await orchestrator.sendTurn(thread.id, 'Sum up the bill with $pdf')
+        const prompt = sessions[0]!.sent[0]!
+        expect(prompt.startsWith(`Sum up the bill with $pdf${PICKED_NOTE_OPEN}`)).toBe(true)
+        expect(prompt).toContain(`read ${path.join(own.source.path, 'SKILL.md')} in full`)
+        sessions[0]!.emit(turnStarted(thread.id, turnId))
+        sessions[0]!.emit(userMessage('echo', prompt, turnId))
+        expect(words(store, thread.id)).toEqual(['Sum up the bill with $pdf'])
+        sessions[0]!.emit({ type: 'turn.completed', turnId, status: 'completed' })
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('leaves Codex its own skills, and tells it of one that comes with the app', async () => {
+      const { orchestrator, sessions, project, root } = await skillsHarness(listsOwn('codex'))
+      try {
+        const thread = await orchestrator.startThread('codex', project)
+        sessions[0]!.turnIds.push('one', 'two')
+        await orchestrator.sendTurn(thread.id, 'Sum up the bill with $pdf')
+        expect(sessions[0]!.sent).toEqual(['Sum up the bill with $pdf'])
+        sessions[0]!.emit(turnStarted(thread.id, 'one'))
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 'one', status: 'completed' })
+        await orchestrator.sendTurn(thread.id, '$cook a lighthouse')
+        expect(sessions[0]!.sent[1]).toContain(
+          `- $cook: the skill "cook". Load it with your skill tool; without one, read ${path.join(root, 'skills', 'cook', 'SKILL.md')}`,
+        )
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('names a skill only the agent lists as a command', async () => {
+      const { orchestrator, sessions, project } = await skillsHarness()
+      try {
+        const thread = await orchestrator.startThread('pi', project)
+        sessions[0]!.commands = [{ name: 'docs:lint', description: '', kind: 'skill' }]
+        await orchestrator.sendTurn(thread.id, 'Check it with $docs:lint')
+        expect(sessions[0]!.sent[0]).toContain(
+          '- $docs:lint: the skill "docs:lint". Load it with your skill tool.',
+        )
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('tells every agent which server and which tool was meant, also in a running turn', async () => {
+      const { orchestrator, sessions, store } = harness()
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+        orchestrator.addMcpServer('codex', '/repo', {
+          id: 'linear',
+          enabled: true,
+          transport: { type: 'http', url: 'https://mcp.linear.app/mcp' },
+        })
+        sessions[0]!.turnIds.push('running')
+        await orchestrator.sendTurn(thread.id, 'Open an issue in @linear, mail a@linear')
+        expect(sessions[0]!.sent[0]).toContain('- @linear: the MCP server "linear". Use its tools.')
+        sessions[0]!.emit(turnStarted(thread.id, 'running'))
+
+        const queued = await orchestrator.submitTurn(thread.id, 'And look in @linear first')
+        if (!queued.queued) throw new Error('expected the prompt to queue')
+        await orchestrator.steerQueuedTurn(thread.id, queued.queuedTurn.id)
+        const steered = sessions[0]!.steered[0]!
+        expect(steered.startsWith(`And look in @linear first${PICKED_NOTE_OPEN}`)).toBe(true)
+        sessions[0]!.emit(userMessage('steer-echo', steered, 'running'))
+        expect(words(store, thread.id).at(-1)).toBe('And look in @linear first')
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 'running', status: 'completed' })
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('sends words that name nothing as they are', async () => {
+      const { orchestrator, sessions, project } = await skillsHarness()
+      try {
+        const thread = await orchestrator.startThread('claude-code', project)
+        await orchestrator.sendTurn(thread.id, 'Why is $PATH empty, @someone?')
+        expect(sessions[0]!.sent).toEqual(['Why is $PATH empty, @someone?'])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+  })
+
   describe('Creatify', () => {
     const userItems = (store: Store, threadId: string) =>
       store
@@ -5974,6 +6091,30 @@ describe('MCP inventory', () => {
         saved.servers,
       )
       expect(sessions).toEqual([])
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
+  // To a provider a server that is off is one of its own to hide, which Claude Code and every ACP
+  // agent refuse; one added here is only kept, and its chats start without it.
+  it('switches a server added here off and on again, keeping what it runs', async () => {
+    const { orchestrator, startedOptions } = harness()
+    const transport = { type: 'http' as const, url: 'https://example.com/mcp' }
+    const docs = { id: 'docs', displayName: 'The docs', transport }
+    try {
+      for (const provider of ['claude-code', 'codex'] as const) {
+        orchestrator.addMcpServer(provider, '/repo', { ...docs, enabled: true })
+        orchestrator.updateMcpServer(provider, '/repo', { ...docs, enabled: false })
+        const off = (await orchestrator.listMcpServers(provider, '/repo')).servers
+        expect(off).toMatchObject([{ ...docs, enabled: false, added: true, scope: 'project' }])
+        await orchestrator.startThread(provider, '/repo')
+        expect(startedOptions.at(-1)?.mcpServers ?? []).toEqual([])
+
+        orchestrator.updateMcpServer(provider, '/repo', { ...docs, enabled: true })
+        await orchestrator.startThread(provider, '/repo')
+        expect(startedOptions.at(-1)?.mcpServers).toEqual([{ ...docs, enabled: true }])
+      }
     } finally {
       await orchestrator.disposeAll()
     }

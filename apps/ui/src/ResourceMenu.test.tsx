@@ -1,36 +1,48 @@
 // @vitest-environment happy-dom
 /**
- * With Yolren's @ mentions a typed @ lists files (MentionMenu.tsx): the MCP servers sheet opens
- * only for the @ the + menu's MCP servers row puts in, and a typed $ still lists skills.
+ * `$` lists the skills and the MCP servers in one sheet (a typed @ lists files, MentionMenu.tsx):
+ * a pick goes into the words, one that can't be used does the step that helps, and with nothing
+ * to list it leads to where one is added.
  */
+import type { ChatCommand, ResourceItem } from '@yolren/contracts'
 import { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-vi.mock('./SlashMenu', () => ({
-  SlashMenu: ({ open, kind }: { open: boolean; kind?: { label: string } }) =>
-    open ? <div className="sheet">{kind?.label}</div> : null,
-}))
+vi.mock('./menu', () => ({ light: () => {} }))
+vi.mock('./running', () => ({ drawRunning: () => () => {} }))
 const asked = vi.hoisted(() => vi.fn())
+const lists = vi.hoisted(() => ({ skills: [] as unknown[], servers: [] as unknown[] }))
 vi.mock('./features/composer/resources', () => ({
   askResources: asked,
-  useResources: () => ({
-    items: [
-      { token: '@github', name: 'github', description: 'GitHub', scope: 'Project' },
-      { token: '$tidy', name: 'tidy', description: 'Tidy up', scope: 'Personal' },
-    ],
-    loading: false,
-  }),
+  useResources: (kind: 'skills' | 'servers') => ({ items: lists[kind], loading: false }),
 }))
+const did = vi.hoisted(() => ({
+  serverDo: vi.fn(async () => ({ ok: true }) as object),
+  openPage: vi.fn(),
+  keepAgent: vi.fn(),
+  askSettings: vi.fn(),
+}))
+vi.mock('./features/mcp/store', () => did)
+vi.mock('./settingsAsk', () => ({ askSettings: did.askSettings }))
 
 const { useResourceMenu } = await import('./ResourceMenu')
 
-let start: (to: '$' | '@') => void = () => {}
-let serving: () => boolean = () => false
+const item = (token: string, extra: Partial<ResourceItem> = {}): ResourceItem => ({
+  id: token.slice(1),
+  name: token.slice(1),
+  token,
+  description: `What ${token.slice(1)} does`,
+  scope: 'Personal',
+  ...extra,
+})
+
+let start: () => void = () => {}
 // The folder the chat works in; null: a "No folder" chat.
 let folder: string | null = 'E:/p'
+let commands: ChatCommand[] = []
 
 function Box() {
   const field = useRef<HTMLDivElement>(null)
@@ -40,6 +52,7 @@ function Box() {
     form,
     cwd: folder,
     agent: 'claude',
+    commands,
     place: () => {
       const range = document.createRange()
       range.selectNodeContents(field.current!)
@@ -48,10 +61,9 @@ function Box() {
     },
   })
   start = menu.start
-  serving = menu.serving
   return (
-    <form ref={form}>
-      <div ref={field} contentEditable />
+    <form ref={form} className="nd">
+      <div ref={field} contentEditable role="textbox" tabIndex={0} />
       {menu.menu}
     </form>
   )
@@ -60,11 +72,30 @@ function Box() {
 let root: Root
 let shell: HTMLElement
 const field = () => shell.querySelector<HTMLElement>('[contenteditable]')!
-const sheet = () => shell.querySelector('.sheet')?.textContent ?? null
+const sheet = () => document.querySelector<HTMLElement>('.yl-slash:not([data-closing])')
+const rows = () =>
+  [...(sheet()?.querySelectorAll('[role="option"]') ?? [])].map(
+    (row) => row.querySelector('.yl-slash__name')!.textContent,
+  )
+const row = (name: string) =>
+  [...sheet()!.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (one) => one.querySelector('.yl-slash__name')!.textContent === name,
+  )!
+const headings = () =>
+  [...(sheet()?.querySelectorAll('.yl-slash__group') ?? [])].map((one) => one.textContent)
+const lit = () =>
+  sheet()?.querySelector('[aria-selected="true"] .yl-slash__name')?.textContent ?? null
 
 beforeEach(async () => {
   folder = 'E:/p'
-  asked.mockClear()
+  commands = []
+  for (const mock of [asked, ...Object.values(did)]) mock.mockClear()
+  did.serverDo.mockResolvedValue({ ok: true })
+  lists.skills = [item('$tidy'), item('$pdf')]
+  lists.servers = [
+    item('@linear', { off: 'Needs sign-in', fix: 'signIn' }),
+    item('@github', { name: 'GitHub' }),
+  ]
   shell = document.createElement('div')
   document.body.append(shell)
   root = createRoot(shell)
@@ -72,6 +103,7 @@ beforeEach(async () => {
   document.execCommand = ((command: string, _ui: boolean, text?: string) => {
     if (command !== 'insertText' || !text) return false
     const range = getSelection()!.getRangeAt(0)
+    range.deleteContents()
     const node = document.createTextNode(text)
     range.insertNode(node)
     // As a browser leaves it: the caret in the typed text, at its end.
@@ -90,46 +122,163 @@ afterEach(async () => {
   shell.remove()
 })
 
-async function type(text: string) {
+async function type(text: string, at = text.length) {
   await act(async () => {
+    field().focus()
     field().textContent = text
     const caret = document.createRange()
-    caret.setStart(field().firstChild!, text.length)
+    caret.setStart(field().firstChild!, at)
     caret.collapse(true)
     getSelection()!.removeAllRanges()
     getSelection()!.addRange(caret)
     field().dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
+const press = async (key: string) => {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+  await act(async () => field().dispatchEvent(event))
+  return event.defaultPrevented
+}
 
-describe('the $ and @ sheet beside the @ mentions', () => {
-  it('lists no MCP servers for a typed @', async () => {
+describe('$', () => {
+  it('lists skills and MCP servers in one sheet, what can’t be used last', async () => {
+    await type('use $')
+    expect(headings()).toEqual(['Skills', 'MCP servers'])
+    expect(rows()).toEqual(['tidy', 'pdf', 'GitHub', 'linear'])
+    expect(row('linear').textContent).toContain('Needs sign-in')
+    expect(asked.mock.calls.map(([kind]) => kind)).toEqual(['skills', 'servers'])
+  })
+
+  it('shows the servers at once under many skills, the rest of those behind one row', async () => {
+    lists.skills = Array.from({ length: 9 }, (_, at) => item(`$skill-${at}`))
+    await act(async () => root.render(<Box />))
+    await type('$')
+    const few = ['skill-0', 'skill-1', 'skill-2', 'skill-3']
+    expect(rows()).toEqual([...few, '5 more', 'GitHub', 'linear'])
+    for (let at = 0; at < 4; at += 1) await press('ArrowDown')
+    expect(lit()).toBe('5 more')
+    await press('Enter')
+    expect(field().textContent).toBe('$')
+    expect(rows()).toHaveLength(11)
+    expect(lit()).toBe('skill-4')
+    // Typing looks through all of them.
+    await type('$skill-8')
+    expect(rows()).toEqual(['skill-8'])
+  })
+
+  it('tells the box’s reader which row is lit', async () => {
+    await type('$')
+    const of = () => document.getElementById(field().getAttribute('aria-activedescendant')!)
+    expect(of()?.textContent).toContain('tidy')
+    await press('ArrowDown')
+    expect(of()?.textContent).toContain('pdf')
+    await press('Escape')
+    expect(field().hasAttribute('aria-activedescendant')).toBe(false)
+  })
+
+  it('lists a skill the agent names only among its commands, and no other command', async () => {
+    commands = [
+      { name: 'release', description: 'Cuts a release', skill: true },
+      { name: 'pdf', description: 'Listed already', skill: true },
+      { name: 'compact', description: 'Shortens the chat' },
+    ]
+    await act(async () => root.render(<Box />))
+    await type('$')
+    expect(rows().slice(0, 3)).toEqual(['tidy', 'pdf', 'release'])
+    await type('$rel')
+    await press('Enter')
+    expect(field().textContent).toBe('$release ')
+  })
+
+  it('leaves a typed @ to the files', async () => {
     await type('look at @git')
     expect(sheet()).toBeNull()
-    expect(serving()).toBe(false)
   })
 
-  it('still lists skills for a typed $', async () => {
-    await type('use $ti')
-    expect(sheet()).toBe('Skills')
-  })
-
-  it('lists the skills for a typed $ in a chat with no folder, and asks for them', async () => {
+  it('lists only the skills in a chat with no folder', async () => {
     folder = null
     await act(async () => root.render(<Box />))
-    await type('use $ti')
-    expect(sheet()).toBe('Skills')
-    expect(asked).toHaveBeenCalledWith('skills', '', 'claude', '')
-    await type('look at @git')
+    await type('use $')
+    expect(rows()).toEqual(['tidy', 'pdf'])
+    expect(sheet()!.textContent).toContain('Pick a project to use its MCP servers')
+    expect(asked.mock.calls).toEqual([['skills', '', 'claude', '', false]])
+  })
+
+  it('opens from the + menu, a space before it after a word', async () => {
+    await type('tidy up')
+    await act(async () => start())
+    expect(field().textContent).toBe('tidy up $')
+    expect(rows()).toHaveLength(4)
+  })
+})
+
+describe('a pick', () => {
+  it('is its words and one space, in place of what was typed', async () => {
+    await type('use $gi')
+    expect(lit()).toBe('GitHub')
+    expect(await press('Enter')).toBe(true)
+    expect(field().textContent).toBe('use @github ')
     expect(sheet()).toBeNull()
   })
 
-  it("lists MCP servers for the + menu's @, until it is gone", async () => {
-    await act(async () => start('@'))
-    expect(serving()).toBe(true)
-    expect(sheet()).toBe('MCP servers')
-    await type('plain words')
-    expect(serving()).toBe(false)
+  it('takes the space that stands there already', async () => {
+    await type('use $pd for it', 7)
+    await press('Tab')
+    expect(field().textContent).toBe('use $pdf for it')
+  })
+
+  it('sends with Enter when nothing goes by that name', async () => {
+    await type('echo $HOME')
+    expect(rows()).toEqual([])
+    expect(sheet()!.textContent).toContain('No skill or MCP server by that name')
+    expect(await press('Enter')).toBe(false)
+  })
+})
+
+describe('one that can’t be used', () => {
+  it('opens its sign-in from its row, and is not put in the message', async () => {
+    did.serverDo.mockResolvedValue({ ok: true, url: 'https://linear.app/sign-in' })
+    await type('$lin')
+    expect(await press('Enter')).toBe(true)
+    expect(did.serverDo).toHaveBeenCalledWith('claude', 'E:/p', 'linear', 'signIn', '')
+    expect(did.openPage).toHaveBeenCalledWith('https://linear.app/sign-in')
+    expect(field().textContent).toBe('$lin')
+    expect(row('linear').textContent).toContain('Sign in on the page that opened')
+  })
+
+  it('says what went wrong with the step', async () => {
+    did.serverDo.mockResolvedValue({ ok: false, error: 'It took too long' })
+    await type('$lin')
+    await act(async () => row('linear').click())
+    expect(row('linear').textContent).toContain('It took too long')
+  })
+
+  it('opens its page in Settings where nothing can be done from here', async () => {
+    lists.skills = [item('$old', { off: 'Turned off' })]
+    await type('$old')
+    await press('Enter')
+    expect(did.askSettings).toHaveBeenCalledWith('skills')
+    expect(did.serverDo).not.toHaveBeenCalled()
+  })
+
+  it('is there again when you come back from the page that opened', async () => {
+    await type('$lin')
+    await act(async () => field().blur())
     expect(sheet()).toBeNull()
+    await act(async () => field().focus())
+    expect(rows()).toEqual(['linear'])
+  })
+})
+
+describe('with nothing to list', () => {
+  it('says so in one line and leads to where one is added', async () => {
+    lists.skills = []
+    lists.servers = []
+    await type('$')
+    expect(rows()).toEqual(['Add a skill', 'Add an MCP server'])
+    await press('ArrowDown')
+    await press('Enter')
+    expect(did.keepAgent).toHaveBeenCalledWith('claude')
+    expect(did.askSettings).toHaveBeenCalledWith('connections')
   })
 })

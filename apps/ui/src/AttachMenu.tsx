@@ -6,8 +6,8 @@
  *
  * Two rows: Add files or photos, which opens the system's file picker, and Slash
  * commands (its keycap: /), which puts a slash in the message field, where commands start.
- * Where the box lists them (ResourceMenu.tsx), two more start the same way: Skills ($) and
- * MCP servers (@).
+ * Where the box lists them (ResourceMenu.tsx), a third starts the same way: Skills and MCP
+ * servers ($).
  *
  * Focus stays on the sheet; ↑ ↓ Home End move, Enter or Space picks, / picks Slash
  * commands, Escape or Tab closes. A click elsewhere, or the window losing focus or
@@ -24,17 +24,16 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { PaperclipIcon, PlugIcon, SlashIcon, ToolIcon } from './icons'
+import { PaperclipIcon, SlashIcon, ToolIcon } from './icons'
 import { light } from './menu'
 import { useShortcutCloses } from './menuKeys'
 
-type Action = 'files' | 'slash' | 'skills' | 'servers'
+type Action = 'files' | 'slash' | 'picks'
 
 const ACTIONS: { id: Action; label: string; key?: string; icon: ComponentType }[] = [
   { id: 'files', label: 'Add files or photos', icon: PaperclipIcon },
   { id: 'slash', label: 'Slash commands', key: '/', icon: SlashIcon },
-  { id: 'skills', label: 'Skills', key: '$', icon: ToolIcon },
-  { id: 'servers', label: 'MCP servers', key: '@', icon: PlugIcon },
+  { id: 'picks', label: 'Skills and MCP', key: '$', icon: ToolIcon },
 ]
 
 const EXIT_MS = 100
@@ -51,7 +50,7 @@ export function AttachMenu({
   anchor,
   onFiles,
   onSlash,
-  onResource,
+  onPicks,
   onClose,
 }: {
   open: boolean
@@ -59,9 +58,9 @@ export function AttachMenu({
   anchor: RefObject<HTMLElement | null>
   onFiles: () => void
   onSlash: () => void
-  /** Start picking a skill (`$`) or an MCP server (`@`) in the message field; without it,
-      those two rows aren't there. */
-  onResource?: (marker: '$' | '@') => void
+  /** Start picking a skill or an MCP server (`$`) in the message field; without it, that row
+      isn't there. */
+  onPicks?: () => void
   /** `returnFocus`: put focus back on the + (closing from the keyboard). */
   onClose: (returnFocus: boolean) => void
 }) {
@@ -73,7 +72,7 @@ export function AttachMenu({
   const [active, setActive] = useState<Action | null>(null)
   const sheet = useRef<HTMLDivElement>(null)
   const highlight = useRef<HTMLSpanElement>(null)
-  const actions = onResource ? ACTIONS : ACTIONS.slice(0, 2)
+  const actions = onPicks ? ACTIONS : ACTIONS.slice(0, 2)
 
   useEffect(() => {
     if (open) {
@@ -148,7 +147,7 @@ export function AttachMenu({
     onClose(false)
     if (action === 'files') onFiles()
     else if (action === 'slash') onSlash()
-    else onResource?.(action === 'skills' ? '$' : '@')
+    else onPicks?.()
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {

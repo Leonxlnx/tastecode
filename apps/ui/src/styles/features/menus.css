@@ -1,0 +1,165 @@
+/* ---------- The chat box's sheets: `/`, `$` and `@` (SlashMenu.tsx, ResourceMenu.tsx) ----------
+   Their sheet and card are the slash menu's (desktop.css); what groups, marks and one line about
+   each need is here, and the chips a pick stands as. */
+
+/* Under a box that stands near the top of the window. */
+.yl-dd.yl-slash[data-side='below'] {
+  transform-origin: var(--yl-from, 24px) 0;
+}
+
+/* As many rows as before the headings took their place among them. */
+.yl-slash__list:not(.yl-mention__list) {
+  max-height: 330px;
+}
+
+/* A group's heading: quiet, over its rows, a little room above every one but the first. */
+.yl-slash__group {
+  margin: 0;
+  padding: 8px 10px 4px;
+  color: var(--nd-text-3);
+  font: 500 12px / 14px var(--font-ui);
+}
+
+.yl-slash__list > div + div > .yl-slash__group {
+  padding-top: 12px;
+}
+
+/* The lit row stays clear of the fading edges, and brings the heading over it along. */
+.yl-slash__item {
+  scroll-margin: 24px 0;
+}
+
+.yl-slash__group + .yl-slash__item {
+  scroll-margin-top: 34px;
+}
+
+/* Under the rows: what is still missing from them. */
+.yl-slash__list > div + .yl-slash__none {
+  padding: 8px 10px 6px;
+  font-size: 12.5px;
+}
+
+/* The row the rest of a group stands behind. */
+.yl-slash__item[data-quiet] .yl-slash__name {
+  color: var(--nd-text-2);
+  font-weight: 400;
+}
+
+/* What it does, on its row: always for a skill or a server, for a command only where there is no
+   room for the card that says it. */
+.yl-slash__line {
+  flex: 1 1 0;
+}
+
+.yl-slash__line:not([data-always]) {
+  display: none;
+}
+
+.yl-slash[data-alone] .yl-slash__line {
+  display: block;
+}
+
+/* Name and what it takes give way before what it does is gone altogether. */
+.yl-slash[data-alone] .yl-slash__hint:not(.yl-slash__line) {
+  flex: 0 1 auto;
+  max-width: 45%;
+}
+
+.yl-pick__row-end {
+  flex: none;
+  margin-left: auto;
+  color: var(--nd-text-3);
+  font-size: 12.5px;
+}
+
+/* The step that helps with one that can't be used now: what picking the row does. */
+.yl-pick__step {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--nd-text-2);
+  font: 500 12px / 1 var(--font-ui);
+}
+
+.yl-slash__item[aria-selected='true'] .yl-pick__step {
+  color: var(--nd-text);
+}
+
+/* Adds one, at the end of the keys' line. */
+.yl-pick__add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin: -3px -4px -3px auto;
+  padding: 0 4px;
+  border-radius: calc(6px * var(--th-round, 1));
+  color: var(--nd-text-2);
+  font: 500 12px / 1 var(--font-ui);
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-pick__add:hover {
+  color: var(--nd-text);
+}
+
+/* ---------- A pick in the words (pick-chip.tsx) ----------
+   Its mark and its name on the quiet ground a file has. `$` and the like stay in the text, too
+   small to see: copied, searched and read out it is the words it stands for. */
+
+.yl-pick {
+  box-sizing: border-box;
+  display: inline-block;
+  max-width: 100%;
+  height: 20px;
+  margin: 1px;
+  padding: 0 6px 0 4px;
+  overflow: hidden;
+  border-radius: calc(6px * var(--th-round, 1));
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 6%);
+  color: var(--nd-text);
+  font: 500 13px / 20px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.yl-pick__mark {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  color: var(--nd-text-2);
+  vertical-align: -2.5px;
+}
+
+.yl-pick__mark .yl-logo,
+.yl-inline[data-kind='pick'] .yl-logo {
+  width: 14px;
+  height: 14px;
+}
+
+.yl-inline[data-kind='pick'] .yl-inline__lead {
+  color: var(--nd-text-2);
+}
+
+/* With no height of its own either, or it would push the name off the words' line. */
+.yl-pick__quiet {
+  font-size: 0;
+  line-height: 0;
+}
+
+/* What it is called, where its words say it another way: only drawn, so never copied along. */
+.yl-pick__called::after {
+  content: attr(data-name);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-pick__add {
+    transition: none;
+  }
+}

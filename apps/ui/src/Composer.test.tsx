@@ -79,6 +79,7 @@ const { carryOn, startFresh } = await import('./features/carry/carry')
 const { SLOW_FILES_MS } = await import('./features/composer/slowFiles')
 const { setFixed } = await import('./features/defaults/fixed')
 const { rememberChatModel } = await import('./models')
+const { learn, usedLately } = await import('./features/composer/picks')
 
 const agent = {
   id: 'claude',
@@ -161,6 +162,7 @@ beforeEach(() => {
       range.setStartAfter(node)
       range.collapse(true)
     }
+    if (command === 'insertHTML' && text) range.insertNode(range.createContextualFragment(text))
     field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: command }))
     return true
   }) as typeof document.execCommand
@@ -1414,5 +1416,82 @@ describe('New chat carrying an earlier chat on', () => {
     await press('Enter')
     expect(from()).toEqual([undefined])
     await act(async () => startFresh())
+  })
+})
+
+describe('a picked skill or MCP server', () => {
+  const list = (kind: 'skills' | 'servers', token: string, description = '') =>
+    learn({
+      cwd: 'E:/p',
+      agent: 'claude',
+      kind,
+      items: [{ id: token, name: token.slice(1), token, description, scope: 'Personal' }],
+    })
+  const names = () => chips().map((chip) => chip.dataset['words'])
+
+  it('is a chip once its name is written, and goes as its words', async () => {
+    await act(async () => list('skills', '$pdf', 'Reads and writes PDFs'))
+    await draw()
+    await type('use $pdf')
+    // Still being typed: it may go on.
+    expect(names()).toEqual([])
+    await type('use $pdf ')
+    expect(names()).toEqual(['$pdf'])
+    expect(chips()[0]!.title).toBe('pdf · Skill\nReads and writes PDFs')
+    await press('Enter')
+    expect(said()).toEqual(['use $pdf '])
+    expect(usedLately()[0]).toBe('$pdf')
+  })
+
+  it('stays words where nobody has it, or it is a price', async () => {
+    await act(async () => list('skills', '$pdf'))
+    await draw()
+    await type('echo $HOME costs $5 and a$pdf ')
+    expect(names()).toEqual([])
+  })
+
+  it('is taken out whole with Backspace', async () => {
+    await act(async () => list('servers', '@linear'))
+    await draw()
+    await type('ask @linear ')
+    const box = document.createRange()
+    box.setStartAfter(chips()[0]!)
+    box.collapse(true)
+    getSelection()!.removeAllRanges()
+    getSelection()!.addRange(box)
+    await press('Backspace')
+    await wait(20)
+    expect(names()).toEqual([])
+    expect(field.textContent!.trim()).toBe('ask')
+  })
+
+  it('is a chip again in a draft that comes back, also when it is known only later', async () => {
+    await draw()
+    await type('ask @figma about it')
+    expect(names()).toEqual([])
+    await act(async () => root.render(null))
+    boxes.clear()
+    await draw()
+    expect(field.textContent).toBe('ask @figma about it')
+    await act(async () => list('servers', '@figma'))
+    expect(names()).toEqual(['@figma'])
+    expect(keptDraft(chatOf().id)).toBe('ask @figma about it')
+  })
+
+  it('is copied as its words', async () => {
+    await act(async () => list('servers', '@linear'))
+    await draw()
+    await type('ask @linear about it')
+    const all = document.createRange()
+    all.selectNodeContents(field)
+    getSelection()!.removeAllRanges()
+    getSelection()!.addRange(all)
+    let copied = ''
+    const event = new Event('copy', { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'clipboardData', {
+      value: { setData: (_type: string, words: string) => (copied = words) },
+    })
+    field.dispatchEvent(event)
+    expect(copied).toBe('ask @linear about it')
   })
 })

@@ -27,6 +27,7 @@ import {
 } from 'react'
 import { isVoiceMessage } from '@harness/contracts/voice-message'
 import type { ChatFile, ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
+import { PickedWords } from '../features/composer/pick-chip'
 import { VoiceChip } from '../features/voice/VoiceMessage'
 import { Composer } from '../Composer'
 import { FilesRoot } from '../features/links/ChatLinks'
@@ -1701,7 +1702,9 @@ export function ChatView({
                             {(() => {
                               return item.parts.map((part, i) =>
                                 'text' in part ? (
-                                  <span key={i}>{part.text}</span>
+                                  <span key={i}>
+                                    <PickedWords text={part.text} />
+                                  </span>
                                 ) : 'image' in part ? (
                                   <span
                                     key={i}

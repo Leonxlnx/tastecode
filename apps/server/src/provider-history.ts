@@ -17,6 +17,7 @@ import { checkoutOwner } from './checkout-owner.js'
 import { isBackgroundWorkspace } from './background-workspace.js'
 import { settleTimes, type SavedMoment } from './estimated-times.js'
 import { withoutCreatifyNote } from './creatify.js'
+import { withoutPickedNote } from './picked.js'
 import { withKeptPictures } from './imported-pictures.js'
 import {
   noLocalHistory,
@@ -2250,8 +2251,8 @@ function shownWords(text: string): string {
   // The Design follow-up envelope, matched by its whole text.
   const followUp = startingText(words, DESIGN_FOLLOW_UP_NOTICES)
   if (followUp !== undefined) words = words.slice(followUp.length)
-  // The creative skills note of a prompt sent with Creatify on.
-  words = withoutCreatifyNote(words)
+  // What the names picked in it are, and before it the creative skills note of Creatify.
+  words = withoutCreatifyNote(withoutPickedNote(words))
   return designContinuationRequest(words) ?? words
 }
 

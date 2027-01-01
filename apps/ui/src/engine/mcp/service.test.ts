@@ -172,7 +172,7 @@ describe('serverOf', () => {
     expect(serverOf(FILES, ALL)).toMatchObject({
       from: 'agent',
       state: 'failed',
-      error: 'It exited with code 1',
+      error: 'files-mcp.exe ended before it answered. It said: It exited with code 1',
       kind: 'stdio',
       detail: 'files-mcp.exe',
     })
@@ -435,6 +435,58 @@ describe('the mcp half of the engine', () => {
     expect(byId(t.done)).toEqual([
       { type: 'agentMcp.done', id: 'a1', ok: true, applies: 'new' },
       { type: 'agentMcp.done', id: 'a2', ok: false, error: '"tastecode" is reserved' },
+    ])
+  })
+
+  // One added here could only be removed, and then had to be written out again.
+  it('turns one added here off and on again with what it runs', async () => {
+    const added = { ...OURS, added: true }
+    const t = setup((method) => (method === 'mcp.list' ? list([added]) : {}))
+    // From the chat box, without its list shown in Settings.
+    for (const action of ['turnOff', 'turnOn'] as const) {
+      t.mcp.handle({
+        type: 'agentMcp.do',
+        id: action,
+        agent: 'codex',
+        cwd: 'D:\\app',
+        server: 'docs',
+        action,
+      })
+      await settle()
+    }
+    const place = { provider: 'codex', projectPath: 'D:\\app' }
+    expect(t.params('mcp.update')).toEqual([
+      { ...place, server: { id: 'docs', enabled: false, transport: OURS.transport } },
+      { ...place, server: { id: 'docs', enabled: true, transport: OURS.transport } },
+    ])
+    expect(t.calls()).not.toContain('mcp.remove')
+    expect(t.done.every((one) => one.ok)).toBe(true)
+    expect(serverOf(added, ALL).can).toMatchObject({ turnOff: true, remove: true })
+    expect(serverOf({ ...added, enabled: false }, ALL).can).toEqual({ turnOn: true, remove: true })
+    expect(serverOf(OURS, ALL).can).not.toHaveProperty('turnOff')
+  })
+
+  it('adds one with a name of several words, and an address without its beginning', async () => {
+    const t = setup((method) => (method === 'mcp.list' ? list([]) : {}))
+    t.mcp.handle({
+      type: 'agentMcp.add',
+      id: 'a',
+      agent: 'codex',
+      cwd: 'D:\\app',
+      name: 'Google Drive',
+      kind: 'stdio',
+      target: 'mcp.example.com/mcp',
+    })
+    await settle()
+    expect(t.params('mcp.add')).toMatchObject([
+      {
+        server: {
+          id: 'google-drive',
+          displayName: 'Google Drive',
+          enabled: true,
+          transport: { type: 'http', url: 'https://mcp.example.com/mcp' },
+        },
+      },
     ])
   })
 

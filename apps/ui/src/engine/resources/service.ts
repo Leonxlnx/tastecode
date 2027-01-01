@@ -1,25 +1,27 @@
 /**
  * The skills and MCP servers an agent has for a folder, which the chat box lists under `$`
- * and `@` (`resources.read`, answered by `resources.list`), read from TasteCode's server
+ * (`resources.read`, answered by `resources.list`), read from TasteCode's server
  * (`skills.list`, `mcp.list`) and read again unasked when the agent says they changed
- * (`skills.changed`, `mcp.changed`) or after a lost connection.
+ * (`skills.changed`, `mcp.changed`), when a sign-in to one of its servers ended, or after a
+ * lost connection.
  *
- * As the classic client's composer listed them (apps/web `ComposerResourcePicker.tsx`,
- * `composer-inventory.ts`): a skill goes into a message as `$name` and a server as `@id`; one
- * that's switched off, needs a sign-in or failed to start is listed with why, and can't be
- * picked; a failed read keeps the last list. The window's message may name no agent (the
+ * A skill goes into a message as `$name` and a server as `@id` (features/composer/tokens.ts);
+ * one that's switched off, needs a sign-in or didn't start is listed with why and, where there
+ * is one, the step that helps; a failed read keeps the last list. The window's message may name no agent (the
  * folder's newest chat's, else a new chat's), as `chat.commands` does, and no account (the
  * one the agent's new chats start on): an agent's own skills and servers live in one of its
  * accounts' folders, so a chat lists its own account's, not the default one's. An ACP agent or
  * a custom harness has no list of its own on the server, but its chats start with the skills
- * that come with the app, as every agent's do: under `$` it lists those, read from the provider
- * it runs on, and no servers. An API connection lists neither.
+ * that come with the app, as every agent's do, and with the servers added in TasteCode for the
+ * provider it runs on: it lists those, read from that provider. An API connection lists neither.
  */
 import type { ClientMessage, ResourceItem, ResourceKind, ResourceList } from '@yolren/contracts'
 import type { ProviderId, ResultOf } from '../core/dev'
 import { parseSourceId, sourceId } from '../core/sources'
 import { accountField, accountOf, pushedFor } from '../mcp/agents'
+import { serverOf } from '../mcp/service'
 import { isIncluded } from '../skills/service'
+import { tokenFor } from '../../features/composer/tokens'
 import type {
   Connection,
   Emit,
@@ -33,11 +35,13 @@ export type ResourcesClientMessage = Extract<ClientMessage, { type: 'resources.r
 
 type Skill = ResultOf<'skills.list'>['skills'][number]
 type Server = ResultOf<'mcp.list'>['servers'][number]
+type Capabilities = ResultOf<'mcp.list'>['capabilities']
 
 /* ---------- Words ---------- */
 
 const OFF = 'Turned off'
 const SIGN_IN = 'Needs sign-in'
+const FAILED = 'Didn’t start'
 const SCOPES: Record<Skill['scope'], string> = {
   project: 'Project',
   user: 'Personal',
@@ -54,28 +58,49 @@ export function skillItem(skill: Skill): ResourceItem {
   return {
     id: skill.id,
     name: skill.displayName ?? skill.name,
-    token: skill.name.startsWith('$') ? skill.name : `$${skill.name}`,
+    token: tokenFor('$', skill.name),
     description: skill.description.trim(),
     scope: SCOPES[skill.scope],
     ...(off ? { off } : {}),
   }
 }
 
-export function serverItem(server: Server): ResourceItem {
-  const off = !server.enabled
-    ? OFF
-    : server.auth?.status === 'sign_in_required'
-      ? SIGN_IN
-      : server.startup?.state === 'failed'
-        ? server.startup.message
-        : undefined
+export function serverItem(server: Server, caps: Capabilities): ResourceItem {
+  const { can, detail, kind, name } = serverOf(server, caps)
+  const waits = server.auth?.status === 'sign_in_required'
+  const failed = server.startup?.state === 'failed' ? server.startup.message : undefined
+  const off = !server.enabled ? OFF : waits ? SIGN_IN : failed ? FAILED : undefined
+  const fix =
+    !server.enabled && can.turnOn
+      ? 'turnOn'
+      : server.enabled && waits && can.signIn
+        ? 'signIn'
+        : server.enabled && !waits && failed && can.reconnect
+          ? 'reconnect'
+          : undefined
   return {
     id: server.id,
-    name: server.displayName ?? server.id,
-    token: server.id.startsWith('@') ? server.id : `@${server.id}`,
-    description: server.description?.trim() || tools(server.tools.length),
+    name,
+    token: tokenFor('@', server.id),
+    description:
+      (server.enabled && !waits && failed) ||
+      server.description?.trim() ||
+      (off ? '' : tools(server.tools.length)),
     scope: server.scope === 'project' ? 'Project' : 'Personal',
     ...(off ? { off } : {}),
+    ...(fix ? { fix } : {}),
+    // A command's first word is no address, and would hide the mark its name is known by.
+    ...(kind === 'http' && detail ? { address: detail } : {}),
+    // The tools of one that can't be used now can't be either.
+    ...(off || server.tools.length === 0
+      ? {}
+      : {
+          tools: server.tools.map((tool) => ({
+            name: tool.title ?? tool.name,
+            token: tokenFor('@', `${server.id}:${tool.name}`),
+            description: tool.description?.trim() ?? '',
+          })),
+        }),
   }
 }
 
@@ -92,7 +117,8 @@ type Asked = {
   provider?: ProviderId
   /** The provider's account it was read as; undefined: the default one. */
   account?: string | undefined
-  /** An agent of the provider's: only the skills that come with the app are its. */
+  /** An agent of the provider's: only the skills that come with the app and the servers added
+      here are its. */
   included?: boolean
   items: ResourceItem[]
   /** Reads under way, so only the newest one's answer counts. */
@@ -159,7 +185,13 @@ export function createResourcesService(deps: {
       } else {
         const answer = await connection.request('mcp.list', { ...base, projectPath: entry.cwd })
         if (at !== entry.read) return
-        entry.items = answer.servers.map(serverItem)
+        // An agent of the provider's doesn't read the provider's own settings.
+        const its = entry.included
+          ? answer.servers.filter(
+              (server) => serverOf(server, answer.capabilities).from === 'tastecode',
+            )
+          : answer.servers
+        entry.items = its.map((server) => serverItem(server, answer.capabilities))
         // Still collecting: an `mcp.changed` follows when it settles.
         tell(entry, { loading: answer.loading === true })
       }
@@ -175,8 +207,9 @@ export function createResourcesService(deps: {
     const named = typeof message.account === 'string' ? message.account : ''
     const key = keyOf(kind, agent, cwd, named)
     let entry = asked.get(key)
-    // The provider the lists come from: a provider's own; for one of its agents only the
-    // skills that come with the app (read from the provider it runs on); none for a connection.
+    // The provider the lists come from: a provider's own; for one of its agents the provider it
+    // runs on, whose servers its chats load, but only the skills that come with the app; none for
+    // a connection.
     const source = cwd
       ? agent
         ? agent
@@ -186,8 +219,7 @@ export function createResourcesService(deps: {
         : undefined
     const ref = source ? parseSourceId(source) : undefined
     const included = ref?.agent !== undefined && !ref.connectionId
-    const provider =
-      ref && !ref.connectionId && (!ref.agent || kind === 'skills') ? ref.provider : undefined
+    const provider = ref && !ref.connectionId ? ref.provider : undefined
     // Its own skills and servers are one of its accounts': the chat's, else the one new
     // chats start on. The skills that come with the app are the same on every account.
     const account = included ? undefined : accountOf(roster, provider, named)
@@ -232,6 +264,10 @@ export function createResourcesService(deps: {
     }
   connection.on('skills.changed', changed('skills'))
   connection.on('mcp.changed', changed('servers'))
+  // A sign-in that ended, started here or elsewhere, is not always said as a change as well.
+  connection.on('mcp.oauth', ({ success, ...result }) => {
+    if (success) changed('servers')(result)
+  })
   // The server replays no pushes: what changed while the line was down is read again.
   connection.onResync(() => {
     for (const entry of asked.values()) void read(entry)

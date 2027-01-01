@@ -105,8 +105,23 @@ export const addServer = (
   target: string,
 ) => ask<McpDone>((id) => ({ type: 'agentMcp.add', id, agent, cwd, name, kind, target }))
 
-export const serverDo = (agent: string, cwd: string, server: string, action: AgentMcpAction) =>
-  ask<McpDone>((id) => ({ type: 'agentMcp.do', id, agent, cwd, server, action }))
+/** `account`: the account of the agent whose server it is; absent: the one its new chats use. */
+export const serverDo = (
+  agent: string,
+  cwd: string,
+  server: string,
+  action: AgentMcpAction,
+  account = '',
+) =>
+  ask<McpDone>((id) => ({
+    type: 'agentMcp.do',
+    id,
+    agent,
+    cwd,
+    server,
+    action,
+    ...(account ? { account } : {}),
+  }))
 
 export const setSkill = (agent: string, cwd: string, skill: string, on: boolean) =>
   ask<SkillsDone>((id) => ({ type: 'agentSkills.setEnabled', id, agent, cwd, skill, on }))

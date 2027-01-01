@@ -32,6 +32,7 @@ vi.mock('../../chat/store', async (original) => ({
 }))
 
 const { Composer } = await import('../../Composer')
+const { learn } = await import('./picks')
 
 const account = { id: 'default', builtIn: true, signedIn: true, limits: [], standing: 'ready' }
 const agent = {
@@ -73,6 +74,9 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
+  Element.prototype.animate ??= function () {
+    return { finished: Promise.resolve(), cancel() {} } as unknown as Animation
+  }
   // happy-dom has no editing commands: insertText puts the words at the end of the focused field,
   // in place of what is selected in it.
   document.execCommand = ((command: string, _ui: boolean, text?: string) => {
@@ -146,6 +150,24 @@ describe('Arrow Up and Escape in an empty chat box', () => {
       await press('ArrowUp')
       expect(field().textContent).toBe(words)
     }
+  })
+
+  it('goes past a message that names a skill, drawn as a chip', async () => {
+    said.all = ['make it a $pdf', 'and the footer']
+    learn({
+      cwd: '',
+      agent: 'claude',
+      kind: 'skills',
+      items: [{ id: 'pdf', name: 'pdf', token: '$pdf', description: '', scope: 'Personal' }],
+    })
+    await draw()
+    field().focus()
+    await press('ArrowUp')
+    expect(field().querySelector('.yl-inline')?.textContent).toBe('$pdf')
+    await press('ArrowUp')
+    expect(field().textContent).toBe('and the footer')
+    await press('ArrowDown')
+    expect(field().textContent!.trim()).toBe('make it a $pdf')
   })
 
   it('walks up the lines of a longer message before it goes further back', async () => {

@@ -1,10 +1,11 @@
 /**
- * The chat box's extras, for Composer.tsx to mount: the `$` skills and `@` MCP servers menu
+ * The chat box's extras, for Composer.tsx to mount: the `$` menu of skills and MCP servers
  * (ResourceMenu.tsx) and its start from the + menu, and the microphone (Voice.tsx: voice
  * messages where the model hears, and dictation). Each listens to the box itself where it needs
  * to (its text, keys, sending), so the box only places them.
  */
 import { useState, type RefObject } from 'react'
+import type { ChatCommand } from '@yolren/contracts'
 import '../../styles/features/composer.css'
 import { useResourceMenu } from '../../ResourceMenu'
 import { Voice } from '../../Voice'
@@ -23,6 +24,7 @@ export function useComposerExtras({
   place,
   hears,
   attach,
+  commands,
 }: {
   /** The box's text. */
   field: RefObject<HTMLDivElement | null>
@@ -45,8 +47,18 @@ export function useComposerExtras({
   hears: boolean
   /** Sets files in the box where you were typing. */
   attach: (files: Iterable<File>) => void
+  /** The agent's commands. */
+  commands: readonly ChatCommand[]
 }) {
-  const resources = useResourceMenu({ field, form, cwd, agent: agent ?? '', account, place })
+  const resources = useResourceMenu({
+    field,
+    form,
+    cwd,
+    agent: agent ?? '',
+    account,
+    commands,
+    place,
+  })
   const carried = useCarried()
   const voiceMessages = useVoiceMessages()
   const [recording, setRecording] = useState(false)
@@ -61,10 +73,8 @@ export function useComposerExtras({
     from: () => (chat === null ? (carriedChat() ?? undefined) : undefined),
     /** Mounted beside the slash menu. */
     menu: resources.menu,
-    /** The + menu's Skills (`$`) and MCP servers (`@`) rows. */
+    /** The + menu's row for it: a `$` where you were typing. */
     start: resources.start,
-    /** The @ at the caret is the MCP servers row's, so the box lists no files for it. */
-    serving: resources.serving,
     /** In the row, between its two ends: it takes the room there, the microphone at its end. */
     voice: (
       <Voice
