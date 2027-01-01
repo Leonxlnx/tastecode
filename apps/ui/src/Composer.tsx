@@ -1810,7 +1810,7 @@ export function Composer({
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return
-              for (const out of [...chipsLeaving.current]) out()
+              for (const out of chipsLeaving.current) out()
               // Before the menus: a message put back that starts with a command, or ends in a file's
               // name, opens one, and the keys then went through that instead of on through what was said.
               const steps = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0

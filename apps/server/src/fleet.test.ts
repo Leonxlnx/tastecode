@@ -25,7 +25,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await Promise.all(services.map((service) => service.close()))
-  rmSync(home, { recursive: true, force: true, maxRetries: 3 })
+  rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 })
 function endpoint(
   root: string,
