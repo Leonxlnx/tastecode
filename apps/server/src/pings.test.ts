@@ -184,3 +184,6 @@ describe('the tool', () => {
     expect(ping).not.toHaveBeenCalled()
   })
 })
+  // A plan's words are the agent's own, and a yes to them lets it build.
+  const plan = { ...ask('mcp__tastecode__ping_user\n1. Delete it'), path: 'Exit plan mode' }
+  expect(asksToPing(plan)).toBe(false)

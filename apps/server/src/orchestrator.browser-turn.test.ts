@@ -194,6 +194,18 @@ describe('a ping', () => {
     c.session.ping(' ')
     expect(c.pings).toEqual(['true needs Which one?', 'true ready The build is up.'])
   })
+
+  it('shows a card when the yes it gave by itself does not arrive', async () => {
+    const c = await chatInAskFirst()
+    let answers = 0
+    c.session.onAnswer = (id) => {
+      if (++answers < 20) c.again(id, 'ping_user')
+    }
+    const ask = c.ask('ping_user', { message: 'Which one?', why: 'needs_user' })
+    await c.settle()
+    expect(c.session.answered).toEqual([[ask, 'approve']])
+    expect(c.cards()).toEqual([ask])
+  })
 })
 
 describe('one Browser card per turn', { timeout: 30_000 }, () => {

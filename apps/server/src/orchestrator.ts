@@ -11440,7 +11440,7 @@ export class Orchestrator {
     // A ping asks nobody: the question would call the person to ask whether they may be called.
     if (
       event.type === 'approval.requested' &&
-      (asksToPing(event.request) ||
+      ((asksToPing(event.request) && this.#browserGrants.first(threadId, event.request.id)) ||
         this.#browserGrants.covers(threadId, this.#activeTurnIds.get(threadId), event.request))
     ) {
       const id = event.request.id

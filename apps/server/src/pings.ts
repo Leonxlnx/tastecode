@@ -71,7 +71,9 @@ const PING_TOOL = /^(?:mcp__tastecode__|tastecode[._])ping_user$/
 
 /** Whether an agent asks for a yes to ping: its person would be called to say they may be. */
 export const asksToPing = (request: ApprovalRequest): boolean =>
-  request.kind === 'permissions' && PING_TOOL.test((request.reason ?? '').split('\n', 1)[0]!.trim())
+  request.kind === 'permissions' &&
+  request.path === undefined &&
+  PING_TOOL.test((request.reason ?? '').split('\n', 1)[0]!.trim())
 
 type Chat = {
   /** What went out last, and when. */
