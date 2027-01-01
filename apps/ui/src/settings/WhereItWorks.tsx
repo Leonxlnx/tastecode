@@ -46,7 +46,7 @@ export function WhereItWorks({
             <SettingRow
               icon={<GlobeIcon />}
               label="Anywhere else"
-              info={`Through Tailscale, by itself. It has to be on ${other} too, with the same account`}
+              info={`Through Tailscale. It has to be on ${other} too, with the same account`}
             >
               <State ready />
             </SettingRow>
@@ -54,7 +54,7 @@ export function WhereItWorks({
             <GoRow
               icon={<GlobeIcon />}
               label="Anywhere else"
-              about={`Get Tailscale on this computer and ${other}, and sign in to the same account on both`}
+              about={`Get Tailscale here and on ${other}, and sign in to the same account on both`}
               name="Get Tailscale, to use it anywhere else"
               out
               onClick={() => openLink(TAILSCALE)}

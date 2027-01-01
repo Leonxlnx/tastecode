@@ -445,7 +445,11 @@ function Code({
           yourself.
         </p>
         <div className="yl-ghsign__acts">
-          <button className="yl-np__btn" disabled={cancelling} onClick={copyLink}>
+          <button
+            className="yl-np__btn yl-ghsign__quiet yl-hov"
+            disabled={cancelling}
+            onClick={copyLink}
+          >
             <CopyIcon size={14} />
             {copy === 'copied' ? 'Copied' : 'Copy link'}
           </button>

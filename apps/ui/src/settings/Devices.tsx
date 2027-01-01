@@ -212,7 +212,7 @@ function ThisDevice({ fleet, issue }: { fleet: FleetState; issue: string }) {
             detail={
               on
                 ? `They see it as ${fleet.name}, and can only run what you share with them`
-                : 'For the checks and agents you share with them. Off, none can reach it'
+                : 'They can run only what you share with them. While this is off, none can reach it'
             }
             on={on}
             onChange={(next) => (next ? everywhere() : run({ op: 'disable' }))}
