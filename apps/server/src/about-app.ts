@@ -1,4 +1,5 @@
 import { PRODUCT_NAME } from '@harness/contracts'
+import { HIDDEN_CONSOLE } from '@harness/proc/own-environment'
 
 /**
  * What the agent of every chat is told about the app it runs in, so that it
@@ -15,5 +16,11 @@ export const ABOUT_APP_INSTRUCTIONS = [
   '- Computer use, only when the person turned it on (the computer_ tools).',
   '- Modes (Ask first, Auto-approve, Auto-review, Full access): the person chooses; you never change them.',
   '- Side chats, Waiting (everything that waits for them), schedules (a chat that starts at a set time), skills, MCP servers and subagents.',
+  // hidden-consoles.ts: without it an agent says it opened a terminal that nobody sees.
+  ...(process.platform === 'win32'
+    ? [
+        `- Console windows your commands open stay hidden. Start one the person asked to see with ${HIDDEN_CONSOLE}=0 in its environment.`,
+      ]
+    : []),
   'Point to these by name when it helps the person; do not describe the app unasked.',
 ].join('\n')

@@ -1,0 +1,143 @@
+import { spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { PassThrough } from 'node:stream'
+import { pathToFileURL } from 'node:url'
+import { HIDDEN_CONSOLE } from '@harness/proc/own-environment'
+import { systemProgram } from '@harness/proc/locate'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { HiddenConsoles, HIDDEN_CONSOLES_SCRIPT } from './hidden-consoles.js'
+
+afterEach(() => vi.restoreAllMocks())
+
+function helper() {
+  const child = new EventEmitter() as ChildProcessWithoutNullStreams
+  return Object.assign(child, { stdout: new PassThrough(), stderr: new PassThrough() })
+}
+
+describe('the helper that hides the console windows of agents', () => {
+  it('is started with the first agent only, and again once it ended', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const started: ReturnType<typeof helper>[] = []
+    const consoles = new HiddenConsoles(() => {
+      started.push(helper())
+      return started.at(-1)!
+    })
+    expect(started).toHaveLength(0)
+    consoles.agentStarts()
+    consoles.agentStarts()
+    expect(started).toHaveLength(1)
+    started[0]!.stdout.write('ready\n')
+    await new Promise((resolve) => setImmediate(resolve))
+    started[0]!.emit('close', 1)
+    expect(said).toHaveBeenCalledOnce()
+    consoles.agentStarts()
+    expect(started).toHaveLength(2)
+  })
+
+  it('is not asked for again where it cannot run, and never stops an agent', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const ends = vi.fn(helper)
+    const ended = new HiddenConsoles(ends)
+    ended.agentStarts()
+    ends.mock.results[0]!.value.emit('close', 1)
+    ended.agentStarts()
+    expect(ends).toHaveBeenCalledOnce()
+    const fails = vi.fn(() => {
+      throw new Error('not allowed')
+    })
+    const failed = new HiddenConsoles(fails)
+    failed.agentStarts()
+    failed.agentStarts()
+    expect(fails).toHaveBeenCalledOnce()
+  })
+
+  it('looks for the variable that the app gives what it starts', () => {
+    expect(HIDDEN_CONSOLES_SCRIPT).toContain(`"${HIDDEN_CONSOLE}="`)
+    // The here-string of the script ends at a line that starts like this.
+    expect(HIDDEN_CONSOLES_SCRIPT.match(/^'@/gm)).toHaveLength(1)
+  })
+})
+
+/**
+ * The windows themselves, on a desktop nobody sees. GitHub's runners only: the runner is told to
+ * use the console host of Windows, as in packages/proc/src/console-windows.test.ts.
+ */
+describe.runIf(process.platform === 'win32' && process.env['GITHUB_ACTIONS'] === 'true')(
+  'a console that opens behind a detached program of an agent',
+  () => {
+    it('loses its window, unless the agent was asked for one', () => {
+      for (const part of ['DelegationConsole', 'DelegationTerminal']) {
+        const set = ['HKCU\\Console\\%%Startup', '/v', part, '/t', 'REG_SZ', '/f', '/d']
+        const host = '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'
+        spawnSync(systemProgram('reg'), ['add', ...set, host], { windowsHide: true })
+      }
+      const root = path.resolve(import.meta.dirname, '../../..')
+      const folder = mkdtempSync(path.join(tmpdir(), 'hidden-consoles-'))
+      const file = (name: string) => path.join(folder, name)
+      const windows = process.env['SystemRoot'] ?? 'C:\\Windows'
+      try {
+        const probe = file('console.exe')
+        const built = spawnSync(
+          path.join(windows, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'),
+          ['/nologo', `/out:${probe}`, path.join(root, 'tools', 'scripts', 'console-windows.cs')],
+          { encoding: 'utf8', windowsHide: true },
+        )
+        expect(built.status, built.stdout).toBe(0)
+        // An agent's background script, started detached, runs a command.
+        writeFileSync(
+          file('script.cjs'),
+          `require('node:child_process').execFile(${JSON.stringify(probe)}, ['after', '2000', process.argv[2]])`,
+        )
+        writeFileSync(
+          file('agent.cjs'),
+          `const { spawn } = require('node:child_process')
+const script = (note, env) =>
+  spawn(process.execPath, [${JSON.stringify(file('script.cjs'))}, note], { detached: true, stdio: 'ignore', env: { ...process.env, ...env } }).unref()
+script(${JSON.stringify(file('agent.txt'))})
+script(${JSON.stringify(file('asked.txt'))}, { ${HIDDEN_CONSOLE}: '0' })
+`,
+        )
+        const source = (name: string) => JSON.stringify(pathToFileURL(path.join(root, name)).href)
+        writeFileSync(
+          file('app.mjs'),
+          `import { existsSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+const typescript = (name) => name.replace(/^(\\.\\/.*)\\.js$/, '$1.ts')
+registerHooks({
+  resolve: (name, context, next) => next(context.parentURL?.endsWith('.ts') ? typescript(name) : name, context),
+})
+const { startHiddenConsoles } = await import(${source('apps/server/src/hidden-consoles.ts')})
+const { spawnCli } = await import(${source('packages/proc/src/cli.ts')})
+const helper = startHiddenConsoles(${JSON.stringify(folder)})
+helper.stderr.pipe(process.stderr)
+await new Promise((resolve) => helper.stdout.once('data', resolve))
+spawnCli(process.execPath, [${JSON.stringify(file('agent.cjs'))}])
+const notes = ${JSON.stringify([file('agent.txt'), file('asked.txt')])}
+const until = Date.now() + 60_000
+while (!notes.every((note) => existsSync(note)) && Date.now() < until)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+process.exit(0)
+`,
+        )
+        const node = [process.execPath, '--experimental-strip-types', '--no-warnings']
+        const ran = spawnSync(
+          probe,
+          ['desktop', file('windows.txt'), '120000', ...node, file('app.mjs')],
+          { encoding: 'utf8', windowsHide: true },
+        )
+        expect(ran.status, `${ran.stdout}${ran.stderr}`).toBe(0)
+        const note = (name: string) =>
+          existsSync(file(name)) ? readFileSync(file(name), 'utf8') : 'not started'
+        expect([note('agent.txt'), note('asked.txt')]).toEqual([
+          'a console without a window',
+          'a console in a window',
+        ])
+      } finally {
+        rmSync(folder, { recursive: true, force: true, maxRetries: 10 })
+      }
+    }, 180_000)
+  },
+)

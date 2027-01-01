@@ -6,7 +6,8 @@ import { createInterface } from 'node:readline'
 import { inflateSync } from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
 import { pictureSize } from './geometry.js'
-import { OWN_WINDOW_REFUSED, WindowsComputerDriver, windowsPowerShell } from './windows-driver.js'
+import { windowsPowerShell } from '../windows-script.js'
+import { OWN_WINDOW_REFUSED, WindowsComputerDriver } from './windows-driver.js'
 
 /**
  * The real driver against the real screen, keyboard and mouse: only on a hosted CI runner,
