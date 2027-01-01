@@ -924,15 +924,18 @@ export function Work({
   // Once per turn: drawn again later (scrolled back into the page), it is simply folded. Nothing
   // folds where nothing stood any more: its empty room opened and shut over the answer.
   const gone = Array.isArray(stood) && stood.length === 0
-  const [gathering, setGathering] = useState(() => gather && !gone && !gathered.has(id))
+  // Nor what the reader had opened while the agent worked.
+  const [gathering, setGathering] = useState(() => gather && !gone && !opened && !gathered.has(id))
   const searching = useContext(Folds)?.searching
   const [whole, setWhole] = useState(!gathering || !stood)
   if (!whole && (opened || searching)) setWhole(true)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    if (gather) gathered.add(id)
+  }, [gather, id])
+  useEffect(() => {
     if (!gathering) return
     let timer: ReturnType<typeof setTimeout> | undefined
-    gathered.add(id)
     // Two frames: the open work is painted once, then folds with the accordion's own motion,
     // once the view rests at the end (or after GATHER_WAIT_MS): folding while it still glides
     // to the turn's files card moved the last words up by the fold and a glide step in one frame.

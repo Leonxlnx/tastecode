@@ -76,7 +76,6 @@ import {
   Question,
   Steps,
   Turn,
-  useOpen,
   workedFor,
   UserMessage,
   Work,
@@ -496,8 +495,8 @@ function factsOf(row: WorkRow) {
 }
 
 /** A finished turn's work. It folds up from what the reader had of the turn as it ended: what
-    had folded by then (`under`) stays away, and with that opened (Earlier.tsx), all of it
-    stands. Taken once: the next turn may begin while they still read here. */
+    had folded by then (`under`) stays away. Taken once: the next turn may begin while they still
+    read here. */
 function WorkView({
   row,
   chat,
@@ -511,8 +510,6 @@ function WorkView({
   under: EarlierRow | undefined
   keep?: string | undefined
 }) {
-  const [opened] = useOpen(under?.id ?? '')
-  const [whole] = useState(opened)
   const [away] = useState(() => new Set(under?.rows.map(rowKey)))
   const [pinned, setPinned] = useState(keep)
   if (keep && pinned !== keep) setPinned(keep)
@@ -524,7 +521,7 @@ function WorkView({
       end={row.end}
       did={factsOf(row)}
       gather={gather}
-      stood={whole ? undefined : rowViews(stood, chat, true)}
+      stood={rowViews(stood, chat, true)}
     >
       {row.rows.length > 0 &&
         (kept ? (
@@ -926,6 +923,20 @@ export function ChatView({
       setOpened(
         new Set([...opened].filter((fold) => data.items.some((item) => isFoldOf(fold, item.id)))),
       )
+  }
+  // A turn has one line: the working line has its earlier work, "Worked for" all of it, and the
+  // first takes that one's place again where the agent goes on by itself. What the reader opened or
+  // closed there stays so under the next one's name.
+  const [over, setOver] = useState<{ turn: number; id: string }>()
+  if (line?.id !== over?.id || line?.turn !== over?.turn) {
+    setOver(line && { turn: line.turn, id: line.id })
+    if (line && over?.turn === line.turn && opened.has(over.id) !== opened.has(line.id))
+      setOpened((was) => {
+        const next = new Set(was)
+        if (next.delete(over.id)) next.add(line.id)
+        else next.delete(line.id)
+        return next
+      })
   }
   const [searching, setSearching] = useState(false)
   // Find has no words any more: what was drawn for it goes over some frames, then the folds.
