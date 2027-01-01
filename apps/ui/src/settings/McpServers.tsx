@@ -104,7 +104,10 @@ function addedWords(
   { listed = false, checking = false }: Partial<AgentMcpState>,
 ) {
   const added = `Added ${name}`
-  const open = server?.state === 'starting' || (server?.state === 'unknown' && checking)
+  // One the agent has not come to yet is told as stopped.
+  const open =
+    server?.state === 'starting' ||
+    (checking && (server?.state === 'unknown' || server?.state === 'stopped'))
   if (server ? open : listed) return `${added}.`
   if (server?.state === 'failed') return `${added}, but it doesn’t work yet. Open it to see why.`
   if (server?.auth === 'needed') return `${added}. Sign in to use it.`

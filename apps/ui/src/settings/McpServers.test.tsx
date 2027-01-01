@@ -362,6 +362,8 @@ describe('Settings › Connections: adding one', () => {
     expect(said([])).toBe('Added Notion.')
     expect(said(mine({ state: 'starting' }))).toBe('Added Notion.')
     expect(said(mine({ state: 'unknown' }), true, true)).toBe('Added Notion.')
+    expect(said(mine({ state: 'stopped' }), true, true)).toBe('Added Notion.')
+    expect(said(mine({ state: 'stopped' }))).toBe(picksUp)
     expect(said(mine({ state: 'stopped', auth: 'needed', can: { signIn: true } }))).toBe(
       'Added Notion. Sign in to use it.',
     )
