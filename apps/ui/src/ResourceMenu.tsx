@@ -21,7 +21,15 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatCommand } from '@yolren/contracts'
 import { SlashMenu, type MenuKind, type MenuRow } from './SlashMenu'
 import { askResources, useResources } from './features/composer/resources'
-import { foldOf, GROUPS, pickRows, restText, triggerAt, type Row } from './features/composer/match'
+import {
+  BY_WHAT,
+  foldOf,
+  GROUPS,
+  pickRows,
+  restText,
+  triggerAt,
+  type Row,
+} from './features/composer/match'
 import { learn, markFor, usedLately } from './features/composer/picks'
 import { spellings, tokenFor, tokensIn } from './features/composer/tokens'
 import { insertPick } from './features/composer/pick-chip'
@@ -118,9 +126,9 @@ export function useResourceMenu({
       )
     : []
   const query = typing?.query ?? ''
-  // "Use $pdf.": the sentence ended, not a name nobody has.
+  // "Use $pdf.": the sentence ended, whatever a description ends its own with.
   const ended =
-    rows.length === 0 &&
+    rows.every((row) => row.group === BY_WHAT) &&
     /[.:]$/.test(query) &&
     spellings(`$${query}`).some((token) => [...listed, ...also].some((one) => one.token === token))
   const open = typing !== null && shut !== typing.query && !ended

@@ -55,7 +55,7 @@ import { useFieldGlide } from './features/composer/field-glide'
 import { useChatReadStatus, useFilesFirst, useHeldSend } from './features/composer/held'
 import { insertHere, insertInField, isInserting } from './features/composer/insert'
 import { drawPicks, putInWhole } from './features/composer/pick-chip'
-import { used } from './features/composer/picks'
+import { endsSentence, used } from './features/composer/picks'
 import { useBoxPicks } from './features/composer/use-picks'
 import { WorkflowButton } from './features/fleet/WorkflowButton'
 import { useServerStartFailure } from './features/sidebar/server-start'
@@ -878,7 +878,8 @@ export function Composer({
   /** What's typed at the caret, for the @ sheet and the slash menu. */
   const readMenus = (box: HTMLElement) => {
     const named = root ? mentionTyped(lineBefore(box) ?? '') : null
-    if (named !== null) {
+    // "Write it down in @linear.": the sentence ended, and Enter sends it.
+    if (named !== null && !endsSentence(`@${named}`, whose)) {
       if (!mention) readFiles(root)
       setSlash(null)
       return setMention((was) => (was?.typed === named ? was : { typed: named, active: 0 }))

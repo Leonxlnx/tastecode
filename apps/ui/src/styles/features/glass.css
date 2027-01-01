@@ -29,23 +29,27 @@ html[data-glass]:not([data-fullscreen], [data-backdrop='app'])
 }
 
 /* The picture of New chat is not seen through the sidebar of a chat. It goes no faster than the chat's
-   grounds come, or the whole page shows what is behind the window for a moment. Its going is timed by a
-   property of its own: an opacity plays on while the page is busy, and the grounds wait. */
+   grounds come, or the whole page shows what is behind the window for a moment. It comes and goes by a
+   property of its own: an opacity plays on while the page is busy, and the grounds wait. A chat says it
+   without glass too, where nothing reads it, so there is no picture left to fade as the glass comes. */
 @property --gl-picture {
   syntax: '<number>';
   inherits: false;
   initial-value: 1;
 }
 
+html[data-backdrop='start'] .yl-backdrop:not(:has(~ .nd[data-shows='home'])) {
+  --gl-picture: 0;
+}
+
 html[data-glass][data-backdrop='start']:not([data-fullscreen]) .yl-backdrop {
-  transition: opacity 220ms ease;
+  opacity: var(--gl-picture);
+  transition: --gl-picture 220ms ease;
 }
 
 html[data-glass][data-backdrop='start']:not([data-fullscreen])
   .yl-backdrop:not(:has(~ .nd[data-shows='home'])) {
-  --gl-picture: 0;
-  opacity: var(--gl-picture);
-  transition: --gl-picture 220ms ease-in;
+  transition-timing-function: ease-in;
 }
 
 /* What stands on it: quiet words are stronger, and what is chosen is lit, not a plate that hides it. The

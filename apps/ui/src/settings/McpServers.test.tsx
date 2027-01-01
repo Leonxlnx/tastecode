@@ -309,6 +309,45 @@ describe('Settings › Connections: adding one', () => {
     expect(page.querySelector('form')).toBeNull()
   })
 
+  // The window still has the list Settings showed last; the asked agent's comes a moment later.
+  it('opens the asked form with its own agent’s list, not with another’s before it', () => {
+    const caps = { listed: true, add: true, hide: false }
+    const show = (agent: string, more: Partial<AgentMcpState> = {}, only = 'codex') => {
+      shown.state = { ...state(agent, agent, caps), ...more }
+      act(() => root.render(<McpServers cwd="E:/repo" project="repo" only={only} />))
+      return page.querySelector('form')
+    }
+    askSettings('connections', true)
+    expect(show('claude-code')).toBeNull()
+    expect(show('codex')).not.toBeNull()
+    act(() => root.render(null))
+    // One whose servers are kept for what it is reached through.
+    askSettings('connections', true)
+    expect(show('claude-code', {}, 'acp:kiro')).toBeNull()
+    expect(show('acp', {}, 'acp:kiro')).not.toBeNull()
+    act(() => root.render(null))
+    // One whose list was never read in this window.
+    askSettings('connections', true)
+    expect(show('claude-code')).toBeNull()
+    expect(show('codex', { known: false })).toBeNull()
+    expect(show('codex')).not.toBeNull()
+    const cancel = [...page.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!
+    act(() => cancel.click())
+    expect(page.querySelector('.yl-set__add')!.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('lets go of the ask where there is no form for it', () => {
+    shown.state = state('pi', 'Pi', { listed: false, add: false, hide: false })
+    askSettings('connections', true)
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="pi" />))
+    act(() => root.render(null))
+    // Opened by hand later, and nobody asked.
+    shown.state = state('codex', 'Codex', { listed: true, add: true, hide: false })
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" only="codex" />))
+    expect(page.querySelector('.yl-set__add')).not.toBeNull()
+    expect(page.querySelector('form')).toBeNull()
+  })
+
   it('says what comes next as the list knows it, and promises nothing for one that failed', async () => {
     open()
     await type('Name', 'Notion')
@@ -323,11 +362,13 @@ describe('Settings › Connections: adding one', () => {
       act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
       return page.querySelector('.yl-set__made')!.textContent
     }
-    const mine = (more: object) => [one('notion', { name: 'Notion', from: 'tastecode', ...more })]
+    const mine = (more: object) => [one('Notion', { from: 'tastecode', ...more })]
     const picksUp = 'Added Notion. Running chats pick it up once they finish what they’re on.'
     expect(said([])).toBe('Added Notion.')
     expect(said(mine({ state: 'starting' }))).toBe('Added Notion.')
     expect(said(mine({ state: 'unknown' }), true, true)).toBe('Added Notion.')
+    expect(said(mine({ state: 'stopped' }), true, true)).toBe('Added Notion.')
+    expect(said(mine({ state: 'stopped' }))).toBe(picksUp)
     expect(said(mine({ state: 'stopped', auth: 'needed', can: { signIn: true } }))).toBe(
       'Added Notion. Sign in to use it.',
     )
@@ -335,6 +376,8 @@ describe('Settings › Connections: adding one', () => {
       'Added Notion, but it doesn’t work yet. Open it to see why.',
     )
     expect(said(mine({}))).toBe(picksUp)
+    // Once it runs, an agent may list it by the name it gives itself.
+    expect(said(mine({ name: 'Notion MCP' }))).toBe(picksUp)
     // An agent that lists none has nothing to say of it later.
     expect(said([], false)).toBe(picksUp)
   })
