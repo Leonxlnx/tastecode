@@ -97,6 +97,8 @@ export const HISTORY_PAGE_LIMITS: HistoryPageLimits = { bytes: 800_000, rows: 12
 const MAX_READ_ROWS = 1_024
 /** What one read takes at most: reading and parsing a megabyte kept other requests waiting. */
 const READ_CHARACTERS = 250_000
+/** How many more reads look for the newest prompt, where it is on no row of the page. */
+const PROMPT_READS = 8
 /** A turn's start and its prompt are among its first rows. */
 const OPENING = { rows: 64, characters: 1_000_000 }
 /** What stands around an event: `{"seq":123456,"event":…},`. */
@@ -481,17 +483,36 @@ class PageReader {
     if (newest) events[events.length - 1] = { ...newest, seq: this.#snapshotSeq }
     await this.pause()
     if (!cut) return this.#answer(cut, events, opening)
-    const before = [...this.#tasksAtPrompt(cut.row, opening), ...this.#carried(cut.row)]
+    const before = [...(await this.#tasksAtPrompt(cut.row, opening)), ...this.#carried(cut.row)]
     return this.#answer(cut, [...before, ...events], opening)
   }
 
   /** The tasks as the newest prompt found them, where that was before the page: the window leaves
       out of the list what was finished by then. */
-  #tasksAtPrompt(cut: number, opening: HistoryEntry | undefined): HistoryEntry[] {
-    const prompt = this.#rows.find(({ event }) => isPrompt(event)) ?? opening
+  async #tasksAtPrompt(cut: number, opening: HistoryEntry | undefined): Promise<HistoryEntry[]> {
+    const prompt = (await this.#newestPrompt()) ?? opening
     const plan = prompt && this.source.historyStateIn(this.threadId, 'plan.updated', 0, prompt.seq)
     const onPage = this.#rows.slice(0, cut + 1).some(({ seq }) => seq === plan?.seq)
     return plan && !onPage ? [plan] : []
+  }
+
+  /** The newest prompt, also some way before what was read: an agent can go on by itself for
+      dozens of turns after it. */
+  async #newestPrompt(): Promise<HistoryEntry | undefined> {
+    let prompt = this.#rows.find(({ event }) => isPrompt(event))
+    let before = this.#rows.at(-1)!.seq
+    for (let reads = 0; !prompt && before > 0 && reads < PROMPT_READS; reads += 1) {
+      await this.pause()
+      const { rows, reached } = this.source.historyRowsFrom(
+        'newest',
+        this.threadId,
+        { from: 0, before },
+        { rows: MAX_READ_ROWS, characters: READ_CHARACTERS },
+      )
+      prompt = rows.find(({ event }) => isPrompt(event))
+      before = reached
+    }
+    return prompt
   }
 
   async #older(cut: Cut | undefined, continued: string | undefined): Promise<HistoryPage> {

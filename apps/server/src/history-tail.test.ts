@@ -556,6 +556,20 @@ describe('a page read from the end of the log', () => {
       turnLimit: 1,
     })
     expect(older.events[0]!.event).not.toEqual(plan('a', 'Old'))
+
+    // A prompt into the turn, then many turns the agent began by itself: it is far before the page.
+    append([prompt('third', 'b'), reply('so', 'b'), completed('b')])
+    for (let index = 0; index < 40; index += 1)
+      append([
+        started(`own-${index}`),
+        reply(`own-reply-${index}`, `own-${index}`),
+        plan(`own-${index}`, 'Old', 'New', `Own ${index}`),
+        completed(`own-${index}`),
+      ])
+    const far = await newestPage(store, 10)
+    expect(turnsOf(far.events)).toHaveLength(10)
+    expect(far.events[0]!.event).toEqual(plan('b', 'Old', 'New'))
+    expect(plansOf(far)).toHaveLength(2)
     store.close()
   })
 
