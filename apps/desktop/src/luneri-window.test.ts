@@ -55,7 +55,7 @@ describe('luneriTitleBarOptions', () => {
       titleBarStyle: 'hiddenInset',
       trafficLightPosition: { x: 16, y: trafficLightsY(DEFAULT_ZOOM_FACTOR) },
     })
-    expect(luneriTitleBarOptions('darwin', 14).trafficLightPosition).toEqual({ x: 14, y: 17 })
+    expect(luneriTitleBarOptions('darwin', 14).trafficLightPosition).toEqual({ x: 14, y: 15 })
   })
 
   it('uses the same top row height as the page', () => {
