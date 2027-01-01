@@ -20,7 +20,7 @@ export function GlassSetting({
         <SettingRow
           icon={<GlassIcon />}
           label="Glass"
-          info="Switch on transparency in your system’s settings first"
+          info="Needs transparency on and high contrast off in your system’s settings"
         >
           {null}
         </SettingRow>

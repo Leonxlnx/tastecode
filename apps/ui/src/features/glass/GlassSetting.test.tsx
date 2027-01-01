@@ -51,10 +51,11 @@ it('is not offered where the system draws no such window', async () => {
   expect(page.innerHTML).toBe('')
 })
 
-it('says in one line what to do where transparency is switched off', async () => {
+it('says in one line what keeps it away: no transparency, or high contrast', async () => {
   await show({ on: true, can: 'off' })
   expect(toggle()).toBeNull()
-  expect(page.textContent).toContain('Switch on transparency in your system’s settings first')
+  // The shell gives one answer for both, so the line has to be true for both.
+  expect(page.textContent).toMatch(/transparency on and high contrast off/)
 })
 
 it('is off at first, changes the window at a press, and says when a picture covers it', async () => {
