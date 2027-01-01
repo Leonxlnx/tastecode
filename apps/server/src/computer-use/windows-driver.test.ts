@@ -11,9 +11,9 @@ import {
   appProcessIds,
   OWN_WINDOW_REFUSED,
   WindowsComputerDriver,
-  windowsPowerShell,
   type HelperProcess,
 } from './windows-driver.js'
+import { windowsPowerShell } from '../windows-script.js'
 
 const folders: string[] = []
 const drivers: WindowsComputerDriver[] = []
