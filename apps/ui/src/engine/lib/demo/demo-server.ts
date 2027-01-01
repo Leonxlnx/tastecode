@@ -26,6 +26,7 @@ import {
   type SavedPrompt,
   type UsageHistoryTotals,
 } from '@harness/contracts'
+import { answerTurns } from './demo-answers.js'
 import {
   DEMO_PROJECTS,
   DEMO_PROVIDERS,
@@ -88,9 +89,10 @@ const MORE_ACCOUNTS = [
 ]
 
 /** none: a first start. one: a single chat. busy: one asks for approval, one works.
-    long: titles that are hard to set. huge: one chat of 1,000 turns (2,000 messages). */
-export type DemoChats = 'none' | 'one' | 'busy' | 'long' | 'huge'
-export const DEMO_CHATS: readonly DemoChats[] = ['none', 'one', 'busy', 'long', 'huge']
+    long: titles that are hard to set. huge: one chat of 1,000 turns (2,000 messages).
+    answers: one chat of short replies with what they draw (demo-answers.ts). */
+export type DemoChats = 'none' | 'one' | 'busy' | 'long' | 'huge' | 'answers'
+export const DEMO_CHATS: readonly DemoChats[] = ['none', 'one', 'busy', 'long', 'huge', 'answers']
 const HUGE_TURNS = 1_000
 
 const LONG_TITLES = [
@@ -362,6 +364,12 @@ export class DemoServer {
       LONG_TITLES.forEach((title, i) => {
         if (latest[i]) latest[i].title = title
       })
+    } else if (chats === 'answers') {
+      const thread = this.#thread('demo-focus-ring')
+      thread.title = 'Answers'
+      thread.log = []
+      thread.lastActiveAt = now
+      answerTurns(now).forEach((turn, i) => this.#seedTurn(thread, turn, i, now))
     } else if (chats === 'huge') {
       const thread = this.#thread('demo-focus-ring')
       const turns = DEMO_PROJECTS.flatMap((project) => project.chats)

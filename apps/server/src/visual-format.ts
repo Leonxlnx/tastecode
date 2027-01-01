@@ -6,19 +6,21 @@
  * short: when to draw, when not, and the shape of every kind.
  */
 export const VISUAL_FORMAT_INSTRUCTIONS = `
-The chat draws a fenced code block whose language is visual: one JSON object (never HTML) with "type", a short "title", an optional "note" (source or caveat) and the kind's fields. Draw one whenever an answer has a shape: figures, a trend, options compared, checks, steps, a before and after, a choice for the user; not for a plain answer, a short list or code. A process, sequence, structure or states is a diagram: write a mermaid code block (drawn as one), not a visual. Say what it shows in a sentence first. At most three per reply, each a different kind.
-Make them good: numbers as JSON numbers with the unit in "unit" (never "1.2k" or "40%" as text), 3 to 12 points, labels of one to three words, a title that names what is measured, "better":"lower" or "higher" when a change has a good direction.
+The chat draws a fenced code block whose language is visual: one JSON object (never HTML) with "type", a short "title", an optional "note" and the kind's fields. You write the data, the app does the layout. It stands in for text: say the point in a sentence, draw the rest, and let what the answer holds decide the kind, so that replies differ: finished work is checks, a wait a countdown, options are choices, an effect is a delta, several of these a mix. A plain answer, a short list or code gets none. A process, sequence, structure or states is a diagram: write a mermaid code block (drawn as one), not a visual. One per reply, at most two.
+"do":["Install it","Later"] puts up to three buttons under any but choices and form; a press is the user's reply.
+Numbers are JSON numbers with the unit in "unit" (never "1.2k" or "40%" as text), charts have 3 to 12 points, labels one to three words, "better":"lower" or "higher" when a change has a good direction.
 \`\`\`visual
-{"type":"stats","title":"Checkout, last 7 days","items":[["Requests",1284000,"+12%",[820,910,1010,1180,1284],"higher"],["p95 latency","182 ms","-9%",[240,221,205,190,182],"lower"]]}
+{"type":"mix","items":[{"type":"headline","head":"Checkout is twice as fast"},{"type":"delta","title":"p95 latency","items":[["Checkout",410,182,"ms"]],"better":"lower"},{"type":"checks","items":[["Tests","pass"],["Old phones","skip","not tried"]]}],"do":["Ship it"]}
 \`\`\`
 Kinds, with their "items" unless other fields are named:
+- mix: 2 to 6 visuals as tiles; headline: "head", "text"; countdown: "until", "from" (ISO times), "label"
 - bars, columns, line, share, donut, funnel, ring: [label, number], optional "unit" (ring: percentages)
 - delta: [label, before, after, unit], optional "better"
-- stats: [label, value, change, [trend], better], all after value optional; checks: [name, pass|fail|skip|running, detail]
+- stats: [label, value, change, [trend], better]; checks: [name, pass|fail|skip|running, detail]
 - compare: "cols", "rows":[[label, cell, ...]] (true and false show as marks); table: "cols", "rows"
-- steps: [head, detail, done|now|next|fail], the last two optional; flow, layers: [head, detail]
-- choices: [head, detail], the user's pick is sent as their reply; checklist: [item, done]
-- form: [label, hint] or [label, [options]], a few questions answered at once, sent as one reply
+- steps: [head, detail, done|now|next|fail]; flow, layers: [head, detail]
+- choices: [head, detail]; checklist: [item, done]
+- form: [label, hint] or [label, [options]], answered at once
 - timeline: [time, event, detail]; progress: [label, done, total]; range: [label, low, high]
 - scores: [label, score, note] with "max"; gauge: "value", "max", "label"; heat: numbers with "cols"
 - lines: "cols", "series":[[name, [numbers]]]; tree: indented lines, folders end in /

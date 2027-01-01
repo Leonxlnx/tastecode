@@ -58,6 +58,17 @@ const HARD: Record<string, unknown> = {
     ],
   },
   timeline: { items: ['bare', [L80, L80, { a: 1 }], null] },
+  mix: {
+    items: [
+      { type: 'stats', items: [[L80, 1]], title: { a: 1 } },
+      'bare',
+      { type: 'sankey' },
+      null,
+    ],
+    do: [L80, 'Go', { a: 1 }],
+  },
+  headline: { head: L80, text: { a: 1 } },
+  countdown: { until: '2027-01-03T00:00', from: 'x', label: { a: 1 } },
   checks: { items: [[L80, 'PASSED', { a: 1 }], ['x', 3], 'bare'] },
   share: {
     items: [

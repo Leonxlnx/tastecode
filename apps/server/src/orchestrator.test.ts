@@ -3200,13 +3200,10 @@ describe('visual format', () => {
 
   it('shows the format with an example the chat can draw', () => {
     const example = /```visual\n(.+)\n```/.exec(VISUAL_FORMAT_INSTRUCTIONS)?.[1]
-    expect(JSON.parse(example ?? '')).toEqual({
-      type: 'stats',
-      title: 'Checkout, last 7 days',
-      items: [
-        ['Requests', 1284000, '+12%', [820, 910, 1010, 1180, 1284], 'higher'],
-        ['p95 latency', '182 ms', '-9%', [240, 221, 205, 190, 182], 'lower'],
-      ],
+    expect(JSON.parse(example ?? '')).toMatchObject({
+      type: 'mix',
+      items: [{ type: 'headline' }, { type: 'delta' }, { type: 'checks' }],
+      do: ['Ship it'],
     })
     // Every kind the renderer draws (`CORE` and `MORE_KINDS` in apps/ui/src/chat/visualSpec.ts).
     for (const kind of [
@@ -3249,6 +3246,9 @@ describe('visual format', () => {
       'checks',
       'share',
       'heat',
+      'mix',
+      'headline',
+      'countdown',
     ])
       expect(VISUAL_FORMAT_INSTRUCTIONS).toMatch(new RegExp(`\\b${kind}[,:]`))
     expect(VISUAL_FORMAT_INSTRUCTIONS).not.toContain('—')

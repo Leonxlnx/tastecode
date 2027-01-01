@@ -21,8 +21,10 @@ const BUDGET = {
   replyFirst: 230,
   /** Grew on purpose (1 Jan), on Windows only: a console window stays hidden unless asked for. */
   aboutApp: process.platform === 'win32' ? 1_065 : 933,
-  /** Grew on purpose (19 Dec): what makes a good visual, a "better" per stat, a unit per delta, the form kind and mermaid for diagrams. */
-  visualFormat: 2_385,
+  /** Grew on purpose (19 Dec): what makes a good visual, a "better" per stat, a unit per delta, the form kind and mermaid for diagrams.
+      And again (1 Jan): several visuals in one, buttons under it, and that it stands in for text,
+      which saves far more in every reply. */
+  visualFormat: 2_610,
   subagent: 388,
   catalogPerSkill: 160,
   /** The lines of the skills packages/default-skills ships (five since cinetic v3; the

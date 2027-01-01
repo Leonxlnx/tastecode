@@ -237,7 +237,7 @@ const QUESTION = /\?[*_)\]"'”’»]*(?:\s|$|\p{Extended_Pictographic})|[？؟]
 /** Whether the person is asked something: a question in the last thing it says (with what to choose
     from under it, and a short word on that), or choices or a form to answer with (Visual.tsx). */
 const asks = (words: string) => {
-  if (/"type"\s*:\s*"(?:choices|form)"/.test(words)) return true
+  if (/"type"\s*:\s*"(?:choices|form)"|"do"\s*:\s*[["]/.test(words)) return true
   const parts = words
     .replace(CODE, '\n\n- code\n\n')
     .trim()

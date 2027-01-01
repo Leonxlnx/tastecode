@@ -5,6 +5,8 @@ export type Spec = Record<string, unknown> & {
   title?: string
   note?: string
   unit?: string
+  /** The buttons under it, by what they say (VisualMix.tsx). */
+  do?: string[]
 }
 
 export const CORE = [
@@ -19,6 +21,9 @@ export const CORE = [
   'checks',
   'share',
   'heat',
+  'mix',
+  'headline',
+  'countdown',
 ] as const
 
 export const MORE_KINDS = [
@@ -53,6 +58,12 @@ export const MORE_KINDS = [
   'palette',
 ] as const
 
+/** The most tiles one mix has. */
+export const MIX_MOST = 6
+/** The most buttons under a visual, and how long what they say may be. */
+const DO_MOST = 3
+const DO_LONG = 60
+
 const ALL = new Set<string>([...CORE, ...MORE_KINDS])
 
 const ALIASES: Record<string, string> = {
@@ -69,6 +80,10 @@ const ALIASES: Record<string, string> = {
   changes: 'delta',
   diffs: 'delta',
   before: 'delta',
+  tiles: 'mix',
+  bento: 'mix',
+  hero: 'headline',
+  timer: 'countdown',
 }
 
 const FIELDS: Record<string, string[][]> = {
@@ -167,12 +182,19 @@ function tableRows(rows: unknown, cols: unknown[], lead: boolean): unknown[] {
 }
 
 export function parseVisual(source: string): Spec | null {
-  let raw: unknown
   try {
-    raw = JSON.parse(source)
+    return specOf(JSON.parse(source))
   } catch {
     return null
   }
+}
+
+const buttons = (given: unknown) => {
+  const said = (Array.isArray(given) ? given : [given]).map((one) => words(one).trim())
+  return [...new Set(said)].filter((one) => one && one.length <= DO_LONG).slice(0, DO_MOST)
+}
+
+function specOf(raw: unknown, inMix = false): Spec | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const spec = { ...(raw as Record<string, unknown>) }
   if (typeof spec['type'] !== 'string') return null
@@ -180,12 +202,30 @@ export function parseVisual(source: string): Spec | null {
   if (!ALL.has(type)) type = lookup(ALIASES, type) ?? (ALL.has(`${type}s`) ? `${type}s` : type)
   if (!ALL.has(type)) return null
   spec['type'] = type
-  if (spec['items'] === undefined)
-    spec['items'] = spec['data'] ?? spec['values'] ?? spec['points'] ?? spec['lines']
-  if (spec['cols'] === undefined) spec['cols'] = spec['columns'] ?? spec['headers']
   if (spec['title'] !== undefined) spec['title'] = words(spec['title'])
   if (spec['note'] !== undefined) spec['note'] = words(spec['note'])
   if (spec['unit'] !== undefined) spec['unit'] = words(spec['unit'])
+  // A pick is one answer, so a visual that already asks has no buttons, nor has a tile of its own.
+  const does = inMix || type === 'choices' || type === 'form' ? [] : buttons(spec['do'])
+  if (does.length) spec['do'] = does
+  else delete spec['do']
+  if (type === 'headline') {
+    spec['head'] = words(spec['head'] ?? spec['title'])
+    delete spec['title']
+    return spec['head'] ? (spec as Spec) : null
+  }
+  if (type === 'countdown') return Date.parse(words(spec['until'])) ? (spec as Spec) : null
+  if (type === 'mix') {
+    if (inMix) return null
+    const tiles = (Array.isArray(spec['items']) ? spec['items'] : [])
+      .map((one) => specOf(one, true))
+      .filter((one) => one !== null)
+    spec['items'] = tiles.slice(0, MIX_MOST)
+    return tiles.length ? (spec as Spec) : null
+  }
+  if (spec['items'] === undefined)
+    spec['items'] = spec['data'] ?? spec['values'] ?? spec['points'] ?? spec['lines']
+  if (spec['cols'] === undefined) spec['cols'] = spec['columns'] ?? spec['headers']
   if (Array.isArray(spec['items'])) spec['items'] = spec['items'].map((item) => asRow(item, type))
   if (type === 'compare' || type === 'table') {
     if (!Array.isArray(spec['cols']) || !Array.isArray(spec['rows'])) return null
@@ -236,6 +276,14 @@ export function visualLines(spec: Spec): string[] {
   const items = rowsOf(spec['items'])
   const unit = spec.unit
   switch (spec.type) {
+    case 'mix':
+      return (items as Spec[]).flatMap((one) =>
+        visualLines(one).map((line) => (one.title ? `${one.title}, ${line}` : line)),
+      )
+    case 'headline':
+      return [joined(spec['head'], spec['text'])]
+    case 'countdown':
+      return [said(spec['label'] ?? 'Until', words(spec['until']))]
     case 'bars':
     case 'line':
     case 'share':
@@ -364,7 +412,11 @@ const cell = (value: unknown) =>
 export function visualMarkdown(spec: Spec): string {
   const out: string[] = []
   if (spec.title) out.push(`**${spec.title}**`)
-  if (spec.type === 'compare' || spec.type === 'table') {
+  if (spec.type === 'mix')
+    out.push(...rowsOf(spec['items']).map((one) => visualMarkdown(one as Spec)))
+  else if (spec.type === 'headline')
+    out.push(`**${words(spec['head'])}**`, ...(spec['text'] ? [words(spec['text'])] : []))
+  else if (spec.type === 'compare' || spec.type === 'table') {
     const cols = rowsOf(spec['cols']).map(words)
     const head = spec.type === 'compare' ? ['', ...cols] : cols
     out.push(
