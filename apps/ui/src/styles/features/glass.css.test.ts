@@ -10,10 +10,12 @@ const rules = [
   ...read('glass.css')
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .matchAll(/([^{}]+)\{([^{}]*)\}/g),
-].map(([, name, body]) => ({
-  name: name!.replace(/\s+/g, ' ').trim(),
-  body: body!,
-}))
+]
+  .map(([, name, body]) => ({
+    name: name!.replace(/\s+/g, ' ').trim(),
+    body: body!,
+  }))
+  .filter(({ name }) => !name.startsWith('@property'))
 
 describe('the window as glass', () => {
   it('is never see-through in full screen or under a picture that is everywhere', () => {
@@ -43,6 +45,22 @@ describe('the window as glass', () => {
       name.endsWith('.yl-crow:is(:hover, [data-current], [data-chosen])'),
     )
     expect(lit?.body).toContain('--nd-text-3: var(--nd-text);')
+  })
+
+  it('lets the picture of New chat go with the grounds of a chat, never ahead of them', () => {
+    const ground = /transition: background-color (\d+ms) ease;/
+    const page = rules.find(({ name, body }) => name.endsWith(' .nd') && ground.test(body))
+    const goes = rules.find(({ name }) =>
+      name.endsWith(".yl-backdrop:not(:has(~ .nd[data-shows='home']))"),
+    )
+    // An opacity in the list would be played by the compositor while the page is busy.
+    expect(goes?.body.match(/transition: ([^;]+);/)?.[1]).toBe(
+      `--gl-picture ${ground.exec(page?.body ?? '')?.[1]} ease-in`,
+    )
+    expect(goes?.body).toContain('opacity: var(--gl-picture);')
+    expect(read('backdrop.css')).toMatch(
+      /html\[data-backdrop\] \.nd > \.nd-main \{\s*transition: background-color 220ms ease;/,
+    )
   })
 
   it('takes nothing of the page’s own ground', () => {
