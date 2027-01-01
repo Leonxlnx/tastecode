@@ -26,6 +26,7 @@ vi.mock('./credentials.js', () => ({
   },
   writeCredential: () => undefined,
   hasCredential: () => false,
+  eraseCredential: () => undefined,
   removeCredential: () => undefined,
 }))
 vi.mock('@harness/proc/desktop-path', () => ({ applyDesktopPath: () => undefined }))
