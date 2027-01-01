@@ -3447,6 +3447,56 @@ describe('default skills', () => {
       }
     })
 
+    it('tells an ACP agent of the skills its adapter does not run as a command', async () => {
+      const { orchestrator, sessions, project } = await skillsHarness()
+      try {
+        const thread = await orchestrator.startThread('acp', project)
+        sessions[0]!.turnIds.push('one', 'two', 'three', 'four')
+        sessions[0]!.commands = ['review', 'docs'].map((name) => ({
+          name,
+          description: '',
+          kind: 'skill',
+        }))
+        const told = async (id: string, text: string) => {
+          await orchestrator.sendTurn(thread.id, text)
+          sessions[0]!.emit(turnStarted(thread.id, id))
+          sessions[0]!.emit({ type: 'turn.completed', turnId: id, status: 'completed' })
+          const sent = sessions[0]!.sent.at(-1)!
+          expect(sent.startsWith(text)).toBe(true)
+          return [...sent.slice(text.length).matchAll(/the skill "([^"]+)"/g)].map((one) => one[1])
+        }
+        // The adapter makes this one /review.
+        expect(await told('one', 'Use $review on this')).toEqual([])
+        expect(await told('two', 'Use $review and then $docs on this')).toEqual(['docs'])
+        expect(await told('three', 'Check it with $review.')).toEqual(['review'])
+        expect(await told('four', 'Is $HOME set? Then $review it')).toEqual([])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('tells Codex what a name is that only the app puts in quotes', async () => {
+      const spaced = { ...own, name: 'my skill' }
+      const { orchestrator, sessions, project } = await skillsHarness({
+        codex: {
+          listSkills: async () => ({
+            capabilities: { inventory: true, configure: false, install: false },
+            skills: [own, spaced],
+            errors: [],
+          }),
+        },
+      })
+      try {
+        const thread = await orchestrator.startThread('codex', project)
+        await orchestrator.sendTurn(thread.id, 'Run $"my skill" and $pdf')
+        const sent = sessions[0]!.sent[0]!
+        expect(sent).toContain('- $"my skill": the skill "my skill".')
+        expect(sent).not.toContain('- $pdf')
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
     it('tells every agent which server and which tool was meant, also in a running turn', async () => {
       const { orchestrator, sessions, store } = harness()
       try {

@@ -1,4 +1,4 @@
-import type { McpServer, Skill } from '@harness/contracts'
+import type { McpServer, ProviderCommand, Skill } from '@harness/contracts'
 
 /**
  * What the composer's `$` menu puts in a message: `$name` for a skill, `@server` for an MCP
@@ -91,6 +91,32 @@ export function pickedSkill(as: PickedName, skills: readonly Skill[]): Skill | u
     if (found) return found
   }
   return undefined
+}
+
+/** The command a `$name` means: a skill only the agent lists, a plugin's or its account's. */
+export function pickedCommand(
+  as: PickedName,
+  commands: readonly ProviderCommand[],
+): ProviderCommand | undefined {
+  const skills = commands.filter((one) => one.kind === 'skill')
+  for (const name of spellings(as.name)) {
+    const found = skills.find((one) => one.name === name || one.aliases?.includes(name))
+    if (found) return found
+  }
+  return undefined
+}
+
+/** Whether an agent that looks for `$name` itself sees this one: Codex knows a name by plain
+    letters, digits, `_`, `-` and `:`, and the quotes around any other are ours. */
+export const readAsSkillName = ({ name }: PickedName): boolean =>
+  /^[\w:-]+$/.test(name.replace(/[.:-]+$/, ''))
+
+/** The skills of a message that an adapter may turn into a command (skillMentionAsCommand in
+    adapter-acp): each a word by itself, in a message that isn't a command already. */
+export function namesRunAsCommand(text: string, names: readonly PickedName[]): PickedName[] {
+  if (/^\s*\/[^/\s]+(?:\s|$)/.test(text)) return []
+  const words = new Set(text.split(/\s+/))
+  return names.filter(({ name }) => !/[.:-]$/.test(name) && words.has(`$${name}`))
 }
 
 /** The server, or the tool of one, that an `@name` means. */
