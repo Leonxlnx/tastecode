@@ -1,0 +1,50 @@
+/* The line in the chat that says something was kept in memory (chat/Remembered.tsx): one of the chat's
+   quiet lines, with its two ways out at its end. */
+
+.f-kept__sign {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 2px;
+  vertical-align: -2px;
+}
+
+.f-kept__sign > svg {
+  display: block;
+}
+
+.f-kept__text {
+  color: var(--nd-text-2);
+}
+
+.f-kept__acts {
+  white-space: nowrap;
+}
+
+.f-kept__acts > button {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 6px;
+  border-radius: calc(var(--yl-r-control) - 3px);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 20px var(--font-ui);
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
+}
+
+.f-kept__acts > button:hover:not(:disabled) {
+  background: rgb(var(--yl-fg) / 6%);
+  color: var(--nd-text);
+}
+
+.f-kept__acts > button:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
+}
+
+.f-kept__why {
+  display: block;
+  color: var(--yl-warn);
+}

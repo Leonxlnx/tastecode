@@ -584,7 +584,7 @@ export function SideChatPane({
                         </div>
                       )
                     case 'notice':
-                      return <Notice key={item.id} item={item} />
+                      return <Notice key={item.id} item={item} chat={chat.id} />
                     case 'compact':
                       return (
                         <Compacting

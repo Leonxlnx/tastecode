@@ -405,7 +405,7 @@ function WorkRowView({ row, chat, stood }: { row: Row; chat: string; stood?: boo
   if (row.kind === 'steps') return <Steps chat={chat} items={row.items} live={false} />
   const item = row.item
   if (item.kind === 'question') return <Question chat={chat} item={item} />
-  if (item.kind === 'notice') return <Notice item={item} />
+  if (item.kind === 'notice') return <Notice item={item} chat={chat} />
   if (item.kind === 'compact') return <Compacting chat={chat} item={item} live={false} />
   if (item.kind !== 'text') return null
   if (stood) return <SayRow item={item} chat={chat} />
@@ -666,7 +666,7 @@ const ChatRow = memo(function ChatRow({
     case 'question':
       return <Question chat={id} item={item} />
     case 'notice':
-      return <Notice item={item} />
+      return <Notice item={item} chat={id} />
     case 'compact':
       return (
         <Compacting chat={id} item={item} live={live}>

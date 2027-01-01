@@ -77,6 +77,7 @@ import { compactionOf } from './compaction'
 import { directionOf } from './direction'
 import { accountOf, shortNameOf, useAccountOut, useAccountSignedOut, useAgents } from '../agents'
 import { askSettings } from '../settingsAsk'
+import { Remembered } from './Remembered'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
 import { whyFailed } from './whyFailed'
@@ -2123,7 +2124,9 @@ function SwitchedAccount({ text, to }: { text: string; to: { agent: string; id: 
   return <p className="yl-note">{account ? `${text} to ${shortNameOf(agent, account)}` : text}</p>
 }
 
-export function Notice({ item }: { item: Of<'notice'> }) {
+/** `chat`: the chat it stands in, where that has a project something can hold for. */
+export function Notice({ item, chat }: { item: Of<'notice'>; chat?: string }) {
+  if (item.memory) return <Remembered text={item.text} kept={item.memory} chat={chat} />
   if (item.account) return <SwitchedAccount text={item.text} to={item.account} />
   const compacted = compactionOf(item)
   if (compacted) return <Compacting chat="" item={compacted} live={false} />
