@@ -314,7 +314,8 @@ const MOST_RUNS = 40
 /**
  * Draws the picks a box's words name as chips, of those that are there for its chat (`whose`).
  * The one the caret stands in, or right behind, is still being typed and stays words, unless
- * `whole` (the words were put in all at once).
+ * `whole` (the words were put in all at once): `$pdf-` may become `$pdf-tools`, and `@linear.`
+ * the file `@linear.config.ts`.
  */
 export function drawPicks(box: HTMLElement, whole = false, whose?: Whose) {
   const plain = box.textContent ?? ''
@@ -337,10 +338,10 @@ export function drawPicks(box: HTMLElement, whole = false, whose?: Whose) {
     edge = end
     while (next < found.length && found[next]!.at < from) next += 1
     for (; next < found.length && found[next]!.at < end; next += 1) {
-      const { token, at, look } = found[next]!
+      const { token, word, at, look } = found[next]!
       if (inChip(text) || at + token.length > end) continue
       if (at === from && endsWord(text.previousSibling)) continue
-      if (!whole && caret !== null && caret > at && caret <= at + token.length) continue
+      if (!whole && caret !== null && caret > at && caret <= at + word.length) continue
       const chip = chipOf(token, look)
       const run = open ? runs.at(-1)! : undefined
       if (run) {

@@ -213,6 +213,16 @@ describe('$', () => {
     expect(about('E:/shop')).toBe('Ships it all')
   })
 
+  it('goes on over a name that begins with another, and closes where a sentence ends', async () => {
+    lists.skills = [item('$pdf'), item('$pdf-tools')]
+    await type('$pdf-')
+    expect(rows()).toEqual(['pdf-tools'])
+    await type('$pdf.')
+    expect(sheet()).toBeNull()
+    await type('$pfd.')
+    expect(sheet()!.textContent).toContain('No skill or MCP server by that name')
+  })
+
   it('leaves a typed @ to the files', async () => {
     await type('look at @git')
     expect(sheet()).toBeNull()

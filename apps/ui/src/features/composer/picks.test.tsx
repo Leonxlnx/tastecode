@@ -171,6 +171,35 @@ describe('the chips in the box', () => {
     expect(getSelection()!.getRangeAt(0).startOffset).toBe(1)
   })
 
+  it('wait behind a name’s punctuation, which a longer name may go on from', () => {
+    picks.learn(list('skills', item('$pdf'), item('$pdf-tools')))
+    picks.learn(list('servers', github, item('@playwright')))
+    const typed = (words: string) => {
+      const box = boxWith('')
+      const seen: string[] = []
+      for (let end = 1; end <= words.length; end += 1) {
+        // A letter typed goes behind what is there, chips and all.
+        const last = box.lastChild instanceof Text ? box.lastChild : document.createTextNode('')
+        if (!last.isConnected) box.append(last)
+        last.data += words[end - 1]
+        caretIn(last, last.length)
+        chips.drawPicks(box)
+        seen.push(...named(box).map((name) => `${name} at ${words.slice(0, end)}`))
+      }
+      return [box.textContent, seen[0], named(box)]
+    }
+    expect(typed('$pdf-tools on')).toEqual([
+      '$pdf-tools on',
+      '$pdf-tools at $pdf-tools ',
+      ['$pdf-tools'],
+    ])
+    expect(typed('$pdf-Datei lesen')).toEqual(['$pdf-Datei lesen', undefined, []])
+    expect(typed('@playwright.config.ts')).toEqual(['@playwright.config.ts', undefined, []])
+    expect(typed('@github:create_issue now')[2]).toEqual(['@github:create_issue'])
+    expect(typed('use $pdf. Then')).toEqual(['use $pdf. Then', '$pdf at use $pdf. ', ['$pdf']])
+    expect(typed('($pdf, or')[1]).toBe('$pdf at ($pdf,')
+  })
+
   it('go in as a step Undo knows, while the box is written in, and are drawn in full', () => {
     picks.learn(list('skills', item('$pdf')))
     const box = boxWith('use $pdf now')

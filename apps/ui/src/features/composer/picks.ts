@@ -142,12 +142,15 @@ export function lookOf(token: string, whose?: Whose): Look | undefined {
     : undefined
 }
 
-/** The picks in a text, each where it stands. */
-export function picksIn(text: string, whose?: Whose): { token: string; at: number; look: Look }[] {
-  return tokensIn(text).flatMap(({ token, at }) => {
-    for (const one of spellings(token)) {
-      const look = lookOf(one, whose)
-      if (look) return [{ token: one, at, look }]
+/** The picks in a text, each where it stands. `word`: the token with what a sentence put behind it. */
+export function picksIn(
+  text: string,
+  whose?: Whose,
+): { token: string; word: string; at: number; look: Look }[] {
+  return tokensIn(text).flatMap(({ token: word, at }) => {
+    for (const token of spellings(word)) {
+      const look = lookOf(token, whose)
+      if (look) return [{ token, word, at, look }]
     }
     return []
   })
