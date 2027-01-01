@@ -2301,16 +2301,9 @@ export class Orchestrator {
         ...(current && !config.enabled && origin ? { origin } : {}),
         scope: 'project',
         enabled: config.enabled,
-        ...(!config.enabled
-          ? { startup: { state: 'stopped' as const } }
-          : {
-              transport: config.transport,
-              ...(config.displayName
-                ? {
-                    displayName: config.displayName,
-                  }
-                : {}),
-            }),
+        ...(config.enabled ? {} : { startup: { state: 'stopped' as const } }),
+        ...(config.transport ? { transport: config.transport, added: true } : {}),
+        ...(config.displayName ? { displayName: config.displayName } : {}),
       })
     }
     if (this.#simulatorAgent) servers.delete(this.#simulatorAgent.serverId)
@@ -2562,7 +2555,9 @@ export class Orchestrator {
   updateMcpServer(provider: ProviderId, projectPath: string, server: McpServerConfig): void {
     this.#requireMcpManagement(provider)
     assertUserMcpServerId(server.id)
-    this.#controls.forProvider(provider).validateMcpServer?.(server)
+    // One added here that is switched off is only kept: no provider has to be able to hide it.
+    if (server.enabled || !server.transport)
+      this.#controls.forProvider(provider).validateMcpServer?.(server)
     this.#mcpConfig.update(provider, projectPath, server)
     this.#projectMcpConfigChanged(provider, projectPath)
   }
@@ -2938,7 +2933,13 @@ export class Orchestrator {
     const canManage = PROVIDER_CAPABILITIES[provider].managedMcp
     const canInjectSimulator = canManage || PROVIDER_CAPABILITIES[provider].agentTools
     if (!canInjectSimulator) return {}
-    const mcpServers = canManage ? [...this.#mcpConfig.list(provider, projectPath)] : []
+    // One added here that is switched off is left out: to a provider `enabled: false` is one of
+    // its own to hide, and it may not know this name at all.
+    const mcpServers = canManage
+      ? this.#mcpConfig
+          .list(provider, projectPath)
+          .filter((server) => server.enabled || !server.transport)
+      : []
     const mcpCredentials: Record<string, string> = {}
     for (const server of mcpServers) {
       if (!server.enabled) continue

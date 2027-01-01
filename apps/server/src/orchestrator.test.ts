@@ -6096,6 +6096,30 @@ describe('MCP inventory', () => {
     }
   })
 
+  // To a provider a server that is off is one of its own to hide, which Claude Code and every ACP
+  // agent refuse; one added here is only kept, and its chats start without it.
+  it('switches a server added here off and on again, keeping what it runs', async () => {
+    const { orchestrator, startedOptions } = harness()
+    const transport = { type: 'http' as const, url: 'https://example.com/mcp' }
+    const docs = { id: 'docs', displayName: 'The docs', transport }
+    try {
+      for (const provider of ['claude-code', 'codex'] as const) {
+        orchestrator.addMcpServer(provider, '/repo', { ...docs, enabled: true })
+        orchestrator.updateMcpServer(provider, '/repo', { ...docs, enabled: false })
+        const off = (await orchestrator.listMcpServers(provider, '/repo')).servers
+        expect(off).toMatchObject([{ ...docs, enabled: false, added: true, scope: 'project' }])
+        await orchestrator.startThread(provider, '/repo')
+        expect(startedOptions.at(-1)?.mcpServers ?? []).toEqual([])
+
+        orchestrator.updateMcpServer(provider, '/repo', { ...docs, enabled: true })
+        await orchestrator.startThread(provider, '/repo')
+        expect(startedOptions.at(-1)?.mcpServers).toEqual([{ ...docs, enabled: true }])
+      }
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it('refuses Grok MCP settings that its ACP launch cannot honor', async () => {
     const { orchestrator, sessions } = harness()
     try {
