@@ -237,6 +237,10 @@
   color: var(--m-text);
 }
 
+[data-pictured] .f-mini__side {
+  background: var(--bd-rail);
+}
+
 [data-pictured] .f-mini__row[data-on] {
   background: light-dark(
     color-mix(in srgb, var(--m-page) 55%, transparent),

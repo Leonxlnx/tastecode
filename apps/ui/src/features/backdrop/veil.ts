@@ -14,6 +14,9 @@ export interface Tone {
   bright: number
   /** The grey its darkest places count as under a light veil; all but one in 200 are lighter. */
   dark: number
+  /** As `bright`, of the part New chat's own words stand on, where that is known to be calmer than the
+      rest: the page is open then, and only the sidebar has all of the veil. */
+  open?: number
   /** How restless it is behind words, 0 a clear sky to 1 a chessboard. */
   busy: number
   /** What it looks like from far away. */
@@ -184,6 +187,8 @@ export interface Paper {
 export interface Veil {
   /** Over the whole window: what the sidebar and the tabs stand on. */
   ground: number
+  /** Once more under the sidebar alone, whose words go down to where the picture is brightest. */
+  rail: number
   /** The page's own colour on top of that, on New chat and in a chat. */
   home: number
   chat: number
@@ -224,17 +229,24 @@ export function veilOf(look: Look, tone: Tone, paper: Paper, dim: number): Veil 
   const further = Math.min(100, Math.max(0, dim)) / 100
   const more = (value: number) => value + (MOST - value) * further
 
-  const over = (share: number) => laid(paper.ground, share, worst)
+  const calm = look === 'dark' ? (tone.open ?? grey) : grey
+  const open: Rgb = [calm, calm, calm]
   const quiet = 1 - LEFT_OF_IT / Math.max(LEFT_OF_IT, tone.busy * MOST_UNREST)
-  const ground = up(more(Math.max(least(faint, paper.ground, over), FLOOR[look].ground, quiet)))
-  const seen = laid(paper.ground, ground, worst)
-  const onPage = (share: number) => laid(paper.page, share, seen)
-  const needed = least(faint, paper.page, onPage)
-  const page = (floor: number) => up(more(Math.max(needed, floor)))
+  const over = (under: Rgb) => {
+    const needed = least(faint, paper.ground, (share) => laid(paper.ground, share, under))
+    return up(more(Math.max(needed, FLOOR[look].ground, quiet)))
+  }
+  const ground = over(open)
+  const onPage = (floor: number, under: Rgb) => {
+    const seen = laid(paper.ground, ground, under)
+    const needed = least(faint, paper.page, (share) => laid(paper.page, share, seen))
+    return up(more(Math.max(needed, floor)))
+  }
   return {
     ground,
-    home: page(FLOOR[look].home),
-    chat: page(FLOOR[look].chat),
+    rail: up(1 - (1 - over(worst)) / (1 - ground)),
+    home: onPage(FLOOR[look].home, open),
+    chat: onPage(FLOOR[look].chat, worst),
     soft,
     faint,
   }

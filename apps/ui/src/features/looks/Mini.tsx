@@ -1,7 +1,7 @@
 /**
  * The app in small, as it is with everything chosen on this page: the sidebar, a chat or New chat,
- * the look and its theme, the colour, the size of the text, the font of code, the headline and the
- * person's own picture, which lies in it exactly as in the window. Only a picture: nothing in it can
+ * the look and its theme, the colour, the size of the text, the font of code, the headline and
+ * the picture behind it, which lies in it exactly as in the window. Only a picture: nothing in it can
  * be pressed or read out, whoever shows it says what it is.
  */
 import { useSyncExternalStore, type CSSProperties } from 'react'
@@ -34,8 +34,8 @@ export function useWindowShape(): Size {
 }
 export const ratioOf = ({ width, height }: Size) => Math.min(0.72, Math.max(0.54, height / width))
 
-function Picture() {
-  const { backdrop, preview, url } = useBackdrop()
+function Picture({ look }: { look: Look }) {
+  const { backdrop, preview, url } = useBackdrop(look)
   const window = useWindowShape()
   const src = preview ?? url
   if (!backdrop || !src) return null
@@ -99,7 +99,7 @@ function Box({ says }: { says: string }) {
 const CHATS = ['Calmer header', 'Search page', 'Fix the login', 'Smaller images']
 
 export function Mini({ look, page, width }: { look: Look; page: MiniPage; width: number }) {
-  const { backdrop } = useBackdrop()
+  const { backdrop } = useBackdrop(look)
   const read = useReadSize()
   const shape = useWindowShape()
   // Handed on to what draws with it: a function that looked it up itself would be kept by the React
@@ -130,7 +130,7 @@ export function Mini({ look, page, width }: { look: Look; page: MiniPage; width:
           } as CSSProperties
         }
       >
-        {pictured && <Picture />}
+        {pictured && <Picture look={look} />}
         <span className="f-mini__side">
           <b className="f-mini__name">Syntax</b>
           <span className="f-mini__row" data-on={page === 'home' || undefined}>

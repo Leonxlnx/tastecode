@@ -1,4 +1,4 @@
-/* ---------- The person's own picture behind the page (features/backdrop) ----------
+/* ---------- The clouds or the person's own picture behind the page (features/backdrop) ----------
    One layer under everything, as large as the screen, that nothing in the window moves or sizes.
    What the page's own colours cover of it is worked out from the picture (veil.ts) and comes as
    `--bd-*`, one set per look. Without a picture none of this applies. */
@@ -114,8 +114,10 @@ html[data-backdrop] .nd > .nd-main {
   transition: background-color 220ms ease;
 }
 
+/* Of the clouds the page has less over it than the sidebar, which goes down to where they are
+   brightest. */
 html[data-backdrop] .nd > .nd-rail {
-  background: none;
+  background: var(--bd-rail);
 }
 
 html[data-backdrop='app'] .nd,

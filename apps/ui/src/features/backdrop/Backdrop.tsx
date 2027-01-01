@@ -1,9 +1,10 @@
 /**
- * The person's own picture behind the page: one still layer the size of the screen, under
+ * What is behind the page, the clouds or the person's own picture: one still layer the size of the screen, under
  * everything and in nothing that changes its size. The sidebar, the panel and the window move in
  * front of it; it is drawn once and never again until something about it is changed.
  */
 import { useLayoutEffect, useRef, useState } from 'react'
+import { useShownLook } from '../themes'
 import { pictureFailed, screenSize, useBackdrop } from './store'
 import { drawnOn, held, placed, stageOf, type Point, type Size } from './place'
 import '../../styles/features/backdrop.css'
@@ -11,9 +12,11 @@ import '../../styles/features/backdrop.css'
 const windowSize = (): Size => ({ width: innerWidth, height: innerHeight })
 
 export function BackdropLayer() {
-  const { backdrop, url, lost } = useBackdrop()
+  const look = useShownLook()
+  const { backdrop, url, lost } = useBackdrop(look)
   if (!backdrop || !url || lost) return null
-  return <Layer key="on" id={backdrop.id} url={url} size={backdrop.size} focus={backdrop.focus} />
+  const { id, light, size, focus } = backdrop
+  return <Layer key="on" id={light ? `${id} ${look}` : id} url={url} size={size} focus={focus} />
 }
 
 function Layer({ id, url, size, focus }: { id: string; url: string; size: Size; focus: Point }) {
@@ -74,7 +77,10 @@ function Pictures({ id, url }: { id: string; url: string }) {
     { id, url, first: true },
   ])
   const last = shown[shown.length - 1]!
-  if (last.id !== id) setShown([last, { id, url, first: false }])
+  // The clouds of the other look come with it at once, as every colour on the page does.
+  const turned = last.id !== id && last.id.split(' ')[0] === id.split(' ')[0]
+  if (turned) setShown([{ id, url, first: true }])
+  else if (last.id !== id) setShown([last, { id, url, first: false }])
   // The same picture, blurred more or less: in its place, without a fade.
   else if (last.url !== url) setShown([...shown.slice(0, -1), { ...last, url }])
   return shown.map((one) => (
