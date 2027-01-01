@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { AccountIdSchema, DEFAULT_ACCOUNT_ID, ProviderIdSchema } from './ids.js'
+import { RememberedSchema } from './memories.js'
 import { PRODUCT_NAME } from './product.js'
 
 /**
@@ -308,6 +309,8 @@ export const ItemSchema = z.object({
   subagent: SubagentSchema.optional(),
   /** Present on `notice`: what happened, for the renderer to word and mark. */
   notice: NoticeSchema.optional(),
+  /** Present on a `notice` that says what was kept in memory: with it, that can be undone there. */
+  memory: RememberedSchema.optional(),
   /**
    * Set on a step that `thread.history` sends shortened: the named fields hold their first
    * and last part, and these are their whole lengths in characters. `thread.item` reads the
