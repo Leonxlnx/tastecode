@@ -113,6 +113,10 @@ type Pending = {
 /** Retries back off 1, 2, 4, 8 seconds, then keep trying every 10 while the app is open. */
 const MAX_RETRY_MS = 10_000
 const HEALTH_INTERVAL_MS = 20_000
+/** How often a link is looked at for that; the look itself costs nothing. */
+const HEALTH_TICK_MS = 5_000
+/** A write that hears nothing at all for this long has the link checked for it. */
+const SILENT_WRITE_MS = 5_000
 /** While the link runs over Tailscale on Wi-Fi, how soon and how often the local way is tried. */
 const LOCAL_FIRST_MS = 1_500
 const LOCAL_AGAIN_MS = 60_000
@@ -484,6 +488,7 @@ export class Connection {
       if (this.status.get().phase === 'open' && TasteLink.send(frame)) {
         pending.sent = true
         pending.attempt = this.#attempt
+        if (!reads.has(pending.method)) this.#watchWrite(id)
         return
       }
     } catch {
@@ -787,7 +792,7 @@ export class Connection {
       if (this.#pending.has(entry.id)) this.#send(entry.id, entry.frame)
     }
     clearInterval(this.#healthTimer)
-    this.#healthTimer = setInterval(() => this.#checkHealth(), HEALTH_INTERVAL_MS)
+    this.#healthTimer = setInterval(() => this.#checkHealth(), HEALTH_TICK_MS)
     this.#seekLocal(LOCAL_FIRST_MS)
     for (const listener of this.#openListeners) listener()
   }
@@ -887,6 +892,17 @@ export class Connection {
       pending.reject(error)
     }
     this.#pending.clear()
+  }
+
+  /**
+   * Somebody waits for this one. A computer that fell asleep closes nothing, so without an
+   * answer or anything else from it the link is checked now, not at the next quiet interval.
+   */
+  #watchWrite(id: string) {
+    const sentAt = Date.now()
+    setTimeout(() => {
+      if (this.#pending.has(id) && this.#lastFrameAt < sentAt) this.#checkHealth(true)
+    }, SILENT_WRITE_MS)
   }
 
   #checkHealth(force = false): void {

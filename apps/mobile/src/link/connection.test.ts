@@ -111,6 +111,26 @@ describe('changing networks and sessions', () => {
     connection.stop()
   })
 
+  it('checks the link for a write that hears nothing, and for no other', async () => {
+    const connection = new Connection()
+    connection.start(pairing)
+    open()
+    const heard = connection.request('thread.pin', { threadId: 'chat', pinned: true })
+    answer(JSON.parse(native.send.mock.calls[0]![0]).id)
+    await heard
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(native.send).toHaveBeenCalledTimes(1)
+
+    const silent = connection.request('thread.pin', { threadId: 'chat', pinned: false })
+    const uncertain = expect(silent).rejects.toThrow(/may still have done it/)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(JSON.parse(native.send.mock.calls.at(-1)![0]).method).toBe('system.info')
+    await vi.advanceTimersByTimeAsync(4_500)
+    await uncertain
+    expect(native.attempts).toHaveLength(2)
+    connection.stop()
+  })
+
   it('recovers a stale socket after wake without resending a request that may have run', async () => {
     const connection = new Connection()
     connection.start(pairing)
