@@ -14,7 +14,8 @@ import {
  * - The window's colour is also the page's base: it has to be clear while the window is glass and the
  *   page's ground again after, and `setBackgroundMaterial('none')` turns it white on its own.
  * - On macOS a window is drawn opaque for good unless it was made with vibrancy. So there every main
- *   window is made with it, and a plain one gives it back at once, before it is ever shown.
+ *   window is made with it, and a plain one gives it back at once, before it is ever shown. Compared
+ *   on macOS 26: neither its pixels nor its cost differ from those of a window made without.
  */
 export type WindowGlass = { on: boolean; can: 'yes' | 'off' | 'no' }
 
