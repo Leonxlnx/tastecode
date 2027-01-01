@@ -46,6 +46,20 @@ describe('a note inside the window', () => {
     expect(cards()).toHaveLength(0)
   })
 
+  it('has one button of its own where there is one thing to do about it', () => {
+    const act_ = vi.fn()
+    const action = { label: 'Open Windows settings', act: act_ }
+    act(() => showHere({ tag: 'at:general', kind: 'needs', title: 'Held', body: 'Missed', action }))
+    expect([...page.querySelectorAll('button')].map((one) => one.className)).toEqual([
+      'yl-set__btn f-note__act',
+      'f-note__close',
+    ])
+    act(() => page.querySelector<HTMLButtonElement>('.f-note__act')!.click())
+    expect(act_).toHaveBeenCalledOnce()
+    expect(open).not.toHaveBeenCalled()
+    expect(cards()).toHaveLength(0)
+  })
+
   it('leads to Settings where it is about no chat', () => {
     const asked: string[] = []
     const stop = onSettingsAsk((section) => asked.push(section))

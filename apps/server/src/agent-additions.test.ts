@@ -121,7 +121,7 @@ async function toolsList(
         }
       : undefined,
     async () => ({}),
-    ping ? async () => ({}) : undefined,
+    ping ? async () => ({ outcome: 'shown', note: '' }) : undefined,
   )
   try {
     const url = await endpoint.url()

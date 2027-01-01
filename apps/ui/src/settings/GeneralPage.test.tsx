@@ -23,13 +23,15 @@ vi.mock('../features/notify/system', () => ({
   canOpenNotificationSettings: () => true,
   openNotificationSettings: () => (system.opened += 1),
   showNotification: () => true,
+  showUrgent: async () => system.tried,
   takeBack: () => {},
 }))
 
 const { Settings } = await import('../Settings')
 const { notifySound } = await import('../features/notify/sound')
 const { notifyAbout, setNotifyLevel } = await import('../features/notify/choices')
-const { heldWords, triedWords } = await import('./Notifications')
+const { heldWords } = await import('../features/notify/words')
+const { triedWords } = await import('./Notifications')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 HTMLElement.prototype.showPopover ??= () => {}
@@ -130,7 +132,14 @@ describe('Settings › General: a system that holds notifications back', () => {
   })
 
   it('is said in one short line for each way, and not where nobody can say', () => {
-    for (const state of ['quiet', 'list-only', 'app-off', 'all-off', 'unasked'] as const) {
+    for (const state of [
+      'quiet',
+      'urgent-only',
+      'list-only',
+      'app-off',
+      'all-off',
+      'unasked',
+    ] as const) {
       const said = heldWords(state, 'Windows')!
       expect(said.label.length).toBeLessThan(50)
       expect(said.info.length).toBeLessThan(60)

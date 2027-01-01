@@ -1,6 +1,6 @@
 import type { ChatSummary } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HELPERS_SETTLE_MS, SETTLE_MS, watchNews, type News } from './news'
+import { HELPERS_SETTLE_MS, PING_HOLDS_MS, SETTLE_MS, watchNews, type News } from './news'
 
 const chat = (state: string, more: Partial<ChatSummary> = {}) =>
   ({ id: 'a', title: 'Fix the login', state, updated: Date.now(), ...more }) as ChatSummary
@@ -226,6 +226,57 @@ describe('a chat that was not there before', () => {
     )
     wait()
     expect(told).toEqual([])
+  })
+})
+
+describe('an agent that calls its person', () => {
+  it('keeps its note when its turn ends next, and a later end is news again', () => {
+    list(chat('running'))
+    news.pinged('a')
+    list(chat('idle'))
+    wait()
+    expect(told).toEqual([])
+    expect(over).toEqual([])
+    list(chat('running'))
+    wait(PING_HOLDS_MS)
+    expect(over).toEqual([])
+    list(chat('idle'))
+    wait()
+    expect(told).toEqual(['a done'])
+  })
+
+  it('does not stand in the way of what needs you or went wrong', () => {
+    list(chat('running'))
+    news.pinged('a')
+    list(chat('waiting', { waiting: [ask('1')] }))
+    wait()
+    list(chat('running'))
+    list(chat('failed'))
+    wait()
+    expect(told).toEqual(['a needs', 'a failed'])
+  })
+
+  it('takes the place of an end that is about to be told', () => {
+    list(chat('running'))
+    list(chat('idle'))
+    news.pinged('a')
+    wait()
+    expect(told).toEqual([])
+  })
+
+  it('is over once the chat was seen, here or elsewhere', () => {
+    list(chat('running'))
+    news.pinged('a')
+    news.seen('a')
+    expect(over).toEqual(['a'])
+    list(chat('idle'))
+    wait()
+    expect(told).toEqual(['a done'])
+    list(chat('running', { unread: true }))
+    over.length = 0
+    news.pinged('a')
+    list(chat('running', { unread: false }))
+    expect(over).toEqual(['a'])
   })
 })
 

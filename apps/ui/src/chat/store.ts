@@ -194,6 +194,8 @@ const news = isMainWindow()
       },
     })
   : undefined
+/** A chat's agent calls its person (features/notify/ping.ts). */
+export const pinged = (id: string) => news?.pinged(id)
 /** Opened, a side chat has no more to tell, nor what was told of it before a restart. */
 onSideShown((id) => {
   if (watching(id)) news?.seen(id, true)
@@ -250,6 +252,9 @@ export function setLeaving(chats: ReadonlySet<string>) {
 
 /** A chat as it was told last, also one that is leaving. */
 export const toldChat = (id: string) => told.find((chat) => chat.id === id)
+
+/** Every chat as it was told last. */
+export const toldChats = (): readonly ChatSummary[] => told
 
 type Told = Extract<HostMessage, { type: 'chat.list' | 'chat.deleted' }>
 const tellings = new Set<(message: Told) => void>()

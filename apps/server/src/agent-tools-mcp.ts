@@ -13,7 +13,7 @@ import {
 import { AppCommandError, type AppAnswer } from './app-commands.js'
 import type { BrowserAnswer, BrowserRequest } from './browser-commands.js'
 import { BrowserCommandError } from './browser-commands.js'
-import { pingWords, type Ping } from './pings.js'
+import { pingWords, type Ping, type PingAnswer } from './pings.js'
 import type { ComputerAnswer, ComputerRequest } from './computer-use/broker.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
 import type { ThemeTools } from './theme-tools.js'
@@ -82,7 +82,7 @@ const PingArgsSchema = z.strictObject({
   why: z.enum(['ready', 'needs_user']),
 })
 /** Calls the chat's person, and says what became of it (pings.ts). */
-type PingTool = (caller: AgentToolsCaller, ping: Ping) => Promise<unknown>
+type PingTool = (caller: AgentToolsCaller, ping: Ping) => Promise<PingAnswer>
 
 export const MessageAgentArgsSchema = z.object({
   agent_id: z.string().min(1),
@@ -1299,8 +1299,8 @@ export class AgentToolsEndpoint {
   async #pingUser(ping: PingTool, caller: AgentToolsCaller, input: unknown): Promise<ToolResult> {
     try {
       const { message, why } = PingArgsSchema.parse(input)
-      const answer = await ping(caller, { message, why: why === 'ready' ? 'ready' : 'needs' })
-      return { content: [{ type: 'text', text: JSON.stringify(answer) }] }
+      const { note } = await ping(caller, { message, why: why === 'ready' ? 'ready' : 'needs' })
+      return { content: [{ type: 'text', text: note }] }
     } catch (error) {
       if (error instanceof z.ZodError) return invalidArguments(error)
       if (error instanceof AppCommandError) return toolError(error.message)

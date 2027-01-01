@@ -156,11 +156,11 @@ describe('the tool', () => {
   const call = { name: 'ping_user', arguments: { message: 'Which one?', why: 'needs_user' } }
 
   it('pings for the calling chat, and hands the agent the answer', async () => {
-    const ping = vi.fn(async () => ({ outcome: 'shown' }))
+    const ping = vi.fn(async () => ({ outcome: 'shown' as const, note: 'It is shown.' }))
     const rpc = await open(ping)
     expect(await rpc('tools/list')).toContain('"ping_user"')
     expect(await rpc('initialize')).toContain('Use ping_user')
-    expect(await rpc('tools/call', call)).toContain('shown')
+    expect(await rpc('tools/call', call)).toContain('"It is shown."')
     expect(ping).toHaveBeenCalledExactlyOnceWith(
       { threadId: 'chat-1' },
       { message: 'Which one?', why: 'needs' },
@@ -172,7 +172,7 @@ describe('the tool', () => {
   })
 
   it('is not there for a sub-agent, nor without a window to ping from', async () => {
-    const ping = vi.fn(async () => ({}))
+    const ping = vi.fn(async () => ({ outcome: 'shown' as const, note: '' }))
     for (const rpc of [await open(ping, true), await open()]) {
       expect(await rpc('tools/list')).not.toContain('ping_user')
       expect(await rpc('initialize')).not.toContain('ping_user')
