@@ -45,6 +45,13 @@ type CachedConfig = {
  */
 const SWITCHED_OFF = ':off'
 
+/**
+ * The servers added for every project stand under this as their project and as their provider. No
+ * project has that path, and a build that doesn't know them keeps the block as it is, as one of a
+ * provider it does not ship (`unsupported`).
+ */
+const EVERY = '*'
+
 const EMPTY_CONFIG: ConfigFile = { version: 1, projects: {}, unsupported: {} }
 const CACHE_RECHECK_MS = 100
 const PROJECT_PATH_CACHE_LIMIT = 256
@@ -206,6 +213,29 @@ export class McpConfigStore {
     delete servers[serverId]
     if (Object.keys(servers).length === 0) delete file.projects[projectKey]?.[provider]
     if (Object.keys(file.projects[projectKey] ?? {}).length === 0) delete file.projects[projectKey]
+    this.#write(file)
+  }
+
+  /** The servers added for every project, as the file has them; `shared-servers.ts` reads them. */
+  shared(): Readonly<Record<string, unknown>> {
+    const servers = this.#read().unsupported[EVERY]?.[EVERY]
+    return isObject(servers) ? servers : {}
+  }
+
+  /** Saves one of them, or takes it out. The others stay as they are, also one not understood here. */
+  setShared(serverId: string, server: unknown): void {
+    const file = structuredClone(this.#read(true))
+    const blocks = { ...file.unsupported[EVERY] }
+    const servers = new Map(Object.entries(this.shared()))
+    if (server === undefined) servers.delete(serverId)
+    else servers.set(serverId, structuredClone(server))
+    if (servers.size > 0) blocks[EVERY] = Object.fromEntries(servers)
+    else delete blocks[EVERY]
+    if (Object.keys(blocks).length > 0) file.unsupported[EVERY] = blocks
+    else {
+      delete file.unsupported[EVERY]
+      delete file.projects[EVERY]
+    }
     this.#write(file)
   }
 

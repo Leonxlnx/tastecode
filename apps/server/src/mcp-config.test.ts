@@ -163,6 +163,26 @@ describe('project MCP config', () => {
     })
   })
 
+  it('keeps the servers for every project where a build from before leaves them alone', () => {
+    const { project, location, store } = setup()
+    const github = { id: 'syntax-github', for: [{ provider: 'codex' }], later: { any: 'thing' } }
+    store.setShared('syntax-github', github)
+    store.setShared('syntax-docs', { id: 'syntax-docs' })
+    expect(new McpConfigStore(location).shared()['syntax-github']).toEqual(github)
+    expect(JSON.parse(readFileSync(location, 'utf8')).projects['*']['*']).toHaveProperty(
+      'syntax-docs',
+    )
+    // What such a build does: it knows neither the project nor the provider, and saves its own.
+    store.add('codex', project, { id: 'docs', enabled: false })
+    store.remove('codex', project, 'docs')
+    expect(store.shared()['syntax-github']).toEqual(github)
+    expect(store.list('codex', '*')).toEqual([])
+
+    store.setShared('syntax-github', undefined)
+    store.setShared('syntax-docs', undefined)
+    expect(JSON.parse(readFileSync(location, 'utf8'))).toEqual({ version: 1, projects: {} })
+  })
+
   it('leaves the active file in place when a repairing save fails', () => {
     const { project, location, store } = setup()
     mkdirSync(path.dirname(location))
