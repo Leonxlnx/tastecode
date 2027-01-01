@@ -38,6 +38,13 @@ describe('the window as glass', () => {
     expect(read('backdrop.css').split(on)).toHaveLength(3)
   })
 
+  it('writes the time as strong as the name on every lit row', () => {
+    const lit = rules.find(({ name }) =>
+      /yl-crow:is\(\[data-current\], \[data-chosen\]\)$/.test(name),
+    )
+    expect(lit?.body).toContain('--nd-text-3: var(--nd-text);')
+  })
+
   it('takes nothing of the page’s own ground', () => {
     for (const { name } of rules) expect(name).not.toMatch(/nd-main|yl-page|f-set/)
   })

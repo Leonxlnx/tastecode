@@ -66,3 +66,11 @@ html[data-theme='light'][data-glass='']:not([data-fullscreen], [data-backdrop='a
   > .nd-rail {
   --nd-row-hover: color-mix(in srgb, var(--nd-main-bg) 30%, transparent);
 }
+
+/* The chosen row is lit, so its quiet words are the strong ones. */
+html[data-glass='']:not([data-fullscreen], [data-backdrop='app'])
+  .nd
+  > .nd-rail
+  .yl-crow:is([data-current], [data-chosen]) {
+  --nd-text-3: var(--nd-text);
+}
