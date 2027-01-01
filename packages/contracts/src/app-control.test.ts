@@ -4,6 +4,7 @@ import {
   AppCommandSchema,
   AppResultSchema,
   AppSettingChangeSchema,
+  PING_MAX,
 } from './index.js'
 import { channels, methods } from './protocol.js'
 
@@ -77,5 +78,18 @@ describe('app settings an agent may change', () => {
     expect(
       methods['client.capabilities'].params.parse({ previewCapture: false, appTools: true }),
     ).toEqual({ previewCapture: false, appTools: true })
+  })
+
+  it('carries a ping and what became of it, never more than a notification shows', () => {
+    const ping = { commandId: id, threadId: 't', action: 'ping', text: 'It is up.', why: 'ready' }
+    expect(channels['app.command'].parse(ping)).toEqual(ping)
+    expect(AppCommandSchema.safeParse({ ...ping, text: 'x'.repeat(PING_MAX + 1) }).success).toBe(
+      false,
+    )
+    expect(AppCommandSchema.safeParse({ ...ping, text: '' }).success).toBe(false)
+    expect(AppCommandSchema.safeParse({ ...ping, why: 'hello' }).success).toBe(false)
+    expect(
+      methods['app.result'].params.parse({ commandId: id, ok: true, ping: 'listed' }),
+    ).toMatchObject({ ping: 'listed' })
   })
 })
