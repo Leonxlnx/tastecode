@@ -184,14 +184,17 @@ public static class HiddenConsoles {
     else if (now != window && !Ours(window)) before = IntPtr.Zero;
   }
 
+  /// SC_HOTKEY: the window takes the front itself. Windows takes the message back from one that is
+  /// busy for so long, or it would come when the person has turned to another one.
+  static void Return(object window) {
+    IntPtr unused;
+    SendMessageTimeoutW((IntPtr)window, 0x112, (IntPtr)0xF150, (IntPtr)window, 2, 50, out unused);
+  }
+
   /// Hides a window of an agent's. If it is in front, the window before it comes back.
   static void Hide(IntPtr window, uint what) {
     if (GetForegroundWindow() == window) {
-      // SC_HOTKEY: that window takes the front itself. Not if it is busy now, or it would do so
-      // when the person has long turned to another one.
-      IntPtr unused;
-      if (IsWindowVisible(before) && SendMessageTimeoutW(before, 0, IntPtr.Zero, IntPtr.Zero, 2, 20, out unused) != IntPtr.Zero)
-        PostMessageW(before, 0x112, (IntPtr)0xF150, before);
+      if (IsWindowVisible(before)) ThreadPool.QueueUserWorkItem(Return, before);
       // Else Windows gives the front back, but only when a window goes that was shown.
       if (what == Front) ShowWindowAsync(window, 8);
     }
@@ -266,6 +269,7 @@ public static class HiddenConsoles {
       SetWinEventHook(what, what, IntPtr.Zero, seen, 0, 0, 2);
     // Those already there, which also gets everything above compiled before the first new one.
     Whose(self.Id);
+    ThreadPool.QueueUserWorkItem(Return, IntPtr.Zero);
     long since = Started(self.Id);
     EnumWindows(delegate(IntPtr window, IntPtr unused) {
       string kind = ClassOf(window);
