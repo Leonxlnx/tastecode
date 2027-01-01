@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { ResourceItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { BY_WHAT, pickRows, RECENT, restText, triggerAt } from './match'
+import { foldOf, BY_WHAT, pickRows, RECENT, restText, triggerAt } from './match'
 
 /** A piece of the box's text, after another piece if given. */
 function textNode(data: string, before?: string) {
@@ -109,6 +109,17 @@ describe('the rows', () => {
     expect(
       pickRows(skills, [], '', new Set(), ['$redesign']).every((row) => row.group === 'Skills'),
     ).toBe(true)
+  })
+
+  it('are folded where many skills would hide the servers under them', () => {
+    const many = (count: number) => Array.from({ length: count }, (_, at) => item(`$skill-${at}`))
+    const fold = (own: ResourceItem[], its: ResourceItem[], lately: string[] = []) =>
+      foldOf(pickRows(own, its, '', new Set(), lately))
+    expect(fold(many(14), servers)).toEqual({ at: 4, count: 10 })
+    expect(fold(many(14), servers, ['$skill-9', '@github'])).toEqual({ at: 5, count: 10 })
+    // One more would be as well that row itself, and nothing is hidden by a last group.
+    expect(fold(many(5), servers)).toBeNull()
+    expect(fold(many(14), [])).toBeNull()
   })
 
   it('narrow over all groups, the best match first, and its group with it', () => {

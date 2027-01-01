@@ -9,6 +9,8 @@ import { toolsOf, type Pick } from './picks'
 const SHOWN = 60
 /** As many of those used last stand first. */
 const LATELY = 3
+/** With servers under them, as many skills stand first (`few`: after those used last). */
+const FIRST = { many: 4, few: 3 }
 /** As many tools of a server found by its own name. */
 const ITS_TOOLS = 6
 const NAME = /[\p{L}\p{N}_.:-]/u
@@ -106,6 +108,18 @@ function atRest(all: readonly Pick[], lately: readonly string[]): Row[] {
     ...first.map((one) => ({ ...one, group: RECENT })),
     ...[...group('skill'), ...group('server')].map((one) => ({ ...one, group: GROUPS[one.kind] })),
   ]
+}
+
+/** With nothing typed, a long list of skills would hide that there are servers too: where its
+    rest is folded into one row, and how many that are. null: all of them fit, or nothing
+    follows them. */
+export function foldOf(rows: readonly Row[]): { at: number; count: number } | null {
+  const from = rows.findIndex((row) => row.group === GROUPS.skill)
+  const skills = rows.filter((row) => row.group === GROUPS.skill).length
+  const first = rows[0]?.group === RECENT ? FIRST.few : FIRST.many
+  // One more row is as well that skill itself.
+  if (skills <= first + 1 || !rows.some((row) => row.group === GROUPS.server)) return null
+  return { at: from + first, count: skills - first }
 }
 
 function narrowed(

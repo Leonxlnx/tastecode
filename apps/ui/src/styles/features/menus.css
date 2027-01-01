@@ -7,6 +7,11 @@
   transform-origin: var(--yl-from, 24px) 0;
 }
 
+/* Skills and servers in their groups: room to see that there are both. */
+.yl-slash[data-tall] .yl-slash__list {
+  max-height: 330px;
+}
+
 /* A group's heading: quiet, over its rows, a little room above every one but the first. */
 .yl-slash__group {
   margin: 0;
@@ -32,6 +37,12 @@
 .yl-slash__list > div + .yl-slash__none {
   padding: 8px 10px 6px;
   font-size: 12.5px;
+}
+
+/* The row the rest of a group stands behind. */
+.yl-slash__item[data-quiet] .yl-slash__name {
+  color: var(--nd-text-2);
+  font-weight: 400;
 }
 
 /* What it does, on its row: always for a skill or a server, for a command only where there is no

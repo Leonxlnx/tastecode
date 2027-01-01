@@ -145,11 +145,12 @@ function chipOf(token: string, look: Look): HTMLElement {
   return chip
 }
 
-/** Whether a change put words in whole, so none of them is a name still being typed: pasted ones,
-    and those the app puts in (insert.ts), whose event names no character. */
+/** Whether a change put words in whole, so none of them is a name still being typed: pasted or
+    spoken ones, and those the app puts in (insert.ts), whose event names no character. */
 export const putInWhole = (e: Event): boolean => {
   const { inputType, data } = e as InputEvent
-  return (inputType ?? '').startsWith('insertFrom') || (inputType === 'insertText' && data === null)
+  if ((inputType ?? '').startsWith('insertFrom')) return true
+  return inputType === 'insertText' && (data === null || (data.length > 1 && /[$@]./.test(data)))
 }
 
 const inChip = (node: Node) => node.parentElement?.closest('.yl-inline') != null

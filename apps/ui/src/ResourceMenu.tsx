@@ -2,7 +2,8 @@
  * Everything the agent can be handed by name, from `$`: its skills, its MCP servers and, as you
  * type, its servers' tools. Typing `$` at a word's start in the chat box lists them for the
  * folder in their groups, those used last first; typing on narrows over all of them, the best
- * match on top (features/composer/match.ts). It's the slash menu's sheet and card
+ * match on top (features/composer/match.ts). Of many skills the first few stand there, so the
+ * servers show at once; one row brings the rest. It's the slash menu's sheet and card
  * (SlashMenu.tsx). The keys stay in the box: ↑ ↓ move, Enter or Tab puts the pick in the
  * message in place of what's typed, as the words it stands for and a space, which the box then
  * draws as a chip (features/composer/pick-chip.tsx). Escape closes it for what's typed.
@@ -20,11 +21,11 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatCommand } from '@yolren/contracts'
 import { SlashMenu, type MenuKind, type MenuRow } from './SlashMenu'
 import { askResources, useResources } from './features/composer/resources'
-import { pickRows, restText, triggerAt, type Row } from './features/composer/match'
+import { foldOf, GROUPS, pickRows, restText, triggerAt, type Row } from './features/composer/match'
 import { kindWords, learn, markFor, usedLately } from './features/composer/picks'
 import { tokenFor, tokensIn } from './features/composer/tokens'
 import { keepAgent, openPage, serverDo } from './features/mcp/store'
-import { PlugIcon, PlusIcon, RunningIcon, ToolIcon } from './icons'
+import { MoreIcon, PlugIcon, PlusIcon, RunningIcon, ToolIcon } from './icons'
 import { caretAt, selectionIn, textAround } from './message'
 import { ProviderLogo } from './ProviderLogo'
 import { askSettings } from './settingsAsk'
@@ -45,6 +46,9 @@ const ADD = [
   { id: 'add-skill', name: 'Add a skill', page: 'skills', icon: ToolIcon },
   { id: 'add-server', name: 'Add an MCP server', page: 'connections', icon: PlugIcon },
 ] as const
+
+/** The row the rest of the skills stand behind. */
+const MORE = 'more-skills'
 
 /** The step under way or just done for a row that couldn't be used. */
 type Told = { token: string; text: string; busy?: boolean }
@@ -81,6 +85,7 @@ export function useResourceMenu({
   const [lit, setLit] = useState<string | null>(null)
   const [shut, setShut] = useState<string | null>(null)
   const [told, setTold] = useState<Told | null>(null)
+  const [unfolded, setUnfolded] = useState(false)
   // The box was left with the menu up (a sign-in's page opened): it is there again on coming back.
   const left = useRef(false)
   const skills = useResources('skills', cwd ?? '', agent, account)
@@ -116,6 +121,8 @@ export function useResourceMenu({
   // Nothing there at all, and nothing still coming.
   const bare = rows.length === 0 && !query && !rest
   const byId = new Map(rows.map((row) => [row.token, row]))
+  const fold = query || unfolded ? null : foldOf(rows)
+  const drawn = rows.map((row) => toMenu(row, told?.token === row.token ? told : null))
   const list: MenuRow[] = bare
     ? ADD.map(({ id, name, icon: Icon }) => ({
         id,
@@ -123,10 +130,19 @@ export function useResourceMenu({
         description: '',
         mark: <Icon />,
       }))
-    : rows.map((row) => toMenu(row, told?.token === row.token ? told : null))
+    : fold
+      ? drawn.toSpliced(fold.at, fold.count, {
+          id: MORE,
+          name: `${fold.count} more`,
+          group: GROUPS.skill,
+          description: '',
+          mark: <MoreIcon />,
+          quiet: true,
+        })
+      : drawn
   const litAt = list.findIndex((row) => row.id === lit)
   // The best match, unless it can't be used and another can.
-  const usable = rows.findIndex((row) => !row.off)
+  const usable = list.findIndex((row) => !row.off)
   const active = litAt >= 0 ? litAt : Math.max(0, usable)
 
   const settings = (page: 'skills' | 'connections') => {
@@ -139,6 +155,7 @@ export function useResourceMenu({
     label: 'Skills and MCP servers',
     none: 'No skills or MCP servers yet',
     width: WIDTH,
+    tall: true,
     ...(bare
       ? { rest: 'A skill or an MCP server you add can be handed to the agent here.' }
       : rest
@@ -146,6 +163,7 @@ export function useResourceMenu({
         : {}),
     does: (row) => {
       const one = byId.get(row.id ?? '')
+      if (row.id === MORE) return 'Shows all your skills'
       if (!one) return 'Opens Settings'
       if (!one.off) return 'Puts it in the box'
       return one.fix ? DOES[one.fix] : 'Opens it in Settings'
@@ -201,7 +219,10 @@ export function useResourceMenu({
       const taken = new Set(tokensIn(words).flatMap((one) => (one.at === at ? [] : [one.token])))
       setTyping({ query: found.query, taken, lately: typing?.lately ?? usedLately() })
       setLit(null)
-      if (!typing) setTold(null)
+      if (!typing) {
+        setTold(null)
+        setUnfolded(false)
+      }
     }
     ask()
   }
@@ -229,6 +250,11 @@ export function useResourceMenu({
   const pick = (id: string | undefined) => {
     const add = ADD.find((one) => one.id === id)
     if (bare && add) return settings(add.page)
+    if (id === MORE && fold) {
+      setUnfolded(true)
+      // On to the first of those it stood for.
+      return setLit(rows[fold.at]!.token)
+    }
     const row = byId.get(id ?? '')
     const box = field.current
     if (!box || !row) return

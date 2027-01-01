@@ -149,6 +149,23 @@ describe('$', () => {
     expect(asked.mock.calls.map(([kind]) => kind)).toEqual(['skills', 'servers'])
   })
 
+  it('shows the servers at once under many skills, the rest of those behind one row', async () => {
+    lists.skills = Array.from({ length: 9 }, (_, at) => item(`$skill-${at}`))
+    await act(async () => root.render(<Box />))
+    await type('$')
+    const few = ['skill-0', 'skill-1', 'skill-2', 'skill-3']
+    expect(rows()).toEqual([...few, '5 more', 'GitHub', 'linear'])
+    for (let at = 0; at < 4; at += 1) await press('ArrowDown')
+    expect(lit()).toBe('5 more')
+    await press('Enter')
+    expect(field().textContent).toBe('$')
+    expect(rows()).toHaveLength(11)
+    expect(lit()).toBe('skill-4')
+    // Typing looks through all of them.
+    await type('$skill-8')
+    expect(rows()).toEqual(['skill-8'])
+  })
+
   it('tells the box’s reader which row is lit', async () => {
     await type('$')
     const of = () => document.getElementById(field().getAttribute('aria-activedescendant')!)

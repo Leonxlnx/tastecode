@@ -105,6 +105,8 @@ export type MenuRow = ChatCommand & {
   end?: ReactNode
   /** It can't be used now (shown quieter). */
   off?: boolean
+  /** It is no thing to pick but leads to some. */
+  quiet?: boolean
 }
 
 /** What the sheet lists, when it isn't the slash commands. */
@@ -117,6 +119,8 @@ export type MenuKind = {
   /** Under the rows: what is still missing from them. */
   rest?: string
   width?: number
+  /** Its groups want more rows than the commands. */
+  tall?: boolean
   /** The card's foot: what Enter does with one, and whose it is. */
   does: (row: MenuRow) => string
   whose: (row: MenuRow, agent?: string) => string
@@ -204,9 +208,10 @@ export function useMoved(open: boolean) {
 }
 
 /** Puts a sheet over its box, or under it where the box stands too near the top for that and
-    there is more room below. */
-export function hangOver(sheet: HTMLElement, box: DOMRect, width: number) {
-  const over = box.top - GAP - 16
+    there is more room below. `ceiling`: where the chat's own card begins, so a tall sheet never
+    lies over the tabs. */
+export function hangOver(sheet: HTMLElement, box: DOMRect, width: number, ceiling = 0) {
+  const over = box.top - GAP - Math.max(16, ceiling + GAP)
   const under = innerHeight - box.bottom - GAP - 16
   const below = over < LEAST + 60 && under > over
   sheet.style.left = `${Math.round(box.left)}px`
@@ -263,7 +268,8 @@ export function SlashMenu({
     const box = anchor.current?.getBoundingClientRect()
     const el = sheet.current
     if (!box || !el) return
-    hangOver(el, box, kind.width ?? WIDTH)
+    const column = anchor.current?.closest('.nd-main')?.getBoundingClientRect()
+    hangOver(el, box, kind.width ?? WIDTH, column?.top)
   })
   useLayoutEffect(() => {
     if (!open) return
@@ -349,6 +355,7 @@ export function SlashMenu({
         role="listbox"
         id={id}
         aria-label={kind.label}
+        data-tall={kind.tall || undefined}
         data-closing={!open || undefined}
         onMouseDown={(e) => e.preventDefault()}
       >
@@ -374,6 +381,7 @@ export function SlashMenu({
                       id={`${id}-${at}`}
                       data-at={at}
                       className={`yl-dd__item yl-slash__item${row.off ? ' f-composer-off' : ''}`}
+                      data-quiet={row.quiet || undefined}
                       role="option"
                       aria-selected={at === shown.active}
                       onPointerMove={() => {

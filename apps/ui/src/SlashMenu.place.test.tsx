@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 // The row highlight glides with the Web Animations API, which the test page lacks.
 vi.mock('./menu', () => ({ light: () => {} }))
 
-const { SlashMenu } = await import('./SlashMenu')
+const { hangOver, SlashMenu } = await import('./SlashMenu')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -85,4 +85,15 @@ it('gets narrower rather than leaving the chat’s column in the smallest window
 
 it('is left out where the column has no room for it, never past the window’s edge', async () => {
   expect((await card([8, 452])).out).toBe(true)
+})
+
+it('never lies over the tabs, which end where the chat’s column begins', () => {
+  const sheet = document.createElement('div')
+  const box = { ...rect(40, 740), top: 420, bottom: 520 } as DOMRect
+  hangOver(sheet, box, 440, 44)
+  expect(sheet.dataset['side']).toBe('above')
+  // The box's top, less the gap to it, the tabs and the gap to those.
+  expect(sheet.style.maxHeight).toBe(`${420 - 8 - 44 - 8}px`)
+  hangOver(sheet, box, 440)
+  expect(sheet.style.maxHeight).toBe(`${420 - 8 - 16}px`)
 })

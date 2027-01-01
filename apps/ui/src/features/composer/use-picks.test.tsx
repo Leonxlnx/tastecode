@@ -67,4 +67,7 @@ it('asks for names pasted in, not for every letter typed', async () => {
   expect(kinds()).toEqual([])
   say('insertFromPaste', null)
   expect(kinds()).toEqual(['skills', 'servers'])
+  // As another program types it, by voice say.
+  say('insertText', 'hello @nobody-listed')
+  expect(kinds()).toHaveLength(4)
 })
