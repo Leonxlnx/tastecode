@@ -8,6 +8,11 @@ html[data-glass]:not([data-fullscreen], [data-backdrop='app']) body {
   background: transparent;
 }
 
+/* The window can be shown before the page is in it: it has the glass's own ground then. */
+html[data-glass]:not([data-fullscreen], [data-backdrop='app']) body:has(> #root:empty) {
+  background: var(--gl-ground);
+}
+
 html[data-glass]:not([data-fullscreen], [data-backdrop='app']) .nd {
   transition: background-color 220ms ease;
 }

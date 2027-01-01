@@ -181,8 +181,12 @@ export function BackgroundSetting({ onChange }: { onChange: (where: Where) => vo
                       next === 'own' && !hasOwn ? choose() : instead(() => showKind(next))
                     }
                   />
-                  {kind === 'own' && button('Change', choose)}
-                  {kind === 'own' && button('Remove', () => instead(removeOwn))}
+                  {kind === 'own' && (
+                    <span>
+                      {button('Change', choose)}
+                      {button('Remove', () => instead(removeOwn))}
+                    </span>
+                  )}
                 </span>
               </span>
               {src && !lost && <FocusPick backdrop={backdrop} src={src} />}

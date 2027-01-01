@@ -30,7 +30,7 @@ export function GlassSetting({
           label="Glass"
           info={
             on && covered
-              ? 'Covered while your picture shows everywhere'
+              ? 'Covered while the picture shows everywhere'
               : 'What is behind the window shines through the sidebar'
           }
           on={on}
