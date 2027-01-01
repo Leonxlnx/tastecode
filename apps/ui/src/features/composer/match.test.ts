@@ -50,6 +50,10 @@ describe('the trigger at the caret', () => {
     const price = textNode('costs $5 and $10')
     expect(triggerAt(price, price.length)).toBeNull()
     expect(triggerAt(price, 8)).toBeNull()
+    const behind = textNode('I paid 5 $')
+    expect(triggerAt(behind, behind.length)).toBeNull()
+    const named = textNode('as in step 5 $pd')
+    expect(triggerAt(named, named.length)).toMatchObject({ query: 'pd' })
   })
 
   it('at its text’s start, follows a word only after a space', () => {

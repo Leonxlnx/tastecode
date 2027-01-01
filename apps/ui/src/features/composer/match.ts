@@ -31,6 +31,8 @@ export function triggerAt(node: Node, offset: number): Trigger | null {
   // happens to hold the digits.
   if (/^\d/.test(query)) return null
   const start = offset - query.length - 1
+  // Nor is the sign behind an amount ("5 $"): a letter after it makes it a name.
+  if (!query && /\d[ \u00a0\u202f]$/.test(text.data.slice(0, start))) return null
   // At its text's start, the text before it (another piece) has to end a word.
   const previous = text.previousSibling
   if (
