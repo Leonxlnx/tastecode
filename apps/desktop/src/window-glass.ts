@@ -31,7 +31,7 @@ export type WindowGlassHost = {
   systemVersion: string
   /** Transparency is switched off in the system's settings, or the person needs strong contrast. */
   plainOnly: () => boolean
-  /** The ground of the page, for a window that is not glass. */
+  /** The ground of the page, for a window that is not glass. Asked first, it puts the kept look in place. */
   ground: () => string
   window: () => GlassWindow | undefined
   /** What was kept of the choice, and keeps it. */
@@ -87,9 +87,12 @@ export function createWindowGlass(host: WindowGlassHost) {
     /** What the main window is made with. */
     options(): WindowBackdropOptions & { backgroundColor: string } {
       clear = shown()
+      // Asked for glass too: the system draws it light or dark by the look that is kept, and it stands
+      // there alone until the page has loaded.
+      const ground = host.ground()
       return {
         ...(clear || support === 'vibrancy' ? windowBackdropOptions(host.platform, support) : {}),
-        backgroundColor: colour(),
+        backgroundColor: clear ? SEE_THROUGH_BACKGROUND : ground,
       }
     },
     /** Called with the window `options` made, before it is shown. */
