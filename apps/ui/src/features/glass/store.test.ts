@@ -82,6 +82,8 @@ describe('a window of glass', () => {
     document.body.append(page)
     const closing = setGlass(false)
     await draw()
+    // Longer than the ground takes where nothing holds it up (styles/features/glass.css, 220 ms).
+    await new Promise((done) => setTimeout(done, 400))
     await draw()
     expect([root.dataset['glass'], set.mock.calls.length]).toEqual(['leaving', 0])
     finish()
