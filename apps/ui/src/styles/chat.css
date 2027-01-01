@@ -512,17 +512,27 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-plan__head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
   height: 36px;
   padding: 0 12px 0 16px;
   border-radius: 0;
-  font: 500 13px / 1 var(--font-ui);
+  color: var(--nd-text);
+  font: 500 13px / 18px var(--font-ui);
   text-align: left;
 }
 
-.yl-plan__title {
-  flex: none;
+/* The task the agent is on, and its words while the next one takes their place. */
+.yl-plan__now {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  animation: yl-fade 200ms ease-out backwards;
+}
+
+.yl-plan__head > .yl-plan__mark {
   color: var(--nd-text);
 }
 
@@ -531,23 +541,6 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--nd-text-3);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
-}
-
-.yl-plan__current {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--nd-text-2);
-  font-weight: 400;
-  line-height: 18px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  opacity: 0;
-  transition: opacity 160ms ease;
-}
-
-.yl-plan__current[data-shown] {
-  opacity: 1;
 }
 
 .yl-plan__list {
@@ -594,6 +587,26 @@ html[data-render='soft'] .yl-thread__scroll {
     opacity: 0;
     translate: 0 4px;
   }
+}
+
+/* Under the card's line: a row each, so the card is as high with a task more done. They glide to
+   their places themselves (Flipping), and what leaves stays inside the card. */
+.yl-plan__others {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: clip;
+}
+
+.yl-plan__others .yl-plan__task {
+  animation: none;
+}
+
+.yl-plan__others .yl-plan__text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* The one the agent is on: the only one in full ink. */
@@ -2409,6 +2422,7 @@ html[data-render='soft'] .yl-thread__scroll {
   .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl,
   .yl-plan__task,
   .yl-plan__pop,
+  .yl-plan__now,
   .yl-q__line,
   .yl-q:not([data-done]),
   .yl-files,
