@@ -2546,10 +2546,10 @@ describe('phone links', () => {
 
   it('keeps the phone port closed in a build without phone access, even if left on', async () => {
     const phonePort = await freePort()
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_PORT', String(phonePort))
-    vi.stubEnv('HARNESS_PHONE_ACCESS', '')
-    // What an earlier dev build left behind.
-    state.phoneAccessState = JSON.stringify({ enabled: true, devices: [] })
+    vi.stubEnv('HARNESS_PHONE_ACCESS', '0')
+    state.phoneAccessState = JSON.stringify({ version: 2, enabled: true, devices: [] })
     const listenCalls = vi.spyOn(Server.prototype, 'listen')
     const { port } = await listen()
     const desktop = await desktopClient(port)
@@ -2586,6 +2586,7 @@ describe('phone links', () => {
   }, 15_000)
 
   it('serves a paired phone the desktop protocol, limited to what a phone may do', async () => {
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     const { port } = await listen()
@@ -2663,6 +2664,7 @@ describe('phone links', () => {
   })
 
   it('lets only the desktop allow computer use; a phone may say no, and its messages take back an allow', async () => {
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     const { port } = await listen(undefined, 'window-a')
@@ -2870,6 +2872,7 @@ describe('phone links', () => {
   })
 
   it('allows only a paired phone to leave and never accepts a target id', async () => {
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     const { port } = await listen()
@@ -2923,6 +2926,7 @@ describe('phone links', () => {
   })
 
   it("lets the app's own window and a paired phone change schedules, the web address only the window", async () => {
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     state.projects.push({ path: '/p' })
@@ -3133,6 +3137,7 @@ describe('phone links', () => {
   })
 
   it('keeps one setup per chat that the phone and the desktop both follow', async () => {
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     state.threads.set('t', { projectPath: '/p', provider: 'codex' })

@@ -3,7 +3,7 @@
 Syntax uses Expo and native UIKit screens written in Swift for iOS and iPadOS 26 or later.
 It pairs with the desktop over an end-to-end encrypted link
 (see [Phones connect over an end-to-end encrypted link](../../docs/ARCHITECTURE.md#phones-connect-over-an-end-to-end-encrypted-link)).
-Only dev builds of the desktop offer phone access.
+Every build of the desktop offers phone access, off until it is turned on there.
 
 This folder is outside the pnpm workspace and has its own npm install, so React Native and
 CocoaPods never enter the desktop's install. Its TypeScript imports the shared contracts' types
@@ -40,8 +40,8 @@ for both. Repeat prebuild after plugin or app configuration changes. Repeat
 
 ## Use a separate test computer
 
-Use a second Mac or Windows PC with the same revision and local changes. A packaged
-desktop cannot pair yet. That work depends on #3148, #3149 and #3057.
+Use a second Mac or Windows PC with the same revision and local changes, or a packaged
+desktop of the same revision.
 
 1. On the test computer, use a test account and a disposable project. A paired phone
    can run shell commands with that account's rights. Use a fresh data folder. In
@@ -95,8 +95,8 @@ The phone checks each saved address and shows the time to open the port (default
 `HARNESS_PHONE_PORT`). A reply alone cannot verify the computer. The check leaves
 your keys and live chat connection alone.
 
-Away from home, run Tailscale on both devices on the same Tailscale network. Enable
-Tailscale before pairing so the code includes its address. Keep the computer awake
+Away from home, run Tailscale on both devices on the same Tailscale network. It can be set up
+before or after pairing: the computer tells the phone its new address. Keep the computer awake
 with Syntax open and phone access on.
 
 Update the desktop and phone together. Saved device keys and the QR format are unchanged.

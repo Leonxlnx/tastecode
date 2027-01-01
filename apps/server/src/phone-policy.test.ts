@@ -35,6 +35,7 @@ afterEach(async () => {
 })
 
 async function client(kind = 'local') {
+  vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
   vi.stubEnv('HARNESS_PHONE_PORT', '0')
   vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
   const accessToken = kind === 'headless' ? 'test' : undefined

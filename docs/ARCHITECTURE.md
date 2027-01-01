@@ -151,14 +151,13 @@ to the usual folder). Dropping everything that starts with `HARNESS_`.
 ### Phones connect over an end-to-end encrypted link
 
 **A paired phone is one more client of the same protocol, reached directly over the local
-network or a tailnet, with every frame encrypted end to end.** For now phone access is a dev
-feature: a build offers it only when the server runs with `HARNESS_PHONE_ACCESS=1`, which
-`pnpm dev` sets. Without it nothing can open the phone listener (resuming a state an earlier dev
-build stored as on, turning access on and pairing all refuse with "Phone access is not part of
-this build."), `phone.status` answers `available: false`, and the desktop hides Settings › Phone.
-Use a matching dev checkout on the computer. Pairing with the packaged desktop still waits
-for #3148, #3149 and #3057. Access starts off. Pair a phone in Settings or the command palette
-turns it on. Then a second listener (`HARNESS_PHONE_PORT`, default 4317) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
+network or a tailnet, with every frame encrypted end to end.** Every build offers it and none starts it: access is off
+until a person turns it on or asks for a code in Settings › Phone, and an "on" that an older build
+stored for developers only reads as off. `HARNESS_PHONE_ACCESS=0` takes it out of a build: then
+nothing can open the phone listener (resuming, turning access on and pairing all refuse with
+"Phone access is not part of this build."), `phone.status` answers `available: false`, and the
+desktop hides Settings › Phone. Once on, a second listener (`HARNESS_PHONE_PORT`, default 4317;
+`HARNESS_PHONE_HOST` binds it to one address, for tests) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
 (100.64.0.0/10) addresses only, refuses any request carrying an `Origin` header (no page can
 reach it), and speaks nothing but a **Noise IK** handshake (`Noise_IK_25519_AESGCM_SHA256`,
 prologue `tastecode-link/1`) until the phone has proved its key. The pairing code is a
@@ -203,7 +202,12 @@ terminal traffic never use DEFLATE. Compressed sizes round up to 256 bytes and m
 space. An observer still sees timing, counts and approximate lengths. Repeated inputs
 can reveal a change across a size boundary. Chat text itself can contain secrets.
 
-**Keeping the link.** The phone refreshes the address list from the authenticated
+**Keeping the link.** The code and the phone hold every address of the computer
+([reachable.ts](../apps/server/src/reachable.ts)): its local name, the local network, Tailscale,
+then networks that only exist inside the computer. While access is on the computer looks at its
+addresses every few seconds. One that comes or goes (Tailscale switched on, another Wi-Fi) changes
+the page, makes the code on screen anew, and reaches a connected phone with `system.info`.
+The phone refreshes the address list from the authenticated
 computer. The last good address for this network leads. Others start 180 ms
 apart or sooner after failure. A verified refusal ends the race. The phone can authenticate
 a new route while the old one still works, switch pushes to it and let old replies finish.
