@@ -21,7 +21,11 @@
   display: block;
 }
 
+/* What can be done stands behind a sentence of one line, and under a longer one at its left edge. */
 .f-kept__words {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 14px;
   min-width: 0;
 }
 
@@ -30,19 +34,19 @@
 }
 
 .f-kept__acts {
-  margin-left: 4px;
+  display: flex;
+  gap: 4px;
+  /* Their words are in line with the sentence's, not their fields. */
+  margin-left: -6px;
   white-space: nowrap;
 }
 
 .f-kept__acts > button {
-  display: inline-block;
-  margin-left: 4px;
   padding: 0 6px;
   border-radius: calc(var(--yl-r-control) - 3px);
   corner-shape: squircle;
   color: var(--nd-text-2);
   font: 500 12.5px / 20px var(--font-ui);
-  vertical-align: top;
   transition:
     background-color var(--dur-hover) ease,
     color var(--dur-hover) ease;
@@ -59,6 +63,6 @@
 }
 
 .f-kept__why {
-  display: block;
+  flex-basis: 100%;
   color: var(--yl-warn);
 }

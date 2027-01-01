@@ -76,7 +76,9 @@ function Held({ now, kept, here }: { now: Memory; kept: Memory; here: string | u
     <p className="yl-note f-kept">
       <Sign />
       <span className="f-kept__words">
-        Remembered for {where}: <span className="f-kept__text">{now.text}</span>
+        <span>
+          Remembered for {where}: <span className="f-kept__text">{now.text}</span>
+        </span>
         <span className="f-kept__acts">
           {everywhere
             ? here !== undefined && (
