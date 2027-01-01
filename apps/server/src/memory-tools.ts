@@ -48,7 +48,7 @@ export class MemoryTools implements MemoryToolsBroker {
       )
     const text = args.text.replace(UNSEEN, '').trim()
     const words = plainWords(text)
-    if (words.length < 2)
+    if (words.filter((word) => /[\p{L}\p{N}]/u.test(word)).length < 2)
       throw new AgentToolError('Not kept: one word says too little later. Keep the whole sentence.')
     if (!chat.typed.some((message) => inOnePiece(words, plainWords(message))))
       throw new AgentToolError(
@@ -108,16 +108,19 @@ const UNSPACED =
 
 /**
  * The words of a text, without case, punctuation and apostrophes: "We don’t use C++ here." and
- * "we dont use c++ here" are the same. The signs that tell C from C++ and C# stay.
+ * "we dont use c++ here" are the same. Signs that say something count as words: with `==` and
+ * `===`, € and $ or two emojis in each other's place, a sentence says something else.
  */
 export function plainWords(text: string): string[] {
   return (
     text
       .replace(APOSTROPHES, '')
+      // It only says how the sign before it is drawn.
+      .replaceAll('\ufe0f', '')
       .normalize('NFKC')
       .toLowerCase()
       .replace(UNSPACED, ' $& ')
-      .match(/[\p{L}\p{M}\p{N}]+[+#%]*/gu) ?? []
+      .match(/[\p{L}\p{M}\p{N}]+[+#%]*|[\p{Sm}\p{Sc}\p{So}]+/gu) ?? []
   )
 }
 

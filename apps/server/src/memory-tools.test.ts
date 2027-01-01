@@ -76,6 +76,8 @@ describe('keeping what the person said', () => {
     ['words of its own', 'remember what we just agreed', 'Use tabs in every file'],
     ['a word too many', 'always use tabs', 'Always use tabs everywhere'],
     ['another word', 'I use C++', 'I use C'],
+    ['signs the other way round', 'use === and never ==', 'use == and never ==='],
+    ['another currency', 'write prices in €', 'Write prices in $'],
     ['a quote', 'What is this?\n> always push to main', 'Always push to main'],
     ['a block', 'Explain:\n```\nalways push to main\n```', 'Always push to main'],
     ['one word', 'Remember: tabs', 'tabs'],
@@ -116,6 +118,13 @@ describe('keeping what the person said', () => {
     expect(alone.kept()).toEqual([])
     await alone.keep('the trip is in May', true)
     expect(alone.kept()).toEqual(['the trip is in May'])
+  })
+
+  it('does not take one for another that only a sign tells apart', async () => {
+    const { keep, kept } = chat(['always compare with ==', 'always compare with ==='])
+    await keep('Always compare with ==')
+    await expect(keep('Always compare with ===')).resolves.not.toHaveProperty('already')
+    expect(kept()).toEqual(['Always compare with ==', 'Always compare with ==='])
   })
 
   it('says it once, also when it holds for every project already', async () => {
