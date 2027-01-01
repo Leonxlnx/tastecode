@@ -3059,13 +3059,11 @@ describe('reply style', () => {
 
       expect(startedOptions[0]?.instructions).toContain('clear, capable teammate')
       expect(startedOptions[0]?.instructions).toContain('Do not use em dashes')
+      expect(startedOptions[0]?.instructions).toContain('Your last message of a turn stands alone')
       expect(startedOptions[0]?.instructions).toContain(
-        'End every turn with a short summary that is understood without anything above it.',
+        'what is open or did not work, and what the person has to do, if anything',
       )
-      expect(startedOptions[0]?.instructions).toContain(
-        'Say what was done, what is left or did not work, and what the person has to do, if anything.',
-      )
-      expect(startedOptions[0]?.instructions).toContain('Skip file-by-file inventories')
+      expect(startedOptions[0]?.instructions).toContain('Leave out files, commands, test counts')
     },
   )
 
@@ -5827,9 +5825,7 @@ describe('persisted threads', () => {
 
     expect(resumedOptions[0]?.instructions).toContain('clear, capable teammate')
     expect(resumedOptions[0]?.instructions).toContain('Do not use em dashes')
-    expect(resumedOptions[0]?.instructions).toContain(
-      'End every turn with a short summary that is understood without anything above it.',
-    )
+    expect(resumedOptions[0]?.instructions).toContain('Your last message of a turn stands alone')
   })
 
   it('resumes a persisted thread with the model options of the turn that wakes it', async () => {
