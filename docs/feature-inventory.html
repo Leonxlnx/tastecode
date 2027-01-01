@@ -2944,10 +2944,11 @@
                   >/compact shows as Compacting context with its time, then as Context compacted in
                   44s in the same place, with how many tokens are left where the agent says it; no
                   message, no Worked for, nothing to copy. It says when it was stopped or why it did
-                  not work. Chats read from Claude Code and T3 Code, compactions an agent does by
-                  itself, the side chat and Copy as Markdown read the same; an agent that answers
-                  /compact in prose keeps the message and its answer (checked with Claude Code
-                  2.1.358, live and from its history)</span
+                  not work. One an agent does by itself is a step of its work and folds away with
+                  it. Chats read from Claude Code and T3 Code, compactions an agent does by itself,
+                  the side chat and Copy as Markdown read the same; an agent that answers /compact
+                  in prose keeps the message and its answer (checked with Claude Code 2.1.358, live
+                  and from its history)</span
                 ></span
               ></label
             >
@@ -3099,8 +3100,10 @@
                 >The agent's plan for the turn rendered as its own item
                 <span class="ui ui-yes">new UI</span>
                 <span class="d"
-                  >in a long to-do list the task the agent is on stays in view and is the only one
-                  in full ink</span
+                  >over the chat box while the agent works on its list: one line with the task it is
+                  on and which one of them that is, which opens to the others; only tasks of the
+                  newest message, also after a restart. In a long list in the panel the task the
+                  agent is on stays in view and is the only one in full ink</span
                 ></span
               ></label
             >
@@ -8452,15 +8455,16 @@
                   subagents (the steps where there are none), and the answer. The line opens in
                   three steps: the agent’s short texts with one line per stretch of steps, then a
                   line per step that says what it is for, then the exact command and its output.
-                  While the agent works only the newest stretch is in sight, the rest under Earlier.
-                  A turn’s changed files fold to one line once the next begins. A turn cut off by a
-                  restart that went on is one turn, in old chats too; the card with Continue stands
-                  only where it did not go on. So is one the agent goes on with by itself after its
-                  answer (a command or subagent is done, a time it set has come): one Worked for
-                  with all of the time, and the newest answer; the one before stays as well when it
-                  says far more, asks for something or shows a picture. Undo and Check are not
-                  offered on such a turn when several parts changed files. Find reads closed places,
-                  also what a failed step said</span
+                  While the agent works only the newest stretch is in sight; the working line says
+                  how many steps came before and opens to them. A turn’s changed files fold to one
+                  line once the next begins. A turn cut off by a restart that went on is one turn,
+                  in old chats too; the card with Continue stands only where it did not go on. So is
+                  one the agent goes on with by itself after its answer (a command or subagent is
+                  done, a time it set has come): one Worked for with all of the time, and the newest
+                  answer; the one before stays as well when it says far more, asks for something or
+                  shows a picture, or when the work after it was broken off; Copy takes all that
+                  stay. Undo and Check are not offered on such a turn when several parts changed
+                  files. Find reads closed places, also what a failed step said</span
                 ></span
               ></label
             >

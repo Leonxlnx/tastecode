@@ -54,7 +54,10 @@ pasted into the release body of v0.6.0.
   Stop beside it, or no internet connection. A turn cut off by closing Syntax can be continued with
   one click, and work that goes on after a restart reads as one turn. So does work an agent goes
   on with by itself, when a command or a subagent it left running is done: one Worked for per
-  message of yours, with all of the time, and the newest answer under it. Chats that a crash or an
+  message of yours, with all of the time, and the newest answer under it. While an agent works,
+  one line says for how long and after how many steps, and opens to what it did before; only its
+  newest steps are in sight. Its tasks over the chat box are one line, too: the one it is on and
+  how far it is. Tasks that were finished for an earlier message are no longer listed. Chats that a crash or an
   update cut off go on by themselves when Syntax is open again within 12 hours, but not after you
   quit, and not a chat you stopped. So Update now no longer has to stop your chats: it says how
   many go on and how many wait for you. Settings › Agents › Continue after a restart turns that
