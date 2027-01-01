@@ -1,4 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { Socket } from 'node:net'
+import path from 'node:path'
 import { HIDDEN_CONSOLE } from '@harness/proc/own-environment'
 import { startWindowsScript, writeWindowsScript } from './windows-script.js'
 
@@ -305,10 +307,20 @@ export class HiddenConsoles {
 
 let ofThisServer: HiddenConsoles | undefined
 
-/** Only the server itself does this (main.ts), so no test starts the helper by accident. */
-export function hideConsolesOfAgents(folder: string): void {
-  if (process.platform === 'win32')
-    ofThisServer = new HiddenConsoles(() => startHiddenConsoles(folder))
+/**
+ * For a server with this data folder. Only what starts one calls it, with the desktop app or
+ * without, so no test starts the helper by accident.
+ */
+export function hideConsolesOfAgents(dataFolder: string): void {
+  const folder = path.join(dataFolder, 'hidden-consoles')
+  if (process.platform !== 'win32') return
+  ofThisServer = new HiddenConsoles(() => {
+    const helper = startHiddenConsoles(folder)
+    // A server without the desktop app ends once nothing is left to do, and this is nothing.
+    for (const held of [helper, helper.stdin, helper.stdout, helper.stderr] as Partial<Socket>[])
+      held.unref?.()
+    return helper
+  })
 }
 
 export function agentStarts(): void {

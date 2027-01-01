@@ -1,6 +1,6 @@
 import { spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -8,13 +8,28 @@ import { pathToFileURL } from 'node:url'
 import { HIDDEN_CONSOLE } from '@harness/proc/own-environment'
 import { systemProgram } from '@harness/proc/locate'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HiddenConsoles, HIDDEN_CONSOLES_SCRIPT } from './hidden-consoles.js'
+import {
+  agentStarts,
+  HiddenConsoles,
+  HIDDEN_CONSOLES_SCRIPT,
+  hideConsolesOfAgents,
+} from './hidden-consoles.js'
+
+const script = vi.hoisted(() => ({ start: vi.fn() }))
+vi.mock('./windows-script.js', () => ({
+  startWindowsScript: script.start,
+  writeWindowsScript: () => 'helper.ps1',
+}))
 
 afterEach(() => vi.restoreAllMocks())
 
 function helper() {
   const child = new EventEmitter() as ChildProcessWithoutNullStreams
-  return Object.assign(child, { stdout: new PassThrough(), stderr: new PassThrough() })
+  return Object.assign(child, {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+  })
 }
 
 describe('the helper that hides the console windows of agents', () => {
@@ -52,6 +67,36 @@ describe('the helper that hides the console windows of agents', () => {
     failed.agentStarts()
     failed.agentStarts()
     expect(fails).toHaveBeenCalledOnce()
+  })
+
+  it('lets a server without the desktop app end beside it', () => {
+    const child = helper()
+    const held = [child, child.stdin, child.stdout, child.stderr].map((part) => {
+      const unref = vi.fn()
+      Object.assign(part, { unref })
+      return unref
+    })
+    script.start.mockReturnValue(child)
+    const { platform } = process
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try {
+      hideConsolesOfAgents('data')
+      agentStarts()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform })
+    }
+    expect(held.map((unref) => unref.mock.calls.length)).toEqual([1, 1, 1, 1])
+  })
+
+  it('is there for every kind of server that runs agents', () => {
+    const starts = readdirSync(import.meta.dirname).filter((file) => {
+      if (!/^[\w-]+\.ts$/.test(file) || file === 'server.ts') return false
+      const code = readFileSync(path.join(import.meta.dirname, file), 'utf8')
+      return (
+        /\bstartServer\(|\bnew Orchestrator\(/.test(code) && !/hideConsolesOfAgents\(/.test(code)
+      )
+    })
+    expect(starts, 'call hideConsolesOfAgents before the first agent can start').toEqual([])
   })
 
   it('looks for the variable that the app gives what it starts', () => {
