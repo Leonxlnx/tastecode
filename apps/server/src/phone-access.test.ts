@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { connect, createServer, Server, type AddressInfo, type Socket } from 'node:net'
+import { connect, createServer, Server, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -903,14 +903,14 @@ describe('phone addresses', () => {
     ])
   })
 
-  it('tells Tailscale from a mobile modem, and tries networks inside the computer last', () => {
+  it('tells Tailscale from a mobile modem, and tries what may be inside the computer last', () => {
     const at = (address: string, netmask: string) => [
       { address, netmask, family: 'IPv4' as const, mac: '', internal: false, cidr: null },
     ]
     expect(
       phoneAddresses(
         {
-          'vEthernet (WSL)': at('172.20.16.1', '255.255.240.0'),
+          'vEthernet (Lab)': at('172.20.16.1', '255.255.240.0'),
           Cellular: at('100.72.10.4', '255.255.255.248'),
           Tailscale: at('100.101.102.103', '255.255.255.255'),
           'Wi-Fi': at('192.168.1.20', '255.255.255.0'),
@@ -923,6 +923,24 @@ describe('phone addresses', () => {
       { host: '100.101.102.103', kind: 'tailscale' },
       { host: '172.20.16.1', kind: 'lan' },
     ])
+  })
+
+  it('takes no network that only exists inside the computer for one', async () => {
+    const at = (address: string) => [{ ...lanInterfaces().en0[0]!, address }]
+    const inside = {
+      'vEthernet (WSL (Hyper-V firewall))': at('172.28.64.1'),
+      'vEthernet (Default Switch)': at('172.17.0.1'),
+      'VMware Network Adapter VMnet8': at('192.168.80.1'),
+      docker0: at('172.18.0.1'),
+      'br-1f2e3d4c5b6a': at('172.19.0.1'),
+    }
+    expect(phoneAddresses(inside, 'studio')).toEqual([])
+    expect(phoneAddresses({ ...inside, 'br-lan': at('192.168.1.1') }, 'studio')).toEqual([
+      { host: 'studio.local', kind: 'hostname' },
+      { host: '192.168.1.1', kind: 'lan' },
+    ])
+    const { access } = harness({ networkInterfaces: () => inside })
+    await expect(access.startPairing()).rejects.toThrow(/not on a network/)
   })
 
   it('tells when an address comes or goes, and a code already on screen stays good', async () => {

@@ -41,11 +41,19 @@ function isTailscale(name: string, entry: NetworkInterfaceInfo): boolean {
   )
 }
 
-/** Networks between this computer and machines that only exist inside it. */
-const VIRTUAL =
-  /^(vEthernet|VirtualBox|VMware|vmnet|vboxnet|docker|br-|bridge1\d\d|veth|virbr|podman)/i
+/**
+ * Networks between this computer and machines that only exist inside it: nobody else is there.
+ * In the exact letters: Linux' veth is not Windows' vEthernet.
+ */
+const INSIDE =
+  /^(VirtualBox|VMware|vmnet|vboxnet|docker|br-[\da-f]{12}$|veth|virbr|podman|cni|flannel|lxcbr|lxdbr|vEthernet \((WSL|Default Switch|DockerNAT|nat\)))/
+/** Mostly such a network too, but it can be this computer's own line, lent to them or shared. */
+const MAYBE_INSIDE = /^(vEthernet|br-|bridge1\d\d)/i
 
-/** The local network first, then the tailnet; networks that only exist in here come last. */
+/**
+ * The local network first, then the tailnet, and what may only exist in here last. What surely
+ * does is left out: with the Wi-Fi off it would pass for a network others can be on.
+ */
 export function reachableAddresses(
   interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = os.networkInterfaces(),
 ): ReachableAddress[] {
@@ -56,10 +64,11 @@ export function reachableAddresses(
   for (const [name, entries] of Object.entries(interfaces)) {
     for (const entry of entries ?? []) {
       if (entry.internal || entry.family !== 'IPv4' || seen.has(entry.address)) continue
+      if (INSIDE.test(name)) continue
       seen.add(entry.address)
       if (isTailscale(name, entry)) tailnet.push({ host: entry.address, kind: 'tailscale' })
       else if (isPrivateLan(entry.address))
-        (VIRTUAL.test(name) ? inside : lan).push({ host: entry.address, kind: 'lan' })
+        (MAYBE_INSIDE.test(name) ? inside : lan).push({ host: entry.address, kind: 'lan' })
     }
   }
   return [...lan, ...tailnet, ...inside]
