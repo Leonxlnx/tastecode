@@ -4,11 +4,13 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 // jsdom lays nothing out, so this reads the rules; the looks were measured in a browser.
-const css = readFileSync(
-  path.join(path.dirname(fileURLToPath(import.meta.url)), 'glass.css'),
-  'utf8',
-).replace(/\/\*[\s\S]*?\*\//g, '')
-const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, name, body]) => ({
+const read = (name: string) =>
+  readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), name), 'utf8')
+const rules = [
+  ...read('glass.css')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .matchAll(/([^{}]+)\{([^{}]*)\}/g),
+].map(([, name, body]) => ({
   name: name!.replace(/\s+/g, ' ').trim(),
   body: body!,
 }))
@@ -27,6 +29,13 @@ describe('the window as glass', () => {
   it('has its ground from the first paint, before the page is there', () => {
     const empty = rules.find(({ name }) => name.endsWith('body:has(> #root:empty)'))
     expect(empty?.body).toContain('background: var(--gl-ground);')
+  })
+
+  it('makes the quiet words and every button on the frame stronger, as over a picture', () => {
+    const on = '> :is(.nd-rail, .nd-views, .nd-top__icon, .yl-wc)'
+    const strong = rules.find(({ body }) => body.includes('--nd-text-3: var(--gl-faint);'))
+    expect(strong?.name).toContain(on)
+    expect(read('backdrop.css').split(on)).toHaveLength(3)
   })
 
   it('takes nothing of the page’s own ground', () => {

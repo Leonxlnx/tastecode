@@ -42,7 +42,7 @@ html[data-glass][data-backdrop='start']:not([data-fullscreen])
    sidebar that is put out over the page has its plain ground. */
 html[data-glass='']:not([data-fullscreen], [data-backdrop='app'])
   .nd:not([data-backdrop] [data-shows='home'])
-  > :is(.nd-rail, .nd-views, .nd-toggle, .nd-toggle-ghost),
+  > :is(.nd-rail, .nd-views, .nd-top__icon, .yl-wc),
 html[data-glass='']:not([data-fullscreen], [data-backdrop='app'])
   .nd:not([data-backdrop] [data-shows='home'])
   > .yl-panel

@@ -85,10 +85,10 @@ html[data-theme='light'][data-backdrop='start'] .nd[data-shows='home']:not([data
 
 /* Quiet words are stronger where they stand on the picture itself; what lies over it with a ground of
    its own (Settings, a menu, the right panel) has its plain ones. */
-html[data-backdrop='app'] .nd > :is(.nd-rail, .nd-views, .nd-toggle, .nd-toggle-ghost),
+html[data-backdrop='app'] .nd > :is(.nd-rail, .nd-views, .nd-top__icon, .yl-wc),
 html[data-backdrop='start']
   .nd[data-shows='home']
-  > :is(.nd-rail, .nd-views, .nd-toggle, .nd-toggle-ghost),
+  > :is(.nd-rail, .nd-views, .nd-top__icon, .yl-wc),
 html[data-backdrop='app'] .nd > .yl-panel .yl-ptabs,
 html[data-backdrop='start'] .nd[data-shows='home'] > .yl-panel .yl-ptabs,
 html[data-backdrop='app'] .nd[data-shows='chat'] > .nd-main > .yl-page,
