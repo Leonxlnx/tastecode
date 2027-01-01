@@ -54,10 +54,6 @@ describe('the account and the place beside the box’s other buttons', () => {
     expect(chip).toContain(button?.[1])
     expect(chip).toContain(button?.[2])
   })
-
-  it('have marks as large as the icons on the line under the box', () => {
-    expect(rule(/\n\.yl-chat__tray \.yl-chat__chip > \.yl-logo/)).toMatch(/height: 16px;/)
-  })
 })
 
 describe("the box's row", () => {

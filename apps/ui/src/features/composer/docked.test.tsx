@@ -122,7 +122,11 @@ describe('the chat box in a started chat: the same box, smaller', () => {
 
   it('keeps the account to choose on its first line when there is more than one', async () => {
     await draw(true, ['default', 'work'])
-    expect(host.querySelector('.yl-chat__row .yl-chat__chip--account')).not.toBeNull()
+    const account = host.querySelector('.yl-chat__row .yl-chat__chip--account')!
+    expect(account).not.toBeNull()
+    // The agent's logo is the model's: a second one in the row would mean something else.
+    expect(account.querySelector('.yl-logo')).toBeNull()
+    expect(account.querySelector('svg')).not.toBeNull()
   })
 
   it('keeps the same send button', async () => {
