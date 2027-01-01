@@ -8,6 +8,7 @@ import {
   pagePlaysSound,
   parseLuneriNote,
   registerLuneriIpc,
+  reportLuneriFrame,
   revealablePagePath,
   trashablePath,
   type LuneriIpcDependencies,
@@ -506,5 +507,37 @@ describe('registerLuneriIpc', () => {
     refused.deps.windowOf = () => window
     refused.call(LUNERI_CHANNELS.zoom, 1.5)
     expect(refused.deps.followZoom).not.toHaveBeenCalled()
+  })
+})
+
+describe('reportLuneriFrame', () => {
+  it('tells the page of full screen as it will be, while the window still answers with before', () => {
+    const on = new Map<string, () => void>()
+    const loaded = new Map<string, () => void>()
+    const said: unknown[] = []
+    let full = false
+    reportLuneriFrame({
+      isDestroyed: () => false,
+      isMaximized: () => false,
+      isFullScreen: () => full,
+      on: (event: string, listener: () => void) => on.set(event, listener),
+      webContents: {
+        on: (event: string, listener: () => void) => loaded.set(event, listener),
+        send: (channel: string, value: unknown) => {
+          if (channel === LUNERI_CHANNELS.fullScreen) said.push(value)
+        },
+      },
+    } as unknown as BrowserWindow)
+
+    // As Windows does it: the event first, and only then the window's own answer.
+    on.get('enter-full-screen')!()
+    full = true
+    expect(said).toEqual([true])
+    loaded.get('did-finish-load')!()
+    on.get('leave-full-screen')!()
+    full = false
+    expect(said).toEqual([true, true, false])
+    on.get('maximize')!()
+    expect(said.at(-1)).toBe(false)
   })
 })
