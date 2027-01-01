@@ -62,7 +62,7 @@ it('finds Phone by the words used on either device', () => {
   }
 })
 
-it('pairs in one press, renews expired codes and only reports addresses while listening', () => {
+it('pairs in one press, renews expired codes and says where it works while listening', () => {
   const page = document.createElement('div')
   const root = createRoot(page)
   const show = (state: Partial<PhoneState>) => {
@@ -83,6 +83,8 @@ it('pairs in one press, renews expired codes and only reports addresses while li
     show({})
     expect(fake.send).not.toHaveBeenCalledWith({ type: 'phone.enable', on: true })
     expect(fake.send).not.toHaveBeenCalledWith({ type: 'phone.pair' })
+    // Nothing to decide first: one button, no switch and no networks.
+    expect(page.querySelectorAll('button')).toHaveLength(1)
     const pair = page.querySelector('button')!
     expect(pair.textContent).toBe('Show code')
     act(() => pair.click())
@@ -94,8 +96,25 @@ it('pairs in one press, renews expired codes and only reports addresses while li
       pairing: { uri: 'tastecode://pair?test', expiresAt: Date.now() + 60000 },
     })
     expect(page.querySelector('.f-phone-qr')).toBeTruthy()
-    expect(page.textContent).toContain('192.168.1.15')
-    expect(page.textContent).toContain('TailscaleNone found')
+    expect(page.querySelectorAll('.f-phone-steps li')).toHaveLength(3)
+    expect(page.textContent).not.toContain('192.168.1.15')
+    expect(page.textContent).toContain('the same Wi-Fi as this computerReady')
+    // No Tailscale: the one line that says what to do is the button that goes there.
+    const get = page.querySelector<HTMLButtonElement>('.f-set__go')!
+    expect(get.textContent).toContain('sign in to the same account on both')
+    fake.send.mockClear()
+    act(() => get.click())
+    expect(fake.send.mock.calls).toEqual([
+      [{ type: 'link.open', url: 'https://tailscale.com/download' }],
+    ])
+    show({
+      enabled: true,
+      listening: true,
+      addresses: [{ host: '100.101.2.3', kind: 'tailscale' }],
+    })
+    expect(page.querySelector('.f-set__go')).toBeNull()
+    expect(page.textContent).toContain('Connect this computer to your Wi-FiNo network')
+    expect(page.textContent).toContain('with the same accountReady')
     show({ enabled: true, listening: true, expired: true })
     expect(page.querySelector('.f-phone-qr')).toBeNull()
     expect(page.querySelector('button')?.textContent).toContain('Get a new code')
@@ -105,8 +124,7 @@ it('pairs in one press, renews expired codes and only reports addresses while li
     const error = 'Port is busy'
     show({ enabled: true, error, failed: { action: 'pair', error } })
     expect(page.querySelectorAll('[role=alert]')).toHaveLength(1)
-    expect(page.textContent).toContain('Not listening')
-    expect(page.textContent).not.toContain('None found')
+    expect(page.textContent).not.toContain('Where it works')
   } finally {
     act(() => root.unmount())
   }

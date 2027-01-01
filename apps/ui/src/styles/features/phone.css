@@ -1,45 +1,15 @@
 /* ---------- Phone (settings/Phone.tsx) ----------
    Settings › Phone, built from Settings' own sheets, rows and tray (desktop.css). What's new
-   here: the row saying where phones reach this computer, the pairing code unfolded in the
+   here: whether it works at home and away, the pairing code unfolded in the
    tray (the QR code on its white square beside what to do, as GitHub's sign-in code sits in
    its tray), and the line saying why something didn't happen. TasteCode's, not Luneri's:
    every class is f-phone-*, every value one of his (his tokens, his sizes, his curves). */
 
-/* Where phones reach this computer: laid out like a setting's row (its name, a second line),
-   the addresses at its end where a switch would be. Nothing to press: no hover card. */
-.f-phone-reach {
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding: 9px 12px 10px 14px;
-}
-
-.f-phone-hosts {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-  max-width: 100%;
-  margin-left: auto;
-  padding-top: 1px;
-}
-
-/* An address: what kind it is, quiet, then the address itself. */
-.f-phone-host {
-  display: flex;
-  max-width: 100%;
-  align-items: baseline;
-  gap: 8px;
+/* Whether it works there, at the end of its row, where a switch would be. */
+.f-phone-ready {
+  flex: none;
   color: var(--nd-text-3);
-  font: 400 12px / 16px var(--font-ui);
-}
-
-.f-phone-host code {
-  color: var(--nd-text);
-  font: 400 12px / 16px var(--font-mono);
-  overflow-wrap: anywhere;
-  user-select: text;
+  font: 400 13px / 18px var(--font-ui);
 }
 
 /* Why something didn't happen: a line in the error colour under what failed. In a card it
@@ -115,9 +85,31 @@
   text-wrap: pretty;
 }
 
-.f-phone-about b {
+/* What to do on the phone, in order: the numbers stand in a column of their own. */
+.f-phone-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
   color: var(--nd-text);
-  font-weight: 500;
+  font: 400 13px / 18px var(--font-ui);
+  list-style: none;
+  counter-reset: step;
+}
+
+.f-phone-steps > li {
+  display: flex;
+  gap: 8px;
+  counter-increment: step;
+}
+
+.f-phone-steps > li::before {
+  flex: none;
+  width: 1ch;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
+  content: counter(step);
 }
 
 .f-phone-left {
@@ -126,10 +118,6 @@
 
 .f-phone-confirm {
   overflow-wrap: anywhere;
-}
-
-.f-phone-reach .yl-set__words {
-  flex: 1 1 220px;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,23 +1,26 @@
 /**
- * Settings › Phone: using the app from an iPhone. Three groups, built from Settings' own
- * sheets, rows and tray:
+ * Settings › Phone: using the app from an iPhone, for somebody who has never heard of any of
+ * this. One thing to do at a time, built from Settings' own sheets, rows and tray:
  *
- * - Paired phones, first, since pairing is what people come for. With no phone yet it is one
- *   row: it turns phone access on and unfolds the code where it stands. The moment a phone
- *   pairs, the code gives way to its name; one that runs out offers a new one in its place.
- * - Phone access: the switch, to turn it off again. Only a press may enable access or ask for
- *   a pairing link; opening this page never does.
- * - Reach: only what the server knows (its addresses, whether it listens). A phone being able
- *   to connect can't be checked from here, so the page doesn't claim it.
+ * - With no phone yet there is one row: it turns phone access on and unfolds the code where it
+ *   stands, with the three things to do on the phone. The moment a phone pairs, the code gives
+ *   way to its name; one that runs out offers a new one in its place.
+ * - The switch comes once there is something to switch off. Only a press may enable access or
+ *   ask for a pairing link; opening this page never does.
+ * - Where it works, at home and away: whether this computer has an address for each, and the one
+ *   thing to do where it has none. An address that comes or goes shows here by itself. The
+ *   addresses are the phone's business (they are in the code), so none is written out. A phone
+ *   being able to connect can't be checked from here, so the page doesn't claim it.
  *
- * The state is the engine's (features/phone/phone.ts). Phone is in some builds only: until the
- * server says this one has it, Settings leaves the page out. Styles: styles/features/phone.css.
+ * The state is the engine's (features/phone/phone.ts). Until the server
+ * says it has phone access, Settings leaves the page out. Styles: styles/features/phone.css.
  */
 import { Fold } from '../Fold'
 import { Gliding } from '../Gliding'
 import { useEffect, useMemo, useState } from 'react'
-import type { PhoneAddress, PhoneDevice, PhonePairing, PhoneState } from '@yolren/contracts'
+import type { PhoneDevice, PhonePairing, PhoneState } from '@yolren/contracts'
 import { useNow } from '../agents'
+import { openLink } from '../chat/store'
 import { ago } from '../when'
 import {
   cancelPairing,
@@ -31,25 +34,22 @@ import {
 import { modulePixels, qrPath } from '../features/phone/qr'
 import { CopyIcon, GlobeIcon, PlusIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
-import { WINDOWS } from '../system'
+import { MAC, WINDOWS } from '../system'
 import { PRODUCT_NAME } from '../product'
 import { Heading, PageTop, Toggle } from '../Settings'
 import { Acts } from './Acts'
 import { useEscapeCloses } from './escape'
 import { Form, InPlace, Title } from './Form'
-import { SettingRow, Sign } from './parts'
-import { HandsetIcon } from './RowIcons'
+import { GoRow, SettingRow } from './parts'
+import { HandsetIcon, HouseIcon } from './RowIcons'
 import '../styles/features/phone.css'
 import { copyText } from '../clipboard'
 
 /** How long "Copied" stays before the button reads "Copy link" again. */
 const COPIED_MS = 1600
 
-const KIND: Record<PhoneAddress['kind'], string> = {
-  hostname: 'Local name',
-  lan: 'Wi-Fi / LAN',
-  tailscale: 'Tailscale',
-}
+/** Where Tailscale is got for a computer and for a phone. */
+const TAILSCALE = 'https://tailscale.com/download'
 
 export function Phone() {
   const phone = usePhone()
@@ -86,8 +86,8 @@ export function Phone() {
     <>
       <PageTop title="Phone access" />
       <Phones phone={phone} />
-      <Access phone={phone} />
-      {(phone.enabled || phone.devices.length > 0) && <Reach phone={phone} />}
+      {(phone.enabled || phone.devices.length > 0) && <Access phone={phone} />}
+      {phone.listening && <Where phone={phone} />}
     </>
   )
 }
@@ -109,8 +109,10 @@ function Access({ phone }: { phone: PhoneState }) {
         <div className="yl-set__card" inert={!!phone.busy}>
           <Toggle
             icon={<HandsetIcon />}
-            label="Use your chats on your iPhone"
-            detail="End-to-end encrypted over your local network or Tailscale"
+            label="Let your iPhone connect"
+            detail={
+              on ? 'Only phones you have paired, always encrypted' : 'Off. No phone can connect'
+            }
             on={on}
             onChange={setPhoneAccess}
           />
@@ -125,61 +127,55 @@ function Access({ phone }: { phone: PhoneState }) {
   )
 }
 
-function Reach({ phone }: { phone: PhoneState }) {
-  // The server only lists addresses while listening. An empty list while off
-  // says nothing about which networks this computer is on.
-  const localName = phone.addresses.find(({ kind }) => kind === 'hostname')?.host
+/* ---------- Where it works ---------- */
+
+function Where({ phone }: { phone: PhoneState }) {
+  const home = phone.addresses.some(({ kind }) => kind === 'lan')
+  const away = phone.addresses.some(({ kind }) => kind === 'tailscale')
   return (
     <>
-      <Heading title="Reach" />
-      <p className="yl-set__hint">
-        Keep {PRODUCT_NAME} open. Your phone cannot reach a sleeping computer. {PRODUCT_NAME}{' '}
-        prevents idle sleep while an agent works.{' '}
-        {!WINDOWS && 'If the firewall asks, allow incoming connections for Syntax.'}
-        {WINDOWS && ` Allow ${PRODUCT_NAME} through Windows Firewall.`}
-      </p>
-      <div className="yl-set__sheet">
+      <Heading title="Where it works" />
+      <Gliding className="yl-set__sheet" of={away ? 'away' : ''}>
         <div className="yl-set__card">
-          <div className="f-phone-reach" data-big="">
-            <Sign>
-              <GlobeIcon />
-            </Sign>
-            <span className="yl-set__words">
-              <span className="yl-set__label">
-                {phone.listening
-                  ? `Listening on port ${phone.port}`
-                  : phone.enabled
-                    ? 'Not listening'
-                    : 'Phone access is off'}
-              </span>
-              <span className="yl-set__about">
-                Use the same Wi-Fi. Away from home, use Tailscale on both devices.
-              </span>
+          <SettingRow
+            icon={<HouseIcon />}
+            label="At home"
+            info={
+              home
+                ? 'While your iPhone is on the same Wi-Fi as this computer'
+                : 'Connect this computer to your Wi-Fi'
+            }
+          >
+            <span className="f-phone-ready" role="status">
+              {home ? 'Ready' : 'No network'}
             </span>
-            {phone.listening && (
-              <span className="f-phone-hosts">
-                {localName && (
-                  <span className="f-phone-host">
-                    <span>{KIND.hostname}</span>
-                    <code>{localName}</code>
-                  </span>
-                )}
-                {(['lan', 'tailscale'] as const).map((kind) => (
-                  <span key={kind} className="f-phone-host">
-                    <span>{KIND[kind]}</span>
-                    <code>
-                      {phone.addresses
-                        .filter((address) => address.kind === kind)
-                        .map(({ host }) => host)
-                        .join(', ') || 'None found'}
-                    </code>
-                  </span>
-                ))}
+          </SettingRow>
+          {away ? (
+            <SettingRow
+              icon={<GlobeIcon />}
+              label="Away from home"
+              info="Through Tailscale, by itself. Your iPhone needs it too, with the same account"
+            >
+              <span className="f-phone-ready" role="status">
+                Ready
               </span>
-            )}
-          </div>
+            </SettingRow>
+          ) : (
+            <GoRow
+              icon={<GlobeIcon />}
+              label="Away from home"
+              about="Get Tailscale on this computer and your iPhone, and sign in to the same account on both"
+              name="Get Tailscale, to use your chats away from home"
+              out
+              onClick={() => openLink(TAILSCALE)}
+            />
+          )}
         </div>
-      </div>
+      </Gliding>
+      <p className="yl-set__hint yl-set__hint--after">
+        Leave {PRODUCT_NAME} open and this computer awake. While an agent works, it stays awake by
+        itself.
+      </p>
     </>
   )
 }
@@ -228,12 +224,8 @@ function Phones({ phone }: { phone: PhoneState }) {
             : !phone.pairing && (
                 <SettingRow
                   icon={<HandsetIcon />}
-                  label="Pair your iPhone"
-                  info={
-                    phone.enabled
-                      ? `Scan a code with ${PRODUCT_NAME} on it, and your chats are there`
-                      : 'Turns on phone access and shows a code to scan'
-                  }
+                  label="Use your chats on your iPhone"
+                  info={`Scan a code once with ${PRODUCT_NAME} on your iPhone. That’s all`}
                 >
                   {!making && news && (
                     <span className="yl-set__about" role="status" key={news}>
@@ -353,7 +345,7 @@ function PhoneRow({
                 ? device.path === 'tailscale'
                   ? 'Connected · Tailscale'
                   : device.path === 'lan'
-                    ? 'Connected · Local network'
+                    ? 'Connected · Wi-Fi'
                     : 'Connected'
                 : lastSeen(device.lastSeenAt, now)}
             </span>
@@ -483,11 +475,18 @@ function Code({
         <path className="f-phone-qr__ink" d={qr.d} />
       </svg>
       <div className="f-phone-words">
-        <p className="yl-ghsign__lead">Open Syntax on your iPhone and tap Scan Code</p>
-        <p className="f-phone-about">
-          Pair with <b>{serverName}</b>. Or choose Copy link and paste it under Other Ways on your
-          iPhone with Universal Clipboard. Keep the code and link private.
-        </p>
+        <p className="yl-ghsign__lead">Connect your iPhone to {serverName}</p>
+        <ol className="f-phone-steps">
+          <li>Open {PRODUCT_NAME} on your iPhone</li>
+          <li>Tap Scan Code</li>
+          <li>Point the camera at this code</li>
+        </ol>
+        {(WINDOWS || MAC) && (
+          <p className="f-phone-about">
+            If {WINDOWS ? 'Windows' : 'your Mac'} asks whether {PRODUCT_NAME} may use the network,
+            choose Allow.
+          </p>
+        )}
         <div className="yl-ghsign__acts">
           <button className="yl-np__btn" data-ink="" disabled={cancelling} onClick={copyLink}>
             <CopyIcon size={14} />
@@ -506,6 +505,10 @@ function Code({
           <span>
             Expires in <span className="f-phone-left">{timeLeft(pairing.expiresAt, now)}</span>
           </span>
+        </p>
+        <p className="f-phone-about">
+          No camera? Copy the link and paste it on your iPhone, under Other Ways. Keep both to
+          yourself.
         </p>
         {copy === 'failed' && (
           <p className="f-phone-issue" data-alone="" role="alert">

@@ -1,5 +1,5 @@
 const platform = window.yolren?.platform ?? (navigator.userAgent.includes('Mac') ? 'darwin' : 'web')
-const MAC = platform === 'darwin'
+export const MAC = platform === 'darwin'
 export const WINDOWS = platform === 'win32'
 
 export const REVEAL = MAC

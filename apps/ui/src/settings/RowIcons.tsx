@@ -198,6 +198,13 @@ export const HandsetIcon = () => (
   </Solid>
 )
 
+/** At home: the house, its door cut out. */
+export const HouseIcon = () => (
+  <Solid cut={<path d="M8 14v-3.4" strokeWidth="2.4" strokeLinecap="butt" />}>
+    <path d="M7 1.9a1.6 1.6 0 0 1 2 0l4.6 3.7c.4.3.6.8.6 1.3v5.3a2 2 0 0 1-2 2H3.8a2 2 0 0 1-2-2V6.9c0-.5.2-1 .6-1.3L7 1.9Z" />
+  </Solid>
+)
+
 /** What stands over New chat: its large words. */
 export const HeadlineIcon = () => (
   <Solid cut={<path d="M4.8 5.6V5h6.4v.6M8 5v6M6.7 11h2.6" strokeWidth="1.4" />}>

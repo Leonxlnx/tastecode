@@ -168,6 +168,8 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   phone: [
     { label: 'Use your chats on your iPhone', words: 'phone access mobile remote pair qr' },
     { label: 'Pair a phone', words: 'code iphone connect' },
+    { label: 'At home', words: 'wifi network reach' },
+    { label: 'Away from home', words: 'tailscale travel outside internet reach' },
     { label: 'Paired phones', words: 'devices remove' },
   ],
   devices: [
