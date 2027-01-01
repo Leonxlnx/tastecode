@@ -223,7 +223,8 @@ export class FleetService {
       shares: this.#db.shares,
       workflows: this.#db.workflows,
       jobs: this.#db.runs.flatMap((run) => run.steps.map((s) => ({ ...s.job }))),
-      ...(this.#fault ? { error: this.#fault } : {}),
+      // Hosting that could not come back at the start may have since.
+      ...(this.#fault && !(auto && addresses.length > 0) ? { error: this.#fault } : {}),
     }
   }
   #peer(id: string, direction: Peer['direction']) {

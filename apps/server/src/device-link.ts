@@ -321,23 +321,26 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
   }
 
   /** Listens wherever this device can be reached, and goes along as its networks change. */
-  async function startAuto(port: number): Promise<void> {
+  async function startAuto(port: number, resuming = false): Promise<void> {
     // A key that cannot be read should fail here, also with no network yet.
     identity()
     // Somebody who already has this device's port would look for it in vain on another.
     const ports =
       state.peers.some(({ direction }) => direction === 'incoming') || port === 0
         ? [port]
-        : [port, port + 1, port + 2, port + 3]
+        : [port, port + 1, port + 2, port + 3].filter((one) => one <= 65_535)
+    let failure: unknown
     for (const [index, candidate] of ports.entries()) {
       try {
         await hold(ownAddresses(), candidate)
         break
       } catch (error) {
-        if (index === ports.length - 1) throw error
+        if (index < ports.length - 1) continue
+        if (!resuming) throw error
+        failure = error
       }
     }
-    save(port, true)
+    if (!failure) save(port, true)
     openInvite = undefined
     clearInterval(watch)
     let checking = false
@@ -348,6 +351,8 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
     }, ADDRESS_CHECK_MS)
     watch.unref()
     options.onChange()
+    // Left on, so it goes on trying, as while the app it was updated from is still closing.
+    if (failure) throw failure
   }
 
   /** An address that came is listened on; one that went is let go. */
@@ -563,7 +568,7 @@ export function createDeviceLink(options: DeviceLinkOptions): DeviceLink {
       exclusive(async () => {
         requireOpen()
         if (!state.enabled || watch || listeners.length > 0) return
-        if (state.auto) await startAuto(state.port)
+        if (state.auto) await startAuto(state.port, true)
         else await start(state.address, state.port)
       }),
 

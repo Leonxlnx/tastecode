@@ -456,6 +456,23 @@ describe('a device on every address it has', () => {
     expect(again.link.status().auto).toBeUndefined()
   })
 
+  it('comes back by itself once the port it is known at is free again', async () => {
+    const pc = roaming([WIFI])
+    await pc.link.listen('auto', 0)
+    const { port } = pc.link.status()
+    await device('Studio Mac').link.pair(pc.link.invite())
+    await pc.link.close()
+    const other = device('The app it was updated from')
+    await other.link.listen(WIFI, port)
+
+    const again = roaming([WIFI], { disk: pc.disk })
+    await expect(again.link.resume()).rejects.toThrow(/already in use/i)
+    expect(again.link.status()).toMatchObject({ enabled: true, auto: true, addresses: [] })
+    await other.link.close()
+    await again.move([WIFI])
+    expect(again.link.status().port).toBe(port)
+  })
+
   it('goes from one address to all and back on the same port', async () => {
     const pc = roaming([WIFI, TAILNET])
     await pc.link.listen(WIFI, 0)
