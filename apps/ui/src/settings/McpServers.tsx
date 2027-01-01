@@ -17,6 +17,8 @@ import type { AgentMcpAction, AgentMcpServer, AgentMcpState } from '@yolren/cont
 import { AgentPicker } from '../features/mcp/AgentPicker'
 import { SharedWith, useToolsOf } from '../features/mcp/ToolsOf'
 import { fromText, removeText, setText } from '../features/mcp/origin'
+import { KnownOnes, knownLeft } from '../features/mcp/known'
+import { addressIn } from '../engine/mcp/words'
 import {
   addServer,
   type McpDone,
@@ -46,6 +48,8 @@ import '../styles/features/mcp.css'
 import { possessive } from '../possessive'
 
 const NONE: AgentMcpServer[] = []
+/** As many of a server's tools as its row lists at first. */
+const TOOLS = 8
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
 
@@ -89,6 +93,7 @@ function ServerRow({
   const [open, setOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [again, setAgain] = useState(false)
+  const [allTools, setAllTools] = useState(false)
   const [busy, setBusy] = useState<AgentMcpAction | null>(null)
   const [error, setError] = useState('')
   const [said, setSaid] = useState('')
@@ -98,6 +103,8 @@ function ServerRow({
   const waiting = signIn?.state === 'waiting'
   const end = stateOf(server, waiting)
   const ours = server.from === 'tastecode'
+  // One line for a single tool would only hide it.
+  const whole = allTools || server.tools.length <= TOOLS + 1
 
   const run = async (action: AgentMcpAction, after?: (done: McpDone) => string) => {
     setBusy(action)
@@ -232,7 +239,7 @@ function ServerRow({
             </p>
             {open && server.tools.length > 0 && (
               <ul className="f-mcp-tools" aria-label={`${possessive(server.name)} tools`}>
-                {server.tools.map((tool) => (
+                {(whole ? server.tools : server.tools.slice(0, TOOLS)).map((tool) => (
                   <li key={tool.name} className="f-mcp-tool">
                     <span className="f-mcp-tool__name">{tool.name}</span>
                     {tool.description && (
@@ -240,6 +247,13 @@ function ServerRow({
                     )}
                   </li>
                 ))}
+                {!whole && (
+                  <li>
+                    <button className="f-mcp-more" onClick={() => setAllTools(true)}>
+                      {plural(server.tools.length - TOOLS, 'more tool')}
+                    </button>
+                  </li>
+                )}
               </ul>
             )}
             {(server.resources > 0 || server.templates > 0) && (
@@ -370,27 +384,28 @@ function AddServer({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEscapeCloses(adding, () => setAdding(false))
-  const nameOk = /^[\w.-]{1,64}$/.test(form.name.trim())
-  // "My tools" only left Add gray, and nothing said why.
-  const wrong = nameOk
-    ? ''
-    : form.name.trim().length > 64
-      ? 'This name is too long.'
-      : form.name.trim()
-        ? 'The name can’t have spaces or special characters. A dash works, like my-tools.'
-        : ''
+  const name = form.name.trim()
+  const nameOk = /[\p{L}\p{N}]/u.test(name) && name.length <= 64
+  // Add only stayed gray, and nothing said why.
+  const wrong =
+    !name || nameOk
+      ? ''
+      : name.length > 64
+        ? 'This name is too long.'
+        : 'The name needs a letter or a number.'
   // What looks like an address is one; anything else is a command on this computer.
   const target = form.target.trim()
-  const kind = /^https?:\/\//i.test(target) ? 'http' : 'stdio'
-  const targetOk = kind === 'http' ? /^https?:\/\/\S+$/i.test(target) : target !== ''
+  const kind = addressIn(target) ? 'http' : 'stdio'
+  const targetOk = kind === 'http' ? !/\s/.test(target) : target !== ''
+  const known = knownLeft(state.servers)
   const add = async () => {
     setBusy(true)
     setError('')
-    const done = await addServer(state.agent, state.cwd, form.name.trim(), kind, form.target)
+    const done = await addServer(state.agent, state.cwd, name, kind, form.target)
     setBusy(false)
     if (!done.ok) return setError(done.error ?? 'It couldn’t be added.')
     setAdding(false)
-    onDone(`Added ${form.name.trim()}. ${applies(done.applies)}`)
+    onDone(`Added ${name}. ${applies(done.applies)}`)
     setForm({ name: '', target: '' })
   }
   return (
@@ -414,7 +429,7 @@ function AddServer({
       >
         <Title
           value={form.name}
-          placeholder="Name, like github"
+          placeholder="Name, like Notion"
           need
           focus
           error={wrong}
@@ -427,6 +442,11 @@ function AddServer({
           placeholder="https://mcp.example.com/mcp"
           onChange={(value) => setForm({ ...form, target: value })}
         />
+        <Fold>
+          {known.length > 0 && !name && !target && (
+            <KnownOnes of={known} onPick={(one) => setForm(one)} />
+          )}
+        </Fold>
       </Form>
     </AddRow>
   )

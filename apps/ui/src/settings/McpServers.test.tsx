@@ -58,6 +58,20 @@ const state = (
     servers: [],
   }) as unknown as AgentMcpState
 
+const one = (name: string, more: object) =>
+  ({
+    id: name,
+    name,
+    from: 'agent',
+    on: true,
+    state: 'ready',
+    tools: [],
+    resources: 0,
+    templates: 0,
+    can: {},
+    ...more,
+  }) as unknown as AgentMcpState['servers'][number]
+
 let root: Root
 let page: HTMLElement
 beforeEach(() => {
@@ -109,18 +123,6 @@ describe('Settings › Connections: an agent without MCP', () => {
   })
 
   it('shows whose a connection is, by its address, and what goes on with it in its place', () => {
-    const one = (name: string, more: object) => ({
-      id: name,
-      name,
-      from: 'agent',
-      on: true,
-      state: 'ready',
-      tools: [],
-      resources: 0,
-      templates: 0,
-      can: {},
-      ...more,
-    })
     shown.state = {
       ...state('claude-code', 'Claude Code', { listed: true, add: true, hide: false }),
       servers: [
@@ -261,13 +263,53 @@ describe('Settings › Connections: adding one', () => {
 
   it('says why a name can’t be used, not only a gray Add', async () => {
     open()
-    await type('Name', 'My tools')
+    await type('Name', '!!')
     await type('Address or command', 'https://mcp.example.com/mcp')
     const add = page.querySelector<HTMLButtonElement>('form [type="submit"]')!
     expect(add.disabled).toBe(true)
-    expect(page.querySelector('[role="alert"]')!.textContent).toContain('can’t have spaces')
-    await type('Name', 'my-tools')
+    expect(page.querySelector('[role="alert"]')!.textContent).toBe(
+      'The name needs a letter or a number.',
+    )
+    // Several words are a name as any other (engine/mcp/words.ts makes its id).
+    await type('Name', 'My tools')
     expect(add.disabled).toBe(false)
+  })
+
+  it('fills in a known one, and offers none that is there already', async () => {
+    shown.state = {
+      ...state('codex', 'Codex', { listed: true, add: true, hide: false }),
+      servers: [one('linear', { kind: 'http', detail: 'mcp.linear.app' })],
+    }
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    act(() => page.querySelector<HTMLElement>('.yl-set__add')!.click())
+    const known = () => [...page.querySelectorAll<HTMLElement>('.f-mcp-known__one')]
+    expect(known().map((button) => button.textContent)).not.toContain('Linear')
+    act(() =>
+      known()
+        .find((button) => button.textContent === 'Notion')!
+        .click(),
+    )
+    const value = (label: string) => fieldIn(page, label).value
+    expect([value('Name'), value('Address or command')]).toEqual([
+      'Notion',
+      'https://mcp.notion.com/mcp',
+    ])
+    expect(page.querySelector<HTMLButtonElement>('form [type="submit"]')!.disabled).toBe(false)
+  })
+
+  it('lists the first of many tools, and the rest when asked', () => {
+    const tools = Array.from({ length: 40 }, (_, at) => ({ name: `tool_${at}` }))
+    shown.state = {
+      ...state('codex', 'Codex', { listed: true, add: true, hide: false }),
+      servers: [one('many', { tools })],
+    }
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    act(() => page.querySelector<HTMLElement>('.yl-set__row')!.click())
+    expect(page.querySelectorAll('.f-mcp-tool')).toHaveLength(8)
+    const more = page.querySelector<HTMLElement>('.f-mcp-more')!
+    expect(more.textContent).toBe('32 more tools')
+    act(() => more.click())
+    expect(page.querySelectorAll('.f-mcp-tool')).toHaveLength(40)
   })
 
   it('brings its form into view: it opens at the end of a long list', () => {
