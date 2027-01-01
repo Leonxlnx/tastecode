@@ -99,7 +99,9 @@
   opacity: 1;
 }
 
-.yl-chats__list[data-dragging] .f-where__chevron {
+/* Not where a press there is the row's own (several are chosen), and not for a row held. */
+.yl-chats[data-choosing] .f-where .f-where__chevron,
+.yl-chats__list[data-dragging] .f-where .f-where__chevron {
   opacity: 0;
 }
 

@@ -181,6 +181,19 @@ it('leads to the project’s own menu, and renames it where it was pressed', asy
   expect(document.activeElement).toBe(line('mid'))
 })
 
+it('chooses among the project’s chats from there, wherever they stand', async () => {
+  const more = Array.from({ length: 12 }, (_, i) => chat('abcdefghijkl'[i]!, '/shop', 10 + i))
+  await show([...WORK, ...more], 'activity', [place('/shop'), place('/api')])
+  await press(line('old')!)
+  await pick('Project options')
+  await pick('Select chats')
+  expect(all('.yl-crow[data-chosen]')).toHaveLength(0)
+  await press(all('.f-choose__word').find((one) => one.textContent === 'All')!)
+  // Those behind Show more too, and none of another project or put away.
+  expect(all('.yl-crow[data-chosen]')).toHaveLength(3 + more.length)
+  expect(row('other').dataset['chosen']).toBeUndefined()
+})
+
 it('is part of its row while several chats are chosen', async () => {
   await show(WORK, 'list')
   await press(line('mid')!, { ctrlKey: true })
