@@ -10,7 +10,9 @@ import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { methods, PhonePairingPayloadSchema, type PhoneAccessStatus } from '@harness/contracts'
+import { createDeviceLink, DEFAULT_DEVICE_PORT } from './device-link.js'
 import {
+  DEFAULT_PHONE_PORT,
   isReachableAddress,
   PHONE_ACCESS_UNAVAILABLE,
   PHONE_METHODS,
@@ -331,6 +333,37 @@ describe('phone access', () => {
       again.access.removeDevice(again.access.status().devices[0]!.id)
       await again.access.setEnabled(false)
       expect(await again.access.setEnabled(true)).toMatchObject({ listening: true, port })
+    })
+
+    it('tries none of those that linked computers use', async () => {
+      const tried: number[] = []
+      // Every port is taken, and none is really opened.
+      vi.spyOn(Server.prototype, 'listen').mockImplementation(function (
+        this: Server,
+        port?: unknown,
+      ) {
+        tried.push(Number(port))
+        const taken = Object.assign(new Error('taken'), { code: 'EADDRINUSE' })
+        queueMicrotask(() => this.emit('error', taken))
+        return this
+      })
+      await harness({ port: DEFAULT_PHONE_PORT }).access.setEnabled(true)
+      const forPhones = tried.splice(0)
+      const devices = createDeviceLink({
+        read: () => undefined,
+        write: () => undefined,
+        keys: { get: () => undefined, set: () => undefined },
+        label: 'Studio Mac',
+        onRequest: async () => undefined,
+        onChange: () => undefined,
+        addresses: () => ['127.0.0.1'],
+      })
+      await expect(devices.listen('auto', DEFAULT_DEVICE_PORT)).rejects.toThrow(/in use/)
+      await devices.close()
+      expect(forPhones[0]).toBe(DEFAULT_PHONE_PORT)
+      expect(forPhones.length).toBeGreaterThan(1)
+      expect(tried.length).toBeGreaterThan(1)
+      expect(forPhones.filter((port) => tried.includes(port))).toEqual([])
     })
 
     it('waits for the one its phones know, and comes back by itself', async () => {

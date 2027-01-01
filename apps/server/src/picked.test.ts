@@ -37,6 +37,17 @@ describe('pickedNames', () => {
 
   it('leaves prices, paths, addresses and files alone', () => {
     expect(names('$10 a month, $HOME/bin, a@b.com, @src/index.ts @a\\b')).toEqual([])
+    expect(names('$10.50, $5k, ($2.5M) or $1bn: $10-15.')).toEqual([])
+  })
+
+  it('finds a name that begins with a digit', () => {
+    expect(names('Use $3d-web-experience, $2d-games. Or $"3d scenes" and @1password')).toEqual([
+      '$3d-web-experience',
+      '$2d-games.',
+      '$3d scenes',
+      '@1password',
+    ])
+    expect(names('$3d')).toEqual(['$3d'])
   })
 
   it('leaves a file alone whose path begins like a name', () => {
