@@ -956,6 +956,23 @@ and unsupported per-server working directories before persistence or process sta
 does not advertise live inventory, reload, or OAuth controls. Removing a project definition
 still restores the inherited configuration on the next start or resume.
 
+**A server can also be added once for every project** (`mcp.saveShared`, `shared-servers.ts`), for
+the agents and accounts it names. Its entry stands in the same file under `projects["*"]["*"]`:
+no project has that path, and a build that does not know it keeps the block as one of a provider
+it does not ship. Nothing is written to a provider's own settings.
+
+- Its id starts with `syntax-`, and no project's server may take such an id. A plain `github` would
+  meet the person's own `github`: Codex joins two entries of one id field by field, and then starts
+  no chat, or sends the person's header to our address.
+- Its key is in the OS credential store under `mcp.shared.<uuid>`, the file has only that name, and
+  no answer has the key. The server itself refuses a key for a provider whose adapter does not
+  declare `keepsKeys`, since any program on the computer can speak to it, and refuses to keep a key
+  when the address changes.
+- A key that is missing leaves out its server, which the chat says in one line. It stops no chat:
+  it would stop those of every project.
+- One with a sign-in names nobody until `mcp.startOAuth` ended well, and then that account.
+- A chat held to its folder gets none, and neither does work sent from another computer.
+
 _Rejected:_ repository-local MCP config (opening an untrusted checkout must not authorize
 command execution; revisit only with an explicit trust gate) · SQLite config (not
 human-readable or hand-editable) · writing project state into each vendor's global config
@@ -2009,3 +2026,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-30 | The build names the browsers its style sheets are for (`build.cssTarget`): what follows scrolling was dropped from every built app.                                                                                                                                                                       |
 | 2026-12-30 | A long Codex session read in parts hands on what it knows of the chat's rows, and sessions Codex compressed are read as the plain ones they were (`compressed-rollout.ts`).                                                                                                                               |
 | 2026-12-30 | An agent behind ACP that cannot load a saved session goes on in a new one with the conversation; the commands it leaves running are told from its processes (`left-running.ts`).                                                                                                                          |
+| 2027-01-01 | An MCP server can be added once for every project, for named agents and accounts, with its key in the OS credential store (`shared-servers.ts`).                                                                                                                                                          |

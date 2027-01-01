@@ -2678,6 +2678,17 @@ export function startServer(
         return {}
       }
 
+      case 'mcp.saveShared': {
+        const p = parseParams(method, params)
+        await orchestrator.saveSharedMcpServer(p.server, p.key)
+        return {}
+      }
+
+      case 'mcp.removeShared': {
+        await orchestrator.removeSharedMcpServer(parseParams(method, params).serverId)
+        return {}
+      }
+
       case 'mcp.reload': {
         const p = parseParams(method, params)
         await orchestrator.reloadMcpServers(p.provider, p.projectPath)

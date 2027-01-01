@@ -56,7 +56,8 @@ export function phoneResult(method: MethodName, value: unknown) {
           displayName: s.displayName ?? (/^[a-zA-Z0-9._-]+$/.test(s.id) ? s.id : 'Server'),
           enabled: s.enabled,
           scope: s.scope,
-          httpEditable: s.scope === 'project' && s.transport?.type === 'http',
+          // One for every project is changed on the computer.
+          httpEditable: s.scope === 'project' && !s.shared && s.transport?.type === 'http',
           configuredHeaders:
             s.transport?.type === 'http'
               ? Object.keys(s.transport.headers ?? {}).length

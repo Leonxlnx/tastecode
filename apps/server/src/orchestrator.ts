@@ -169,6 +169,9 @@ import type {
   McpCapabilities,
   McpServer,
   McpServerConfig,
+  McpAudience,
+  McpKey,
+  SharedMcpServer,
   Model,
   PanicStopResult,
   ParamsOf,
@@ -211,6 +214,12 @@ import {
 } from './diff-review.js'
 import { markSeen, readSeen, seenPatch } from './seen-changes.js'
 import { McpConfigStore } from './mcp-config.js'
+import {
+  assertNotShared,
+  isSharedMcpId,
+  SharedMcpServers,
+  type KeyVault,
+} from './shared-servers.js'
 import { OWN_BROWSER_SERVER_IDS } from './own-browser.js'
 import { readCredential } from './credentials.js'
 import { CustomHarnessStore } from './custom-harnesses.js'
@@ -1187,6 +1196,9 @@ export class Orchestrator {
   #sidebarStatusRevision = 0
   #sidebarStatusChanges: Array<{ revision: number; threadId: string }> = []
   #mcpConfig: McpConfigStore
+  #sharedMcp: SharedMcpServers
+  /** The servers for every project a chat's agent started without, until the chat was told. */
+  #startedWithout = new Map<string, { line: string; told: boolean }>()
   /**
    * Servers removed here, by provider and project, that a running chat may still hold until
    * it resumes (`listMcpServers`). Kept only while some chat still reports one.
@@ -1322,6 +1334,8 @@ export class Orchestrator {
       ownBrowser?: OwnBrowserBridge
       customHarnesses?: CustomHarnessStore
       readCredential?: (reference: string) => string
+      /** Where the keys of the servers for every project are kept; absent, the system's key store. */
+      sharedMcpKeys?: KeyVault
       voiceTranscriber?: VoiceTranscriber
       onTerminalOutput?: (terminalId: string, data: string, outputOffset: number) => void
       onTerminalClosing?: (terminalId: string) => void
@@ -1601,6 +1615,9 @@ export class Orchestrator {
     this.#onLifecycle = handlers.onLifecycle ?? (() => {})
     this.#onLifecycleScheduleChanged = handlers.onLifecycleScheduleChanged ?? (() => {})
     this.#mcpConfig = handlers.mcpConfig ?? new McpConfigStore()
+    this.#sharedMcp = new SharedMcpServers(this.#mcpConfig, handlers.sharedMcpKeys, (line) =>
+      this.#onLog(line),
+    )
     this.#simulatorAgent = handlers.simulatorAgent
     this.#ownBrowser = handlers.ownBrowser
     this.#customHarnesses = handlers.customHarnesses ?? new CustomHarnessStore()
@@ -2317,9 +2334,12 @@ export class Orchestrator {
       this.#ownBrowser !== undefined &&
       OWN_BROWSER_SERVER_IDS.has(id) &&
       !this.#mcpConfig.list(provider, projectPath).some((config) => config.id === id)
+    const shared = this.#sharedMcp.of(provider, accountId)
     const inherited = inventory.servers.filter(
       (server) =>
         server.id !== AGENT_TOOLS_SERVER_ID &&
+        // One for every project that was taken away, and that a running chat still holds.
+        (!isSharedMcpId(server.id) || shared.some((entry) => entry.id === server.id)) &&
         !(server.origin === undefined && (removed?.has(server.id) || ownBrowser(server.id))),
     )
     if (removed && !inventory.loading) {
@@ -2329,18 +2349,19 @@ export class Orchestrator {
       if (removed.size === 0) this.#removedMcp.delete(removedKey)
     }
     const servers = new Map(inherited.map((server) => [server.id, server]))
-    for (const config of this.#mcpConfig.list(provider, projectPath)) {
+    const unseen = (id: string, enabled: boolean): McpServer => ({
+      id,
+      scope: 'project',
+      enabled,
+      auth: { status: 'not_required' },
+      startup: { state: 'stopped' },
+      tools: [],
+      resources: [],
+      resourceTemplates: [],
+    })
+    for (const config of this.#projectMcpServers(provider, projectPath)) {
       const current = servers.get(config.id)
-      const base: McpServer = current ?? {
-        id: config.id,
-        scope: 'project',
-        enabled: config.enabled,
-        auth: { status: 'not_required' },
-        startup: { state: 'stopped' },
-        tools: [],
-        resources: [],
-        resourceTemplates: [],
-      }
+      const base = current ?? unseen(config.id, config.enabled)
       // TasteCode's entry decides it here, wherever the provider would load it from. One of
       // the provider's own that is only turned off here keeps where it comes from, so it reads
       // as the provider's server turned off, not as one added here.
@@ -2353,6 +2374,22 @@ export class Orchestrator {
         ...(config.enabled ? {} : { startup: { state: 'stopped' as const } }),
         ...(config.transport ? { transport: config.transport, added: true } : {}),
         ...(config.displayName ? { displayName: config.displayName } : {}),
+      })
+    }
+    for (const entry of shared) {
+      const { origin: _origin, ...current } =
+        servers.get(entry.id) ?? unseen(entry.id, entry.enabled)
+      const lacksKey = this.#sharedMcp.lacksKey(entry)
+      servers.set(entry.id, {
+        ...current,
+        scope: 'project',
+        enabled: entry.enabled,
+        added: true,
+        shared: true,
+        transport: entry.transport,
+        ...(entry.displayName ? { displayName: entry.displayName } : {}),
+        ...(entry.enabled && !lacksKey ? {} : { startup: { state: 'stopped' } }),
+        ...(lacksKey ? { auth: { status: 'sign_in_required', method: 'bearer' } } : {}),
       })
     }
     if (this.#simulatorAgent) servers.delete(this.#simulatorAgent.serverId)
@@ -2592,9 +2629,15 @@ export class Orchestrator {
     }
   }
 
+  /** The servers added in this project alone. An id of those for every project counts only there. */
+  #projectMcpServers(provider: ProviderId, projectPath: string): McpServerConfig[] {
+    return this.#mcpConfig.list(provider, projectPath).filter((server) => !isSharedMcpId(server.id))
+  }
+
   addMcpServer(provider: ProviderId, projectPath: string, server: McpServerConfig): void {
     this.#requireMcpManagement(provider)
     assertUserMcpServerId(server.id)
+    assertNotShared(server)
     this.#controls.forProvider(provider).validateMcpServer?.(server)
     this.#mcpConfig.add(provider, projectPath, server)
     this.#removedMcp.get(`${provider}\0${projectPath}`)?.delete(server.id)
@@ -2604,6 +2647,7 @@ export class Orchestrator {
   updateMcpServer(provider: ProviderId, projectPath: string, server: McpServerConfig): void {
     this.#requireMcpManagement(provider)
     assertUserMcpServerId(server.id)
+    assertNotShared(server)
     // One added here that is switched off is only kept: no provider has to be able to hide it.
     if (server.enabled || !server.transport)
       this.#controls.forProvider(provider).validateMcpServer?.(server)
@@ -2613,6 +2657,7 @@ export class Orchestrator {
 
   removeMcpServer(provider: ProviderId, projectPath: string, serverId: string): void {
     this.#requireMcpManagement(provider)
+    assertNotShared({ id: serverId })
     const removed = this.#mcpConfig
       .list(provider, projectPath)
       .some((server) => server.id === serverId)
@@ -2632,6 +2677,49 @@ export class Orchestrator {
       scope.controls.projectMcpConfigChanged(provider, projectPath)
   }
 
+  /** Adds a server for every project, or replaces what it runs (`mcp.saveShared`). */
+  async saveSharedMcpServer(server: SharedMcpServer, key?: McpKey): Promise<void> {
+    for (const { provider, accountId } of server.for) {
+      this.#requireMcpManagement(provider)
+      // An account that is gone is refused here.
+      existingAccountHome(this.#accounts, provider, accountId)
+      const { id, transport } = server
+      this.#controls.forProvider(provider).validateMcpServer?.({ id, enabled: true, transport })
+    }
+    const changed = this.#sharedMcp.save(
+      server,
+      key,
+      (provider) => this.#controls.forProvider(provider).keepsMcpKeys,
+    )
+    await this.#sharedMcpChanged(changed)
+  }
+
+  async removeSharedMcpServer(serverId: string): Promise<void> {
+    await this.#sharedMcpChanged(this.#sharedMcp.remove(serverId))
+  }
+
+  /** The running chats of these agents and accounts follow once idle, in whatever project they are. */
+  async #sharedMcpChanged(audience: readonly McpAudience[]): Promise<void> {
+    await Promise.all(
+      [...new Set(audience.map((one) => one.provider))].flatMap((provider) => {
+        for (const scope of this.#everyScope(provider))
+          scope.controls.projectMcpConfigChanged(provider)
+        const concerns = ({ thread }: AttachedThreadRuntime) =>
+          audience.some(
+            (one) =>
+              one.provider === provider &&
+              (one.accountId === undefined || this.#onAccount(thread, one.accountId)),
+          )
+        const projects = [...(this.#runtimeThreadIdsByProject.get(provider)?.keys() ?? [])]
+        return projects.map((projectPath) =>
+          this.#takeUpMcpServers(provider, projectPath, concerns).catch((error: unknown) =>
+            this.#onLog(`[connections] ${errorMessage(error)}`),
+          ),
+        )
+      }),
+    )
+  }
+
   async reloadMcpServers(provider: ProviderId, projectPath: string): Promise<void> {
     this.#requireMcpManagement(provider)
     if (!PROVIDER_CAPABILITIES[provider].inheritedMcp) {
@@ -2640,19 +2728,33 @@ export class Orchestrator {
     await this.#takeUpMcpServers(provider, projectPath)
   }
 
-  /** A project's running chats load the servers they would start with now: in place, or resumed. */
-  async #takeUpMcpServers(provider: ProviderId, projectPath: string): Promise<void> {
+  /**
+   * A project's running chats load the servers they would start with now: in place, or resumed.
+   * With `concerns`, only those it names; a chat held to its folder has none to take up then.
+   */
+  async #takeUpMcpServers(
+    provider: ProviderId,
+    projectPath: string,
+    concerns?: (entry: AttachedThreadRuntime) => boolean,
+  ): Promise<void> {
     const active = new Map<string, AttachedThreadRuntime>()
     for (const threadId of this.#runtimeThreadIdsByProject.get(provider)?.get(projectPath) ?? []) {
       const entry = this.#threads.get(threadId)
-      if (entry) active.set(threadId, entry)
+      if (!entry || (concerns && (this.#confinedThreads.has(threadId) || !concerns(entry))))
+        continue
+      active.set(threadId, entry)
     }
     // A runtime that starts from here reads the saved servers.
     if (active.size === 0) return
     const results = await Promise.allSettled(
       [...active].map(async ([threadId, entry]) => {
         if (entry.session.reloadMcpServers) {
-          const options = this.#mcpRuntimeOptions(provider, projectPath, threadId)
+          const options = this.#mcpRuntimeOptions(
+            provider,
+            projectPath,
+            entry.thread.accountId,
+            threadId,
+          )
           // A chat with agent tools keeps them through a reload.
           const own = this.#agentToolGrants.has(threadId)
             ? (await this.#agentToolsOptions(provider, threadId, options)).options
@@ -2690,6 +2792,8 @@ export class Orchestrator {
     accountId?: AccountId,
   ): Promise<{ loginId: string; authUrl: string }> {
     this.#requireMcpManagement(provider)
+    if (isSharedMcpId(serverId))
+      return this.#startSharedMcpOAuth(provider, projectPath, serverId, accountId)
     const active = this.#findProjectRuntime(
       provider,
       projectPath,
@@ -2735,6 +2839,45 @@ export class Orchestrator {
       pending.starting -= 1
       this.#settleMcpOAuth(threadId, pending)
     }
+  }
+
+  /**
+   * Signs an account in to a server for every project, in a process of its own: until that ended
+   * well no chat is told of the server, so none could sign in to it. Then the account's chats
+   * get it, in every project.
+   */
+  async #startSharedMcpOAuth(
+    provider: ProviderId,
+    projectPath: string,
+    serverId: string,
+    accountId: AccountId | undefined,
+  ): Promise<{ loginId: string; authUrl: string }> {
+    const server = this.#sharedMcp.get(serverId)
+    if (!server) throw new Error('This connection is not there any more.')
+    const control = this.#scope(provider, accountId).controls.forProvider(provider)
+    if (!control.startMcpOAuth)
+      throw new Error(`${PROVIDER_NAMES[provider]} cannot sign in to a connection from here yet.`)
+    const audience = { provider, accountId: accountId ?? DEFAULT_ACCOUNT_ID }
+    return control.startMcpOAuth(projectPath, serverId, (result) => {
+      let ended = result
+      try {
+        if (result.success && !this.#sharedMcp.admit(server, audience))
+          ended = {
+            ...result,
+            success: false,
+            error: 'This connection was changed or removed meanwhile.',
+          }
+      } catch (error) {
+        ended = { ...result, success: false, error: errorMessage(error) }
+      }
+      const account = this.#pushAccount(accountId)
+      this.#onMcpOAuth(provider, projectPath, ended, account)
+      if (!ended.success) return
+      // A sign-in can end after its account was removed: then no list of it is left to renew.
+      this.#threadScope({ provider, accountId })?.controls.providerMcpChanged(provider, projectPath)
+      void this.#sharedMcpChanged([audience])
+      this.#onMcpChanged(provider, projectPath, account)
+    })
   }
 
   #finishMcpOAuth(threadId: string, loginId: string): void {
@@ -2977,7 +3120,13 @@ export class Orchestrator {
       throw new Error(`provider "${provider}" cannot manage MCP servers yet`)
   }
 
-  #mcpRuntimeOptions(provider: ProviderId, projectPath: string, threadId?: string): StartOptions {
+  /** `accountId` is the account the chat runs as: a server for every project names whose chats get it. */
+  #mcpRuntimeOptions(
+    provider: ProviderId,
+    projectPath: string,
+    accountId: AccountId | undefined,
+    threadId?: string,
+  ): StartOptions {
     if (threadId && this.#confinedThreads.has(threadId)) return { mcpServers: [] }
     const canManage = PROVIDER_CAPABILITIES[provider].managedMcp
     const canInjectSimulator = canManage || PROVIDER_CAPABILITIES[provider].agentTools
@@ -2985,9 +3134,9 @@ export class Orchestrator {
     // One added here that is switched off is left out: to a provider `enabled: false` is one of
     // its own to hide, and it may not know this name at all.
     const mcpServers = canManage
-      ? this.#mcpConfig
-          .list(provider, projectPath)
-          .filter((server) => server.enabled || !server.transport)
+      ? this.#projectMcpServers(provider, projectPath).filter(
+          (server) => server.enabled || !server.transport,
+        )
       : []
     const mcpCredentials: Record<string, string> = {}
     for (const server of mcpServers) {
@@ -3002,6 +3151,11 @@ export class Orchestrator {
         }
       }
     }
+    if (canManage) {
+      const shared = this.#sharedMcp.launch(provider, accountId)
+      mcpServers.push(...shared.servers)
+      Object.assign(mcpCredentials, shared.credentials)
+    }
     if (threadId !== undefined) {
       const injected = this.#simulatorFor(threadId)
       if (injected && !mcpServers.some((entry) => entry.id === injected.server.id)) {
@@ -3014,6 +3168,31 @@ export class Orchestrator {
       if (!mcpServers.some((entry) => entry.id === server.id)) mcpServers.push(server)
     if (!canManage && mcpServers.length === 0) return {}
     return { mcpServers, mcpCredentials }
+  }
+
+  /** Keeps which connections an agent just started without, for the chat's next turn to say. */
+  #noteMissingKeys({ id, provider, accountId }: Thread): void {
+    const missing = PROVIDER_CAPABILITIES[provider].managedMcp
+      ? this.#sharedMcp.launch(provider, accountId).withoutKey
+      : []
+    if (missing.length === 0) {
+      this.#startedWithout.delete(id)
+      return
+    }
+    const keys = missing.length === 1 ? 'its key is' : 'their keys are'
+    const line = `Started without ${new Intl.ListFormat('en-GB').format(missing)}: ${keys} no longer on this computer.`
+    // Said once, not each time an agent that was put to rest starts again.
+    if (this.#startedWithout.get(id)?.line !== line)
+      this.#startedWithout.set(id, { line, told: false })
+  }
+
+  #sayMissingKeys(threadId: string, turnId: string): void {
+    const without = this.#startedWithout.get(threadId)
+    if (!without || without.told) return
+    // Neither was given any: one is held to its folder, the other writes to an agent, not a person.
+    if (this.#confinedThreads.has(threadId) || this.#subagentParents.has(threadId)) return
+    without.told = true
+    this.#sayInChat(threadId, without.line, turnId)
   }
 
   /**
@@ -3991,10 +4170,10 @@ export class Orchestrator {
               await this.#agentToolsOptions(
                 target.provider,
                 threadId,
-                this.#mcpRuntimeOptions(target.provider, stored.projectPath, threadId),
+                this.#mcpRuntimeOptions(target.provider, stored.projectPath, accountId, threadId),
               )
             ).options
-          : this.#mcpRuntimeOptions(target.provider, stored.projectPath, threadId)),
+          : this.#mcpRuntimeOptions(target.provider, stored.projectPath, accountId, threadId)),
         ...this.#contextRuntimeOptions(target.provider, target.agent, accountId),
         cancel: off.signal,
       }
@@ -4319,9 +4498,17 @@ export class Orchestrator {
   ): Promise<Thread> {
     const ownTools = !options.ephemeral && !confined
     const simulatorThreadKey = ownTools ? `${provider}-${crypto.randomUUID()}` : undefined
+    const accountId = this.#awayFromSignedOut(
+      provider,
+      options.accountId,
+      // Without one named, the account the user made active. Never one picked by how much room
+      // it has: going round accounts by itself can go against a provider's terms.
+      accountForNewThread(this.#accounts, provider, options.agent, options.accountId),
+      options.agent,
+    )
     const mcp = confined
       ? { mcpServers: [] }
-      : this.#mcpRuntimeOptions(provider, workspacePath, simulatorThreadKey)
+      : this.#mcpRuntimeOptions(provider, workspacePath, accountId, simulatorThreadKey)
     // Awaited only when offered, so other starts keep their timing.
     const agentTools =
       ownTools && this.#offersAgentTools(provider)
@@ -4331,7 +4518,7 @@ export class Orchestrator {
       const thread = await this.#launchThread(
         provider,
         workspacePath,
-        options,
+        { ...options, accountId },
         generation,
         agentTools.options,
         simulatorThreadKey,
@@ -4355,12 +4542,12 @@ export class Orchestrator {
     provider: ProviderId,
     workspacePath: string,
     {
-      accountId: requestedAccount,
+      accountId,
       firstPrompt,
       continueFrom,
       ...options
     }: StartOptions & {
-      accountId?: AccountId | undefined
+      accountId: AccountId
       continueFrom?: string | undefined
       firstPrompt?: string | undefined
     },
@@ -4374,14 +4561,6 @@ export class Orchestrator {
       generation.project.cancelled ||
       options.cancel?.aborted === true
     if (cancelled()) throw new Error('task start cancelled by shutdown or panic stop')
-    const accountId = this.#awayFromSignedOut(
-      provider,
-      requestedAccount,
-      // Without one named, the account the user made active. Never one picked by how much room
-      // it has: going round accounts by itself can go against a provider's terms.
-      accountForNewThread(this.#accounts, provider, options.agent, requestedAccount),
-      options.agent,
-    )
     const signIn = this.#launchSignInWait(provider, options.agent, accountId)
     if (signIn) {
       await signIn
@@ -4652,7 +4831,12 @@ export class Orchestrator {
         person: true,
         threadId: parentThreadId,
       }),
-      ...this.#mcpRuntimeOptions(provider, storedParent.projectPath, parentThreadId),
+      ...this.#mcpRuntimeOptions(
+        provider,
+        storedParent.projectPath,
+        storedParent.accountId,
+        parentThreadId,
+      ),
       ...this.#contextRuntimeOptions(provider, storedParent.agent, storedParent.accountId),
     }
 
@@ -4830,14 +5014,14 @@ export class Orchestrator {
       await this.#endRunningTurn(threadId, entry)
   }
 
-  /** A line of the app's own between turns. */
-  #sayInChat(threadId: string, text: string): void {
+  /** A line of the app's own, between turns unless one is named. */
+  #sayInChat(threadId: string, text: string, turnId = ''): void {
     if (!this.#store.thread(threadId)) return
     this.#record(threadId, {
       type: 'item.completed',
       item: {
         id: `notice-${crypto.randomUUID()}`,
-        turnId: '',
+        turnId,
         type: 'notice',
         status: 'completed',
         text,
@@ -5772,7 +5956,7 @@ export class Orchestrator {
     const accountHome = existingAccountHome(this.#accounts, spec.provider, accountId)
     const runtime = this.#runtimeFor(spec.provider, this.#onLog, accountHome)
     if (!storedParent.worktreePath) this.#assertFolderExists(parentPath)
-    const mcp = this.#mcpRuntimeOptions(spec.provider, storedParent.projectPath)
+    const mcp = this.#mcpRuntimeOptions(spec.provider, storedParent.projectPath, accountId)
     // Awaited only when offered, so other starts keep their timing.
     // A check of a turn gets neither the project's servers nor sub-agents of its own.
     const tools = spec.check
@@ -8376,6 +8560,7 @@ export class Orchestrator {
   forgetDeletedThread(threadId: string): void {
     this.#forgetDeletedTurnPaths(threadId)
     this.#confinedThreads.delete(threadId)
+    this.#startedWithout.delete(threadId)
     this.#reviewUndos.delete(threadId)
     this.#turnUndos.delete(threadId)
     this.#background.forget(threadId)
@@ -11383,6 +11568,7 @@ export class Orchestrator {
           ? this.#mcpRuntimeOptions(
               stored.provider,
               stored.projectPath,
+              stored.accountId,
               stored.ephemeral ? undefined : threadId,
             )
           : (
@@ -11392,6 +11578,7 @@ export class Orchestrator {
                 this.#mcpRuntimeOptions(
                   stored.provider,
                   stored.projectPath,
+                  stored.accountId,
                   stored.ephemeral ? undefined : threadId,
                 ),
                 stored.ownerThreadId !== undefined,
@@ -11527,6 +11714,7 @@ export class Orchestrator {
     if (pendingStart.submission) {
       this.#recordUserSubmission(threadId, turnId, pendingStart.submission)
     }
+    this.#sayMissingKeys(threadId, turnId)
   }
 
   #beginTurnStart(
@@ -11989,6 +12177,7 @@ export class Orchestrator {
     this.#threads.set(thread.id, entry)
     this.#indexThreadRuntime(thread.id, entry)
     this.#touchThreadRuntime(thread.id)
+    this.#noteMissingKeys(thread)
     session.onMcpOAuth?.((result) => {
       if (this.#threads.get(thread.id)?.session !== session) return
       this.#onMcpOAuth(thread.provider, projectPath, result, this.#pushAccount(thread.accountId))

@@ -24,6 +24,7 @@ import {
   isClaudeRuntime,
   validateClaudeMcpServer,
 } from '@harness/adapter-claude-code/capabilities'
+import { CODEX_MCP_CAPABILITIES } from '@harness/adapter-codex/capabilities'
 import { GROK_MCP_CAPABILITIES } from '@harness/adapter-grok/mcp'
 import { OPENCODE_MCP_CAPABILITIES } from '@harness/adapter-opencode/inventory'
 import { accountRead, type AccountIdentity } from './account-identity.js'
@@ -130,6 +131,8 @@ export type McpOAuthStart = (
 
 /** Injectable readers keep auth tests independent of installed CLIs and credentials. */
 export type ProviderServices = {
+  /** What it can do with MCP servers, where no `projectInventory` says it. */
+  mcpCapabilities?: McpCapabilities
   validateMcpServer?: (server: McpServerConfig) => void
   /** Clears a server's stored sign-in with the provider's own tool, without a chat. */
   signOutMcpServer?: (projectPath: string, serverId: string) => Promise<void>
@@ -157,6 +160,8 @@ export type ProviderServices = {
 
 export type ProviderControl = {
   capabilities: ProviderControlCapabilities
+  /** The adapter says that a server's key stays out of reach of the commands the model runs. */
+  keepsMcpKeys: boolean
   validateMcpServer?: (server: McpServerConfig) => void
   signOutMcpServer?: (projectPath: string, serverId: string) => Promise<void>
   removeInheritedMcpServer?: (projectPath: string, serverId: string) => Promise<void>
@@ -491,6 +496,7 @@ const defaultServices = {
   },
   api: {},
   codex: {
+    mcpCapabilities: CODEX_MCP_CAPABILITIES,
     // Codex's slash commands are app-server actions its chats route typed
     // commands to, so the list needs no process.
     listCommands: async () => ({
@@ -783,8 +789,11 @@ export class ProviderControls {
     this.#scheduleIdle()
   }
 
-  /** A chat's last server list includes the project servers TasteCode gave it. */
-  projectMcpConfigChanged(provider: ProviderId, projectPath: string): void {
+  /**
+   * A chat's last server list includes the servers TasteCode gave it. No path: one that is
+   * there for every project changed.
+   */
+  projectMcpConfigChanged(provider: ProviderId, projectPath?: string): void {
     this.#projectInventories.get(provider)?.forgetLiveServers(projectPath)
   }
 
@@ -1012,8 +1021,10 @@ export class ProviderControls {
     if (!ownServices) throw new Error(`${provider} cannot run as another account`)
     const services: ProviderServices = { ...ownServices, ...this.#options.services?.[provider] }
     const inventory = this.#projectInventory(provider, services)
+    const mcp = services.mcpCapabilities ?? services.projectInventory?.mcpCapabilities
     const control: ProviderControl = {
       capabilities,
+      keepsMcpKeys: mcp?.keepsKeys === true,
       account: async (agent) => {
         const account = await this.#cachedAccount(provider, agent, () =>
           this.#read(async () => (await services.account?.(agent)) ?? { signedIn: false }),
@@ -1158,17 +1169,14 @@ export class ProviderControls {
           : this.#withShared((adapter) => adapter.listModels()),
       listMcpServers: (projectPath, readActive) =>
         this.#read(async () => {
-          const [inventory, { CODEX_MCP_CAPABILITIES }] = await Promise.all([
-            readActive
-              ? readActive()
-              : this.#withShared(async (adapter) => {
-                  const servers = await adapter.listMcpServers()
-                  if (!adapter.isMcpLoading()) return { servers }
-                  this.#holdForMcpLoad(adapter, projectPath)
-                  return { servers, loading: true }
-                }),
-            loadCodex(),
-          ])
+          const inventory = await (readActive
+            ? readActive()
+            : this.#withShared(async (adapter) => {
+                const servers = await adapter.listMcpServers()
+                if (!adapter.isMcpLoading()) return { servers }
+                this.#holdForMcpLoad(adapter, projectPath)
+                return { servers, loading: true }
+              }))
           return { capabilities: CODEX_MCP_CAPABILITIES, ...inventory }
         }),
       listSkills: (projectPath) =>

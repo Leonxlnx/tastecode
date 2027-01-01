@@ -156,8 +156,8 @@ app.result attachments.saveVoice browser.result chatImport.scan chatImport.start
 chatImport.stop client.capabilities computerUse.setEnabled computerUse.status computerUse.stop
 connections.list connections.models connections.remove connections.setCredential
 connections.upsert feedback.preview feedback.status feedback.submit fleet.act fleet.status
-harnesses.list harnesses.remove harnesses.upsert harnesses.verify memories.list memories.remove
-memories.save memories.setOn ownBrowser.set ownBrowser.status phone.cancelPairing
+harnesses.list harnesses.remove harnesses.upsert harnesses.verify mcp.removeShared
+mcp.saveShared memories.list memories.remove memories.save memories.setOn ownBrowser.set ownBrowser.status phone.cancelPairing
 phone.removeDevice phone.setEnabled phone.startPairing phone.status preview.captureResult
 providers.executablePaths providers.updateExecutablePath providers.watch pullRequests.setup
 schedules.webhook simulator.action simulator.close simulator.configure simulator.create
@@ -383,6 +383,63 @@ it('turns a server added here on from the phone, with what it runs kept', async 
     'mcp.remove(theirs)',
     'mcp.remove(mine)',
   ])
+})
+
+it('shows the phone a server for every project without a way to change it there', async () => {
+  const { ask } = await paired()
+  const scope = { provider: 'codex', projectPath: os.tmpdir() }
+  state.projects.push({ path: scope.projectPath })
+  const reference = 'mcp.shared.00000000-0000-0000-0000-000000000000'
+  vi.spyOn(Orchestrator.prototype, 'listMcpServers').mockResolvedValue({
+    capabilities: { keepsKeys: true },
+    servers: [
+      {
+        id: 'syntax-github',
+        displayName: 'GitHub',
+        scope: 'project',
+        enabled: true,
+        added: true,
+        shared: true,
+        address: 'https://api.example.invalid',
+        connectUrl: 'https://example.invalid/connectors',
+        transport: {
+          type: 'http',
+          url: 'https://api.example.invalid/mcp',
+          headers: { Authorization: { source: 'credential', credentialRef: reference } },
+        },
+        tools: [],
+        resources: [],
+      },
+    ],
+  } as never)
+  const reply = await ask('mcp.list', scope)
+  expect(reply).toMatchObject({ result: { servers: [{ scope: 'project', httpEditable: false }] } })
+  expect(JSON.stringify(reply)).not.toMatch(/mcp\.shared|example\.invalid|syntax-|shared|keepsKeys/)
+  for (const method of ['mcp.saveShared', 'mcp.removeShared'])
+    expect(await ask(method, {})).toMatchObject({
+      error: { code: 'forbidden', message: 'This action is not available from a phone.' },
+    })
+})
+
+it('tells no part of a key back when it refuses it', async () => {
+  const ask = await client('window')
+  const secret = 'FAKE_KEY_' + 'x'.repeat(1100)
+  const lines: unknown[] = []
+  for (const name of ['log', 'warn', 'error'] as const)
+    vi.spyOn(console, name).mockImplementation((...line) => void lines.push(line))
+  const transport = { type: 'http', url: 'https://api.example.invalid/mcp' }
+  const server = { id: 'syntax-github', enabled: true, for: [], transport }
+  for (const params of [
+    { server, key: { header: 'Authorization', value: secret } },
+    { server, key: { header: secret, value: 'x' } },
+    { server: { ...server, transport: { ...transport, headers: { A: secret } } } },
+  ]) {
+    const reply = await ask('mcp.saveShared', params)
+    expect(reply.error?.message).toContain('invalid params for mcp.saveShared')
+    lines.push(reply)
+  }
+  vi.restoreAllMocks()
+  expect(JSON.stringify(lines)).not.toContain('FAKE_KEY_')
 })
 
 it('allows a live person to set Until and stops checks by device', async () => {

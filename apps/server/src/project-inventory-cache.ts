@@ -255,10 +255,11 @@ export class ProjectInventoryCache {
     return { capabilities, skills: value ?? [], errors: [] }
   }
 
-  /** A live answer about servers TasteCode added is wrong once that list changes. */
-  forgetLiveServers(projectPath: string): void {
-    const entry = this.#entries.get(projectPath)
-    if (entry?.servers?.live) entry.servers = undefined
+  /** A live answer about servers TasteCode added is wrong once that list changes. Absent: everywhere. */
+  forgetLiveServers(projectPath?: string): void {
+    const entries =
+      projectPath === undefined ? this.#entries.values() : [this.#entries.get(projectPath)]
+    for (const entry of entries) if (entry?.servers?.live) entry.servers = undefined
   }
 
   forget(projectPath: string): void {

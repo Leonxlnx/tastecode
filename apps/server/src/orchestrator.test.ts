@@ -6293,6 +6293,7 @@ describe('MCP inventory', () => {
         signOut: true,
         reconnect: true,
         removeInherited: true,
+        keepsKeys: true,
       },
       servers: sessions[0]!.mcpServers,
       loading: true,
