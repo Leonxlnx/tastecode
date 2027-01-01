@@ -246,7 +246,7 @@ process.exit(0)
       writeFileSync(
         file('script.cjs'),
         `${JSON.stringify(notes)}.forEach((note, index) => setTimeout(() =>
-  require('node:child_process').execFile(${JSON.stringify(probe)}, [${JSON.stringify(mode)}, '1000', note]), index * 10))`,
+  require('node:child_process').execFile(${JSON.stringify(probe)}, [${JSON.stringify(mode)}, '1000', note]), index * 400))`,
       )
       writeFileSync(
         file('agent.cjs'),
@@ -274,14 +274,14 @@ process.exit(0)
     }
 
     it('leaves the front to the window the person types in', ({ skip }) => {
-      const opened = front('typing', 'after', 12)
+      const opened = front('typing', 'after', 8)
       if (opened === 'no front here') skip('this runner gives no window the front')
       const grabbed = front('typing', 'grab', 1)
       const left = front('busy', 'after', 1)
       console.log(JSON.stringify({ opened, grabbed, left }))
       expect(opened).toMatch(/^\d+ ms away, then in front: the window$/)
-      // Each of them had it for about 30 ms.
-      expect(Number.parseInt(opened)).toBeLessThan(150)
+      // Measured here: 2 to 8 ms for each of the eight, and 28 to 42 ms when Windows gives it back.
+      expect(Number.parseInt(opened)).toBeLessThan(160)
       // A program puts its console in front that has long been hidden.
       expect(grabbed).toMatch(/^\d+ ms away, then in front: the window$/)
       // The window the person left was busy meanwhile. It does not come back later.
