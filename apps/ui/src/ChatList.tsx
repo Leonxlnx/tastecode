@@ -814,12 +814,13 @@ export function ChatList({
   /** All of a project's chats or a group's, those behind "Show more" too: it opens. */
   const chooseAll = (list: { chats: Chat[] } | null) => {
     if (!list?.chats.length) return
+    const all = new Set(list.chats)
     const keys = [
       ...sections,
       { key: 'snoozed', chats: snoozed },
       { key: 'archived', chats: archived },
     ]
-      .filter((one) => one.chats.some((chat) => list.chats.includes(chat)))
+      .filter((one) => one.chats.some((chat) => all.has(chat)))
       .map((one) => one.key)
     const ids = new Set([...(chosen?.ids ?? []), ...list.chats.map((chat) => chat.id)])
     looks.current += 1
