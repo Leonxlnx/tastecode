@@ -100,8 +100,14 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     },
     { label: 'Code font', words: 'monospace typeface letters diff files' },
     {
-      label: 'Your own picture',
-      words: 'background wallpaper image photo backdrop picture dim blur position start page',
+      label: 'Picture behind the app',
+      words:
+        'background clouds wallpaper your own image photo backdrop dim blur position start page',
+    },
+    {
+      label: 'Glass',
+      words: 'transparent translucent see-through window vibrancy acrylic mica blur sidebar',
+      behind: 'Picture behind the app',
     },
     { label: 'Headline', words: 'clock dots braces time greeting new chat home drawing' },
     {

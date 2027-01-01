@@ -1,0 +1,76 @@
+/* ---------- The window as glass (features/glass) ----------
+   `data-glass` is on the page while the window itself can be seen through, and `leaving` while it closes.
+   The sidebar and the frame let through what is behind the window; the page, Settings, menus and the right
+   panel keep their grounds. A picture behind the app lies in front of it: everywhere, or on New chat. In
+   full screen there is nothing behind the window, so there is no glass. */
+html[data-glass]:not([data-fullscreen], [data-backdrop='app']),
+html[data-glass]:not([data-fullscreen], [data-backdrop='app']) body {
+  background: transparent;
+}
+
+/* The window can be shown before the page is in it: it has the glass's own ground then. */
+html[data-glass]:not([data-fullscreen], [data-backdrop='app']) body:has(> #root:empty) {
+  background: var(--gl-ground);
+}
+
+html[data-glass]:not([data-fullscreen], [data-backdrop='app']) .nd {
+  transition: background-color 220ms ease;
+}
+
+html[data-glass='']:not([data-fullscreen], [data-backdrop='app'])
+  .nd:not([data-backdrop] [data-shows='home']) {
+  background-color: var(--gl-ground);
+}
+
+html[data-glass]:not([data-fullscreen], [data-backdrop='app'])
+  .nd:not([data-backdrop] [data-shows='home'])
+  > .nd-rail {
+  background: none;
+}
+
+/* The picture of New chat is not seen through the sidebar of a chat. */
+html[data-glass][data-backdrop='start']:not([data-fullscreen]) .yl-backdrop {
+  transition: opacity 220ms ease;
+}
+
+html[data-glass][data-backdrop='start']:not([data-fullscreen])
+  .yl-backdrop:not(:has(~ .nd[data-shows='home'])) {
+  opacity: 0;
+}
+
+/* What stands on it: quiet words are stronger, and what is chosen is lit, not a plate that hides it. The
+   sidebar that is put out over the page has its plain ground. */
+html[data-glass='']:not([data-fullscreen], [data-backdrop='app'])
+  .nd:not([data-backdrop] [data-shows='home'])
+  > :is(.nd-rail, .nd-views, .nd-top__icon, .yl-wc),
+html[data-glass='']:not([data-fullscreen], [data-backdrop='app'])
+  .nd:not([data-backdrop] [data-shows='home'])
+  > .yl-panel
+  .yl-ptabs {
+  --nd-text-2: var(--gl-soft);
+  --nd-text-3: var(--gl-faint);
+  --nd-row-text: var(--gl-soft);
+}
+
+html[data-glass='']:not([data-fullscreen], [data-backdrop='app'])
+  .nd:not([data-peek], [data-backdrop] [data-shows='home'])
+  > .nd-rail {
+  --nd-active-bg: light-dark(
+    color-mix(in srgb, var(--nd-main-bg) 55%, transparent),
+    color-mix(in srgb, var(--nd-text) 9%, transparent)
+  );
+}
+
+html[data-theme='light'][data-glass='']:not([data-fullscreen], [data-backdrop='app'])
+  .nd:not([data-peek], [data-backdrop] [data-shows='home'])
+  > .nd-rail {
+  --nd-row-hover: color-mix(in srgb, var(--nd-main-bg) 30%, transparent);
+}
+
+/* A chosen row and the one under the pointer are lit, so their quiet words are the strong ones. */
+html[data-glass='']:not([data-fullscreen], [data-backdrop='app'])
+  .nd
+  > .nd-rail
+  .yl-crow:is(:hover, [data-current], [data-chosen]) {
+  --nd-text-3: var(--nd-text);
+}

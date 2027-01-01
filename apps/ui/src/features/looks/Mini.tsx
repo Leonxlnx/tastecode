@@ -1,12 +1,15 @@
 /**
  * The app in small, as it is with everything chosen on this page: the sidebar, a chat or New chat,
- * the look and its theme, the colour, the size of the text, the font of code, the headline and the
- * person's own picture, which lies in it exactly as in the window. Only a picture: nothing in it can
+ * the look and its theme, the colour, the size of the text, the font of code, the headline, the glass
+ * and the picture behind it, which lies in it exactly as in the window. Only a picture: nothing in it can
  * be pressed or read out, whoever shows it says what it is.
  */
 import { useSyncExternalStore, type CSSProperties } from 'react'
+import { behind } from '../backdrop/clouds'
 import { paperOf, screenSize, useBackdrop, veilTokens } from '../backdrop/store'
+import type { Paper } from '../backdrop/veil'
 import { drawnOn, placed, stageOf, type Size } from '../backdrop/place'
+import { glassOf, useGlass } from '../glass/store'
 import { useTint, wornBy } from '../agentset/tint'
 import { HOURS_24, timeOf } from '../home/ClockFace'
 import { inksFor } from '../home/colours'
@@ -34,8 +37,8 @@ export function useWindowShape(): Size {
 }
 export const ratioOf = ({ width, height }: Size) => Math.min(0.72, Math.max(0.54, height / width))
 
-function Picture() {
-  const { backdrop, preview, url } = useBackdrop()
+function Picture({ look }: { look: Look }) {
+  const { backdrop, preview, url } = useBackdrop(look)
   const window = useWindowShape()
   const src = preview ?? url
   if (!backdrop || !src) return null
@@ -58,6 +61,26 @@ function Picture() {
       />
     </span>
   )
+}
+
+/** What is behind the window is anything; here the clouds from far away stand for it. */
+const Behind = ({ look }: { look: Look }) => (
+  <span className="f-mini__ground" data-behind="">
+    <img src={behind[look]} alt="" draggable={false} />
+  </span>
+)
+
+/** The small window of glass is drawn as one with a picture, whose page has all of its ground. */
+function glassTokens(look: Look, paper: Paper): Record<string, string> {
+  const { ground, page, soft, faint } = glassOf(look, paper)
+  return {
+    '--bd-ground': ground,
+    '--bd-rail': 'transparent',
+    '--bd-home': page,
+    '--bd-chat': page,
+    '--bd-soft': soft,
+    '--bd-faint': faint,
+  }
 }
 
 function Headline() {
@@ -99,20 +122,23 @@ function Box({ says }: { says: string }) {
 const CHATS = ['Calmer header', 'Search page', 'Fix the login', 'Smaller images']
 
 export function Mini({ look, page, width }: { look: Look; page: MiniPage; width: number }) {
-  const { backdrop } = useBackdrop()
+  const { backdrop } = useBackdrop(look)
   const read = useReadSize()
   const shape = useWindowShape()
   // Handed on to what draws with it: a function that looked it up itself would be kept by the React
   // compiler as it was the first time, and the window with it.
   const theme = useThemesView().colours[look]
   const pictured = backdrop && (page === 'home' || backdrop.where === 'app') ? backdrop : undefined
+  const { on, can } = useGlass()
+  const glassy = !pictured && on && can === 'yes'
+  const paper = paperOf(look, theme)
   const height = WIDE * ratioOf(shape)
   return (
     <span
       className="f-mini"
       data-theme-of={look}
       data-page={page}
-      data-pictured={pictured ? '' : undefined}
+      data-pictured={pictured || glassy ? '' : undefined}
       style={{ width, height: (width / WIDE) * height }}
       aria-hidden
     >
@@ -122,7 +148,8 @@ export function Mini({ look, page, width }: { look: Look; page: MiniPage; width:
         style={
           {
             ...coloursOf(look, theme),
-            ...(pictured ? veilTokens(look, pictured, paperOf(look, theme)) : {}),
+            ...(pictured ? veilTokens(look, pictured, paper) : {}),
+            ...(glassy ? glassTokens(look, paper) : {}),
             colorScheme: look,
             width: WIDE,
             height,
@@ -130,7 +157,8 @@ export function Mini({ look, page, width }: { look: Look; page: MiniPage; width:
           } as CSSProperties
         }
       >
-        {pictured && <Picture />}
+        {pictured && <Picture look={look} />}
+        {glassy && <Behind look={look} />}
         <span className="f-mini__side">
           <b className="f-mini__name">Syntax</b>
           <span className="f-mini__row" data-on={page === 'home' || undefined}>

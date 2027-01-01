@@ -266,3 +266,24 @@ export const BlurIcon = () => (
     ))}
   </Solid>
 )
+
+/** The part of a picture that is in view. */
+export const FrameIcon = () => (
+  <Solid
+    cut={
+      <path
+        d="M4.6 6.7V5.6a1 1 0 0 1 1-1h1.1M9.3 4.6h1.1a1 1 0 0 1 1 1v1.1M11.4 9.3v1.1a1 1 0 0 1-1 1H9.3M6.7 11.4H5.6a1 1 0 0 1-1-1V9.3"
+        strokeWidth="1.3"
+      />
+    }
+  >
+    <Plate />
+  </Solid>
+)
+
+/** A pane of glass: a window the light falls on. */
+export const GlassIcon = () => (
+  <Solid cut={<path d="M4.5 8.1 8.1 4.5M4.5 11.5l7-7" strokeWidth="1.3" />}>
+    <Plate />
+  </Solid>
+)

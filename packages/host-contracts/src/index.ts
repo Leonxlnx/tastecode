@@ -977,6 +977,13 @@ export type SimDevice = { udid: string; name: string; runtime: string; state: st
 export type WindowMaterial = 'glass' | 'vibrancy' | 'acrylic' | 'none'
 
 /**
+ * A window that what is behind it shines through softly (Settings › Appearance › Glass). `on`: the
+ * person wants it. `can`: this system draws it (`yes`), its own transparency is switched off
+ * (`off`), or it has none to draw (`no`). It is there while `on` and `yes`.
+ */
+export type WindowGlass = { on: boolean; can: 'yes' | 'off' | 'no' }
+
+/**
  * What the system does with this app's notifications now: it shows them (`on`), or why not.
  * `quiet`: Do not disturb is on, they go to its list without a word. `list-only`: they always go
  * there, showing them is off for this app. `app-off`, `all-off`: switched off for this app, or for
@@ -1043,6 +1050,14 @@ export type DesktopBridge = {
   /** The ground each look's theme gives the window, kept for the next start; a look that is not
       named has the app's own. Missing in a desktop app from before themes. */
   grounds?(colours: { dark?: string; light?: string }): void
+  /** The main window as glass. Missing in a desktop app from before it. */
+  glass?: {
+    state(): Promise<WindowGlass>
+    /** Answers once the window is changed; kept for the next start. */
+    set(on: boolean): Promise<WindowGlass>
+    /** The person switched the system's own transparency on or off. */
+    onChange(listener: (glass: WindowGlass) => void): void
+  }
   frame: {
     minimize(): void
     toggleMaximize(): void

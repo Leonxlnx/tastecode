@@ -1,7 +1,9 @@
 /**
- * The person's own background picture (Settings › Appearance › Background): what is set, kept in
- * localStorage like the interface's other settings, and the picture itself, kept as one file by the
- * desktop host. Outside React; the layer that draws it is Backdrop.tsx.
+ * What is behind the app (Settings › Appearance › Background): the clouds that come with it, or a
+ * picture of the person's own. What is set is kept in localStorage like the interface's other
+ * settings, a picture of their own as one file by the desktop host. Only one of the two is shown;
+ * the other, and both while the background is off, wait as they were. Outside React; the layer that
+ * draws it is Backdrop.tsx.
  *
  * The page's colours over the picture are one style sheet with a part per look, worked out when
  * something about it changes and kept, so that public/theme-start.js can put it on the page before
@@ -11,8 +13,10 @@ import { useSyncExternalStore } from 'react'
 import { hex, parseColour } from '@harness/themes'
 import { host } from '../../host'
 import { isMainWindow } from '../../windowKind'
-import type { Look } from '../../theme'
+import { onLook, shownLook, type Look } from '../../theme'
+import { useShownLook } from '../themes'
 import { onThemes, themeColours } from '../themes/store'
+import { CLOUDS, cloudsAt, cloudsWith } from './clouds'
 import {
   blobOf,
   blurPx,
@@ -41,18 +45,37 @@ export interface BackdropSettings {
   focus: Point
 }
 
-export interface Backdrop extends BackdropSettings {
-  /** Tells one picture from the next. */
-  id: string
-  size: Size
+/** What one picture is like. */
+export interface Drawn {
   /** Measured as it is drawn, so with its blur: a blurred picture has no glaring places left. */
   tone: Tone
   /** The same of the picture itself. */
   sharp: Tone
-  /** Whether the copy the shell keeps for drawing has this blur: not while the slider is moved. */
-  made: boolean
   small: string
+}
+
+export interface Backdrop extends BackdropSettings, Drawn {
+  /** Tells one picture from the next. */
+  id: string
+  size: Size
+  /** The light look has a picture of its own; what stands above is the dark one's then. */
+  light?: Drawn
+  /** Whether the copy that is drawn has this blur: not while the slider is moved. */
+  made: boolean
   soft: boolean
+}
+
+export type Kind = 'clouds' | 'own'
+export const kindOf = (of: Pick<Backdrop, 'id'>): Kind => (of.id === CLOUDS ? 'clouds' : 'own')
+
+/** The dark clouds are open where the page's words stand, as long as nobody brings the light up there. */
+const LOW = 0.6
+/** The background as one look has it. */
+export function inLook(of: Backdrop, look: Look): Backdrop {
+  const one = look === 'light' && of.light ? { ...of, ...of.light } : of
+  if (one.tone.open === undefined || one.focus.y <= LOW) return one
+  const { open: _, ...tone } = one.tone
+  return { ...one, tone }
 }
 
 export const FIRST: BackdropSettings = {
@@ -63,6 +86,8 @@ export const FIRST: BackdropSettings = {
 }
 
 const KEY = 'yolren.picture'
+/** What is not shown just now, and which of them comes back when the background is switched on. */
+const REST_KEY = 'yolren.picture.rest'
 const SHEET_KEY = 'yolren.picture.sheet'
 const SHEET_ID = 'yl-picture'
 const LOOKS = ['dark', 'light'] as const satisfies readonly Look[]
@@ -87,12 +112,30 @@ function toneIn(kept: unknown): Tone {
   }
 }
 
+/** What somebody set about one, as far as it can be read. */
+function settingsIn(o: Record<string, unknown>): BackdropSettings {
+  const focus = record(o['focus'])
+  return {
+    where: o['where'] === 'app' ? 'app' : 'start',
+    dim: Math.round(number(o['dim'], 0, 100, FIRST.dim)),
+    blur: Math.round(number(o['blur'], 0, 100, FIRST.blur)),
+    focus: { x: number(focus['x'], 0, 1, 0.5), y: number(focus['y'], 0, 1, 0.5) },
+  }
+}
+
 /** Whatever was kept, as a background there is; undefined for none. */
 export function backdropIn(kept: unknown): Backdrop | undefined {
   const o = record(kept)
   const size = record(o['size'])
-  const focus = record(o['focus'])
   const { id, small } = o
+  if (id === CLOUDS) {
+    // The app knows its own pictures; only how a blurred one was measured is worth keeping.
+    const clouds = cloudsWith(settingsIn(o))
+    if (!clouds.blur) return clouds
+    const light = record(o['light'])['tone']
+    if (o['made'] === false || !o['tone'] || !light) return { ...clouds, made: false }
+    return withTones(clouds, { dark: toneIn(o['tone']), light: toneIn(light) })
+  }
   if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return undefined
   const [width, height] = [
     number(size['width'], 1, 20_000, 0),
@@ -101,10 +144,7 @@ export function backdropIn(kept: unknown): Backdrop | undefined {
   if (!width || !height) return undefined
   return {
     id,
-    where: o['where'] === 'app' ? 'app' : 'start',
-    dim: Math.round(number(o['dim'], 0, 100, FIRST.dim)),
-    blur: Math.round(number(o['blur'], 0, 100, FIRST.blur)),
-    focus: { x: number(focus['x'], 0, 1, 0.5), y: number(focus['y'], 0, 1, 0.5) },
+    ...settingsIn(o),
     size: { width, height },
     tone: toneIn(o['tone']),
     sharp: toneIn(o['sharp']),
@@ -114,6 +154,21 @@ export function backdropIn(kept: unknown): Backdrop | undefined {
     soft: o['soft'] === true,
   }
 }
+
+/** The same background measured anew, in one look or both. What its words stand on stays as it was. */
+function withTones(of: Backdrop, tones: Partial<Record<Look, Tone>>): Backdrop {
+  const { open } = of.sharp
+  const dark = tones.dark && (open === undefined ? tones.dark : { ...tones.dark, open })
+  return {
+    ...of,
+    ...(dark && { tone: dark }),
+    ...(of.light && tones.light && { light: { ...of.light, tone: tones.light } }),
+  }
+}
+
+/** Without its blur yet it is covered as the sharp picture has to be. */
+const covered = (of: Backdrop): Backdrop =>
+  of.made ? of : withTones(of, { dark: of.sharp, ...(of.light && { light: of.light.sharp }) })
 
 const read = (key: string) => {
   try {
@@ -140,24 +195,56 @@ export interface BackdropView {
   preview: string | undefined
   /** The kept file is gone from the app's folder. */
   lost: boolean
+  /** There is a picture of the person's own, shown or not. */
+  hasOwn: boolean
 }
 
 let backdrop: Backdrop | undefined
-let url: string | undefined
-let preview: string | undefined
+/** What waits: the one that is not shown, or both while the background is off. */
+let rest: Partial<Record<Kind, Backdrop>> & { last?: Kind } = {}
 let lost = false
-let view: BackdropView | undefined
+
+/** What is drawn for one look, and the same in small, for Settings' little windows. `fine`: how much
+    blur it has, once it is as sharp as it will be. */
+type Picture = { url: string; preview: string; fine?: number }
+/** The pictures in use, each kind's by look. Of the clouds only the blurred: the others are files. */
+const drawn: Record<Kind, Partial<Record<Look, Picture>>> = { clouds: {}, own: {} }
+
+function pictureOf(look: Look): Partial<Picture> {
+  if (!backdrop || lost) return {}
+  const kind = kindOf(backdrop)
+  const made = drawn[kind][look]
+  if (made || kind === 'own') return made ?? {}
+  // Until the blurred one is made, its placeholder stands there, which is as soft.
+  const url = backdrop.blur ? inLook(backdrop, look).small : cloudsAt(look)
+  return { url, preview: url }
+}
+
+let views: Partial<Record<Look, BackdropView>> = {}
 const listeners = new Set<() => void>()
 function tell() {
-  view = undefined
+  views = {}
   for (const listener of listeners) listener()
 }
-export const backdropView = (): BackdropView => (view ??= { backdrop, url, preview, lost })
+/** The background as a look has it: the one on the page, unless told which. */
+export const backdropView = (look = shownLook()): BackdropView =>
+  (views[look] ??= {
+    backdrop: backdrop && inLook(backdrop, look),
+    url: undefined,
+    preview: undefined,
+    ...pictureOf(look),
+    lost,
+    hasOwn: !!rest.own || (!!backdrop && kindOf(backdrop) === 'own'),
+  })
 export const onBackdrop = (listener: () => void) => {
   listeners.add(listener)
   return () => void listeners.delete(listener)
 }
-export const useBackdrop = () => useSyncExternalStore(onBackdrop, backdropView)
+export function useBackdrop(look?: Look) {
+  const now = useShownLook()
+  const of = look ?? now
+  return useSyncExternalStore(onBackdrop, () => backdropView(of))
+}
 
 // ── the page's colours over it ──
 
@@ -186,20 +273,21 @@ export function paperOf(look: Look, colours = themeColours(look)): Paper {
   }
 }
 
-const css = ([r, g, b]: Rgb, share?: number) =>
+export const css = ([r, g, b]: Rgb, share?: number) =>
   `rgb(${Math.round(r)} ${Math.round(g)} ${Math.round(b)}${share === undefined ? '' : ` / ${share}`})`
 
 /** One look's colours as custom properties, for the page and for a small window of Settings. */
 export function veilTokens(
   look: Look,
   of: Pick<Backdrop, 'tone' | 'dim'>,
-  paper = paperOf(look),
+  paper: Paper = paperOf(look),
 ): Record<string, string> {
   const veil = veilOf(look, of.tone, paper, of.dim)
   const flat = laid(paper.ground, veil.ground, of.tone.mean)
   return {
     '--bd-ground': css(paper.ground, veil.ground),
     '--bd-under': css(paper.ground),
+    '--bd-rail': css(paper.ground, veil.rail),
     '--bd-home': css(paper.page, veil.home),
     '--bd-chat': css(paper.page, veil.chat),
     '--bd-home-share': `${veil.home}`,
@@ -213,11 +301,17 @@ export function veilTokens(
 
 /** The sheet that lets the picture be seen through the page (styles/features/backdrop.css). */
 export function sheetOf(of: Backdrop): string {
-  const part = (look: Look) =>
-    `:root[data-theme='${look}'] {\n${Object.entries(veilTokens(look, of))
+  const part = (look: Look) => {
+    const one = inLook(of, look)
+    const tokens = {
+      '--bd-small': one.small ? `url(${one.small})` : 'none',
+      ...veilTokens(look, one),
+    }
+    return `:root[data-theme='${look}'] {\n${Object.entries(tokens)
       .map(([token, value]) => `  ${token}: ${value};\n`)
       .join('')}}\n`
-  return `:root { --bd-small: ${of.small ? `url(${of.small})` : 'none'}; }\n${LOOKS.map(part).join('')}`
+  }
+  return LOOKS.map(part).join('')
 }
 
 function draw() {
@@ -254,8 +348,9 @@ function reportGrounds() {
     const themed = themeColours(look)?.sidebar
     if (backdrop && !lost && backdrop.where === 'app') {
       const { ground } = paperOf(look)
-      const share = veilOf(look, backdrop.tone, paperOf(look), backdrop.dim).ground
-      const [r, g, b] = laid(ground, share, backdrop.tone.mean)
+      const { tone, dim } = inLook(backdrop, look)
+      const share = veilOf(look, tone, paperOf(look), dim).ground
+      const [r, g, b] = laid(ground, share, tone.mean)
       grounds[look] = hex({ r: r / 255, g: g / 255, b: b / 255, a: 1 })
     } else if (themed) grounds[look] = hex({ ...parseColour(themed)!, a: 1 })
   }
@@ -268,17 +363,21 @@ function reportGrounds() {
 const addressOf = (of: Backdrop) =>
   window.yolren ? `tastecode-attachment://background/${of.id}-${of.blur}` : undefined
 
-/** Object URLs in use; what they stood for is let go once nothing draws it any more. */
-let mine: string[] = []
-function use(next: string | undefined, small: string | undefined) {
-  const before = mine
-  mine = [next, small].filter((one) => one?.startsWith('blob:')) as string[]
-  url = next
-  preview = small
-  const gone = before.filter((one) => !mine.includes(one))
+/** Draws `next` as a kind's picture in some looks. Object URLs nothing draws any more are let go. */
+function use(kind: Kind, looks: readonly Look[], next: Picture | undefined) {
+  const urls = ({ url, preview }: Picture) => [url, preview]
+  const before = looks.flatMap((look) => (drawn[kind][look] ? urls(drawn[kind][look]) : []))
+  for (const look of looks) {
+    if (next) drawn[kind][look] = next
+    else delete drawn[kind][look]
+  }
+  const used = new Set(LOOKS.flatMap((look) => (drawn[kind][look] ? urls(drawn[kind][look]) : [])))
+  const gone = new Set(before.filter((one) => one.startsWith('blob:') && !used.has(one)))
   // The one before is still under the new one as that fades in.
-  if (gone.length) setTimeout(() => gone.forEach((one) => URL.revokeObjectURL(one)), 4_000)
+  if (gone.size) setTimeout(() => gone.forEach((one) => URL.revokeObjectURL(one)), 4_000)
 }
+/** One picture of the person's own, in both looks. */
+const useOwn = (next: Picture | undefined) => use('own', LOOKS, next)
 
 /** The kept picture, for another blur; asked for once and held only while somebody may move it. */
 let original: { id: string; blob: Promise<Blob>; bitmap?: Promise<ImageBitmap> } | undefined
@@ -301,7 +400,17 @@ function originalOf(of: Backdrop) {
   return original
 }
 
-function openedOf(of: Backdrop) {
+/** The clouds, opened for a blur. */
+let clouds: Partial<Record<Look, Promise<ImageBitmap>>> = {}
+async function openClouds(look: Look) {
+  const file = new Image()
+  file.src = cloudsAt(look)
+  await file.decode()
+  return createImageBitmap(file)
+}
+
+function openedOf(of: Backdrop, look: Look) {
+  if (kindOf(of) === 'clouds') return (clouds[look] ??= openClouds(look))
   const held = originalOf(of)
   return (held.bitmap ??= held.blob.then((blob) => createImageBitmap(blob)))
 }
@@ -310,16 +419,20 @@ function letGo() {
   const held = original
   // A plain browser has no shell to ask for it again.
   original = held && !host.available ? { id: held.id, blob: held.blob } : undefined
-  void held?.bitmap?.then(
-    (bitmap) => bitmap.close(),
-    () => {},
-  )
+  for (const opened of [held?.bitmap, ...Object.values(clouds)])
+    void opened?.then(
+      (bitmap) => bitmap.close(),
+      () => {},
+    )
+  clouds = {}
 }
 
 /** Settings shows the background: the picture stays opened for the slider until the answer is called. */
 let editing = false
 export function editBackdrop(): () => void {
   editing = true
+  // Settings shows the clouds of both looks.
+  if (backdrop) makeMissing()
   return () => {
     editing = false
     rested()
@@ -327,7 +440,7 @@ export function editBackdrop(): () => void {
 }
 /** Nobody moves the blur and none is being made any more: the opened picture goes. */
 function rested() {
-  if (!editing && !making && !wanted && !rest) letGo()
+  if (!editing && !making && !wanted && !resting) letGo()
 }
 
 const windowSize = (): Size => ({ width: innerWidth, height: innerHeight })
@@ -343,17 +456,22 @@ const FINE_EDGE = 1920
 const REST_MS = 260
 let making = false
 let wanted: { blur: number; fine: boolean } | undefined
-let rest = 0
+let resting = 0
 
-async function make(of: Backdrop, blur: number, fine: boolean) {
+async function make(of: Backdrop, blur: number, fine: boolean, look: Look) {
   if (blur === 0) return { blob: await originalOf(of).blob, tone: of.sharp }
   const { width, height } = drawnOn(stageOf(windowSize(), screenSize()), of.size)
   // A little blur on a wide picture: as many pixels as are still told apart, or it would jump from
   // sharp to soft with the first step of the slider.
   const told = (Math.max(width, height) * devicePixelRatio) / Math.max(1, blurPx(blur) * 0.75)
   const edge = fine ? Math.min(KEPT_EDGE, Math.max(FINE_EDGE, told)) : LIVE_EDGE
-  return blurred(await openedOf(of), blur, width, Math.round(edge))
+  return blurred(await openedOf(of, look), blur, width, Math.round(edge))
 }
+
+/** A picture of their own once for both looks. Of the clouds the ones somebody sees: both in
+    Settings, else the page's. */
+const looksOf = (kind: Kind): readonly Look[] =>
+  kind === 'own' ? ['dark'] : editing ? LOOKS : [shownLook()]
 
 /** Draws the last blur asked for; one at a time, and what came meanwhile is left out. */
 async function run() {
@@ -364,18 +482,36 @@ async function run() {
       const { blur, fine } = wanted
       wanted = undefined
       const of = backdrop
-      const made = await make(of, blur, fine)
+      const kind = kindOf(of)
+      let blob: Blob | undefined
+      const looks = looksOf(kind)
+      for (const look of looks) {
+        if (fine && blur && drawn[kind][look]?.fine === blur) continue
+        // The clouds as they are: nothing to make, their files are drawn again.
+        const made = kind === 'clouds' && !blur ? undefined : await make(of, blur, fine, look)
+        if (backdrop?.id !== of.id) break
+        const url = made && URL.createObjectURL(made.blob)
+        backdrop = withTones(backdrop, { [look]: made?.tone ?? inLook(of, look).sharp })
+        use(
+          kind,
+          kind === 'own' ? LOOKS : [look],
+          url ? { url, preview: url, ...(fine && { fine: blur }) } : undefined,
+        )
+        blob = made?.blob
+      }
       if (backdrop?.id !== of.id) continue
-      const next = URL.createObjectURL(made.blob)
-      backdrop = { ...backdrop, tone: made.tone }
-      use(next, next)
+      // The other look's clouds had another blur: made when they are seen.
+      if (kind === 'clouds' && looks.length === 1)
+        use(kind, [looks[0] === 'dark' ? 'light' : 'dark'], undefined)
       draw()
       reportGrounds()
       tell()
       if (!fine) continue
-      const shown = blur === 0 ? null : await dataUrlOf(made.blob)
-      if (backdrop?.id !== of.id) continue
-      if (host.available) host.send({ type: 'background.shown', shown })
+      if (kind === 'own' && blob) {
+        const shown = blur === 0 ? null : await dataUrlOf(blob)
+        if (backdrop?.id !== of.id) continue
+        if (host.available) host.send({ type: 'background.shown', shown })
+      }
       if (backdrop.blur !== blur) continue
       backdrop = { ...backdrop, made: true }
       keep()
@@ -391,28 +527,51 @@ async function run() {
 
 function noBlur() {
   wanted = undefined
-  clearTimeout(rest)
-  rest = 0
+  clearTimeout(resting)
+  resting = 0
 }
 
 function askBlur(blur: number) {
   noBlur()
   wanted = { blur, fine: false }
-  rest = window.setTimeout(() => {
-    rest = 0
+  resting = window.setTimeout(() => {
+    resting = 0
     wanted = { blur, fine: true }
     void run()
   }, REST_MS)
   void run()
 }
 
-const keep = () => write(KEY, backdrop ? JSON.stringify(backdrop) : null)
+/**
+ * Makes the blurred picture where there is none yet: one of their own whose slider was being moved as
+ * the app closed, and the clouds, whose blurred copies nobody keeps.
+ */
+function makeMissing() {
+  if (!backdrop?.blur || lost || wanted || resting) return
+  const kind = kindOf(backdrop)
+  if (kind === 'own' ? backdrop.made : looksOf(kind).every((look) => drawn[kind][look])) return
+  wanted = { blur: backdrop.blur, fine: true }
+  void run()
+}
+
+function keep() {
+  write(KEY, backdrop ? JSON.stringify(backdrop) : null)
+  write(REST_KEY, rest.own || rest.clouds ? JSON.stringify(rest) : null)
+}
+
+/** Everything that follows a change of what is shown. */
+function changed() {
+  keep()
+  draw()
+  reportGrounds()
+  tell()
+}
 
 /** Changes something about the background; shown at once and kept. */
 export function setBackdrop(patch: Partial<BackdropSettings>) {
   if (!backdrop) return
   const before = backdrop
-  backdrop = backdropIn({ ...before, ...patch })!
+  backdrop = { ...before, ...settingsIn({ ...before, ...patch }) }
   const blurs = backdrop.blur !== before.blur
   if (blurs) backdrop.made = false
   keep()
@@ -420,6 +579,51 @@ export function setBackdrop(patch: Partial<BackdropSettings>) {
   if (blurs) askBlur(backdrop.blur)
   else reportGrounds()
   tell()
+}
+
+/** What is shown steps aside as it is. */
+function setAside() {
+  noBlur()
+  letGo()
+  if (backdrop) rest[kindOf(backdrop)] = backdrop
+  backdrop = undefined
+}
+
+/** Shows one, as it was the last time; the clouds with nothing set where there is none. */
+function bring(kind: Kind) {
+  const { where } = backdrop ?? rest[rest.last ?? kind] ?? FIRST
+  setAside()
+  const next = kind === 'own' ? rest.own : (rest.clouds ?? cloudsWith(FIRST))
+  delete rest[kind]
+  delete rest.last
+  lost = false
+  if (next) {
+    // Where it shows is asked once, whichever picture it is.
+    backdrop = covered({ ...next, where })
+    if (kind === 'own' && !drawn.own.dark) {
+      const address = addressOf(next)
+      useOwn(address ? { url: address, preview: address } : undefined)
+    }
+  }
+  changed()
+  makeMissing()
+}
+
+/** On: what was there the last time, the clouds the first time. Off: the plain page. */
+export function switchBackdrop(on: boolean) {
+  if (on === !!backdrop) return
+  if (on) return bring(rest.last && rest[rest.last] ? rest.last : 'clouds')
+  const last = kindOf(backdrop!)
+  setAside()
+  rest.last = last
+  lost = false
+  changed()
+}
+
+/** The clouds, or the person's own picture where there is one. */
+export function showKind(kind: Kind) {
+  if (backdrop && kindOf(backdrop) === kind) return
+  if (kind === 'clouds' || rest.own) bring(kind)
 }
 
 /** Takes a file somebody dropped, pasted or chose. Throws a PictureError with what to tell them. */
@@ -431,13 +635,15 @@ export async function takePicture(file: File, still = () => true): Promise<void>
 
 export function putPicture(ready: Ready) {
   // Another picture keeps where it is shown and how strong; its middle is a new question.
-  const { where, dim } = backdrop ?? FIRST
-  letGo()
-  noBlur()
+  const { where } = backdrop ?? rest[rest.last ?? 'own'] ?? FIRST
+  const before = backdrop && kindOf(backdrop) === 'own' ? backdrop : rest.own
+  setAside()
+  delete rest.own
+  delete rest.last
   backdrop = {
     id: crypto.randomUUID(),
     where,
-    dim,
+    dim: before?.dim ?? FIRST.dim,
     blur: FIRST.blur,
     focus: { ...FIRST.focus },
     size: ready.size,
@@ -449,61 +655,80 @@ export function putPicture(ready: Ready) {
   }
   original = { id: backdrop.id, blob: Promise.resolve(ready.blob) }
   lost = false
-  use(URL.createObjectURL(ready.blob), URL.createObjectURL(ready.preview))
+  useOwn({ url: URL.createObjectURL(ready.blob), preview: URL.createObjectURL(ready.preview) })
   if (host.available) host.send({ type: 'background.save', picture: ready.dataUrl })
-  keep()
-  draw()
-  reportGrounds()
-  tell()
+  changed()
 }
 
-export function removeBackdrop() {
-  if (!backdrop) return
-  letGo()
-  noBlur()
-  backdrop = undefined
-  lost = false
-  use(undefined, undefined)
+/** The person's own picture is gone for good; behind the app are the clouds then. */
+export function removeOwn() {
+  const shown = !!backdrop && kindOf(backdrop) === 'own'
+  if (shown) setAside()
+  const where = rest.own?.where
+  forgetOwn()
+  if (!shown) return changed()
+  rest.clouds = { ...(rest.clouds ?? cloudsWith(FIRST)), where: where ?? FIRST.where }
+  rest.last = 'clouds'
+  bring('clouds')
+}
+function forgetOwn() {
+  if (!rest.own) return
+  delete rest.own
+  original = undefined
+  useOwn(undefined)
   if (host.available) host.send({ type: 'background.save', picture: null })
-  keep()
-  draw()
-  reportGrounds()
-  tell()
+}
+
+/** Nothing behind the app and nothing kept of it: as it came. */
+export function removeBackdrop() {
+  setAside()
+  forgetOwn()
+  use('clouds', LOOKS, undefined)
+  rest = {}
+  lost = false
+  changed()
 }
 
 /**
- * Removes it as `removeBackdrop` does and answers how to put it back as it was. The picture is asked
- * for first: once it is removed nobody has it any more.
+ * Removes it as `removeBackdrop` does and answers how to put it back as it was. A picture of their
+ * own is asked for first: once it is removed nobody has it any more.
  */
 export async function takeOut(): Promise<(() => void) | undefined> {
-  if (!backdrop) return undefined
-  const was = backdrop
-  const small = preview
-  const blob = await originalOf(was).blob.catch(() => undefined)
+  const own = backdrop && kindOf(backdrop) === 'own' ? backdrop : rest.own
+  if (!backdrop && !own) return undefined
+  const was = { backdrop, rest: { ...rest } }
+  const blob = own && (await originalOf(own).blob.catch(() => undefined))
   removeBackdrop()
-  if (!blob) return undefined
   return () => {
-    void dataUrlOf(blob).then((picture) => {
+    void (async () => {
+      const picture = blob && (await dataUrlOf(blob))
       if (backdrop) return
-      backdrop = { ...was, made: was.blur === 0 }
-      lost = false
-      original = { id: was.id, blob: Promise.resolve(blob) }
-      use(URL.createObjectURL(blob), small?.startsWith('blob:') ? undefined : small)
-      if (host.available) host.send({ type: 'background.save', picture })
-      keep()
-      draw()
-      reportGrounds()
-      tell()
-      if (was.blur) askBlur(was.blur)
-    })
+      // The copy for drawing went with the picture it was made from.
+      const back = (one: Backdrop | undefined) =>
+        one && kindOf(one) === 'own' ? blob && { ...one, made: one.blur === 0 } : one
+      const mine = back(was.rest.own)
+      rest = { ...was.rest }
+      if (mine) rest.own = mine
+      else delete rest.own
+      backdrop = back(was.backdrop)
+      if (own && blob) {
+        original = { id: own.id, blob: Promise.resolve(blob) }
+        const url = URL.createObjectURL(blob)
+        useOwn({ url, preview: url })
+        if (host.available) host.send({ type: 'background.save', picture: picture! })
+      }
+      changed()
+      makeMissing()
+    })()
   }
 }
 
 /** The file the shell handed out was none: the plain page, and Settings says why. */
 export function pictureFailed(of: string) {
-  if (of !== url || lost || of.startsWith('blob:')) return
+  if (!backdrop || lost || of.startsWith('blob:')) return
+  if (of !== backdropView().url || kindOf(backdrop) !== 'own') return
   lost = true
-  use(undefined, undefined)
+  useOwn(undefined)
   draw()
   tell()
 }
@@ -511,28 +736,42 @@ export function pictureFailed(of: string) {
 /** Before the page is drawn for the first time (main.tsx), after the themes. */
 export function startBackdrop() {
   if (!isMainWindow()) return
-  try {
-    backdrop = backdropIn(JSON.parse(read(KEY) ?? 'null'))
-  } catch {
-    backdrop = undefined
+  const kept = (key: string): unknown => {
+    try {
+      return JSON.parse(read(key) ?? 'null')
+    } catch {
+      return null
+    }
+  }
+  backdrop = backdropIn(kept(KEY))
+  const waits = record(kept(REST_KEY))
+  const own = backdropIn(waits['own'])
+  const waiting = backdropIn(waits['clouds'])
+  rest = {
+    // Nothing kept it: a plain browser starts without.
+    ...(own && kindOf(own) === 'own' && addressOf(own) ? { own } : {}),
+    ...(waiting && kindOf(waiting) === 'clouds' ? { clouds: waiting } : {}),
+    ...(waits['last'] === 'own' || waits['last'] === 'clouds' ? { last: waits['last'] } : {}),
   }
   // Closed while the blur was being moved: what is kept has another one, or none yet. It is covered
   // as the picture itself has to be until the blur is made.
-  const unmade = !!backdrop && !backdrop.made
-  if (backdrop && unmade) backdrop = { ...backdrop, tone: backdrop.sharp }
-  const address = backdrop && addressOf(backdrop)
-  if (backdrop && !address) {
-    // Nothing kept it: a plain browser starts without.
-    backdrop = undefined
-    keep()
+  backdrop &&= covered(backdrop)
+  if (backdrop && kindOf(backdrop) === 'own') {
+    const address = addressOf(backdrop)
+    if (address) useOwn({ url: address, preview: address })
+    else {
+      backdrop = undefined
+      keep()
+    }
   }
-  use(address, address)
   draw()
   if (backdrop) {
     // The themes have told the shell theirs just now.
     reportGrounds()
-    if (unmade) askBlur(backdrop.blur)
+    makeMissing()
   }
+  // The other look has clouds of its own.
+  onLook(() => makeMissing())
   // Another theme's colours: how much of them it takes is worked out anew.
   onThemes(() => {
     if (!backdrop) return

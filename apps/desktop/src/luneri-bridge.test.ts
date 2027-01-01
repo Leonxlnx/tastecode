@@ -235,6 +235,23 @@ describe('createLuneriBridge', () => {
     expect(electron.invoke).not.toHaveBeenCalled()
   })
 
+  it('asks for the window of glass, sets it, and hears when the system changes its mind', async () => {
+    const { glass } = await bridge()
+    electron.invoke.mockClear()
+    electron.invoke.mockResolvedValue({ on: true, can: 'yes' })
+    expect(await glass!.state()).toEqual({ on: true, can: 'yes' })
+    expect(await glass!.set(true)).toEqual({ on: true, can: 'yes' })
+    expect(electron.invoke.mock.calls).toEqual([
+      [LUNERI_CHANNELS.glass],
+      [LUNERI_CHANNELS.glass, true],
+    ])
+    const heard = vi.fn()
+    glass!.onChange(heard)
+    emit(LUNERI_CHANNELS.glassChanged, {}, { on: true, can: 'off' })
+    expect(heard).toHaveBeenCalledExactlyOnceWith({ on: true, can: 'off' })
+    electron.invoke.mockResolvedValue(undefined)
+  })
+
   it('ignores zoom factors outside what a page may set', async () => {
     const api = await bridge()
     expect(api.zoom.get()).toBe(1.25)

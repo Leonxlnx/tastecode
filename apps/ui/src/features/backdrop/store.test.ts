@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -184,5 +184,191 @@ describe('a background of one’s own', () => {
     expect([sheet(), root.dataset['backdrop']]).toEqual(['', undefined])
     location.hash = ''
     delete root.dataset['setup']
+  })
+})
+
+describe('the clouds behind the app', () => {
+  const both = () => ['dark', 'light'] as const
+  const clouds = (look: string) => `./backdrop/clouds-${look}.webp`
+  /** Settings' slider, and what it takes: pictures are neither opened nor drawn here. */
+  const withPictures = () => {
+    const close = vi.fn()
+    const opened: string[] = []
+    vi.stubGlobal(
+      'Image',
+      class {
+        src = ''
+        decode = async () => void opened.push(this.src)
+      },
+    )
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 2560, height: 1600, close }))
+    const context = {
+      drawImage: () => {},
+      clearRect: () => {},
+      getImageData: () => ({ data: new Uint8ClampedArray(4 * 4).fill(90) }),
+    }
+    vi.stubGlobal(
+      'OffscreenCanvas',
+      class {
+        getContext = () => context
+        convertToBlob = async () => new Blob(['soft'], { type: 'image/webp' })
+      },
+    )
+    return { opened, close }
+  }
+
+  it('are there at once when the background is switched on, dark and light, and asked of nobody', async () => {
+    const { switchBackdrop, backdropView, kindOf } = await fresh(null)
+    expect(backdropView().backdrop).toBeUndefined()
+    switchBackdrop(true)
+    for (const look of both()) {
+      const { backdrop, url, preview, lost, hasOwn } = backdropView(look)
+      expect([kindOf(backdrop!), url, preview, lost, hasOwn]).toEqual([
+        'clouds',
+        clouds(look),
+        clouds(look),
+        false,
+        false,
+      ])
+      expect(existsSync(path.join(import.meta.dirname, '../../../public', url!))).toBe(true)
+    }
+    expect(backdropView().backdrop).toMatchObject({ where: 'start', dim: 0, blur: 0 })
+    expect(root.dataset['backdrop']).toBe('start')
+    expect(sent).toEqual([])
+    switchBackdrop(false)
+    expect([sheet(), root.dataset['backdrop']]).toEqual(['', undefined])
+  })
+
+  it('stay off for who has nothing on, and a picture of one’s own stays', async () => {
+    expect((await fresh(null)).backdropView().backdrop).toBeUndefined()
+    localStorage.clear()
+    const { backdropView, kindOf } = await fresh()
+    expect(kindOf(backdropView().backdrop!)).toBe('own')
+    expect(backdropView().url).toBe('tastecode-attachment://background/one-1-0')
+  })
+
+  it('are one press away from a picture of one’s own, and that one press from them', async () => {
+    const { showKind, setBackdrop, backdropView, kindOf } = await fresh()
+    showKind('clouds')
+    expect(backdropView().url).toBe(clouds('light'))
+    expect(backdropView()).toMatchObject({ hasOwn: true, backdrop: { where: 'app', dim: 0 } })
+    setBackdrop({ dim: 15, where: 'start' })
+    showKind('own')
+    // Its own strength and place as before; where it shows is asked once for both.
+    expect(backdropView().backdrop).toMatchObject({
+      id: 'one-1',
+      dim: 30,
+      focus: KEPT.focus,
+      where: 'start',
+    })
+    expect(backdropView().url).toBe('tastecode-attachment://background/one-1-0')
+    showKind('clouds')
+    expect(backdropView().backdrop!.dim).toBe(15)
+    expect(kindOf(backdropView().backdrop!)).toBe('clouds')
+    // The picture never left the computer's folder, so nothing was sent or asked.
+    expect(sent).toEqual([])
+  })
+
+  it('come back after a start, with the other picture waiting, and after off and on again', async () => {
+    const first = await fresh()
+    first.showKind('clouds')
+    first.setBackdrop({ dim: 20, focus: { x: 0.2, y: 0.4 } })
+    const second = await fresh(null)
+    expect(second.backdropView('dark')).toMatchObject({
+      url: clouds('dark'),
+      hasOwn: true,
+      backdrop: { dim: 20, focus: { x: 0.2, y: 0.4 } },
+    })
+    second.switchBackdrop(false)
+    const third = await fresh(null)
+    expect([third.backdropView().backdrop, sheet()]).toEqual([undefined, ''])
+    third.switchBackdrop(true)
+    expect(third.backdropView().backdrop).toMatchObject({ dim: 20, where: 'app' })
+    third.showKind('own')
+    expect(third.backdropView().backdrop!.id).toBe('one-1')
+    third.switchBackdrop(false)
+    third.switchBackdrop(true)
+    expect(third.backdropView().backdrop!.id).toBe('one-1')
+  })
+
+  it('take the place of a picture that is removed for good', async () => {
+    const { removeOwn, backdropView, kindOf } = await fresh()
+    removeOwn()
+    expect(kindOf(backdropView().backdrop!)).toBe('clouds')
+    expect(backdropView()).toMatchObject({ hasOwn: false, backdrop: { where: 'app' } })
+    expect(sent).toEqual([{ type: 'background.save', picture: null }])
+  })
+
+  it('leave without a trace with Reset, and come back with Undo', async () => {
+    const { switchBackdrop, setBackdrop, takeOut, backdropView } = await fresh(null)
+    switchBackdrop(true)
+    setBackdrop({ dim: 25 })
+    const back = await takeOut()
+    expect([backdropView().backdrop, localStorage.length]).toEqual([undefined, 0])
+    back!()
+    await vi.waitFor(() => expect(backdropView().backdrop?.dim).toBe(25))
+    expect(sent).toEqual([])
+  })
+
+  it('leave the dark page open and cover the sidebar, until the light is brought up to the words', async () => {
+    const { switchBackdrop, setBackdrop } = await fresh(null)
+    switchBackdrop(true)
+    const share = (token: string) =>
+      Number(
+        new RegExp(`data-theme='dark'[^}]*--${token}: rgb\\([\\d ]+/ ([\\d.]+)`).exec(sheet())![1],
+      )
+    const [open, rail] = [share('bd-ground'), share('bd-rail')]
+    expect(open).toBeLessThan(0.35)
+    expect(1 - (1 - open) * (1 - rail)).toBeGreaterThan(0.68)
+    setBackdrop({ focus: { x: 0.5, y: 0.9 } })
+    expect(share('bd-ground')).toBeGreaterThan(0.68)
+    expect(share('bd-rail')).toBe(0)
+  })
+
+  it('are blurred once for each look in Settings, with nothing kept of it but how it was measured', async () => {
+    const { opened, close } = withPictures()
+    const store = await fresh(null)
+    store.switchBackdrop(true)
+    const done = store.editBackdrop()
+    store.setBackdrop({ blur: 40 })
+    // Until they are made a small copy stands there, which is as soft.
+    expect(store.backdropView('dark').url).toMatch(/^data:image\/webp/)
+    await vi.waitFor(() => expect(store.backdropView().backdrop!.made).toBe(true))
+    for (const look of both()) expect(store.backdropView(look).url).toMatch(/^blob:/)
+    expect(new Set(opened)).toEqual(new Set(both().map(clouds)))
+    expect(opened).toHaveLength(2)
+    done()
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(2))
+    // Nobody keeps them: the next start makes the one it shows.
+    opened.length = 0
+    const next = await fresh(null)
+    expect(next.backdropView('light').url).toMatch(/^data:/)
+    await vi.waitFor(() => expect(next.backdropView('light').url).toMatch(/^blob:/))
+    expect(opened).toEqual([clouds('light')])
+    expect(sent).toEqual([])
+    next.setBackdrop({ blur: 0 })
+    await vi.waitFor(() => expect(next.backdropView('light').url).toBe(clouds('light')))
+  })
+
+  it('are asked for before any of the interface runs', async () => {
+    const { switchBackdrop } = await fresh(null)
+    switchBackdrop(true)
+    const start = sheet()
+    const asked: string[] = []
+    vi.stubGlobal(
+      'Image',
+      class {
+        set src(of: string) {
+          asked.push(of)
+        }
+      },
+    )
+    localStorage.setItem('yolren.theme', 'dark')
+    document.getElementById('yl-picture')?.remove()
+    new Function(
+      readFileSync(path.join(import.meta.dirname, '../../../public/theme-start.js'), 'utf8'),
+    )()
+    expect(asked).toEqual([clouds('dark')])
+    expect(sheet()).toBe(start)
   })
 })

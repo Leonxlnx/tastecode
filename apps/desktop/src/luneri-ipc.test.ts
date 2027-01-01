@@ -202,6 +202,7 @@ describe('registerLuneriIpc', () => {
       terminalMenu: vi.fn(),
       setTheme: vi.fn(() => true),
       setGrounds: vi.fn(),
+      glass: vi.fn((on?: boolean) => ({ on: on === true, can: 'yes' as const })),
       picture: vi.fn(async () => 'data:image/jpeg;base64,AAAA'),
     }
     registerLuneriIpc(deps)
@@ -418,6 +419,7 @@ describe('registerLuneriIpc', () => {
         terminalMenu: vi.fn(),
         setTheme: vi.fn(() => true),
         setGrounds: vi.fn(),
+        glass: vi.fn(() => ({ on: false, can: 'no' as const })),
         picture: vi.fn(),
       })
       const callTrash = (value: string) =>
@@ -461,6 +463,17 @@ describe('registerLuneriIpc', () => {
     const refused = setup(false)
     expect(await refused.call(LUNERI_CHANNELS.theme, 'dark')).toBe(false)
     expect(refused.deps.setTheme).not.toHaveBeenCalled()
+  })
+
+  it('answers how the glass is, sets it only with a yes or a no, and only for an allowed sender', () => {
+    const allowed = setup(true)
+    expect(allowed.call(LUNERI_CHANNELS.glass)).toEqual({ on: false, can: 'yes' })
+    expect(allowed.call(LUNERI_CHANNELS.glass, true)).toEqual({ on: true, can: 'yes' })
+    allowed.call(LUNERI_CHANNELS.glass, 'acrylic')
+    expect(allowed.deps.glass.mock.calls).toEqual([[undefined], [true], [undefined]])
+    const refused = setup(false)
+    expect(refused.call(LUNERI_CHANNELS.glass, true)).toEqual({ on: false, can: 'no' })
+    expect(refused.deps.glass).not.toHaveBeenCalled()
   })
 
   it('takes a theme’s grounds only from an allowed sender, and only as plain colours', () => {
