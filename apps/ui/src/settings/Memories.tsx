@@ -77,13 +77,24 @@ export function Memories() {
   const where = chosen?.here === here ? chosen.where : here
   const root = useRef<HTMLDivElement>(null)
 
-  const [editingId, setEditing] = useState<number | null>(null)
+  const [editingAt, setEditing] = useState<{ id: number; place: string } | null>(null)
   /** Counts the openings of the form: one that is still closing is not the next one. */
   const [run, setRun] = useState(0)
   const close = useCallback(() => setEditing(null), [])
   const { known, available, on, leaving } = memories
-  const editing = memories.list.find((one) => one.id === editingId)
+  // Changed in its place only: once it holds somewhere else, here or in another window, that is done.
+  const editing = memories.list.find(
+    (one) => one.id === editingAt?.id && placeOf(one) === editingAt.place,
+  )
   useEscapeCloses(editing !== undefined, close)
+  useEffect(() => {
+    if (!editingAt || editing) return
+    close()
+    if (reachable(document.activeElement)) return
+    const rows =
+      root.current?.querySelectorAll(`[data-memory="${editingAt.id}"] .yl-set__row`) ?? []
+    for (const row of rows) if (reachable(row)) row.focus({ preventScroll: true })
+  }, [editingAt, editing, close])
 
   useEffect(() => {
     if (!known) return
@@ -197,16 +208,18 @@ export function Memories() {
                     leaving={leaving.has(memory.id)}
                     onEdit={() => {
                       setRun(run + 1)
-                      setEditing(memory.id)
+                      setEditing({ id: memory.id, place: placeOf(memory) })
                     }}
                   />
                 </InPlace>
                 <Fold>
-                  {memories.failed?.what === 'remove' && memories.failed.id === memory.id && (
-                    <p className="yl-set__note yl-set__note--error f-mem__why" role="alert">
-                      {memories.failed.why}
-                    </p>
-                  )}
+                  {memories.failed?.what === 'remove' &&
+                    memories.failed.id === memory.id &&
+                    !leaving.has(memory.id) && (
+                      <p className="yl-set__note yl-set__note--error f-mem__why" role="alert">
+                        {memories.failed.why}
+                      </p>
+                    )}
                 </Fold>
               </>
             )}
@@ -302,7 +315,7 @@ function Sentence({
       </div>
     )
   return (
-    <div className="yl-set__line f-mem__line" ref={line}>
+    <div className="yl-set__line f-mem__line" ref={line} data-memory={memory.id}>
       <button type="button" className="yl-set__row" title="Change" onClick={onEdit}>
         <span className="f-mem__text">{memory.text}</span>
       </button>
@@ -369,20 +382,25 @@ function SentenceForm({
   // Closes once what it sent is kept, and stays with its words where that was refused.
   const sent = useRef<MemoriesNow | null>(null)
   const [sending, setSending] = useState(false)
-  // The reason of the last refusal is kept, also of another form: only what came of this one is
-  // said in it, until something is changed.
-  const [refused, setRefused] = useState(false)
+  /** Why that was refused, until something is changed. */
+  const [refused, setRefused] = useState('')
   /** Where the last one went, until the next is begun: its row can be far down the page. */
   const [kept, setKept] = useState('')
+  const field = useRef<HTMLTextAreaElement>(null)
+  // Another form can be waiting for its answer, too: only what came of this one is said in it.
+  const { failed, saving } = memories
+  const why = failed?.what === 'save' && failed.id === editing?.id ? failed.why : ''
   useEffect(() => {
-    if (!sent.current || memories === sent.current || memories.saving) return
+    if (!sent.current || memories === sent.current || (saving && !why)) return
     sent.current = null
     setSending(false)
-    if (memories.failed?.what === 'save') return setRefused(true)
+    // The keyboard was on the button, which can't be pressed meanwhile.
+    if (!reachable(document.activeElement)) field.current?.focus({ preventScroll: true })
+    if (why) return setRefused(why)
     if (onDone) return onDone()
     setText('')
     setKept(where)
-  }, [memories, onDone, where])
+  }, [memories, saving, why, onDone, where])
 
   const words = text.trim()
   const off = !editing && !memories.on
@@ -414,7 +432,7 @@ function SentenceForm({
       verb={editing ? 'Save' : 'Add'}
       ok={words !== '' && !full && !off}
       busy={sending}
-      error={refused ? memories.failed?.why : undefined}
+      error={refused || undefined}
       sight={editing !== undefined}
       choices={
         <>
@@ -426,7 +444,7 @@ function SentenceForm({
             disabled={off}
             options={options}
             onChange={(next) => {
-              setRefused(false)
+              setRefused('')
               setKept('')
               onWhere(next)
             }}
@@ -441,7 +459,7 @@ function SentenceForm({
         if (same) return onDone?.()
         sent.current = memories
         setSending(true)
-        setRefused(false)
+        setRefused('')
         saveMemory({
           ...(editing ? { id: editing.id } : {}),
           text: words,
@@ -451,6 +469,7 @@ function SentenceForm({
       onCancel={onDone}
     >
       <Text
+        field={field}
         label={editing ? 'What to remember' : 'New memory'}
         value={text}
         placeholder="One short sentence, like: No em dashes."
@@ -460,7 +479,7 @@ function SentenceForm({
         sentence
         disabled={off}
         onChange={(next) => {
-          setRefused(false)
+          setRefused('')
           setText(next)
         }}
       />

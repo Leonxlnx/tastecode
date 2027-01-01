@@ -208,3 +208,62 @@ it('says so when nothing is remembered yet', () => {
   expect(host.textContent).toContain('Nothing remembered yet')
   expect(groups()).toEqual([])
 })
+
+it('closes the form of one that went to another project, and has the keyboard on it there', () => {
+  // Nothing lingers on a page that is not seen, nor where motion is reduced.
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  show({ list: [SHORT, DASHES] })
+  act(() => button('No em dashes.').click())
+  const at = field('What to remember')
+  at.focus()
+  fill(at, 'No dashes.')
+  press(at, 'Enter')
+  const there = [SHORT, { ...DASHES, text: 'No dashes.', project: 'E:/site' }]
+  show({ list: there, saving: true })
+  show({ list: there })
+  expect(field('What to remember')).toBeNull()
+  expect(groups()).toEqual([
+    ['Every project', 'Keep answers short.'],
+    ['Site', 'No dashes.'],
+  ])
+  expect(document.activeElement).toBe(button('No dashes.'))
+  hidden.mockRestore()
+})
+
+it('says in a form only what came of its own words', async () => {
+  const why = 'There is room for 20 in each project. Remove one first.'
+  show({ list: [SHORT, DASHES] })
+  fill(field('New memory'), 'One more.')
+  act(() => button('Add').click())
+  show({ list: [SHORT, DASHES], saving: true })
+  act(() => button('No em dashes.').click())
+  fill(field('What to remember'), 'No dashes.')
+  act(() => button('Save').click())
+  show({ list: [SHORT, DASHES], saving: true, failed: { what: 'save', why } })
+  const after = [SHORT, { ...DASHES, text: 'No dashes.' }]
+  show({ list: after, failed: { what: 'save', why } })
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)))
+  expect(field('What to remember')).toBeNull()
+  expect(field('New memory').value).toBe('One more.')
+  // What is asked next has an answer of its own.
+  show({ list: after, failed: { what: 'switch', why: 'The database is busy.' } })
+  expect(host.querySelector('form [role="alert"]')!.textContent).toBe(why)
+})
+
+it('has the keyboard in the field again once what its button sent is answered', () => {
+  show()
+  fill(field('New memory'), 'Use pnpm.')
+  button('Add').focus()
+  act(() => button('Add').click())
+  show({ saving: true })
+  show({ list: [{ id: 4, text: 'Use pnpm.', project: 'E:/app' }] })
+  expect(document.activeElement).toBe(field('New memory'))
+})
+
+it('does not say under one that is removed why that failed before', () => {
+  const failed = { what: 'remove' as const, id: 2, why: 'The database is busy.' }
+  show({ list: [DASHES], failed })
+  expect(host.querySelector('section [role="alert"]')!.textContent).toBe(failed.why)
+  show({ list: [DASHES], failed }, [2])
+  expect(host.querySelector('section [data-open] [data-open] [role="alert"]')).toBeNull()
+})
