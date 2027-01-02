@@ -654,6 +654,8 @@ export function Composer({
   const root = cwd ?? ''
   const files = useFiles(root)
   const filesCut = useFilesCut(root)
+  // A chat with no project has none: said on the bare @, rather than a key that does nothing.
+  const noFiles = none && root === ''
   const [mention, setMention] = useState<{ typed: string; active: number } | null>(null)
   const [mentionShut, setMentionShut] = useState<string | null>(null)
   const typedAt = mention?.typed
@@ -666,7 +668,10 @@ export function Composer({
   const mentionOpen =
     mention !== null &&
     mentionShut !== mention.typed &&
-    (found.length > 0 || filesSlow || (filesCut && mention.typed !== ''))
+    (found.length > 0 ||
+      filesSlow ||
+      (filesCut && mention.typed !== '') ||
+      (noFiles && mention.typed === ''))
   const form = useRef<HTMLFormElement>(null)
   // TasteCode's: Ctrl Enter (⌘Enter on a Mac) while the agent works hands the message to it
   // now instead of after its turn (chat/Queued.tsx).
@@ -2370,6 +2375,7 @@ export function Composer({
         found={found}
         reading={filesSlow}
         cut={filesCut}
+        none={noFiles}
         active={mentionAt}
         onActive={(at) => mention && setMention({ ...mention, active: at })}
         onPick={putMention}

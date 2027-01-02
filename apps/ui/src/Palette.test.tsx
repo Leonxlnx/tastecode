@@ -45,7 +45,8 @@ it('closes on the first Escape, as its footer says, also with words in the field
     )
     field().dispatchEvent(new Event('input', { bubbles: true }))
   })
-  expect(host.querySelector('.yl-slash__keys')?.textContent).toContain('esc Close')
+  // Nothing found here, so only the key that does something.
+  expect(host.querySelector('.yl-slash__keys')?.textContent).toBe('esc Close')
   escape({ isComposing: true })
   expect(onClose).not.toHaveBeenCalled()
   escape()

@@ -176,13 +176,17 @@ function MessageIndex({ chat, closing }: { chat: string; closing: boolean }) {
           </div>
         </div>
         <div className="yl-slash__keys">
-          <span className="yl-slash__key">
-            <kbd className="yl-dd__key">↑</kbd>
-            <kbd className="yl-dd__key">↓</kbd> Move
-          </span>
-          <span className="yl-slash__key">
-            <kbd className="yl-dd__key">↵</kbd> Go to
-          </span>
+          {shown.length > 0 && (
+            <>
+              <span className="yl-slash__key">
+                <kbd className="yl-dd__key">↑</kbd>
+                <kbd className="yl-dd__key">↓</kbd> Move
+              </span>
+              <span className="yl-slash__key">
+                <kbd className="yl-dd__key">↵</kbd> Go to
+              </span>
+            </>
+          )}
           <span className="yl-slash__key">
             <kbd className="yl-dd__key">esc</kbd> Close
           </span>
