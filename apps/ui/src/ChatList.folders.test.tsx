@@ -156,6 +156,21 @@ it('makes a folder inside of one, and its name is there to be typed', () => {
   expect(tree()).toContain('  Games')
 })
 
+it('offers the stack of a folder where a project has its plain folder, and goes back to it', () => {
+  folders({
+    folders: now.folders.map((one) => (one.id === 'own' ? { ...one, icon: 'star' } : one)),
+  })
+  fireEvent.contextMenu(row('Own things'))
+  choose('Icon and color…')
+  const plain = screen.getByRole('option', { name: 'Folder' })
+  expect(plain.innerHTML).toBe(row('Clients').querySelector('.nd-icon')!.outerHTML)
+  fireEvent.click(plain)
+  expect(asked('folders.save').at(-1)).toEqual({
+    type: 'folders.save',
+    folder: { id: 'own', name: 'Own things' },
+  })
+})
+
 it('makes a project inside of a folder', () => {
   fireEvent.contextMenu(row('Bakery'))
   choose('New project inside…')

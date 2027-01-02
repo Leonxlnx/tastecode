@@ -5,6 +5,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -21,11 +22,15 @@ const COLUMNS = 10
 
 const COLOR = 'c:'
 
+/** The icon of whatever has none of its own. */
+const PLAIN = 'folder'
+
 export function IconMenu({
   open,
   anchor,
   icon,
   color,
+  plain,
   onIcon,
   onColor,
   onClose,
@@ -34,6 +39,9 @@ export function IconMenu({
   anchor: RefObject<HTMLElement | null>
   icon: string
   color: string
+  /** What it looks like without an icon of its own, where that is no project's folder: it stands in
+      that one's place, as the way back to it. */
+  plain?: ReactNode
   onIcon: (id: string) => void
   onColor: (id: string) => void
   onClose: (returnFocus: boolean) => void
@@ -242,7 +250,7 @@ export function IconMenu({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pickIcon(one.id)}
               >
-                <ProjectIcon id={one.id} />
+                {plain && one.id === PLAIN ? plain : <ProjectIcon id={one.id} />}
               </button>
             ))}
           </div>

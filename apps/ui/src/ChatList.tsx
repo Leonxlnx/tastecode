@@ -3300,6 +3300,7 @@ export function ChatList({
           open={!!lookForFolder}
           anchor={lookAnchor}
           icon={filed.folders.find((one) => one.id === lookForFolder)?.icon ?? 'folder'}
+          plain={<FoldersIcon />}
           color={filed.folders.find((one) => one.id === lookForFolder)?.color ?? ''}
           onIcon={(icon) => lookForFolder && changeFolder(lookForFolder, { icon })}
           onColor={(color) => lookForFolder && changeFolder(lookForFolder, { color })}
