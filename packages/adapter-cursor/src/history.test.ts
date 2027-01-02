@@ -5,6 +5,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createCursorHistorySource, CURSOR_QUIET_MS, protobufFields } from './history.js'
+import { RECONNECT_PROMPT } from './reconnect.js'
 
 let root: string
 beforeEach(() => {
@@ -114,6 +115,22 @@ describe('Cursor history', () => {
       { title: 'Fix the footer', workspacePath: '/work/site', named: undefined },
       { title: 'Footer rename', workspacePath: '/work/site', named: true },
     ])
+  })
+
+  it('keeps what came after a lost connection in the turn of the prompt before', async () => {
+    chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [
+      context,
+      query('Fix the footer'),
+      reply('On it.'),
+      query(RECONNECT_PROMPT),
+      reply('Fixed.'),
+    ])
+    const source = createCursorHistorySource({ root })
+    const [listed] = await source.list()
+    const events = await source.read(listed!)
+    const items = events.flatMap((event) => (event.type === 'item.completed' ? [event.item] : []))
+    expect(items.map((item) => item.text)).toEqual(['Fix the footer', 'On it.', 'Fixed.'])
+    expect(events.filter((event) => event.type === 'turn.started')).toHaveLength(1)
   })
 
   it('reads prompts, commands with their output, edits and replies', async () => {

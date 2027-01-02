@@ -43,7 +43,7 @@ const KNOWN: readonly [words: RegExp, said: string, next: string][] = [
     'Pick another model, then try again.',
   ],
   [
-    /\bE(?:CONN\w+|NOTFOUND|AI_AGAIN|TIMEDOUT|PIPE)\b|fetch failed|network error|socket hang up|error sending request|(?:stream|connection|request)\b.{0,24}\b(?:disconnected|closed|reset|refused|lost|dropped|aborted|timed out)\b/i,
+    /\bE(?:CONN\w+|NOTFOUND|AI_AGAIN|TIMEDOUT|PIPE)\b|fetch failed|network (?:error|socket)|socket hang up|premature close|\bNGHTTP2_|\[(?:unavailable|deadline_exceeded)\]|error sending request|(?:stream|connection|request)\b.{0,24}\b(?:disconnected|closed|reset|refused|lost|dropped|aborted|timed out)\b/i,
     'The connection was lost.',
     'Check your internet, then try again.',
   ],
