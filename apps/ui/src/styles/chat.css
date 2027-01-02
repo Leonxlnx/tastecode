@@ -2259,7 +2259,6 @@ html[data-render='soft'] .yl-thread__scroll {
    next row: there is room for it whatever stands in them. */
 :is(.yl-msg__row, .yl-turn[data-state='failed']) > .yl-said-at {
   position: absolute;
-  top: 100%;
   height: 14px;
   line-height: 14px;
 }
@@ -2271,8 +2270,8 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-turn[data-state='failed'] > .yl-said-at {
-  top: calc(100% + 2px);
-  right: 8px;
+  top: calc(100% + 6px);
+  right: 12px;
 }
 
 .yl-turn__error {
