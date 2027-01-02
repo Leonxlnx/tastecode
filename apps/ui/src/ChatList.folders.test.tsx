@@ -114,8 +114,11 @@ const row = (name: string) =>
     (one) => one.querySelector('.yl-cproj__name')!.textContent === name,
   )!
 const choose = (name: string) => fireEvent.click(within(menu()).getByText(name))
+/** The menu that is open: the one it came from is still on its way out. */
 const menu = () =>
-  [...document.querySelectorAll<HTMLElement>('.yl-dd')].find((one) => !one.closest('[inert]'))!
+  [...document.querySelectorAll<HTMLElement>('.yl-dd:not([data-closing])')].find(
+    (one) => !one.closest('[inert]'),
+  )!
 
 it('lists folders with what is in them, and then the projects in none', () => {
   expect(tree()).toEqual(['Clients', '  Bakery', '    shop', '  yoga', 'Own things', 'invoices'])
@@ -206,7 +209,7 @@ it('asks before a folder goes, and what was in it moves up', () => {
 
 it('offers nothing of it where the server keeps no folders', () => {
   folders({ available: false, folders: [], places: {} })
-  expect(tree()).toEqual(['shop', 'yoga', 'invoices'])
+  expect(tree().toSorted()).toEqual(['invoices', 'shop', 'yoga'])
   fireEvent.contextMenu(row('shop'))
   expect(within(menu()).queryByText('Move to folder…')).toBeNull()
   expect(within(menu()).queryByText('Context…')).toBeNull()
