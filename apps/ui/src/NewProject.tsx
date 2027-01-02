@@ -21,7 +21,8 @@ import { folderName } from './places'
 import { IconMenu } from './IconMenu'
 import { colorValue } from './projectLook'
 import { Tip } from './Tip'
-import { addFolder, openFolders } from './workspace'
+import { placeProjects } from './features/folders/folders'
+import { addFolder, openFolders, projectAt } from './workspace'
 
 const KINDS: {
   id: ProjectKind
@@ -77,7 +78,16 @@ function keepInside(e: KeyboardEvent, sheet: HTMLElement | null) {
   stops[to]?.focus()
 }
 
-export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () => void }) {
+export function NewProject({
+  start,
+  into,
+  onDone,
+}: {
+  start: ProjectKind
+  /** The folder of the sidebar it goes into; null for the top of the list. */
+  into?: string | null
+  onDone: () => void
+}) {
   const [kind, setKind] = useState(start)
   const [closing, setClosing] = useState(false)
   const [icon, setIcon] = useState<string | undefined>(undefined)
@@ -231,6 +241,12 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
     if (kind !== 'folder') keepHome(parent)
     keepKind(kind)
     // Also when the cancel came too late to stop it: a folder that is there is listed.
+    // First its place, so that it comes up where it stays.
+    if (into)
+      placeProjects(
+        (several ? folders : [result.path]).map((path) => projectAt(path) ?? path),
+        into,
+      )
     if (several) await openFolders(folders)
     else await addFolder(result.path, look.current.icon, look.current.color)
     if (calledOff.signal.aborted) return

@@ -115,8 +115,10 @@ import {
   makeFolder,
   moveFolder,
   placeProjects,
+  useDropFolder,
   useFolders,
 } from './features/folders/folders'
+import { openNewProject } from './projectDialog'
 import { FoldersIcon } from './features/folders/FoldersIcon'
 import { foldersIn, LONGEST_NAME, newName, pathTo } from './features/folders/tree'
 import './styles/features/folders.css'
@@ -422,6 +424,8 @@ export function ChatList({
   const filed = useFolders()
   const [liftedFolder, setLiftedFolder] = useState<Lifted | null>(null)
   const [into, setInto] = useState<Into | null>(null)
+  // Folders dragged in from outside of the app.
+  const dropFolder = useDropFolder()
   const [menuFolder, setMenuFolder] = useState<string | null>(null)
   const [moved, setMoved] = useState<Moved | null>(null)
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null)
@@ -2733,7 +2737,7 @@ export function ChatList({
         className="yl-chats__group f-folder"
         data-folder={folder.id}
         data-dragged={liftedFolder?.id === folder.id || undefined}
-        data-into={into?.folder === folder.id || undefined}
+        data-into={into?.folder === folder.id || dropFolder === folder.id || undefined}
         data-before={into?.before === folder.id || undefined}
         data-after={into?.after === folder.id || undefined}
       >
@@ -3261,6 +3265,7 @@ export function ChatList({
               folderButton(menuFolder)?.querySelector<HTMLElement>('.yl-cproj__icon') ?? null
             setLookForFolder(menuFolder)
           }}
+          onNewProject={() => menuFolder && openNewProject(undefined, menuFolder)}
           onNew={() => newFolder(menuFolder)}
           onMoveTo={() => {
             if (!menuFolder) return

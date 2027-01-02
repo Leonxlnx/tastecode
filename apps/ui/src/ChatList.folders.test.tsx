@@ -20,12 +20,14 @@ vi.mock('./host', async (original) => ({
   },
 }))
 vi.mock('./running', () => ({ drawRunning: () => {} }))
+const openNewProject = vi.hoisted(() => vi.fn<(kind?: string, folder?: string | null) => void>())
+vi.mock('./projectDialog', () => ({ openNewProject }))
 
 const { ChatList } = await import('./ChatList')
 const store = await import('./chat/store')
 const { saveView, loadView } = await import('./chats')
 const { ContextSheet } = await import('./features/folders/ContextSheet')
-const { showContextOf } = await import('./features/folders/folders')
+const { setDropFolder, showContextOf } = await import('./features/folders/folders')
 
 const proto = HTMLElement.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
@@ -152,6 +154,21 @@ it('makes a folder inside of one, and its name is there to be typed', () => {
     folder: { id: 'new', name: 'Games' },
   })
   expect(tree()).toContain('  Games')
+})
+
+it('makes a project inside of a folder', () => {
+  fireEvent.contextMenu(row('Bakery'))
+  choose('New project inside…')
+  expect(openNewProject).toHaveBeenCalledExactlyOnceWith(undefined, 'bakery')
+})
+
+it('marks the folder that something from outside would go into', () => {
+  const marked = () =>
+    [...document.querySelectorAll('[data-into]')].map((one) => one.getAttribute('data-folder'))
+  act(() => setDropFolder('bakery'))
+  expect(marked()).toEqual(['bakery'])
+  act(() => setDropFolder(null))
+  expect(marked()).toEqual([])
 })
 
 it('moves a project where the menu says, and shows it at once', () => {

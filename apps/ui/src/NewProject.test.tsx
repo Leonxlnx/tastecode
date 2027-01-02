@@ -34,7 +34,14 @@ vi.mock('./connect', () => ({
   cloneProject,
   projectsHome: vi.fn(async () => 'E:/code'),
 }))
-vi.mock('./workspace', () => ({ addFolder, openFolders }))
+vi.mock('./workspace', () => ({
+  addFolder,
+  openFolders,
+  // One of them is a project already, written down with other slashes.
+  projectAt: (path: string) => (path === 'E:/code/known' ? 'E:\\code\\known' : undefined),
+}))
+const placeProjects = vi.hoisted(() => vi.fn<(paths: string[], folder: string | null) => void>())
+vi.mock('./features/folders/folders', () => ({ placeProjects }))
 const pickFolder = vi.hoisted(() => vi.fn<() => Promise<string | null>>(async () => null))
 const pickFolders = vi.hoisted(() => vi.fn<() => Promise<string[]>>(async () => []))
 vi.mock('./host', () => ({ pickFolder, pickFolders }))
@@ -73,6 +80,7 @@ describe('New project', () => {
     closeNewProject.mockReset()
     addFolder.mockClear()
     openFolders.mockClear()
+    placeProjects.mockClear()
     createProject.mockReset().mockImplementation(async () => made.value)
     cloneProject.mockReset()
   })
@@ -359,7 +367,28 @@ describe('New project', () => {
     await settle()
     expect(openFolders).toHaveBeenCalledExactlyOnceWith(['D:/work/site', 'D:/work/api', 'D:/docs'])
     expect(addFolder).not.toHaveBeenCalled()
+    expect(placeProjects).not.toHaveBeenCalled()
     expect(closeNewProject).toHaveBeenCalledOnce()
+  })
+
+  it('files the project in the folder it was asked for in, before it comes up', async () => {
+    made.value = { path: 'E:/code/known' }
+    await act(async () =>
+      root.render(<NewProject start="empty" into="f-clients" onDone={vi.fn()} />),
+    )
+    await settle()
+    const name = page.querySelector<HTMLInputElement>('input[aria-label="Name"]')!
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      set.call(name, 'known')
+      name.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__go')!.click())
+    await settle()
+    expect(placeProjects).toHaveBeenCalledExactlyOnceWith(['E:\\code\\known'], 'f-clients')
+    expect(placeProjects.mock.invocationCallOrder[0]!).toBeLessThan(
+      addFolder.mock.invocationCallOrder[0]!,
+    )
   })
 
   it('takes folders dropped on the sheet, and says when there is none among them', async () => {

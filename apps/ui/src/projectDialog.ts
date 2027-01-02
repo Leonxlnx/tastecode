@@ -5,8 +5,9 @@ if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
 export type ProjectKind = 'empty' | 'clone' | 'folder'
 
-type State = { open: boolean; kind: ProjectKind; run: number }
-let state: State = { open: false, kind: 'empty', run: 0 }
+/** `folder`: the folder of the sidebar it goes into; null for the top of the list. */
+type State = { open: boolean; kind: ProjectKind; folder: string | null; run: number }
+let state: State = { open: false, kind: 'empty', folder: null, run: 0 }
 const listeners = new Set<() => void>()
 
 function set(change: Partial<State>) {
@@ -23,7 +24,7 @@ export const useNewProject = () =>
     () => state,
   )
 
-export const openNewProject = (kind: ProjectKind = lastKind()) =>
-  set({ open: true, kind, run: state.run + 1 })
+export const openNewProject = (kind: ProjectKind = lastKind(), folder: string | null = null) =>
+  set({ open: true, kind, folder, run: state.run + 1 })
 
 export const closeNewProject = () => set({ open: false })
