@@ -80,6 +80,15 @@ pasted into the release body of v0.6.0.
   it, each project under its name: add a sentence, change it, move it, take it away, or turn it all
   off. A project's menu and a chat's info lead there. Projects have their menu behind three dots as
   well now, not only behind a right-click.
+- **Folders in the sidebar.** Put projects into folders, and folders into folders, up to four deep.
+  Drag them there, or use Move to folder in their menu. New project inside makes one right there,
+  and folders dropped from Explorer or Finder onto a folder go into it. A folder has a name, an icon and a color,
+  and says when something runs in it while it is closed. Deleting one deletes no project and no chat:
+  what was in it moves up.
+- **Context.** Write down once what agents should know about a project: what it is, who it is for,
+  what to watch out for, and which files matter. Do it for a folder, and it holds in every project in
+  it. Every agent gets it with your next message, also in chats that are already going. Context in a
+  project's or a folder's menu opens it, and a chat's info says what holds there.
 - **Questions.** The Mode menu turns an agent's questions off or on, and sets how long one waits
   for you. With no answer by then, the agent is told so, decides and carries on, and the chat
   says so. Without a time set, it waits as long as it takes.
@@ -704,6 +713,7 @@ from the notes if it is not seen working before the release.
 | `$` and `/`; known MCP servers; off and on                              | round of 2027-01-01; `apps/server/src/picked.ts`, `apps/ui/src/features/composer`          |
 | Clouds; Glass                                                           | round of 2027-01-01; `features/backdrop`, `apps/desktop/src/window-glass.ts`               |
 | Memory                                                                  | round of 2027-01-01; `apps/server/src/memories.ts`, `apps/ui/src/settings/Memories.tsx`    |
+| Folders in the sidebar; context of a project or a folder                | round of 2027-01-02; `apps/server/src/folders.ts`, `contexts.ts`, `features/folders`       |
 | The project under a chat's name                                         | round of 2027-01-01; `apps/ui/src/features/sidebar/ProjectLine.tsx`                        |
 | Your other computers                                                    | round of 2027-01-01; `apps/ui/src/settings/Devices.tsx`, #3148, #3149                      |
 

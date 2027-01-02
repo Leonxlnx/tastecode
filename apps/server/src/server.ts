@@ -175,6 +175,8 @@ import {
   SimulatorMcpServer,
 } from './simulator/mcp.js'
 import { unlistCheckoutProjects } from './checkout-owner.js'
+import { ContextBook } from './contexts.js'
+import { FolderBook } from './folders.js'
 import { MemoryBook } from './memories.js'
 import {
   addProjectFolder,
@@ -641,6 +643,32 @@ export function startServer(
     folderGone: (projectPath) => projectFolders.folderMissing(resolveWorkspacePath(projectPath)),
     changed: (list) => push.broadcast('memories.changed', list),
   })
+  const listedPaths = () =>
+    store
+      .projects()
+      .map((project) => project.path)
+      .join('\n')
+  // Asked for every message. The file system is asked once for as long as the projects are the same:
+  // a look at a folder on a drive that is away holds everything up until it times out.
+  let knownFolders: { paths: string; of: ProjectFolders } | undefined
+  const projectsNow = () => {
+    const paths = listedPaths()
+    if (knownFolders?.paths !== paths) knownFolders = { paths, of: new ProjectFolders(store) }
+    const known = knownFolders.of
+    return (folder: string) => known.project(folder) ?? folder
+  }
+  const folders = new FolderBook({
+    table: store.projectFolders,
+    projects: projectsNow,
+    changed: (list) => push.broadcast('folders.changed', list),
+  })
+  const contexts = new ContextBook({
+    table: store.projectFolders,
+    projects: projectsNow,
+    nameOf: (projectPath) => store.project(projectPath)?.name ?? path.basename(projectPath),
+    around: (projectPath) => folders.around(projectPath),
+    changed: (list) => push.broadcast('contexts.changed', list),
+  })
   const orchestrator = new Orchestrator(store, {
     onEvent: (threadId, event, seq, serializedEvent) => {
       if (event.type === 'item.delta') streamQuiet.noteDelta()
@@ -743,7 +771,7 @@ export function startServer(
         }),
     onComputerUseChanged: (status) => push.broadcast('computerUse.changed', status),
     // A computer that only works for another has no list of its own person.
-    ...(options.deviceWorker ? {} : { memories }),
+    ...(options.deviceWorker ? {} : { memories, contexts }),
     ...(ownBrowser ? { ownBrowser } : {}),
     simulatorAgent: {
       serverId: SIMULATOR_MCP_SERVER_ID,
@@ -1402,8 +1430,10 @@ export function startServer(
   startWork.add('taking checkouts off the project list', () => {
     if (!unlistCheckoutProjects(store)) return
     announceListChange()
-    // What was remembered for such a checkout holds for its project now.
+    // What was remembered for such a checkout holds for its project now, like its context.
     memories.foldersChanged()
+    push.broadcast('folders.changed', folders.list())
+    push.broadcast('contexts.changed', contexts.list())
   })
   // Turns that moving an imported chat to another provider hid in builds up to 0.5.1. Before
   // the saved chats are read, which goes by the same rows, and before replaced ones are removed.
@@ -1825,6 +1855,9 @@ export function startServer(
   )
 
   let listChange: ReturnType<typeof setTimeout> | undefined
+  /** The projects as folders and contexts were told them last: both are kept by their paths. Not
+      read before the list first changes, so what could have changed by then is told once more. */
+  let toldPaths: string | undefined
   /**
    * A chat left for its provider to name still has its stand-in title after a
    * turn: history is read first, so a name the provider did write wins, and
@@ -1845,6 +1878,13 @@ export function startServer(
       listChange = undefined
       alerts.changed()
       push.broadcast('projects.changed', listChangeData())
+      // With nothing kept by a path there is nobody to tell.
+      if (!folders.keepsPaths() && !contexts.keepsPaths()) return
+      const paths = listedPaths()
+      if (paths === toldPaths) return
+      toldPaths = paths
+      folders.projectsChanged()
+      contexts.projectsChanged()
     }, 50)
   }
 
@@ -4368,6 +4408,30 @@ export function startServer(
 
       case 'savedPrompts.remove':
         savedPrompts.remove(parseParams(method, params).id)
+        return {}
+
+      case 'folders.list':
+        return folders.list()
+
+      case 'folders.save':
+        return folders.save(parseParams(method, params))
+
+      case 'folders.move': {
+        const p = parseParams(method, params)
+        if ('folderId' in p) folders.move(p.folderId, p.into, p.before)
+        else folders.place(p.projectPaths, p.into)
+        return {}
+      }
+
+      case 'folders.remove':
+        folders.remove(parseParams(method, params).id)
+        return {}
+
+      case 'contexts.list':
+        return contexts.list()
+
+      case 'contexts.save':
+        contexts.save(parseParams(method, params))
         return {}
 
       case 'memories.list':

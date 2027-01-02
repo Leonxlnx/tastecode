@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { saysNotCompacted, waitKind, type DomainEvent, type Memory } from '@harness/contracts'
+import { nameWithoutNote, withoutNote } from './note-off.js'
 import { namesRunAsCommand, pickedNames } from './picked.js'
 
 /**
@@ -16,7 +17,7 @@ export const MEMORY_NOTE_OPEN =
 export const MEMORY_NOTE_CLOSE = '\n</tastecode_memory>'
 
 /** `$name` or `@name` in quotes, so no agent takes it for a skill or a file picked just now. */
-const inQuotes = (text: string) =>
+export const inQuotes = (text: string) =>
   text.replace(/(?<![^\s([{])[$@][\p{L}\p{N}_](?:[^\s"]*[^\s".,;:!?)\]}])?/gu, '"$&"')
 
 /** The list as the note says it, one line each, for every project first. */
@@ -74,30 +75,10 @@ export const saysCompacted = (event: DomainEvent): boolean =>
   waitKind(event.item.text) === 'compaction' &&
   !saysNotCompacted(event.item.text)
 
-/**
- * The user's words of a prompt that carried the note; any other text as it is. A message of
- * pictures alone is nothing but the note, and some agents save a prompt without the blank lines
- * it starts with.
- */
-export function withoutMemoryNote(text: string): string {
-  const trimmed = text.trimEnd()
-  if (!trimmed.endsWith(MEMORY_NOTE_CLOSE)) return text
-  const open = trimmed.lastIndexOf(MEMORY_NOTE_OPEN)
-  if (open !== -1) return text.slice(0, open)
-  return trimmed.startsWith(MEMORY_NOTE_OPEN.trimStart()) ? '' : text
-}
+/** The person's words of a prompt that carried the note; any other text as it is. */
+export const withoutMemoryNote = (text: string): string =>
+  withoutNote(text, MEMORY_NOTE_OPEN, MEMORY_NOTE_CLOSE)
 
-const NOTE_IN_A_NAME = MEMORY_NOTE_OPEN.trim().replace(/\s+/g, ' ')
-
-/**
- * The name of a chat without the note: an agent that names a chat by its first prompt takes the
- * beginning of it in one line, the note with it.
- */
-export function nameWithoutMemoryNote(name: string): string {
-  for (let at = name.indexOf('<taste'); at !== -1; at = name.indexOf('<taste', at + 1)) {
-    const rest = name.slice(at).replace(/…$/, '').trimEnd()
-    if (NOTE_IN_A_NAME.startsWith(rest) || rest.startsWith(NOTE_IN_A_NAME))
-      return name.slice(0, at).trimEnd() || 'New session'
-  }
-  return name
-}
+/** The name of a chat its agent named by a prompt that carried the note. */
+export const nameWithoutMemoryNote = (name: string): string =>
+  nameWithoutNote(name, MEMORY_NOTE_OPEN)

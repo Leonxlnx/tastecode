@@ -47,6 +47,7 @@ import type { ComposerClientMessage, ComposerHostMessage } from './composer-extr
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
 import type { OwnBrowserClientMessage, OwnBrowserHostMessage } from './own-browser-extra'
 import type { ChangesClientMessage, ChangesExtras, PatchExtras } from './changes-extra'
+import type { FoldersClientMessage, FoldersHostMessage } from './folders-extra'
 import type { MemoriesClientMessage, MemoriesHostMessage } from './memories-extra'
 import type { PromptsClientMessage, PromptsHostMessage } from './prompts-extra'
 import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
@@ -90,6 +91,7 @@ export * from './shell-extra'
 export * from './feedback-extra'
 export * from './usage-extra'
 export * from './composer-extra'
+export * from './folders-extra'
 export * from './memories-extra'
 export * from './prompts-extra'
 export * from './schedules-extra'
@@ -303,6 +305,7 @@ export type ClientMessage =
   | DevicesClientMessage
   | ComputerClientMessage
   | OwnBrowserClientMessage
+  | FoldersClientMessage
   | MemoriesClientMessage
   | PromptsClientMessage
   | SchedulesClientMessage
@@ -475,6 +478,7 @@ export type HostMessage =
   | DevicesHostMessage
   | ComputerHostMessage
   | OwnBrowserHostMessage
+  | FoldersHostMessage
   | MemoriesHostMessage
   | PromptsHostMessage
   | SchedulesHostMessage

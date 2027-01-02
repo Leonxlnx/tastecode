@@ -143,6 +143,8 @@ vi.mock('./store.js', () => ({
       return undefined
     }
     setSchedulesSnapshot() {}
+    // Nobody made a folder or wrote a context.
+    projectFolders = { folders: () => [], places: () => [], contexts: () => [] }
     #memories: Memory[] = []
     #memoryOn = true
     memories() {

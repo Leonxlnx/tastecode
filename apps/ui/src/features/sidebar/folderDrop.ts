@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import type { DroppedThing } from '@yolren/contracts'
 import { quoted } from '../../names'
-import { openFolders } from '../../workspace'
+import { openFolders, projectAt } from '../../workspace'
+import { placeProjects, setDropFolder } from '../folders/folders'
 import { sayNotice } from './store'
 
 /**
@@ -39,9 +40,14 @@ export function foldersIn(transfer: DataTransfer | null, only = false): number {
 const shell = () => (typeof window === 'undefined' ? undefined : window.yolren)
 
 /** What a drop here does, the chat box's own included. */
-export function dropWords({ folders, attach }: Pick<FolderDrag, 'folders' | 'attach'>): string {
+export function dropWords({
+  folders,
+  attach,
+  into,
+}: Pick<FolderDrag, 'folders' | 'attach' | 'into'>): string {
   const does = attach ? 'Attach' : 'Open'
-  return folders === 1 ? `${does} folder` : `${does} ${folders} folders`
+  const what = folders === 1 ? `${does} folder` : `${does} ${folders} folders`
+  return into ? `${what} in ${into.name}` : what
 }
 
 const ONE: Record<NonNullable<DroppedThing['why']>, string> = {
@@ -70,6 +76,8 @@ export type FolderDrag = {
   folders: number
   /** Over the sidebar rather than the page beside it. */
   side: boolean
+  /** The folder in the sidebar they would go into. */
+  into?: { id: string; name: string } | undefined
   /** There is a chat box on the page, which would attach them. */
   box: boolean
   /** Over that chat box: it takes them, and only the words are said here. */
@@ -89,6 +97,12 @@ export function useFolderDrop(onDropped: (project: string | undefined, files: Fi
   const dropped = useRef(onDropped)
   dropped.current = onDropped
 
+  const intoNow = over?.into?.id ?? null
+  useEffect(() => {
+    setDropFolder(intoNow)
+    return () => setDropFolder(null)
+  }, [intoNow])
+
   // A drag that ends without a word (what it was over went away, say) leaves no event. The pointer
   // tells nothing for as long as one goes on, so its next move says that this one is over.
   const dragged = over !== null
@@ -105,9 +119,14 @@ export function useFolderDrop(onDropped: (project: string | undefined, files: Fi
     const side = !!target?.closest('.nd-rail')
     const folders = e.defaultPrevented && !attach ? 0 : foldersIn(e.dataTransfer, side)
     if (!folders || document.querySelector(COVERED)) return null
+    const around = target?.closest<HTMLElement>('[data-folder]')
+    const id = around?.dataset['folder']
     return {
       folders,
       side,
+      ...(id === undefined
+        ? {}
+        : { into: { id, name: around!.querySelector('.yl-cproj__name')?.textContent ?? '' } }),
       box: attach || !!document.querySelector('.yl-page[data-on] .yl-chat__field'),
       attach,
     }
@@ -124,6 +143,7 @@ export function useFolderDrop(onDropped: (project: string | undefined, files: Fi
       now &&
       was.folders === now.folders &&
       was.side === now.side &&
+      was.into?.id === now.into?.id &&
       was.box === now.box &&
       was.attach === now.attach
         ? was
@@ -147,7 +167,7 @@ export function useFolderDrop(onDropped: (project: string | undefined, files: Fi
         if (!now || now.attach) return
         e.preventDefault()
         // Read in the drop event itself: the files go with it.
-        void open(Array.from(e.dataTransfer.files), now.side, dropped.current)
+        void open(Array.from(e.dataTransfer.files), now.side, now.into?.id ?? null, dropped.current)
       },
     },
   }
@@ -175,6 +195,7 @@ export async function foldersOf(files: File[]): Promise<string[]> {
 async function open(
   files: File[],
   side: boolean,
+  into: string | null,
   onDropped: (project: string | undefined, files: File[]) => boolean,
 ) {
   const looked = await lookAt(files)
@@ -182,7 +203,14 @@ async function open(
     const thing = looked[i]
     return thing ? { ...thing, name: thing.name || file.name } : { name: file.name, why: 'file' }
   })
-  const project = await openFolders(things.flatMap((one) => (one.folder ? [one.folder] : [])))
+  const folders = things.flatMap((one) => (one.folder ? [one.folder] : []))
+  // First their place, so that they come up where they stay.
+  if (into !== null && folders.length)
+    placeProjects(
+      folders.map((path) => projectAt(path) ?? path),
+      into,
+    )
+  const project = await openFolders(folders)
   // On the sidebar only folders have a meaning.
   const plain = side ? [] : files.filter((_, i) => things[i]!.why === 'file')
   const taken = onDropped(project, plain)

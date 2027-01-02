@@ -13,6 +13,9 @@ import {
 import type { AgentSession, ProviderRuntime, StartOptions } from './adapters.js'
 import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
 import { createChatFolder } from './chat-folder.js'
+import { CONTEXT_NOTE_OPEN, withoutContextNote } from './context-note.js'
+import { ContextBook } from './contexts.js'
+import { FolderBook } from './folders.js'
 import { McpConfigStore } from './mcp-config.js'
 import { MemoryBook } from './memories.js'
 import { MEMORY_NOTE_CLOSE, MEMORY_NOTE_OPEN, withoutMemoryNote } from './memory-note.js'
@@ -146,11 +149,23 @@ function harness(store = new Store(':memory:')) {
     folderGone: () => false,
     changed: () => {},
   })
+  const places = {
+    table: store.projectFolders,
+    projects: () => (folder: string) => new ProjectFolders(store).project(folder) ?? folder,
+    changed: () => {},
+  }
+  const folders = new FolderBook(places)
+  const contexts = new ContextBook({
+    ...places,
+    nameOf: (projectPath) => path.basename(projectPath),
+    around: (projectPath) => folders.around(projectPath),
+  })
   const orchestrator = new Orchestrator(store, {
     onEvent: () => {},
     onLog: () => {},
     onLogin: () => {},
     memories,
+    contexts,
     agentTools: true,
     mcpConfig: new McpConfigStore(path.join(directory, 'mcp.json')),
     readCredential: (reference) => `secret:${reference}`,
@@ -168,7 +183,7 @@ function harness(store = new Store(':memory:')) {
     agent.end()
     return behind(agent, text)
   }
-  return { store, memories, orchestrator, sessions, started, say }
+  return { store, memories, folders, contexts, orchestrator, sessions, started, say }
 }
 
 /** What stands behind the words of the last prompt, without the frame of the note. */
@@ -181,6 +196,92 @@ function behind(agent: FakeSession, text: string): string {
 }
 
 const ONE = 'For every project:\n[1] No em dashes.'
+
+describe('telling a chat the context of its project', () => {
+  const place = { projectPath: PROJECT }
+
+  /** Sends a message that is answered; what of the context and of the memories came with it. */
+  const ask = async (
+    { orchestrator, sessions }: ReturnType<typeof harness>,
+    threadId: string,
+    text: string,
+    status: 'completed' | 'failed' = 'completed',
+  ) => {
+    const agent = sessions.at(-1)!
+    await orchestrator.sendTurn(threadId, text)
+    agent.start(threadId)
+    if (status === 'completed') agent.says({ type: 'message', role: 'assistant', text: 'Done' })
+    agent.end(status)
+    const sent = agent.sent.at(-1)!
+    const withContext = withoutMemoryNote(sent)
+    expect(withoutContextNote(withContext)).toBe(text)
+    return {
+      context: withContext.slice(text.length + CONTEXT_NOTE_OPEN.length).split('\n</')[0]!,
+      memory: sent.slice(withContext.length) !== '',
+    }
+  }
+
+  it('goes with the first message, and again only once it has changed', async () => {
+    const all = harness()
+    const { contexts, folders, memories, orchestrator, store } = all
+    const work = folders.save({ name: 'Work' }).id
+    folders.place([PROJECT], work)
+    contexts.save({ place, text: 'A shop.', files: [] })
+    memories.save({ text: 'No em dashes.' })
+    const { id } = await orchestrator.startThread('codex', PROJECT)
+    const own = 'The project "site":\nA shop.'
+    expect(await ask(all, id, 'Hi')).toEqual({ context: own, memory: true })
+    expect(await ask(all, id, 'Go on')).toEqual({ context: '', memory: false })
+    // Each of the two only when it is the one that changed.
+    memories.save({ text: 'Be short.' })
+    expect(await ask(all, id, 'One')).toEqual({ context: '', memory: true })
+    contexts.save({ place: { folderId: work }, text: 'We bill by the hour.', files: [] })
+    const both = `Every project in the folder "Work":\nWe bill by the hour.\n\n${own}`
+    expect(await ask(all, id, 'Two')).toEqual({ context: both, memory: false })
+    // Out of the folder, its context holds no longer.
+    folders.place([PROJECT], null)
+    expect(await ask(all, id, 'Three')).toEqual({ context: own, memory: false })
+    contexts.save({ place, text: '', files: [] })
+    expect((await ask(all, id, 'Four')).context).toMatch(/^None any more\./)
+    expect(await ask(all, id, 'Five')).toEqual({ context: '', memory: false })
+    const said = store
+      .history(id)
+      .flatMap(({ event }) =>
+        event.type === 'item.completed' && event.item.role === 'user' ? [event.item.text] : [],
+      )
+    expect(said).toEqual(['Hi', 'Go on', 'One', 'Two', 'Three', 'Four', 'Five'])
+  })
+
+  it('comes again after a message nobody answered, and once it was compacted', async () => {
+    const all = harness()
+    all.contexts.save({ place, text: 'A shop.', files: [] })
+    const { id } = await all.orchestrator.startThread('codex', PROJECT)
+    expect((await ask(all, id, 'One', 'failed')).context).toContain('A shop.')
+    expect((await ask(all, id, 'Two')).context).toContain('A shop.')
+    expect((await ask(all, id, 'Three')).context).toBe('')
+    await all.orchestrator.sendTurn(id, 'Four')
+    all.sessions[0]!.start(id)
+    all.sessions[0]!.says({ type: 'notice', text: compactedLine() })
+    all.sessions[0]!.end()
+    // Nothing was ever remembered: there is nothing to take back.
+    const again = await ask(all, id, 'Five')
+    expect(again).toEqual({ context: 'The project "site":\nA shop.', memory: false })
+  })
+
+  it('waits where the message may run as a command, and tells nothing of other projects', async () => {
+    const all = harness()
+    all.contexts.save({
+      place: { projectPath: path.resolve('/work/shop') },
+      text: 'A shop.',
+      files: [],
+    })
+    const { id } = await all.orchestrator.startThread('codex', PROJECT)
+    expect((await ask(all, id, 'Hi')).context).toBe('')
+    all.contexts.save({ place, text: 'A site.', files: [path.resolve('/work/site/README.md')] })
+    expect((await ask(all, id, '/status')).context).toBe('')
+    expect((await ask(all, id, 'Now')).context).toContain('A site.\nFiles:\n- ')
+  })
+})
 
 describe('telling a chat what the person wants remembered', () => {
   it('goes behind the first message in full, and again only once the list has changed', async () => {
@@ -302,7 +403,7 @@ describe('telling a chat what the person wants remembered', () => {
     const { id } = await orchestrator.startThread('codex', PROJECT)
     await orchestrator.sendTurn(id, 'Hi')
     sessions[0]!.start(id)
-    const write = vi.spyOn(store, 'noteMemoryTold').mockImplementationOnce(() => {
+    const write = vi.spyOn(store, 'noteTold').mockImplementationOnce(() => {
       throw new Error('database or disk is full')
     })
     sessions[0]!.says({ type: 'message', role: 'assistant', text: 'Hello' })
@@ -586,24 +687,24 @@ describe('what a chat was told, as it is kept', () => {
       pinned: false,
       createdAt: 1,
     })
-    store.noteMemoryTold(id, 'abc')
+    store.noteTold(id, { memory: 'abc' })
   }
 
   it('holds for one session of one provider', () => {
     const store = new Store(':memory:')
-    expect(store.memoryTold('nobody')).toBe('')
+    expect(store.told('nobody', 'memory')).toBe('')
     chat(store)
-    expect(store.memoryTold('chat')).toBe('abc')
+    expect(store.told('chat', 'memory')).toBe('abc')
     // Another session may still hold it, as one that carried the conversation on: no list's mark.
     store.moveThreadToProvider('chat', { provider: 'claude-code', providerSessionId: 'new' })
-    expect(store.memoryTold('chat')).toBe('again')
-    store.noteMemoryTold('chat', 'def')
+    expect(store.told('chat', 'memory')).toBe('again')
+    store.noteTold('chat', { memory: 'def' })
     store.setProviderSessionId('chat', 'new-2')
-    expect(store.memoryTold('chat')).toBe('again')
+    expect(store.told('chat', 'memory')).toBe('again')
     // One that was told of an empty list last has nothing to take back.
-    store.noteMemoryTold('chat', '')
+    store.noteTold('chat', { memory: '' })
     store.setProviderSessionId('chat', 'new-3')
-    expect(store.memoryTold('chat')).toBe('')
+    expect(store.told('chat', 'memory')).toBe('')
   })
 
   it('is told again after turns the chat had outside the app', async () => {
@@ -620,11 +721,11 @@ describe('what a chat was told, as it is kept', () => {
       ].map((event, at) => ({ key: `${event.type}:${id}:${at}`, event }))
     const first = turn('import:one')
     await store.mergeProviderHistoryInSlices('chat', '1', first, { proceed: () => true })
-    expect(store.memoryTold('chat')).toBe('again')
-    store.noteMemoryTold('chat', 'abc')
+    expect(store.told('chat', 'memory')).toBe('again')
+    store.noteTold('chat', { memory: 'abc' })
     // Read once more, with nothing new.
     await store.mergeProviderHistoryInSlices('chat', '2', first, { proceed: () => true })
-    expect(store.memoryTold('chat')).toBe('abc')
+    expect(store.told('chat', 'memory')).toBe('abc')
     const compacted = {
       key: 'compacted',
       event: {
@@ -640,7 +741,7 @@ describe('what a chat was told, as it is kept', () => {
       } as const,
     }
     store.mergeProviderHistory('chat', '3', [...first.slice(0, 1), compacted, ...first.slice(1)])
-    expect(store.memoryTold('chat')).toBe('again')
+    expect(store.told('chat', 'memory')).toBe('again')
   })
 
   it('says nothing of a chat that was never told', () => {
@@ -654,7 +755,7 @@ describe('what a chat was told, as it is kept', () => {
       pinned: false,
       createdAt: 1,
     })
-    store.tellMemoryAgain('other')
-    expect(store.memoryTold('other')).toBe('')
+    store.tellAgain('other')
+    expect(store.told('other', 'memory')).toBe('')
   })
 })

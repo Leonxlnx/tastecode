@@ -213,7 +213,7 @@ describe('provider history integration', () => {
       return [started!, user!, ...joined, answer!, end!]
     }
     for (const event of turn('mine', ['Hello', 'And this'], 1000)) store.append('native', event)
-    store.noteMemoryTold('native', 'abc')
+    store.noteTold('native', { memory: 'abc' })
     const [thread] = transcript()
     const own = [thread!, ...turn('theirs', [`Hello${note}`, `And this${note}`], 1000)]
     vi.mocked(source.read).mockResolvedValue(own)
@@ -221,14 +221,14 @@ describe('provider history integration', () => {
     await history.load('native')
     expect(source.read).toHaveBeenCalled()
     expect(messages('native').map(({ text }) => text)).toEqual(['Hello', 'And this', 'Done'])
-    expect(store.memoryTold('native')).toBe('abc')
+    expect(store.told('native', 'memory')).toBe('abc')
 
     vi.mocked(source.read).mockResolvedValue([...own, ...turn('outside', ['On my own'], 5000)])
     vi.mocked(source.list).mockResolvedValue([{ ...metadata(), updatedAt: 6000, revision: '2' }])
     await history.refresh()
     await history.load('native')
     expect(messages('native').map(({ text }) => text)).toContain('On my own')
-    expect(store.memoryTold('native')).toBe('again')
+    expect(store.told('native', 'memory')).toBe('again')
   })
 
   it('reports whether a refresh changed any chat, so the server can poll less', async () => {

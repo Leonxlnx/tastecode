@@ -222,9 +222,9 @@ describe('where they are kept', () => {
     expect(store.memories()).toEqual([])
     expect(store.memoryOn()).toBe(true)
     // Its chats were never told anything, and can be from now on.
-    expect(store.memoryTold('chat')).toBe('')
-    store.noteMemoryTold('chat', 'abc')
-    expect(store.memoryTold('chat')).toBe('abc')
+    expect(store.told('chat', 'memory')).toBe('')
+    store.noteTold('chat', { memory: 'abc' })
+    expect(store.told('chat', 'memory')).toBe('abc')
   })
 
   it('outlives the chat it was said in, and its project on the list', () => {

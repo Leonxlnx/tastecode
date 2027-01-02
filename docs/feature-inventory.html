@@ -8883,6 +8883,54 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Projects in folders, and folders in folders
+                <span class="ui ui-yes" title="ChatList.tsx, features/folders">new UI</span>
+                <span class="d"
+                  >In the Projects view, up to four deep. Dragged there, or sent by Move to folder
+                  in their menu; New project inside makes one there, and folders dropped from the
+                  system's file manager onto a folder go into it; a folder also goes between two
+                  others, and Alt and an arrow key moves it. It has a name, an icon and a color,
+                  folds with what is in it, and says then what runs inside. Deleted, what was in it
+                  moves up. An older server has no such thing</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >What agents should know about a project or a folder
+                <span class="ui ui-yes" title="features/folders/ContextSheet.tsx, panel/Info.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >A sheet with room for 4,000 characters and 20 files, from the menu of a project
+                  or a folder and from a chat’s info. It shows what the folders around it say, which
+                  holds there too. Written words are not dropped at the first Escape; emptied, there
+                  is none any more</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Every agent is told the context of its project
+                <span class="ui ui-na" title="apps/server/src/contexts.ts, context-note.ts"
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >Behind your next message, that of the outermost folder first and the project’s
+                  own last, and again after a change, a move to another folder or a compaction.
+                  Files are named, not read. One with a key or a password in it is refused. The note
+                  is left out where a prompt is shown from an agent’s history</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Commands under / in groups
                 <span class="ui ui-yes" title="features/composer">new UI</span>
                 <span class="d"

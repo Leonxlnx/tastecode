@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -24,6 +25,7 @@ import { useAgents } from './agents'
 import { sameSource } from './engine/core/sources'
 import { useDiscard } from './chat/Discard'
 import { freeEscape } from './chat/escape'
+import type { ProjectFolder } from '@yolren/contracts'
 import { ChoiceMenu, type Choice } from './ChoiceMenu'
 import {
   FIRST,
@@ -49,6 +51,7 @@ import {
   type Hold,
   type Organize,
   type Places,
+  type Section,
   type Sort,
   type View,
 } from './chats'
@@ -104,6 +107,21 @@ import {
   UnarchiveIcon,
   WakeIcon,
 } from './features/sidebar/icons'
+import { FolderGlyph, FolderMenu, MoveMenu, type Moved } from './features/folders/FolderMenu'
+import { followPointer, overAt, overFolders, targetOf, type Target } from './features/folders/drag'
+import {
+  changeFolder,
+  foldersNow,
+  makeFolder,
+  moveFolder,
+  placeProjects,
+  useDropFolder,
+  useFolders,
+} from './features/folders/folders'
+import { openNewProject } from './projectDialog'
+import { FoldersIcon } from './features/folders/FoldersIcon'
+import { foldersIn, LONGEST_NAME, newName, pathTo } from './features/folders/tree'
+import './styles/features/folders.css'
 import { CarryMenu } from './features/carry/CarryMenu'
 import { carryOn } from './features/carry/carry'
 import {
@@ -216,8 +234,16 @@ type Drag = {
   inside?: boolean
 }
 
-/** A project held to be put somewhere else: its header's box and how far it has moved. */
+/** A project or a folder held to be put somewhere else: its row's box and how far it has moved. */
 type Lifted = { id: string; box: DOMRect; dx: number; dy: number }
+/** Where what is held would go: into a folder, or out of all of them; or before a folder there. */
+type Into = {
+  folder: string | null
+  /** The line it would stand at instead: over this folder, or under that one. */
+  before?: string | undefined
+  after?: string | undefined
+}
+type ProjectSection = Extract<Section, { kind: 'project' }>
 
 /** A little longer than a fold takes to open (.yl-acc: 220ms) and rows take to glide to a new place
     (flip.ts: 340ms). */
@@ -359,7 +385,7 @@ export function ChatList({
   // The places the rows keep while the pointer is at them (features/sidebar/still).
   const held = useHeld()
   const [menu, setMenu] = useState<
-    'organize' | 'chat' | 'chosen' | 'project' | 'where' | 'carry' | null
+    'organize' | 'chat' | 'chosen' | 'project' | 'where' | 'carry' | 'folder' | 'move' | null
   >(null)
   // Several chats chosen (features/sidebar/choose); none: a click opens a chat, as ever.
   const [chosen, setChosen] = useState<Chosen | null>(null)
@@ -394,6 +420,16 @@ export function ChatList({
   const [lifted, setLifted] = useState<Lifted | null>(null)
   const liftedCopy = useRef<HTMLDivElement>(null)
   const [projectOrder, setProjectOrder] = useState(loadProjectOrder)
+  // The folders projects are kept in (features/folders), one held, and where that would go.
+  const filed = useFolders()
+  const [liftedFolder, setLiftedFolder] = useState<Lifted | null>(null)
+  const [into, setInto] = useState<Into | null>(null)
+  // Folders dragged in from outside of the app.
+  const dropFolder = useDropFolder()
+  const [menuFolder, setMenuFolder] = useState<string | null>(null)
+  const [moved, setMoved] = useState<Moved | null>(null)
+  const [renamingFolder, setRenamingFolder] = useState<string | null>(null)
+  const [lookForFolder, setLookForFolder] = useState<string | null>(null)
   const [host, setHost] = useState<HTMLElement | null>(null)
   const scroller = useRef<HTMLElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -412,11 +448,12 @@ export function ChatList({
   const keepFocus = useRef(false)
   const editing = useRef<string | null>(null)
   const projectEditing = useRef<string | null>(null)
+  const folderEditing = useRef<string | null>(null)
   /** The field a name is being written in, as it stood after the last change, and whose it is. */
   const nameField = useRef<{ of: string; field: HTMLInputElement } | null>(null)
   const slideBack = useRef<{ id: string; by: number } | null>(null)
   const refocus = useRef<string | null>(null)
-  const refocusProject = useRef<string | null>(null)
+  const refocusHead = useRef<string | null>(null)
 
   const projects = projectsOf(chats, EXAMPLES, places, projectOrder, view.sort, held, fresh)
   const projectOf = new Map(projects.map((one) => [one.id, one]))
@@ -437,6 +474,33 @@ export function ChatList({
     (project) => projectGroupOf(project, places) === 'pinned',
   )
   const label = ORGANIZE.find((one) => one.id === view.organize)!.label
+  const projectSections = sections.filter((one) => one.kind === 'project')
+  /** The folder a project is in; null: none. */
+  const folderOf = (project: string) => {
+    const at = filed.places[project]
+    return at !== undefined && filed.folders.some((one) => one.id === at) ? at : null
+  }
+  /** What trades places with a project: those of its kind in the same folder. */
+  const orderGroupOf = (project: Project) => {
+    const group = projectGroupOf(project, places)
+    return group && `${folderOf(project.id) ?? ''}/${group}`
+  }
+  /** What stands in a folder, or at the top of the list, in that order: the pinned projects, the
+      folders, the rest. */
+  const standingIn = (parent: string | null): (ProjectFolder | ProjectSection)[] => {
+    const here = projectSections.filter((one) => folderOf(one.project.id) === parent)
+    const isPinned = (one: ProjectSection) => projectGroupOf(one.project, places) === 'pinned'
+    return [
+      ...here.filter(isPinned),
+      ...foldersIn(filed.folders, parent),
+      ...here.filter((one) => !isPinned(one)),
+    ]
+  }
+  /** Every chat listed in a folder, those of the folders in it too. */
+  const chatsInside = (folder: string): Chat[] => [
+    ...projectSections.flatMap((one) => (folderOf(one.project.id) === folder ? one.chats : [])),
+    ...foldersIn(filed.folders, folder).flatMap((one) => chatsInside(one.id)),
+  ]
   const archivedShown = archivedOpen || archived.some((chat) => chat.id === selected)
   const snoozedShown = snoozedOpen || snoozed.some((chat) => chat.id === selected)
   /** Those chosen that are still listed, in the list's order. */
@@ -688,8 +752,10 @@ export function ChatList({
     menu !== null ||
     renaming !== null ||
     renamingProject !== null ||
+    renamingFolder !== null ||
     drag !== null ||
     lifted !== null ||
+    liftedFolder !== null ||
     choosing
   useEffect(() => {
     keep(busy)
@@ -709,11 +775,11 @@ export function ChatList({
     const from = flipFrom.current
     flipFrom.current = null
     if (from && list.current) play(list.current, from)
-    const project = refocusProject.current
-    refocusProject.current = null
-    if (project) {
+    const head = refocusHead.current
+    refocusHead.current = null
+    if (head) {
       list.current
-        ?.querySelector<HTMLElement>(`[data-flip="project:${CSS.escape(project)}"] .yl-cproj`)
+        ?.querySelector<HTMLElement>(`[data-flip="${CSS.escape(head)}"] .yl-cproj`)
         ?.focus({ preventScroll: true })
     }
     const id = refocus.current
@@ -737,7 +803,7 @@ export function ChatList({
 
   /* ---------- Several at once ---------- */
 
-  /** The rows as they stand, without those of a folded project or behind "Show more". */
+  /** The rows as they stand, without those of a folded project or folder, or behind "Show more". */
   const shownOrder = () => {
     const ids = pins.map((chat) => chat.id)
     const add = (key: string, all: Chat[], first: number) => {
@@ -748,10 +814,18 @@ export function ChatList({
         else if (more) for (const chat of row) ids.push(chat.id)
       }
     }
+    const inside = (parent: string | null) => {
+      for (const one of standingIn(parent)) {
+        if (view.collapsed.includes('kind' in one ? one.key : `folder:${one.id}`)) continue
+        if ('kind' in one) add(one.key, one.chats, FIRST.project)
+        else inside(one.id)
+      }
+    }
+    if (view.organize === 'project') inside(null)
     for (const section of sections) {
       if (section.kind === 'flat') ids.push(...section.chats.map((chat) => chat.id))
-      else if (!view.collapsed.includes(section.key))
-        add(section.key, section.chats, section.kind === 'project' ? FIRST.project : FIRST.group)
+      else if (section.kind === 'group' && !view.collapsed.includes(section.key))
+        add(section.key, section.chats, FIRST.group)
     }
     if (snoozedShown) add('snoozed', snoozed, FIRST.group)
     if (archivedShown) add('archived', archived, FIRST.group)
@@ -1068,8 +1142,12 @@ export function ChatList({
     setMenu('chosen')
   }
 
-  const closeMenu = (returnFocus: boolean) => {
+  const closeMenu = (returnFocus: boolean, picked = false) => {
     setMenu(null)
+    // What has moved is drawn anew elsewhere, and the row the focus went back to is gone with that.
+    if (returnFocus && picked && menu === 'move' && moved)
+      refocusHead.current =
+        'folder' in moved ? `folder:${moved.folder}` : `project:${moved.project}`
     if (returnFocus && !keepFocus.current) {
       const back = menuReturn.current
       const moved =
@@ -1380,8 +1458,10 @@ export function ChatList({
   const renameInSight = (chat: Chat) => {
     onReveal?.()
     const section = sections.find((one) => one.chats.some(({ id }) => id === chat.id))
-    if (section && !pinned.includes(chat.id) && view.collapsed.includes(section.key))
-      toggle('collapsed', section.key)
+    if (section && !pinned.includes(chat.id)) {
+      if (view.collapsed.includes(section.key)) toggle('collapsed', section.key)
+      if (section.kind === 'project') unfoldTo(folderOf(section.project.id))
+    }
     startRename(chat.id)
   }
 
@@ -1411,14 +1491,18 @@ export function ChatList({
     const of =
       renamingProject !== null
         ? `project:${renamingProject}`
-        : renaming !== null
-          ? `chat:${renaming}`
-          : null
+        : renamingFolder !== null
+          ? `folder:${renamingFolder}`
+          : renaming !== null
+            ? `chat:${renaming}`
+            : null
     const field =
       of === null
         ? null
         : list.current?.querySelector<HTMLInputElement>(
-            renamingProject !== null ? '.f-where-name, .f-sidebar-rename' : '.yl-crow__input',
+            renamingProject !== null || renamingFolder !== null
+              ? '.f-where-name, .f-sidebar-rename'
+              : '.yl-crow__input',
           )
     nameField.current = of !== null && field ? { of, field } : null
     if (!was || was.of !== of || was.field === field) return
@@ -1427,6 +1511,7 @@ export function ChatList({
     if (!field) {
       const name = (written && cleanName(written)) || null
       if (renamingProject !== null) endProjectRename(renamingProject, name, false)
+      else if (renamingFolder !== null) endFolderRename(renamingFolder, name, false)
       else endRename(name)
     } else if (written !== null) {
       field.value = written
@@ -1735,12 +1820,10 @@ export function ChatList({
 
   /** The projects a project trades places with, as they're listed (its group's). */
   const projectIdsBeside = (project: Project) => {
-    const group = projectGroupOf(project, places)
+    const group = orderGroupOf(project)
     if (!group) return null
-    return sections.flatMap((one) =>
-      one.kind === 'project' && projectGroupOf(one.project, places) === group
-        ? [one.project.id]
-        : [],
+    return projectSections.flatMap((one) =>
+      orderGroupOf(one.project) === group ? [one.project.id] : [],
     )
   }
 
@@ -1781,13 +1864,13 @@ export function ChatList({
     e.preventDefault()
     const to = ids.indexOf(project.id) + (e.key === 'ArrowUp' ? -1 : 1)
     if (to < 0 || to >= ids.length) return
-    refocusProject.current = project.id
+    refocusHead.current = `project:${project.id}`
     moveProject(project, to)
   }
 
   const pressProject = (e: ReactPointerEvent<HTMLButtonElement>, project: Project) => {
     if (e.button !== 0 || drag || lifted || renamingProject) return
-    const group = projectGroupOf(project, places)
+    const group = orderGroupOf(project)
     const node = e.currentTarget.closest<HTMLElement>('.yl-chats__group--project')
     const head = e.currentTarget.closest<HTMLElement>('.yl-cproj__row')
     if (!group || !node || !head) return
@@ -1798,6 +1881,12 @@ export function ChatList({
     let current: (Lifted & { place: number | null }) | null = null
     let pointer = { x: startX, y: startY }
     let frame = 0
+    const own = folderOf(project.id)
+    /** The folder it would go into, null for the top; nothing where it is already, or outside. */
+    let goes: Into | null = null
+
+    /** One of the examples, or with no folder yet: nothing but its place among the others. */
+    const files = filed.folders.length > 0 && placeOf(project.id) !== undefined
 
     const placeAt = (x: number, y: number): number | null => {
       const area = scroller.current?.getBoundingClientRect()
@@ -1806,8 +1895,23 @@ export function ChatList({
     }
 
     const update = () => {
-      if (!current || !slots) return
-      const place = placeAt(pointer.x, pointer.y)
+      if (!current) return
+      const area = files ? scroller.current?.getBoundingClientRect() : undefined
+      const { x, y } = pointer
+      const inside =
+        area &&
+        x >= area.left - SLACK &&
+        x <= area.right + SLACK &&
+        y >= area.top &&
+        y <= area.bottom
+      const over = inside ? (overAt(scroller.current!, x, y)?.folder ?? null) : own
+      const next = over === own ? null : { folder: over }
+      if (next?.folder !== goes?.folder) {
+        goes = next
+        setInto(next)
+      }
+      if (!slots) return
+      const place = goes ? null : placeAt(x, y)
       if (place !== current.place) showShifts(slots, place)
       current = { ...current, place }
     }
@@ -1839,7 +1943,7 @@ export function ChatList({
           ) ?? []),
         ]
         slots = heldAmong(rows, node, (one) => one.dataset['project'] ?? '')
-        if (!slots) return stop()
+        if (!slots && !files) return stop()
         frame = requestAnimationFrame(scroll)
         current = { id: project.id, box, dx, dy, place: null }
         setLifted({ id: project.id, box, dx, dy })
@@ -1867,12 +1971,15 @@ export function ChatList({
     const finish = (cancelled: boolean) => {
       stop()
       const done = current
+      const target = goes
       current = null
-      if (!done || !slots) return
+      goes = null
+      setInto(null)
+      if (!done) return
       suppressClick.current = true
       window.setTimeout(() => (suppressClick.current = false), 0)
       const copy = liftedCopy.current
-      if (!cancelled && done.place !== null) {
+      if (!cancelled && (target || done.place !== null)) {
         const place: Snapshot = copy
           ? new Map([
               [
@@ -1882,11 +1989,16 @@ export function ChatList({
             ])
           : new Map()
         const taken = list.current ? snapshot(list.current, place) : undefined
-        clearShifts(slots)
+        if (slots) clearShifts(slots)
+        if (target) {
+          flipFrom.current = taken ?? null
+          placeProjects([project.id], target.folder)
+          return setLifted(null)
+        }
         // The slot among the group's rows is the place among the group: they're all listed.
-        if (moveProject(project, done.place, taken)) return setLifted(null)
+        if (moveProject(project, done.place!, taken)) return setLifted(null)
       }
-      clearShifts(slots)
+      if (slots) clearShifts(slots)
       const back = head.getBoundingClientRect()
       if (!copy || reducedMotion()) return setLifted(null)
       const end = () => setLifted(null)
@@ -1912,6 +2024,150 @@ export function ChatList({
     window.addEventListener('pointercancel', onCancel)
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('blur', onCancel)
+  }
+
+  /* ---------- Folders of projects ---------- */
+
+  /** A folder's row, wherever it is by now. */
+  const folderButton = (id: string) =>
+    list.current?.querySelector<HTMLElement>(`[data-flip="folder:${CSS.escape(id)}"] .yl-cproj`)
+
+  const openFolderMenu = (
+    id: string,
+    anchor: HTMLElement,
+    point: { x: number; y: number } | null,
+    fromKeys: boolean,
+    dots = false,
+  ) => {
+    menuAnchor.current = anchor
+    menuReturn.current = anchor
+    setMenuPoint(point)
+    setMenuFolder(id)
+    setMenuDots(dots)
+    setMenuKeys(fromKeys)
+    setMenu('folder')
+  }
+
+  const startFolderRename = (id: string) => {
+    folderEditing.current = id
+    setRenamingFolder(id)
+  }
+  const endFolderRename = (id: string, name: string | null, keys: boolean) => {
+    if (folderEditing.current !== id) return
+    folderEditing.current = null
+    setRenamingFolder(null)
+    const next = name?.slice(0, LONGEST_NAME).trim()
+    if (next) changeFolder(id, { name: next })
+    if (keys) folderButton(id)?.focus({ preventScroll: true })
+  }
+
+  /** What is closed around a folder opens, and the folder itself. */
+  const unfoldTo = (id: string | null) => {
+    const keys = new Set(pathTo(foldersNow().folders, id).map((one) => `folder:${one.id}`))
+    setViewState((was) => {
+      if (!was.collapsed.some((one) => keys.has(one))) return was
+      const next = { ...was, collapsed: was.collapsed.filter((one) => !keys.has(one)) }
+      saveView(next)
+      return next
+    })
+  }
+
+  /** A new folder in this one or at the top, with these projects or this folder in it; its name is
+      there to be typed. */
+  const newFolder = (parent: string | null, projects: readonly string[] = [], folder?: string) => {
+    keepFocus.current = true
+    makeFolder({ name: newName(filed.folders, parent), parent }, projects, (id) => {
+      moving()
+      if (folder !== undefined) moveFolder(folder, id)
+      unfoldTo(parent)
+      startFolderRename(id)
+    })
+  }
+
+  const moveTo = (into: string | null) => {
+    if (!moved) return
+    const at =
+      'folder' in moved
+        ? (filed.folders.find((one) => one.id === moved.folder)?.parent ?? null)
+        : folderOf(moved.project)
+    // The one with the tick: it stays where it stands among the others.
+    if (into === at) return
+    moving()
+    if ('folder' in moved) moveFolder(moved.folder, into)
+    else placeProjects([moved.project], into)
+    unfoldTo(into)
+  }
+
+  const onFolderKey = (e: KeyboardEvent<HTMLButtonElement>, folder: ProjectFolder) => {
+    if (e.key === 'F2') {
+      e.preventDefault()
+      return startFolderRename(folder.id)
+    }
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+    e.preventDefault()
+    const parent = folder.parent ?? null
+    const beside = foldersIn(filed.folders, parent).filter((one) => one !== folder)
+    const at = foldersIn(filed.folders, parent).indexOf(folder)
+    const to = at + (e.key === 'ArrowUp' ? -1 : 1)
+    if (to < 0 || to > beside.length) return
+    moving()
+    moveFolder(folder.id, parent, beside[to]?.id)
+  }
+
+  const pressFolder = (e: ReactPointerEvent<HTMLButtonElement>, folder: ProjectFolder) => {
+    const head = e.currentTarget.closest<HTMLElement>('.f-folder__row')
+    const area = scroller.current
+    if (e.button !== 0 || drag || lifted || liftedFolder || renamingFolder || !head || !area) return
+    const box = head.getBoundingClientRect()
+    let goes: Target | null = null
+    followPointer(e, {
+      from: DRAG_FROM,
+      edge: EDGE,
+      area,
+      start: () => setLiftedFolder({ id: folder.id, box, dx: 0, dy: 0 }),
+      move: ({ x, y, dx, dy }) => {
+        const copy = liftedCopy.current
+        if (copy) {
+          copy.style.left = `${box.left + dx}px`
+          copy.style.top = `${box.top + dy}px`
+        }
+        const rect = area.getBoundingClientRect()
+        const inside =
+          x >= rect.left - SLACK && x <= rect.right + SLACK && y >= rect.top && y <= rect.bottom
+        const next = inside ? targetOf(filed.folders, folder.id, overFolders(area, x, y)) : null
+        if (
+          next?.into === goes?.into &&
+          next?.before === goes?.before &&
+          next?.after === goes?.after
+        )
+          return
+        goes = next
+        setInto(
+          next &&
+            (next.after !== undefined
+              ? { folder: null, after: next.after }
+              : { folder: next.before === undefined ? next.into : null, before: next.before }),
+        )
+      },
+      end: (cancelled) => {
+        suppressClick.current = true
+        window.setTimeout(() => (suppressClick.current = false), 0)
+        setInto(null)
+        setLiftedFolder(null)
+        const copy = liftedCopy.current
+        const key = `folder:${folder.id}`
+        // Where nothing changes, it glides back from under the pointer as well.
+        if (list.current)
+          flipFrom.current = snapshot(
+            list.current,
+            copy
+              ? new Map([[key, { box: copy.getBoundingClientRect(), copy: stillCopy(copy) }]])
+              : undefined,
+          )
+        if (!cancelled && goes) moveFolder(folder.id, goes.into, goes.before)
+      },
+    })
   }
 
   const onContextMenu = (e: MouseEvent<HTMLButtonElement>, chat: Chat) => {
@@ -2011,7 +2267,16 @@ export function ChatList({
     const section = sections.find((one) => one.chats.some(({ id }) => id === selected))
     const rowNow = () => {
       const own = rowOf(`chat:${selected}`)
-      return own && shownRow(own) ? own : section && rowOf(section.key)
+      if (own && shownRow(own)) return own
+      const around =
+        section?.kind === 'project'
+          ? pathTo(filed.folders, folderOf(section.project.id)).map((one) => `folder:${one.id}`)
+          : []
+      // The innermost of them that is in sight: a folder of projects can be closed as well.
+      return [...around, ...(section ? [section.key] : [])]
+        .map(rowOf)
+        .filter((one) => one && shownRow(one))
+        .at(-1)
     }
     // With the sidebar closed nobody sees it glide: it is there when the sidebar opens.
     const atOnce = first || reducedMotion() || !!area.closest('[inert]')
@@ -2030,6 +2295,7 @@ export function ChatList({
   useEffect(() => {
     if (shownProject.current === toShow.n || !shownAs) return
     shownProject.current = toShow.n
+    unfoldTo(folderOf(toShow.id))
     revealing.current?.()
     const area = scroller.current
     if (!area) return
@@ -2039,6 +2305,18 @@ export function ChatList({
       reducedMotion() || !!area.closest('[inert]'),
     )
   }, [toShow, !shownAs])
+
+  // A name is about to be written: its row comes into sight, also at the end of a long list.
+  useEffect(() => {
+    const area = scroller.current
+    if (renamingFolder === null || !area) return
+    revealing.current?.()
+    revealing.current = bringIntoView(
+      area,
+      () => area.querySelector<HTMLElement>(`[data-flip="folder:${CSS.escape(renamingFolder)}"]`),
+      reducedMotion() || !!area.closest('[inert]'),
+    )
+  }, [renamingFolder])
 
   // The row the keys went to is made by now (WindowedRows keeps it): focus it, then bring it
   // into view.
@@ -2284,6 +2562,272 @@ export function ChatList({
     )
   }
 
+  /* ---------- Projects, and the folders they are in ---------- */
+
+  /** Everything about a project in the list: its row, and its chats under it. */
+  const projectGroup = (section: ProjectSection): ReactNode => {
+    const unfolded = !view.collapsed.includes(section.key)
+    const menuOpen =
+      line === null &&
+      (menu === 'move'
+        ? !!moved && 'project' in moved && moved.project === section.project.id
+        : menu === 'project' && menuProject === section.project.id)
+    const quiet = unfolded ? null : loudest(section.chats)
+    // Folded away, those of it that are chosen are still counted, and say so.
+    const picked =
+      choosing && !unfolded ? section.chats.filter((one) => chosen?.ids.has(one.id)).length : 0
+    return (
+      <div
+        key={section.key}
+        className="yl-chats__group yl-chats__group--project"
+        data-order-group={orderGroupOf(section.project) ?? undefined}
+        data-project={section.project.id}
+        data-dragged={lifted?.id === section.project.id || undefined}
+      >
+        <div className="yl-cproj__row" data-flip={section.key} data-menu={menuOpen || undefined}>
+          <button
+            className="yl-cproj"
+            aria-expanded={unfolded}
+            aria-keyshortcuts={
+              projectGroupOf(section.project, places) ? 'Alt+ArrowUp Alt+ArrowDown F2' : undefined
+            }
+            onPointerDown={(e) => pressProject(e, section.project)}
+            onKeyDown={(e) => onProjectKey(e, section.project)}
+            onClick={() => {
+              if (!suppressClick.current) toggle('collapsed', section.key)
+            }}
+            // The two clicks folded and unfolded it: it stands as it did.
+            onDoubleClick={() => {
+              if (placeOf(section.project.id)) startProjectRename(section.project.id)
+            }}
+            onContextMenu={(e) => {
+              // A project the server keeps: its menu, which has the icon and
+              // colour too (features/sidebar).
+              if (placeOf(section.project.id)) {
+                e.preventDefault()
+                const at = e.button === 2 ? { x: e.clientX, y: e.clientY } : null
+                openProjectMenu(section.project.id, e.currentTarget, e.currentTarget, at)
+                return
+              }
+              // A folder's icon and colour (the user's ask); not No folder's, nor
+              // an example's.
+              if (!section.project.opened) return
+              e.preventDefault()
+              lookAnchor.current = e.currentTarget.querySelector('.yl-cproj__icon')
+              setLookFor(section.project.id)
+            }}
+          >
+            <span className="yl-cproj__icon">
+              {section.project === NO_FOLDER ? (
+                <NoFolderIcon />
+              ) : (
+                <ProjectIcon
+                  id={glyphOf(section.project.id)}
+                  className={colorClass(hueOf(section.project.id))}
+                />
+              )}
+              <ChevronIcon className="yl-cproj__chevron" />
+            </span>
+            <span
+              className="yl-cproj__name"
+              // Its folder is gone as the server last looked: said on hover, with
+              // the chat box's note in its chats (no new look on the row).
+              {...(placeOf(section.project.id)?.gone
+                ? { title: `${section.project.path} is gone (moved or deleted)` }
+                : whenCut(section.project.name))}
+            >
+              {section.project.name}
+            </span>
+            {picked > 0 && (
+              <span className="f-choose__n">
+                {picked}
+                <span className="yl-sr"> selected</span>
+              </span>
+            )}
+            {quiet && picked === 0 && (
+              <span className="yl-cproj__mark" key={quiet}>
+                <Mark
+                  status={quiet}
+                  id={section.key}
+                  agent={section.chats.find((one) => one.status === 'running')?.agent}
+                />
+                <span className="yl-sr">{SAID[quiet]}</span>
+              </span>
+            )}
+            <span className="yl-cproj__room" aria-hidden />
+          </button>
+          {renamingProject === section.project.id && line === null && (
+            <NameField
+              className="f-sidebar-rename"
+              label="Project name"
+              name={section.project.name}
+              onEnd={(name, { keys }) => endProjectRename(section.project.id, name, keys)}
+            />
+          )}
+          {/* What a right-click on the row opens, for who looks for it. */}
+          {placeOf(section.project.id) && (
+            <button
+              className={`yl-crow__act yl-cproj__more${renamingProject === section.project.id && line === null ? ' f-sidebar-away' : ''}`}
+              aria-label={`Options for ${section.project.name}`}
+              aria-haspopup="dialog"
+              aria-expanded={menuOpen}
+              onClick={(e) => {
+                if (menuOpen) return closeMenu(false)
+                openProjectDots(section.project.id, e.currentTarget, e.detail === 0)
+              }}
+            >
+              <DotsIcon />
+            </button>
+          )}
+          <button
+            className={`yl-crow__act yl-cproj__new${renamingProject === section.project.id && line === null ? ' f-sidebar-away' : ''}`}
+            aria-label={`New chat in ${section.project.name}`}
+            onClick={(e) => onNewChat(section.project.id, e.metaKey || e.ctrlKey)}
+            onMouseDown={(e) => {
+              if (e.button === 1) e.preventDefault()
+            }}
+            onAuxClick={(e) => {
+              if (e.button === 1) onNewChat(section.project.id, true)
+            }}
+          >
+            <PlusIcon size={14} />
+          </button>
+        </div>
+        <div className="yl-acc" data-open={unfolded || undefined} inert={!unfolded}>
+          <div className="yl-acc__inner">
+            <FoldedRows open={unfolded}>
+              {() =>
+                section.chats.length ? (
+                  rowsOf(section.key, section.chats, FIRST.project, false)
+                ) : (
+                  <div className="yl-chats__empty">
+                    {emptyWords(chats.filter((one) => one.project === section.project.id))}
+                  </div>
+                )
+              }
+            </FoldedRows>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const level = (parent: string | null): ReactNode[] =>
+    standingIn(parent).map((one) => ('kind' in one ? projectGroup(one) : folderGroup(one)))
+
+  const folderGroup = (folder: ProjectFolder): ReactNode => {
+    const key = `folder:${folder.id}`
+    const unfolded = !view.collapsed.includes(key)
+    const inside = unfolded ? [] : chatsInside(folder.id)
+    const quiet = loudest(inside)
+    const picked = choosing ? inside.filter((one) => chosen?.ids.has(one.id)).length : 0
+    const isRenaming = renamingFolder === folder.id
+    const menuOpen =
+      menu === 'move'
+        ? !!moved && 'folder' in moved && moved.folder === folder.id
+        : menu === 'folder' && menuFolder === folder.id
+    // A project whose chats are all pinned or put away has no row, and is in there all the same.
+    const unseen =
+      standingIn(folder.id).length > 0
+        ? null
+        : chats.filter((one) => folderOf(one.project) === folder.id)
+    return (
+      <div
+        key={key}
+        className="yl-chats__group f-folder"
+        data-folder={folder.id}
+        data-dragged={liftedFolder?.id === folder.id || undefined}
+        data-into={into?.folder === folder.id || dropFolder === folder.id || undefined}
+        data-before={into?.before === folder.id || undefined}
+        data-after={into?.after === folder.id || undefined}
+      >
+        <div
+          className="yl-cproj__row f-folder__row"
+          data-flip={key}
+          data-menu={menuOpen || undefined}
+        >
+          <button
+            className="yl-cproj"
+            aria-expanded={unfolded}
+            aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown F2"
+            onPointerDown={(e) => pressFolder(e, folder)}
+            onKeyDown={(e) => onFolderKey(e, folder)}
+            onClick={() => {
+              if (!suppressClick.current) toggle('collapsed', key)
+            }}
+            // The two clicks folded and unfolded it: it stands as it did.
+            onDoubleClick={() => startFolderRename(folder.id)}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              const at = e.button === 2 ? { x: e.clientX, y: e.clientY } : null
+              openFolderMenu(folder.id, e.currentTarget, at, at === null)
+            }}
+          >
+            <span className="yl-cproj__icon">
+              <FolderGlyph folder={folder} />
+              <ChevronIcon className="yl-cproj__chevron" />
+            </span>
+            <span className="yl-cproj__name" {...whenCut(folder.name)}>
+              {folder.name}
+            </span>
+            {picked > 0 && (
+              <span className="f-choose__n">
+                {picked}
+                <span className="yl-sr"> selected</span>
+              </span>
+            )}
+            {quiet && picked === 0 && (
+              <span className="yl-cproj__mark" key={quiet}>
+                <Mark
+                  status={quiet}
+                  id={key}
+                  agent={inside.find((one) => one.status === 'running')?.agent}
+                />
+                <span className="yl-sr">{SAID[quiet]}</span>
+              </span>
+            )}
+            <span className="yl-cproj__room" aria-hidden />
+          </button>
+          {isRenaming && (
+            <NameField
+              className="f-sidebar-rename"
+              label="Folder name"
+              name={folder.name}
+              onEnd={(name, { keys }) => endFolderRename(folder.id, name, keys)}
+            />
+          )}
+          <button
+            className={`yl-crow__act yl-cproj__more f-folder__more${isRenaming ? ' f-sidebar-away' : ''}`}
+            aria-label={`Options for ${folder.name}`}
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
+            onClick={(e) => {
+              if (menuOpen) return closeMenu(false)
+              openFolderMenu(folder.id, e.currentTarget, null, e.detail === 0, true)
+            }}
+          >
+            <DotsIcon />
+          </button>
+        </div>
+        <div className="yl-acc" data-open={unfolded || undefined} inert={!unfolded}>
+          <div className="yl-acc__inner f-folder__in">
+            <FoldedRows open={unfolded}>
+              {() =>
+                unseen ? (
+                  <div className="yl-chats__empty">
+                    {unseen.length ? emptyWords(unseen) : 'Drag projects here'}
+                  </div>
+                ) : (
+                  level(folder.id)
+                )
+              }
+            </FoldedRows>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   const pinsRoom = drag && drag.from === null && drag.over !== null ? TALL : 0
 
   return (
@@ -2303,7 +2847,8 @@ export function ChatList({
         <div
           ref={list}
           className="yl-chats__list"
-          data-dragging={drag || lifted ? '' : undefined}
+          data-dragging={drag || lifted || liftedFolder ? '' : undefined}
+          data-out={(into && into.folder === null && !into.before && !into.after) || undefined}
           onKeyDown={onListsKey}
         >
           <div
@@ -2356,175 +2901,9 @@ export function ChatList({
             {chats.length === 0 && known && sections.length === 0 && (
               <div className="yl-chats__empty yl-chats__empty--none">No chats yet</div>
             )}
+            {view.organize === 'project' && level(null)}
             {sections.map((section) => {
-              if (section.kind === 'project') {
-                const unfolded = !view.collapsed.includes(section.key)
-                const quiet = unfolded ? null : loudest(section.chats)
-                // Folded away, those of it that are chosen are still counted, and say so.
-                const picked =
-                  choosing && !unfolded
-                    ? section.chats.filter((one) => chosen?.ids.has(one.id)).length
-                    : 0
-                return (
-                  <div
-                    key={section.key}
-                    className="yl-chats__group yl-chats__group--project"
-                    data-order-group={projectGroupOf(section.project, places) ?? undefined}
-                    data-project={section.project.id}
-                    data-dragged={lifted?.id === section.project.id || undefined}
-                  >
-                    <div
-                      className="yl-cproj__row"
-                      data-flip={section.key}
-                      data-menu={
-                        (menu === 'project' &&
-                          menuProject === section.project.id &&
-                          line === null) ||
-                        undefined
-                      }
-                    >
-                      <button
-                        className="yl-cproj"
-                        aria-expanded={unfolded}
-                        aria-keyshortcuts={
-                          projectGroupOf(section.project, places)
-                            ? 'Alt+ArrowUp Alt+ArrowDown F2'
-                            : undefined
-                        }
-                        onPointerDown={(e) => pressProject(e, section.project)}
-                        onKeyDown={(e) => onProjectKey(e, section.project)}
-                        onClick={() => {
-                          if (!suppressClick.current) toggle('collapsed', section.key)
-                        }}
-                        // The two clicks folded and unfolded it: it stands as it did.
-                        onDoubleClick={() => {
-                          if (placeOf(section.project.id)) startProjectRename(section.project.id)
-                        }}
-                        onContextMenu={(e) => {
-                          // A project the server keeps: its menu, which has the icon and
-                          // colour too (features/sidebar).
-                          if (placeOf(section.project.id)) {
-                            e.preventDefault()
-                            const at = e.button === 2 ? { x: e.clientX, y: e.clientY } : null
-                            openProjectMenu(
-                              section.project.id,
-                              e.currentTarget,
-                              e.currentTarget,
-                              at,
-                            )
-                            return
-                          }
-                          // A folder's icon and colour (the user's ask); not No folder's, nor
-                          // an example's.
-                          if (!section.project.opened) return
-                          e.preventDefault()
-                          lookAnchor.current = e.currentTarget.querySelector('.yl-cproj__icon')
-                          setLookFor(section.project.id)
-                        }}
-                      >
-                        <span className="yl-cproj__icon">
-                          {section.project === NO_FOLDER ? (
-                            <NoFolderIcon />
-                          ) : (
-                            <ProjectIcon
-                              id={glyphOf(section.project.id)}
-                              className={colorClass(hueOf(section.project.id))}
-                            />
-                          )}
-                          <ChevronIcon className="yl-cproj__chevron" />
-                        </span>
-                        <span
-                          className="yl-cproj__name"
-                          // Its folder is gone as the server last looked: said on hover, with
-                          // the chat box's note in its chats (no new look on the row).
-                          {...(placeOf(section.project.id)?.gone
-                            ? { title: `${section.project.path} is gone (moved or deleted)` }
-                            : whenCut(section.project.name))}
-                        >
-                          {section.project.name}
-                        </span>
-                        {picked > 0 && (
-                          <span className="f-choose__n">
-                            {picked}
-                            <span className="yl-sr"> selected</span>
-                          </span>
-                        )}
-                        {quiet && picked === 0 && (
-                          <span className="yl-cproj__mark" key={quiet}>
-                            <Mark
-                              status={quiet}
-                              id={section.key}
-                              agent={section.chats.find((one) => one.status === 'running')?.agent}
-                            />
-                            <span className="yl-sr">{SAID[quiet]}</span>
-                          </span>
-                        )}
-                        <span className="yl-cproj__room" aria-hidden />
-                      </button>
-                      {renamingProject === section.project.id && line === null && (
-                        <NameField
-                          className="f-sidebar-rename"
-                          label="Project name"
-                          name={section.project.name}
-                          onEnd={(name, { keys }) =>
-                            endProjectRename(section.project.id, name, keys)
-                          }
-                        />
-                      )}
-                      {/* What a right-click on the row opens, for who looks for it. */}
-                      {placeOf(section.project.id) && (
-                        <button
-                          className={`yl-crow__act yl-cproj__more${renamingProject === section.project.id && line === null ? ' f-sidebar-away' : ''}`}
-                          aria-label={`Options for ${section.project.name}`}
-                          aria-haspopup="dialog"
-                          aria-expanded={
-                            menu === 'project' &&
-                            menuProject === section.project.id &&
-                            line === null
-                          }
-                          onClick={(e) => {
-                            if (menu === 'project' && menuProject === section.project.id)
-                              return closeMenu(false)
-                            openProjectDots(section.project.id, e.currentTarget, e.detail === 0)
-                          }}
-                        >
-                          <DotsIcon />
-                        </button>
-                      )}
-                      <button
-                        className={`yl-crow__act yl-cproj__new${renamingProject === section.project.id && line === null ? ' f-sidebar-away' : ''}`}
-                        aria-label={`New chat in ${section.project.name}`}
-                        onClick={(e) => onNewChat(section.project.id, e.metaKey || e.ctrlKey)}
-                        onMouseDown={(e) => {
-                          if (e.button === 1) e.preventDefault()
-                        }}
-                        onAuxClick={(e) => {
-                          if (e.button === 1) onNewChat(section.project.id, true)
-                        }}
-                      >
-                        <PlusIcon size={14} />
-                      </button>
-                    </div>
-                    <div className="yl-acc" data-open={unfolded || undefined} inert={!unfolded}>
-                      <div className="yl-acc__inner">
-                        <FoldedRows open={unfolded}>
-                          {() =>
-                            section.chats.length ? (
-                              rowsOf(section.key, section.chats, FIRST.project, false)
-                            ) : (
-                              <div className="yl-chats__empty">
-                                {emptyWords(
-                                  chats.filter((one) => one.project === section.project.id),
-                                )}
-                              </div>
-                            )
-                          }
-                        </FoldedRows>
-                      </div>
-                    </div>
-                  </div>
-                )
-              }
+              if (section.kind === 'project') return null
               if (section.kind === 'group') {
                 const unfolded = !view.collapsed.includes(section.key)
                 return (
@@ -2655,6 +3034,19 @@ export function ChatList({
               value: view.sort,
               onChange: (id) => resort(id as Sort),
             },
+            ...(filed.available && view.organize === 'project'
+              ? [
+                  {
+                    id: 'folder',
+                    label: 'New folder',
+                    icon: <FoldersIcon />,
+                    onSelect: () => {
+                      newFolder(null)
+                      closeMenu(false)
+                    },
+                  },
+                ]
+              : []),
           ]}
           onPick={(id) => reorganize(id as Organize)}
           onClose={closeMenu}
@@ -2843,7 +3235,79 @@ export function ChatList({
           }}
           onDelete={remove}
           onGone={onGone}
+          // Where projects have no rows there are no folders to see either.
+          onFolder={
+            view.organize === 'project'
+              ? () => {
+                  if (!projectMenuOf) return
+                  setMoved({ project: projectMenuOf.path })
+                  setMenu('move')
+                }
+              : undefined
+          }
           onClose={closeMenu}
+        />
+        <FolderMenu
+          open={menu === 'folder'}
+          folder={filed.folders.find((one) => one.id === menuFolder)}
+          anchor={menuAnchor}
+          point={menuPoint}
+          fromKeys={menuKeys}
+          iconMid={menuDots ? MORE_ICON : undefined}
+          onRename={() => {
+            keepFocus.current = true
+            if (menuFolder) startFolderRename(menuFolder)
+          }}
+          onLook={() => {
+            if (!menuFolder) return
+            keepFocus.current = true
+            lookAnchor.current =
+              folderButton(menuFolder)?.querySelector<HTMLElement>('.yl-cproj__icon') ?? null
+            setLookForFolder(menuFolder)
+          }}
+          onNewProject={() => menuFolder && openNewProject(undefined, menuFolder)}
+          onNew={() => newFolder(menuFolder)}
+          onMoveTo={() => {
+            if (!menuFolder) return
+            setMoved({ folder: menuFolder })
+            setMenu('move')
+          }}
+          onMove={() => moving()}
+          onClose={closeMenu}
+        />
+        <MoveMenu
+          open={menu === 'move'}
+          moved={moved}
+          anchor={menuAnchor}
+          point={menuPoint}
+          fromKeys={menuKeys}
+          iconMid={menuDots ? MORE_ICON : undefined}
+          onPick={(id) => moveTo(id || null)}
+          onNew={() => {
+            refocusHead.current = null
+            if (!moved) return
+            if ('project' in moved) newFolder(folderOf(moved.project), [moved.project])
+            else {
+              const own = filed.folders.find((one) => one.id === moved.folder)
+              newFolder(own?.parent ?? null, [], moved.folder)
+            }
+            // Closed already: nothing is left that would give the focus back.
+            keepFocus.current = false
+          }}
+          onClose={closeMenu}
+        />
+        <IconMenu
+          open={!!lookForFolder}
+          anchor={lookAnchor}
+          icon={filed.folders.find((one) => one.id === lookForFolder)?.icon ?? 'folder'}
+          plain={<FoldersIcon />}
+          color={filed.folders.find((one) => one.id === lookForFolder)?.color ?? ''}
+          onIcon={(icon) => lookForFolder && changeFolder(lookForFolder, { icon })}
+          onColor={(color) => lookForFolder && changeFolder(lookForFolder, { color })}
+          onClose={(returnFocus) => {
+            setLookForFolder(null)
+            if (returnFocus) lookAnchor.current?.closest('button')?.focus({ preventScroll: true })
+          }}
         />
         <IconMenu
           open={!!lookFor}
@@ -2858,6 +3322,32 @@ export function ChatList({
           }}
         />
 
+        {liftedFolder &&
+          host &&
+          createPortal(
+            <div
+              ref={liftedCopy}
+              className="yl-chats__ghost"
+              aria-hidden
+              style={{
+                left: liftedFolder.box.left + liftedFolder.dx,
+                top: liftedFolder.box.top + liftedFolder.dy,
+                width: liftedFolder.box.width,
+              }}
+            >
+              {filed.folders
+                .filter((one) => one.id === liftedFolder.id)
+                .map((one) => (
+                  <Fragment key={one.id}>
+                    <span className="yl-cproj__icon">
+                      <FolderGlyph folder={one} />
+                    </span>
+                    <span className="yl-crow__title">{one.name}</span>
+                  </Fragment>
+                ))}
+            </div>,
+            host,
+          )}
         {lifted &&
           host &&
           createPortal(

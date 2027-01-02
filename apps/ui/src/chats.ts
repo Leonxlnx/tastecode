@@ -329,7 +329,7 @@ export function saveView(view: View) {
   write(VIEW_KEY, view)
 }
 
-type Section =
+export type Section =
   | { kind: 'project'; key: string; project: Project; chats: Chat[] }
   | { kind: 'group'; key: string; label: string; chats: Chat[] }
   | { kind: 'flat'; key: string; chats: Chat[] }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { redactAttachedText, redactLabel, redactUserText } from './feedback-redact.js'
+import { redactAttachedText, redactLabel, redactUserText, secretLine } from './feedback-redact.js'
 
 const windowsHome = 'C:\\Users\\Ada Lovelace'
 const attach = (text: string, workspaces: string[] = [], home = windowsHome) =>
@@ -110,5 +110,34 @@ describe('user text', () => {
 
   it('makes metadata labels one short line', () => {
     expect(redactLabel('gpt-5\n codex', { home: windowsHome, max: 8 }).text).toBe('gpt-5 co')
+  })
+})
+
+describe('a page about a project', () => {
+  it('may link, name a commit and say where a password is kept', () => {
+    for (const line of [
+      'Roadmap: https://www.notion.so/acme/Roadmap-1f2e3d4c5b6a79808192a3b4c5d6e7f8',
+      'Spec: https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit',
+      'Broken since 3033cb80a1f4e5d6c7b8a9f0e1d2c3b4a5968778.',
+      'Admin password: ask the office.',
+      'API_KEY: lives in .env.local',
+      'TOKEN=process.env.TOKEN',
+      'Session token: a JWT in a cookie, good for 1 hour',
+    ])
+      expect([line, secretLine(line)]).toEqual([line, 0])
+  })
+
+  it('says in which line a key or a password is', () => {
+    for (const line of [
+      'The password is hunter2222',
+      'password: hunter2222',
+      'DB_PASSWORD=correcthorse',
+      'api_key = "9f8e7d6c5b4a"',
+      'https://user:hunter2@example.com/repo.git',
+      ['sk', 'ant', 'api03', 'abcdefghijklmnopqrstuvwx'].join('-'),
+      'Use Zx81kQ9vLm20pRt7Yw3bNc6H to sign in',
+      'https://example.com/hook?token=a1b2c3d4e5f6',
+    ])
+      expect([line, secretLine(`A shop.\n\n${line}`)]).toEqual([line, 3])
   })
 })

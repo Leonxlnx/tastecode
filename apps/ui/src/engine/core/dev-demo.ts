@@ -38,6 +38,10 @@ const memories = (): DemoKept | undefined => {
   return DEMO_KEPT.find((one) => one === asked)
 }
 
+/** `?folders` in the address: more projects, in folders, with what agents should know there. */
+const folders = (): boolean =>
+  typeof location !== 'undefined' && new URLSearchParams(location.search).has('folders')
+
 export const demoTransport = (): Transport => {
   const minutes = limitMinutes()
   const which = chats()
@@ -48,5 +52,6 @@ export const demoTransport = (): Transport => {
     ...(which ? { chats: which } : {}),
     ...(many === undefined ? {} : { accounts: many }),
     ...(kept ? { memories: kept } : {}),
+    ...(folders() ? { folders: true } : {}),
   })
 }

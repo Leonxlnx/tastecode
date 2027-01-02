@@ -19,6 +19,9 @@ import { colorClass } from '../../projectLook'
 import { REVEAL } from '../../system'
 import { openInEditor, useEditors } from '../editors/editors'
 import { EditorIcon } from '../editors/EditorIcon'
+import { ContextIcon } from '../folders/ContextIcon'
+import { showContextOf, useFolders } from '../folders/folders'
+import { FoldersIcon } from '../folders/FoldersIcon'
 import { MemoryIcon } from '../memories/MemoryIcon'
 import { showMemoryOf, useMemoryOffered } from '../memories/memories'
 import { showSchedulesOf } from '../schedules/schedules'
@@ -44,6 +47,7 @@ export function ProjectMenu({
   onChoose,
   onDelete,
   onGone,
+  onFolder,
   onClose,
 }: {
   open: boolean
@@ -68,10 +72,16 @@ export function ProjectMenu({
   onDelete: (ids: string[]) => void
   /** A chat left the list (its tab closes). */
   onGone: (id: string) => void
+  /** Asks which folder of the sidebar it should go into. */
+  /** Asks for the folder it should go to; none where the list shows no folders. */
+  onFolder: (() => void) | undefined
   onClose: (returnFocus: boolean) => void
 }) {
   const [editor] = useEditors(open)
   const memory = useMemoryOffered()
+  // Not before both are read: a sheet opened on nothing would be saved over what there is.
+  const { available, known } = useFolders()
+  const filed = available && known
   const choices: Choice[] = place
     ? [
         {
@@ -89,6 +99,7 @@ export function ProjectMenu({
           ? [{ id: 'choose', label: 'Select chats', icon: <CheckDiscIcon size={14} /> }]
           : []),
         { id: 'schedules', label: 'Schedules…', icon: <HistoryIcon /> },
+        ...(filed ? [{ id: 'context', label: 'Context…', icon: <ContextIcon /> }] : []),
         ...(memory ? [{ id: 'memory', label: 'Memory', icon: <MemoryIcon /> }] : []),
         ...(host.available && editor
           ? [
@@ -105,6 +116,16 @@ export function ProjectMenu({
 
   const actions: Action[] = place
     ? [
+        ...(filed && onFolder
+          ? [
+              {
+                id: 'folder',
+                label: 'Move to folder…',
+                icon: <FoldersIcon />,
+                onSelect: onFolder,
+              },
+            ]
+          : []),
         ...(chats.length > 0
           ? [
               {
@@ -151,6 +172,7 @@ export function ProjectMenu({
     else if (id === 'schedules') showSchedulesOf(place.path)
     // Settings › Memory, at this project.
     else if (id === 'memory') showMemoryOf(place.path)
+    else if (id === 'context') showContextOf({ project: place.path })
     else if (id === 'editor') void openInEditor({ root: place.path })
     else if (id === 'reveal') revealEntry(place.path)
   }
