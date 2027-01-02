@@ -882,10 +882,10 @@ export function Composer({
 
   /** What's typed at the caret, for the @ sheet and the slash menu. */
   const readMenus = (box: HTMLElement) => {
-    const named = root ? mentionTyped(lineBefore(box) ?? '') : null
+    const named = root || noFiles ? mentionTyped(lineBefore(box) ?? '') : null
     // "Write it down in @linear.": the sentence ended, and Enter sends it.
     if (named !== null && !endsSentence(`@${named}`, whose)) {
-      if (!mention) readFiles(root)
+      if (!mention && root) readFiles(root)
       setSlash(null)
       return setMention((was) => (was?.typed === named ? was : { typed: named, active: 0 }))
     }
