@@ -29,6 +29,7 @@ import {
 import { answerTurns } from './demo-answers.js'
 import {
   DEMO_PROJECTS,
+  type DemoProject,
   DEMO_PROVIDERS,
   demoHome,
   demoJoin,
@@ -41,6 +42,7 @@ import {
   type DemoTurn,
 } from './demo-data.js'
 import { CREATIFY_ATTACHMENT } from './creatify.js'
+import { DEMO_FOLDER_PROJECTS, DemoFolders } from './demo-folders.js'
 import { askedToKeep, DemoMemories, type DemoKept } from './demo-memories.js'
 import { DemoImports, demoProfile, DemoSchedules } from './demo-pages.js'
 import { burstsOf, sceneOf, scenePartsOf, type ScenePart } from './demo-scenes.js'
@@ -80,6 +82,8 @@ export type DemoServerOptions = {
   accounts?: number
   /** What is remembered at first. Absent: a few sentences. */
   memories?: DemoKept
+  /** More projects, kept in folders. Absent: no folder yet. */
+  folders?: boolean
 }
 
 /** Claude Code's accounts after the first: one with room, one at its limit. */
@@ -218,6 +222,7 @@ export class DemoServer {
   readonly #imports: DemoImports
   readonly #schedules: DemoSchedules
   readonly #memories: DemoMemories
+  readonly #folders: DemoFolders
   readonly #handlers: Handlers
 
   constructor(options: DemoServerOptions) {
@@ -237,7 +242,17 @@ export class DemoServer {
       },
       options.memories,
     )
-    this.#seed()
+    const at = (name: string) => demoJoin(this.platform, this.home, 'code', name)
+    this.#folders = new DemoFolders(
+      {
+        at,
+        file: (project, file) => demoJoin(this.platform, at(project), ...file.split('/')),
+        foldersChanged: (all) => this.#push('folders.changed', all),
+        contextsChanged: (all) => this.#push('contexts.changed', all),
+      },
+      options.folders === true,
+    )
+    this.#seed(options.folders ? [...DEMO_PROJECTS, ...DEMO_FOLDER_PROJECTS] : DEMO_PROJECTS)
     if (this.#usageResetAt !== undefined) {
       const thread = this.#thread('demo-focus-ring')
       const turnId = 'demo-usage-limited'
@@ -309,9 +324,9 @@ export class DemoServer {
   // -------------------------------------------------------------------------
   // Seed
 
-  #seed(): void {
+  #seed(projects: ReadonlyArray<DemoProject>): void {
     const now = this.#now()
-    for (const project of DEMO_PROJECTS) {
+    for (const project of projects) {
       const path = demoJoin(this.platform, this.home, 'code', project.name)
       this.#projects.push({
         path,
@@ -1345,6 +1360,22 @@ export class DemoServer {
       'savedPrompts.remove': ({ id }) => {
         this.#savedPrompts = this.#savedPrompts.filter((one) => one.id !== id)
         this.#push('savedPrompts.changed', { prompts: this.#savedPrompts })
+        return {}
+      },
+      'folders.list': () => this.#folders.list(),
+      'folders.save': (folder) => this.#folders.save(folder),
+      'folders.move': (asked) => {
+        if ('folderId' in asked) this.#folders.move(asked.folderId, asked.into, asked.before)
+        else this.#folders.place(asked.projectPaths, asked.into)
+        return {}
+      },
+      'folders.remove': ({ id }) => {
+        this.#folders.remove(id)
+        return {}
+      },
+      'contexts.list': () => this.#folders.contexts(),
+      'contexts.save': (context) => {
+        this.#folders.saveContext(context)
         return {}
       },
       'memories.list': () => this.#memories.list(),
