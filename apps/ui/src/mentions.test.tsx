@@ -307,6 +307,19 @@ describe('the @ sheet in the chat box', () => {
     expect(field.textContent).toBe('look at @app')
   })
 
+  it('says why there are no files in a chat with no project, on the bare @ alone', async () => {
+    await draw('')
+    await type('look at @')
+    const sheet = document.querySelector('.yl-mention:not([data-closing])')!
+    expect(sheet.querySelector('.yl-mp__empty')?.textContent).toBe(
+      'Files are listed here once the chat has a project.',
+    )
+    // Nothing to move through or to pick.
+    expect(sheet.querySelector('.yl-slash__keys')?.textContent).toBe('esc Close')
+    await type('look at @media')
+    expect(document.querySelector('.yl-mention:not([data-closing])')).toBeNull()
+  })
+
   it('stays plain text when nothing fits, and Enter sends it as typed', async () => {
     await draw('E:/p')
     await type('ping @zzqx')

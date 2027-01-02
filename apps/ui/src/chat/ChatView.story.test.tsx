@@ -193,6 +193,24 @@ it('names the files it changed and the subagents it had before how many steps it
   expect(lines()[0]).toBe('Worked for 6m 3s · 2 files changed · 1 subagent')
 })
 
+it('says that it asked you something, for your answer has folded away', async () => {
+  await state('idle')
+  const question = (id: string, ...questions: string[]): ChatItem => ({
+    id,
+    kind: 'question',
+    state: 'answered',
+    questions: questions.map((text) => ({ question: text, multi: false, options: [] })),
+    answers: Object.fromEntries(questions.map((text) => [text, 'On the server'])),
+  })
+  const turn = (...items: ChatItem[]) =>
+    history([asked('u1', 'Keep my drafts'), ...items, said('x3', 'Done.'), ended()])
+  await turn(ran('s1', 'pnpm build'), question('q1', 'Where should they be kept?'))
+  await draw()
+  expect(lines()[0]).toBe('Worked for 6m 3s · asked you a question')
+  await turn(ran('s1', 'pnpm build'), question('q1', 'Where?', 'For how long?'))
+  expect(lines()[0]).toBe('Worked for 6m 3s · asked you 2 questions')
+})
+
 it('keeps the last words of a turn that stopped before its answer, and a picture it showed', async () => {
   await state('idle')
   await history([

@@ -654,6 +654,8 @@ export function Composer({
   const root = cwd ?? ''
   const files = useFiles(root)
   const filesCut = useFilesCut(root)
+  // A chat with no project has none: said on the bare @, rather than a key that does nothing.
+  const noFiles = none && root === ''
   const [mention, setMention] = useState<{ typed: string; active: number } | null>(null)
   const [mentionShut, setMentionShut] = useState<string | null>(null)
   const typedAt = mention?.typed
@@ -666,7 +668,10 @@ export function Composer({
   const mentionOpen =
     mention !== null &&
     mentionShut !== mention.typed &&
-    (found.length > 0 || filesSlow || (filesCut && mention.typed !== ''))
+    (found.length > 0 ||
+      filesSlow ||
+      (filesCut && mention.typed !== '') ||
+      (noFiles && mention.typed === ''))
   const form = useRef<HTMLFormElement>(null)
   // TasteCode's: Ctrl Enter (⌘Enter on a Mac) while the agent works hands the message to it
   // now instead of after its turn (chat/Queued.tsx).
@@ -877,10 +882,10 @@ export function Composer({
 
   /** What's typed at the caret, for the @ sheet and the slash menu. */
   const readMenus = (box: HTMLElement) => {
-    const named = root ? mentionTyped(lineBefore(box) ?? '') : null
+    const named = root || noFiles ? mentionTyped(lineBefore(box) ?? '') : null
     // "Write it down in @linear.": the sentence ended, and Enter sends it.
     if (named !== null && !endsSentence(`@${named}`, whose)) {
-      if (!mention) readFiles(root)
+      if (!mention && root) readFiles(root)
       setSlash(null)
       return setMention((was) => (was?.typed === named ? was : { typed: named, active: 0 }))
     }
@@ -2370,6 +2375,7 @@ export function Composer({
         found={found}
         reading={filesSlow}
         cut={filesCut}
+        none={noFiles}
         active={mentionAt}
         onActive={(at) => mention && setMention({ ...mention, active: at })}
         onPick={putMention}

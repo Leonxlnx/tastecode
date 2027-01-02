@@ -263,13 +263,17 @@ export function Palette({
           </div>
         </div>
         <div className="yl-slash__keys">
-          <span className="yl-slash__key">
-            <kbd className="yl-dd__key">↑</kbd>
-            <kbd className="yl-dd__key">↓</kbd> Move
-          </span>
-          <span className="yl-slash__key">
-            <kbd className="yl-dd__key">↵</kbd> Open
-          </span>
+          {shown.length > 0 && (
+            <>
+              <span className="yl-slash__key">
+                <kbd className="yl-dd__key">↑</kbd>
+                <kbd className="yl-dd__key">↓</kbd> Move
+              </span>
+              <span className="yl-slash__key">
+                <kbd className="yl-dd__key">↵</kbd> Open
+              </span>
+            </>
+          )}
           <span className="yl-slash__key">
             <kbd className="yl-dd__key">esc</kbd> Close
           </span>

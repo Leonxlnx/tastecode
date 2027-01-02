@@ -31,6 +31,8 @@ const FOOT_EDGE = 8.5
 const LABEL_TRIM = 5
 const CLIP_H = 26
 const LINGER = 700
+/** A press this soon after the slider opened belongs to the double click that opened it. */
+const DOUBLE_MS = 400
 const GLIDE_CURVE = [0.3, 0, 0, 1] as const
 const GLIDE = { duration: 520, easing: `cubic-bezier(${GLIDE_CURVE.join(', ')})` }
 const glide = bezier(...GLIDE_CURVE)
@@ -657,6 +659,12 @@ function EffortPopup(
   }, [anchor])
   useShortcutCloses(true, panel, { current: anchor }, () => closeRef.current(false))
 
+  const openedAt = useRef(0)
+  useEffect(() => {
+    openedAt.current = performance.now()
+  }, [])
+  const tooSoon = () => performance.now() - openedAt.current < DOUBLE_MS
+
   const choose = (i: number) => {
     if ((i === latest.current && !empty) || closing.current) return
     latest.current = i
@@ -674,6 +682,7 @@ function EffortPopup(
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || closing.current) return
     e.preventDefault()
+    if (tooSoon()) return
     e.currentTarget.focus({ preventScroll: true })
     try {
       e.currentTarget.setPointerCapture(e.pointerId)
@@ -835,7 +844,13 @@ function EffortPopup(
         </div>
       </div>
       {props.modeRow && (
-        <ModeButton mode={props.modeRow} left={seatAt} width={seat} onLit={setLit} />
+        <ModeButton
+          mode={props.modeRow}
+          left={seatAt}
+          width={seat}
+          onLit={setLit}
+          tooSoon={tooSoon}
+        />
       )}
     </div>
   )

@@ -833,8 +833,15 @@ function StepPlace({
 }) {
   const waits = quick && item.state === 'running' && item.tool !== 'agent'
   const long = useRunsLong(waits ? item.at : undefined)
+  // One that was here before it ran (it asked whether it may) stays: it is no news any more.
+  const [here, setHere] = useState(!waits)
+  if (!waits && !here) setHere(true)
   return (
-    <StepFold id={id} within={within} open={open && (!waits || long || item.at === undefined)}>
+    <StepFold
+      id={id}
+      within={within}
+      open={open && (!waits || here || long || item.at === undefined)}
+    >
       {children}
     </StepFold>
   )
@@ -1010,24 +1017,39 @@ export function Act({
   onClick,
   children,
   menu,
+  done,
 }: {
   label: string
   hints: boolean
   onClick: (event: { detail: number }) => void
   children: ReactNode
+  /** It has just done what it is for: its hint says so at once, and it stays in sight meanwhile. */
+  done?: boolean
   /** It opens a menu, which hangs from the button. */
   menu?: { anchor: RefObject<HTMLButtonElement | null>; open: boolean }
 }) {
+  // Pressed, and the pointer still on it: its hint has nothing more to say, and fades with the
+  // word it had.
+  const [pressed, setPressed] = useState(false)
+  const [says, setSays] = useState(label)
+  if ((!pressed || done) && says !== label) setSays(label)
   return (
     <button
       ref={menu?.anchor}
       className="yl-act yl-hov"
       aria-label={label}
+      data-done={done || undefined}
+      data-pressed={pressed || undefined}
       {...(menu ? { 'aria-haspopup': 'menu' as const, 'aria-expanded': menu.open } : {})}
-      onClick={onClick}
+      onClick={(e) => {
+        setPressed(true)
+        onClick(e)
+      }}
+      onPointerLeave={() => setPressed(false)}
+      onBlur={() => setPressed(false)}
     >
       {children}
-      {hints && <Tip label={label} />}
+      {hints && <Tip label={says} />}
     </button>
   )
 }
@@ -1043,6 +1065,7 @@ function CopyAct({ text, hints }: { text: () => string; hints: boolean }) {
     <Act
       label={done ? 'Copied' : 'Copy'}
       hints={hints}
+      done={done}
       onClick={() => {
         void copyText(text()).then(
           () => setDone(true),
@@ -1050,10 +1073,10 @@ function CopyAct({ text, hints }: { text: () => string; hints: boolean }) {
         )
       }}
     >
-      <span className="yl-act__icon" key={String(done)}>
-        {done ? <CheckIcon size={14} /> : <DuplicateIcon size={14} />}
+      <span className="yl-act__swap">
+        <DuplicateIcon size={14} />
+        <CheckIcon size={14} />
       </span>
-      {done && <span className="yl-act__said">Copied</span>}
     </Act>
   )
 }

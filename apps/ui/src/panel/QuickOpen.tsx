@@ -383,15 +383,19 @@ export function QuickOpen({
         </div>
       </div>
       <div className="yl-qo__keys">
-        <span className="yl-qo__key">
-          <kbd className="yl-dd__key">↑</kbd>
-          <kbd className="yl-dd__key">↓</kbd>
-          Move
-        </span>
-        <span className="yl-qo__key">
-          <kbd className="yl-dd__key">↵</kbd>
-          Open
-        </span>
+        {results.length > 0 && (
+          <>
+            <span className="yl-qo__key">
+              <kbd className="yl-dd__key">↑</kbd>
+              <kbd className="yl-dd__key">↓</kbd>
+              Move
+            </span>
+            <span className="yl-qo__key">
+              <kbd className="yl-dd__key">↵</kbd>
+              Open
+            </span>
+          </>
+        )}
         <span className="yl-qo__key">
           <kbd className="yl-dd__key">esc</kbd>
           Close

@@ -10,6 +10,10 @@ vi.mock('../agents', async (actual) => ({
   useAccountOut: () => false,
   useAccountSignedOut: () => false,
 }))
+// happy-dom has no popovers.
+vi.mock('../Tip', () => ({
+  Tip: ({ label }: { label: string }) => <span className="nd-tip">{label}</span>,
+}))
 
 import { CLOCK, WORDS } from '../locale'
 import { Turn, UserMessage } from './items'
@@ -149,6 +153,65 @@ describe('the rows of a chat', () => {
   })
 })
 
+it('turns Copy into a tick where it stands, and back', async () => {
+  vi.useFakeTimers()
+  const write = vi.fn(() => Promise.resolve())
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } })
+  render(
+    <UserMessage
+      item={{ id: 'u1', kind: 'user', at: 0, parts: [{ text: 'hello' }] }}
+      canEdit={false}
+      canFork={false}
+      onEdit={() => {}}
+      onFork={() => {}}
+    />,
+  )
+  const copy = host.querySelector<HTMLButtonElement>('.yl-msg__acts .yl-act')!
+  const look = copy.innerHTML
+  await act(async () => copy.click())
+  expect(write).toHaveBeenCalledExactlyOnceWith('hello')
+  expect(copy.getAttribute('aria-label')).toBe('Copied')
+  expect(copy.hasAttribute('data-done')).toBe(true)
+  // The same button with the same icons in it: nothing beside it moves.
+  expect(copy.innerHTML).toBe(look)
+  act(() => vi.advanceTimersByTime(2000))
+  expect(copy.getAttribute('aria-label')).toBe('Copy')
+  expect(copy.hasAttribute('data-done')).toBe(false)
+  vi.unstubAllGlobals()
+})
+
+it('says nothing more in its hint once it was pressed, until the pointer has left', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: () => Promise.resolve() } })
+  const drawn = (
+    <UserMessage
+      item={{ id: 'u1', kind: 'user', at: 0, parts: [{ text: 'hello' }] }}
+      canEdit={false}
+      canFork={false}
+      onEdit={() => {}}
+      onFork={() => {}}
+    />
+  )
+  render(drawn)
+  const point = (type: string, on: Element, to: Element | null = null) =>
+    act(() => void on.dispatchEvent(new PointerEvent(type, { bubbles: true, relatedTarget: to })))
+  point('pointerover', host.querySelector('.yl-msg')!)
+  const copy = host.querySelector<HTMLButtonElement>('.yl-msg__acts .yl-act')!
+  const hint = () => copy.querySelector('.nd-tip')!.textContent
+  expect(hint()).toBe('Copy')
+  await act(async () => copy.click())
+  expect(hint()).toBe('Copied')
+  act(() => vi.advanceTimersByTime(2000))
+  // It fades with the word it had: "Copy" under the resting pointer read as if it was undone.
+  expect(copy.hasAttribute('data-pressed')).toBe(true)
+  expect(hint()).toBe('Copied')
+  // Off the button, still on the message.
+  point('pointerout', copy, host.querySelector('.yl-msg__bubble'))
+  expect(copy.hasAttribute('data-pressed')).toBe(false)
+  expect(hint()).toBe('Copy')
+  vi.unstubAllGlobals()
+})
+
 // happy-dom lays nothing out: these read the rules that keep the time from moving anything.
 describe('the place of the time', () => {
   const css = readFileSync(path.join(import.meta.dirname, '../styles/chat.css'), 'utf8')
@@ -167,6 +230,13 @@ describe('the place of the time', () => {
   it('is out of the flow under a message of yours and under a failed turn', () => {
     expect(rule(":is(.yl-msg__row, .yl-turn[data-state='failed']) > .yl-said-at")).toMatch(
       /position: absolute;/,
+    )
+  })
+
+  it('stands clear of your message, in room the message keeps for it', () => {
+    expect(rule('.yl-msg__row > .yl-said-at')).toMatch(/top: calc\(100% \+ 6px\);/)
+    expect(rule('.yl-msg:not([data-queued], .yl-msg--you, .yl-msg--agent)')).toMatch(
+      /padding-bottom: 13px;/,
     )
   })
 })

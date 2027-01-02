@@ -22,6 +22,7 @@ export function MentionMenu({
   found,
   reading = false,
   cut = false,
+  none = false,
   active,
   onActive,
   onPick,
@@ -33,6 +34,8 @@ export function MentionMenu({
   reading?: boolean
   /** Only the first files of the folder are searched: said, and also when none of them fits. */
   cut?: boolean
+  /** The chat has no project, so there are no files. */
+  none?: boolean
   active: number
   onActive: (at: number) => void
   onPick: (path: string) => void
@@ -123,19 +126,27 @@ export function MentionMenu({
           })}
           {shown.found.length === 0 && (
             <div className="yl-mp__empty">
-              {shown.reading ? 'Reading the files…' : 'No file matches.'}
+              {none
+                ? 'Files are listed here once the chat has a project.'
+                : shown.reading
+                  ? 'Reading the files…'
+                  : 'No file matches.'}
             </div>
           )}
         </div>
       </div>
       <div className="yl-slash__keys" aria-hidden>
-        <span className="yl-slash__key">
-          <kbd className="yl-dd__key">↑</kbd>
-          <kbd className="yl-dd__key">↓</kbd> Move
-        </span>
-        <span className="yl-slash__key">
-          <kbd className="yl-dd__key">↵</kbd> Add
-        </span>
+        {shown.found.length > 0 && (
+          <>
+            <span className="yl-slash__key">
+              <kbd className="yl-dd__key">↑</kbd>
+              <kbd className="yl-dd__key">↓</kbd> Move
+            </span>
+            <span className="yl-slash__key">
+              <kbd className="yl-dd__key">↵</kbd> Add
+            </span>
+          </>
+        )}
         <span className="yl-slash__key">
           <kbd className="yl-dd__key">esc</kbd> Close
         </span>

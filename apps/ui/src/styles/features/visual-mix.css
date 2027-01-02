@@ -59,6 +59,13 @@
   font: 500 12.5px / 16px var(--font-ui);
 }
 
+/* A number's own title, beside tiles that have theirs: one size, one weight, one height. */
+.yl-vis__tile .yl-vis__stat > .yl-vis__label {
+  margin-top: -2px;
+  color: var(--nd-text-3);
+  font: 500 12.5px / 16px var(--font-ui);
+}
+
 .yl-vis__tile-note {
   margin-top: 10px;
   color: var(--nd-text-2);

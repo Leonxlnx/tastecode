@@ -94,9 +94,9 @@ describe('the first time, with its letters', () => {
     const { HomeFace } = await fresh()
     await mount(HomeFace)
     expect(how()).toEqual({ wait: false, arrive: true, plain: false })
-    // The limit has nothing left to say.
-    await pass(500)
-    expect(how()).toEqual({ wait: false, arrive: true, plain: false })
+    // The limit has nothing left to say: it has arrived by then, in its own letters.
+    await pass(3100)
+    expect(how()).toEqual({ wait: false, arrive: false, plain: false })
   })
 
   it('there soon: waits for them, unseen, and then arrives in them', async () => {
@@ -107,7 +107,7 @@ describe('the first time, with its letters', () => {
       expect.stringMatching(/^500 expanded \d+px "Mona Sans Variable"$/),
       '0123456789:',
     )
-    await pass(200)
+    await pass(2000)
     expect(how()).toEqual({ wait: true, arrive: false, plain: false })
     await file.arrive()
     expect(how()).toEqual({ wait: false, arrive: true, plain: false })
@@ -117,7 +117,7 @@ describe('the first time, with its letters', () => {
     const file = letters(false)
     const { HomeFace } = await fresh()
     await mount(HomeFace)
-    await pass(399)
+    await pass(2999)
     expect(how().wait).toBe(true)
     await pass(1)
     expect(how()).toEqual({ wait: false, arrive: true, plain: true })

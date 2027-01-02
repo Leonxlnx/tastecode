@@ -20,8 +20,9 @@ const FACE = `500 expanded 58px ${FAMILY}`
 const LETTERS = '0123456789:'
 const DIGITS = [...'0123456789']
 
-/** How long the face waits at most for its letters. */
-const LIMIT_MS = 400
+/** How long the face waits at most for its letters. They come with the app, so they do come: on a busy
+    computer later than one would think, and a face in other letters looks like a fault. */
+const LIMIT_MS = 3000
 /** As long as it takes to arrive (home.css). */
 const ARRIVE_MS = 900
 /** How long a phrase stands before the next one. */
