@@ -6,6 +6,8 @@ describe('why a turn failed', () => {
     ['stream disconnected before completion: error sending request', /connection was lost/],
     ['request to https://api.example.com failed, reason: getaddrinfo ENOTFOUND', /connection/],
     ['TypeError: fetch failed', /connection was lost/],
+    ['[unknown] Premature close', /connection was lost/],
+    ['[unavailable] http/2 stream closed with error code NGHTTP2_CANCEL', /connection was lost/],
     ['API Error: 529 {"type":"overloaded_error","message":"Overloaded"}', /very busy/],
     ['unexpected status 503 Service Unavailable', /very busy/],
     ['429 Too Many Requests', /Too many requests/],
