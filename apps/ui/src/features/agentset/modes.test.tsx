@@ -187,6 +187,8 @@ describe('Persistent, an effort that is a mode of its own', () => {
     }
     await act(async () => root.render(<Box />))
     if (!pill()) await act(async () => chip().click())
+    // Long enough for no press to be the second of a double click.
+    await act(async () => void vi.advanceTimersByTime(500))
   }
 
   beforeEach(() => {
@@ -225,6 +227,28 @@ describe('Persistent, an effort that is a mode of its own', () => {
     expect(chip().getAttribute('aria-label')).toBe('Effort: high')
     expect(slider().getAttribute('aria-valuetext')).toBe('high')
     expect(isEmpty()).toBe(false)
+  })
+
+  it('takes the second click of a double click on the chip for what it is', async () => {
+    await show('high')
+    await act(async () => void window.dispatchEvent(new Event('resize')))
+    await act(async () => void vi.advanceTimersByTime(2000))
+    expect(pill()).toBeNull()
+    await act(async () => chip().click())
+    // The slider opened under the pointer, with the mode's name there.
+    const press = async () => {
+      const on = pill()!
+      await act(async () => {
+        on.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+        on.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }))
+      })
+    }
+    await press()
+    await point('pointerdown', 8)
+    expect(effort).toBe('high')
+    await act(async () => void vi.advanceTimersByTime(500))
+    await press()
+    expect(effort).toBe('persistent')
   })
 
   it('gives way to a level picked on the slider, the one before it or its lowest too', async () => {

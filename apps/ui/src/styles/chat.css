@@ -5541,6 +5541,7 @@ html[data-render='soft'] .yl-thread__scroll {
   .yl-limitc .yl-wrap__tray > .yl-set__btn {
     justify-content: center;
     min-width: 0;
+    max-width: none;
   }
 
   .yl-limitc .yl-wrap__tray > .yl-set__btn:last-of-type:nth-of-type(odd) {

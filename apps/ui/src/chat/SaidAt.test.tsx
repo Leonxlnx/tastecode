@@ -193,8 +193,8 @@ it('says nothing more in its hint once it was pressed, until the pointer has lef
     />
   )
   render(drawn)
-  const point = (type: string, on: Element) =>
-    act(() => void on.dispatchEvent(new PointerEvent(type, { bubbles: true })))
+  const point = (type: string, on: Element, to: Element | null = null) =>
+    act(() => void on.dispatchEvent(new PointerEvent(type, { bubbles: true, relatedTarget: to })))
   point('pointerover', host.querySelector('.yl-msg')!)
   const copy = host.querySelector<HTMLButtonElement>('.yl-msg__acts .yl-act')!
   const hint = () => copy.querySelector('.nd-tip')!.textContent
@@ -205,7 +205,8 @@ it('says nothing more in its hint once it was pressed, until the pointer has lef
   // It fades with the word it had: "Copy" under the resting pointer read as if it was undone.
   expect(copy.hasAttribute('data-pressed')).toBe(true)
   expect(hint()).toBe('Copied')
-  point('pointerout', copy)
+  // Off the button, still on the message.
+  point('pointerout', copy, host.querySelector('.yl-msg__bubble'))
   expect(copy.hasAttribute('data-pressed')).toBe(false)
   expect(hint()).toBe('Copy')
   vi.unstubAllGlobals()

@@ -103,6 +103,9 @@ describe("a group of steps' header counts only steps that have ended", () => {
   })
 })
 
+// happy-dom draws no animations.
+Element.prototype.animate ??= (() => ({ cancel() {}, onfinish: null })) as never
+
 it('keeps a step in sight that you allowed, and holds back one that only starts', () => {
   const step = (id: string, state: Tool['state']): Tool => ({
     ...row({ tool: 'run', title: 'Run', detail: id, state }),
