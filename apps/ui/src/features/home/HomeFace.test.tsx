@@ -94,9 +94,9 @@ describe('the first time, with its letters', () => {
     const { HomeFace } = await fresh()
     await mount(HomeFace)
     expect(how()).toEqual({ wait: false, arrive: true, plain: false })
-    // The limit has nothing left to say.
+    // The limit has nothing left to say: it has arrived by then, in its own letters.
     await pass(3100)
-    expect(how()).toEqual({ wait: false, arrive: true, plain: false })
+    expect(how()).toEqual({ wait: false, arrive: false, plain: false })
   })
 
   it('there soon: waits for them, unseen, and then arrives in them', async () => {
