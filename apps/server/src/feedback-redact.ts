@@ -103,6 +103,34 @@ export function holdsSecret(text: string): boolean {
   ].some((pattern) => text.search(pattern) >= 0)
 }
 
+/** What stands for a key's value where it is one: digits in it, or set right behind an equals sign. */
+const KEYED_VALUE =
+  /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]*?(?:token|api[_-]?key|password|passwd|secret)(?![A-Za-z0-9_])(?:["']?\s*[:=]\s*["']?(?=[^\s"']*\d)|["']?=["']?)[^\s"'./\\<>{}$()]{8,}/i
+
+/**
+ * The first line of a longer text that seems to hold a key or a password, counted from 1; 0 for
+ * none. A page about a project links to documents, names commits and says where a password is kept:
+ * unlike in one sentence to remember, none of that is taken for one here.
+ */
+export function secretLine(text: string): number {
+  const holds = (line: string) =>
+    [
+      PRIVATE_KEY,
+      STANDALONE_SECRET,
+      URL_CREDENTIAL,
+      BASIC_AUTH_SECRET,
+      KEYED_VALUE,
+      BEARER_VALUE,
+      SAID_SECRET,
+      SAID_PIN,
+    ].some((pattern) => line.search(pattern) >= 0) ||
+    line
+      .replace(WEB_URL, ' ')
+      .split(/[^A-Za-z0-9]+/)
+      .some((run) => MIXED_RUN.test(run) && !/^[0-9a-f]+$/i.test(run))
+  return text.split('\n').findIndex(holds) + 1
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

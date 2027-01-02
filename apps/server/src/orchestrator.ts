@@ -4165,7 +4165,7 @@ export class Orchestrator {
     if (!thread || this.#confinedThreads.has(threadId)) return undefined
     const marks: Told = {}
     let note = ''
-    const context = this.#contexts?.of(thread.projectPath)
+    const context = this.#contexts?.of(thread.projectPath, thread.worktreePath)
     if (context && contextMark(context) !== this.#store.told(threadId, 'context')) {
       marks.context = contextMark(context)
       note += contextNote(context)

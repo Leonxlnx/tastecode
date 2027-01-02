@@ -16,7 +16,8 @@ export const CONTEXT_NOTE_OPEN =
 export const CONTEXT_NOTE_CLOSE = '\n</tastecode_context>'
 
 /** What the person wrote can't close the note, nor open one. */
-const asWords = (text: string) => inQuotes(text.replace(/<(?=\/?tastecode_)/g, '< '))
+const closed = (text: string) => text.replace(/<(?=\/?tastecode_)/g, '< ')
+const asWords = (text: string) => inQuotes(closed(text))
 
 function wordsOf(parts: readonly ContextPart[]): string {
   if (parts.length === 0) return 'None any more. What an earlier one said no longer holds.'
@@ -25,7 +26,7 @@ function wordsOf(parts: readonly ContextPart[]): string {
       [
         `${kind === 'folder' ? 'Every project in the folder' : 'The project'} "${asWords(name)}":`,
         ...(text ? [asWords(text.replace(/\r\n?/g, '\n'))] : []),
-        ...(files.length ? ['Files:', ...files.map((file) => `- ${asWords(file)}`)] : []),
+        ...(files.length ? ['Files:', ...files.map((file) => `- "${closed(file)}"`)] : []),
       ].join('\n'),
     )
     .join('\n\n')
