@@ -35,6 +35,7 @@ it('keeps removal separate from Delete chats and shows the question through the 
     onChoose: vi.fn(),
     onDelete: vi.fn(),
     onGone: vi.fn(),
+    onFolder: vi.fn(),
     onClose: vi.fn(),
   }
   const { rerender } = render(<ProjectMenu {...props} />, { container: host })
@@ -83,6 +84,7 @@ it('hands all the chats over at once to be deleted, and starts choosing among th
     onChoose: vi.fn(),
     onDelete: vi.fn(),
     onGone: vi.fn(),
+    onFolder: vi.fn(),
     onClose: vi.fn(),
   }
   const { rerender } = render(<ProjectMenu {...props} />, { container: host })
@@ -119,6 +121,7 @@ it('leads to what is remembered for the project, where the server remembers anyt
     onChoose: vi.fn(),
     onDelete: vi.fn(),
     onGone: vi.fn(),
+    onFolder: vi.fn(),
     onClose: vi.fn(),
   }
   const { rerender } = render(<ProjectMenu {...props} />, { container: host })

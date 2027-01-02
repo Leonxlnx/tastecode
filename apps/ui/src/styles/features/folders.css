@@ -1,0 +1,293 @@
+/* Folders that hold projects in the sidebar, and the sheet with what agents should know there
+   (features/folders). A folder's row is a project's row; what is in it stands further in. */
+
+/* ---------- The sidebar ---------- */
+
+.f-folder + .yl-chats__group,
+.yl-chats__group--project + .f-folder {
+  margin-top: 2px;
+}
+
+.f-folder__in {
+  padding-left: 14px;
+}
+
+.f-folder__in .yl-chats__group:first-child {
+  margin-top: 2px;
+}
+
+.f-folder__in > .yl-chats__empty {
+  padding-left: 21px;
+}
+
+/* No + on a folder: the dots stand where a project has it. */
+.yl-cproj__row > .f-folder__more {
+  right: 3px;
+}
+
+.f-folder__row:is(:hover, [data-menu], :has(:focus-visible)):has(.f-folder__more) .yl-cproj__room {
+  width: 18px;
+}
+
+.f-folder__row:is(:hover, [data-menu], :has(:focus-visible)):has(.f-folder__more)
+  .yl-cproj__mark
+  + .yl-cproj__room {
+  display: none;
+}
+
+/* ---------- Dragging ---------- */
+
+.f-folder {
+  position: relative;
+}
+
+.f-folder[data-dragged] {
+  opacity: 0.35;
+}
+
+/* The folder that would take it: its row and everything in it, as one box. */
+.f-folder::after,
+.yl-chats__list[data-out]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 5%);
+  box-shadow: inset 0 0 0 1px rgb(var(--yl-fg) / 22%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.f-folder[data-into]::after,
+.yl-chats__list[data-out]::after {
+  opacity: 1;
+}
+
+/* Between two folders: the line it would stand at. */
+.f-folder[data-before]::before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  right: 10px;
+  left: 10px;
+  z-index: 1;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--nd-text);
+  pointer-events: none;
+}
+
+/* ---------- The sheet ---------- */
+
+.yl-dd.yl-np.f-context {
+  width: min(560px, calc(100vw - 48px));
+}
+
+.f-context__glyph {
+  color: var(--nd-text);
+}
+
+.f-context__count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.f-context__count[data-over] {
+  color: var(--yl-error);
+}
+
+.f-context__text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 120px;
+  max-height: min(360px, 40vh);
+  padding: 6px 12px 10px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--nd-text);
+  font: 400 14px / 21px var(--font-ui);
+  resize: none;
+  field-sizing: content;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  user-select: text;
+  scrollbar-gutter: stable;
+}
+
+.f-context__text::placeholder {
+  color: var(--nd-text-3);
+}
+
+.f-context__files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 8px 10px;
+}
+
+.f-context__file,
+.f-context__add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 220px;
+  height: 28px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.f-context__file {
+  padding: 0 4px 0 9px;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text);
+}
+
+.f-context__file > .nd-icon {
+  flex: none;
+  color: var(--nd-text-3);
+}
+
+.f-context__file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-context__off {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--nd-text-3);
+}
+
+.f-context__off:hover {
+  color: var(--nd-text);
+}
+
+.f-context__add {
+  padding: 0 10px 0 8px;
+  color: var(--nd-text-2);
+}
+
+.f-context__add:hover {
+  color: var(--nd-text);
+}
+
+.f-context__add:disabled {
+  opacity: 0.5;
+}
+
+/* What the folders around it say: it holds here too, and is changed there. */
+.f-context__around {
+  padding-top: 5px;
+  border-top: 1px solid rgb(var(--yl-fg) / 7%);
+}
+
+.f-context__from {
+  --yl-hover-from: 0.97 0.9;
+
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 32px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  font: 400 13px / 16px var(--font-ui);
+  text-align: left;
+}
+
+.f-context__from-name {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--nd-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-context__from-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity 120ms ease;
+}
+
+.f-context__from[aria-expanded='true'] > .f-context__from-text {
+  opacity: 0;
+}
+
+.f-context__chevron {
+  flex: none;
+  color: var(--nd-text-3);
+  transition: rotate 200ms var(--nd-glide);
+}
+
+.f-context__from[aria-expanded='true'] > .f-context__chevron {
+  rotate: 180deg;
+}
+
+.f-context__from-all {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  max-height: 180px;
+  padding: 0 12px 10px 35px;
+  overflow-y: auto;
+  color: var(--nd-text-2);
+  font: 400 13px / 19px var(--font-ui);
+}
+
+.f-context__from-all > p {
+  flex: 1 0 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.f-context__from-all > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--nd-text-3);
+}
+
+.f-context__when {
+  margin-right: auto;
+  padding-left: 6px;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.f-context :is(.f-context__off, .f-context__add, .f-context__from):focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1.5px;
+}
+
+@media (width < 480px) {
+  .f-context__when {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-folder::after,
+  .yl-chats__list[data-out]::after,
+  .f-context__from-text,
+  .f-context__chevron {
+    transition: none;
+  }
+}

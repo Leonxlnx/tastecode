@@ -168,6 +168,7 @@ import { useCanSendFeedback } from '../features/feedback/feedback'
 import { onHomeEditAsk } from '../features/home/askEdit'
 import { HomeFace } from '../features/home/HomeFace'
 import { FeedbackSheet } from '../Feedback'
+import { ContextSheet } from '../features/folders/ContextSheet'
 import type { SettingsSection } from '../Settings'
 import { typesCharacter } from '../engine/lib/shortcut-keys'
 import { faceOf, shownName, useMe } from '../me'
@@ -2080,6 +2081,7 @@ export function NewDesign() {
       )}
       <MessageIndexHost />
       <FeedbackSheet />
+      <ContextSheet />
     </div>
   )
 }

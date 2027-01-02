@@ -15,6 +15,8 @@ import { inFolder, openFileLink } from '../features/links/open'
 import { LimitBars } from '../features/usage/LimitBar'
 import { InfoAccount } from '../features/accounts/InfoAccount'
 import { MemoryIcon } from '../features/memories/MemoryIcon'
+import { ContextIcon } from '../features/folders/ContextIcon'
+import { contextOf, contextsAround, showContextOf, useFolders } from '../features/folders/folders'
 import { showMemoryOf, useHasMemory, useHeldIn } from '../features/memories/memories'
 import { useLimitDisplay } from '../features/usage/limitDisplay'
 import {
@@ -85,6 +87,35 @@ function MemoryRow({ project }: { project: string }) {
       </span>
       <span className="yl-info__value">
         {held === null ? 'Off' : held || 'None yet'}
+        <GoSign />
+      </span>
+    </button>
+  )
+}
+
+/** What its agent knows about the project and the folders around it, and the way to it. */
+function ContextRow({ project }: { project: string }) {
+  const now = useFolders()
+  const own = contextOf(now, { project })
+  const around = contextsAround(now, { project }).map(({ folder }) => folder.name)
+  const from = [...(own ? ['Its own'] : []), ...around]
+  if (!now.known || !now.available) return null
+  return (
+    <button
+      type="button"
+      className="yl-info__row yl-info__to yl-hov"
+      onClick={() => showContextOf({ project })}
+    >
+      <span className="yl-info__key">
+        <ContextIcon size={14} />
+        Project context
+      </span>
+      <span className="yl-info__value">
+        {from.length === 0
+          ? 'None yet'
+          : from.length > 2
+            ? `From ${from.length} places`
+            : from.join(', ')}
         <GoSign />
       </span>
     </button>
@@ -255,6 +286,7 @@ export function InfoPane({ open }: PaneProps) {
           {effort && <Row name="Effort">{effort}</Row>}
           <Row name="Mode">{mode?.label ?? info.setup.mode}</Row>
           {memory && <MemoryRow project={chat.cwd} />}
+          {chat.cwd && <ContextRow project={chat.cwd} />}
         </Part>
 
         <Part title="Where">
