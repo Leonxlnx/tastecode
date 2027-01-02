@@ -82,6 +82,7 @@ function Sheet({ of }: { of: ContextOf }) {
   const words = text.trim()
   const changed = words !== (was?.text ?? '') || !same(files, was?.files ?? [])
   const nothing = !words && files.length === 0
+  const verb = busy ? 'Saving…' : nothing && was ? 'Remove' : 'Save'
   const ready = changed && words.length <= LONGEST && !busy && !closing
 
   const close = () => {
@@ -326,13 +327,14 @@ function Sheet({ of }: { of: ContextOf }) {
           <button
             type="button"
             className="yl-np__go"
+            aria-label={verb}
             data-ready={ready || busy || undefined}
             aria-disabled={!ready}
             aria-busy={busy || undefined}
             onClick={save}
           >
             {busy && <RunningIcon kind="chase" />}
-            <SwapText text={busy ? 'Saving…' : nothing && was ? 'Remove' : 'Save'} />
+            <SwapText text={verb} />
           </button>
         </footer>
       </div>

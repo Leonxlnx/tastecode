@@ -1829,7 +1829,7 @@ export function ChatList({
 
   const pressProject = (e: ReactPointerEvent<HTMLButtonElement>, project: Project) => {
     if (e.button !== 0 || drag || lifted || renamingProject) return
-    const group = projectGroupOf(project, places)
+    const group = orderGroupOf(project)
     const node = e.currentTarget.closest<HTMLElement>('.yl-chats__group--project')
     const head = e.currentTarget.closest<HTMLElement>('.yl-cproj__row')
     if (!group || !node || !head) return
