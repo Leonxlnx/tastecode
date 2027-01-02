@@ -80,5 +80,21 @@ it('says where a held folder would go, and nothing where it is already', () => {
   expect(targetOf(all, 'd', { folder: 'b', at: 'edge' })).toEqual({ into: 'a', before: 'b' })
   expect(targetOf(all, 'a', { folder: 'c', at: 'row' })).toBeNull()
   expect(targetOf(all, 'b', null)).toEqual({ into: null })
-  expect(targetOf(all, 'a', null)).toBeNull()
+})
+
+it('puts a held folder behind the last one too', () => {
+  // Under them all, among the projects in none.
+  expect(targetOf(all, 'a', null)).toEqual({ into: null, after: 'e' })
+  expect(targetOf(all, 'e', null)).toBeNull()
+  expect(targetOf(all, 'a', { folder: 'e', at: 'end' })).toEqual({ into: null, after: 'e' })
+  expect(targetOf(all, 'b', { folder: 'd', at: 'end' })).toEqual({ into: 'a', after: 'd' })
+  // With one below it: before that one, with the line where the pointer is.
+  expect(targetOf(all, 'e', { folder: 'b', at: 'end' })).toEqual({
+    into: 'a',
+    before: 'd',
+    after: 'b',
+  })
+  // It stands there already.
+  expect(targetOf(all, 'd', { folder: 'b', at: 'end' })).toBeNull()
+  expect(targetOf(all, 'b', { folder: 'b', at: 'end' })).toBeNull()
 })

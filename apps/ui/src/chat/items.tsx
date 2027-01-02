@@ -1010,7 +1010,7 @@ export function Act({
   onClick,
   children,
   menu,
-  done = false,
+  done,
 }: {
   label: string
   hints: boolean

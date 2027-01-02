@@ -66,7 +66,7 @@ export function FolderMenu({
           : []),
         { id: 'rename', label: 'Rename', icon: <PencilIcon /> },
         { id: 'look', label: 'Icon and color…', icon: <FolderGlyph folder={folder} /> },
-        { id: 'context', label: 'Context…', icon: <ContextIcon /> },
+        ...(now.known ? [{ id: 'context', label: 'Context…', icon: <ContextIcon /> }] : []),
       ]
     : []
   const has = folder && contextOf(now, { folder: folder.id })

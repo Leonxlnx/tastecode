@@ -21,7 +21,7 @@ describe('what an agent is told about a project', () => {
       [
         'Every project in the folder "Clients":',
         'Files:',
-        '- /w/brand.md',
+        '- "/w/brand.md"',
         '',
         'The project "Shop":',
         'Sells bread.',
@@ -53,6 +53,11 @@ describe('what an agent is told about a project', () => {
     expect(note).toContain('Use "$deploy".')
     expect(note.split(CONTEXT_NOTE_CLOSE)).toHaveLength(2)
     expect(withoutContextNote(`Hi${note}`)).toBe('Hi')
+  })
+
+  it('names a file by its whole path, whatever is in it', () => {
+    const files = ['E:\\Clients (@acme)\\Work $now\\brief.md']
+    expect(contextNote([{ ...clients, files }])).toContain(`- "${files[0]}"`)
   })
 
   it('comes off a saved prompt, also together with what is remembered', () => {

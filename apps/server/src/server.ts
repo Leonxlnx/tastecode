@@ -643,8 +643,18 @@ export function startServer(
     folderGone: (projectPath) => projectFolders.folderMissing(resolveWorkspacePath(projectPath)),
     changed: (list) => push.broadcast('memories.changed', list),
   })
+  const listedPaths = () =>
+    store
+      .projects()
+      .map((project) => project.path)
+      .join('\n')
+  // Asked for every message. The file system is asked once for as long as the projects are the same:
+  // a look at a folder on a drive that is away holds everything up until it times out.
+  let knownFolders: { paths: string; of: ProjectFolders } | undefined
   const projectsNow = () => {
-    const known = new ProjectFolders(store)
+    const paths = listedPaths()
+    if (knownFolders?.paths !== paths) knownFolders = { paths, of: new ProjectFolders(store) }
+    const known = knownFolders.of
     return (folder: string) => known.project(folder) ?? folder
   }
   const folders = new FolderBook({
@@ -1845,6 +1855,8 @@ export function startServer(
   )
 
   let listChange: ReturnType<typeof setTimeout> | undefined
+  /** The projects as they were told last: folders and contexts are kept by their paths. */
+  let toldPaths = listedPaths()
   /**
    * A chat left for its provider to name still has its stand-in title after a
    * turn: history is read first, so a name the provider did write wins, and
@@ -1865,6 +1877,11 @@ export function startServer(
       listChange = undefined
       alerts.changed()
       push.broadcast('projects.changed', listChangeData())
+      const paths = listedPaths()
+      if (paths === toldPaths) return
+      toldPaths = paths
+      folders.projectsChanged()
+      contexts.projectsChanged()
     }, 50)
   }
 

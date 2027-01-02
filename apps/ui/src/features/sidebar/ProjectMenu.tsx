@@ -73,12 +73,15 @@ export function ProjectMenu({
   /** A chat left the list (its tab closes). */
   onGone: (id: string) => void
   /** Asks which folder of the sidebar it should go into. */
-  onFolder: () => void
+  /** Asks for the folder it should go to; none where the list shows no folders. */
+  onFolder: (() => void) | undefined
   onClose: (returnFocus: boolean) => void
 }) {
   const [editor] = useEditors(open)
   const memory = useMemoryOffered()
-  const { available: filed } = useFolders()
+  // Not before both are read: a sheet opened on nothing would be saved over what there is.
+  const { available, known } = useFolders()
+  const filed = available && known
   const choices: Choice[] = place
     ? [
         {
@@ -113,7 +116,7 @@ export function ProjectMenu({
 
   const actions: Action[] = place
     ? [
-        ...(filed
+        ...(filed && onFolder
           ? [
               {
                 id: 'folder',

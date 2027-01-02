@@ -1,6 +1,7 @@
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { Context, ContextPlace, Contexts, ProjectFolder } from '@harness/contracts'
-import { holdsSecret } from './feedback-redact.js'
+import { secretLine } from './feedback-redact.js'
 import { folderKey } from './provider-history.js'
 import type { ProjectFolderTable } from './project-folder-table.js'
 
@@ -56,8 +57,16 @@ export class ContextBook {
     }
   }
 
-  /** What holds in a project, in the order agents are told it: the nearest last. */
-  of(projectPath: string): ContextPart[] {
+  /** Projects were added, or taken off the list: what is kept by their paths can go by another
+      spelling now. */
+  projectsChanged(): void {
+    if (this.#host.table.contexts().some(({ place }) => 'projectPath' in place))
+      this.#host.changed(this.list())
+  }
+
+  /** What holds in a project, in the order agents are told it: the nearest last. `checkout`: the
+      copy of the project a chat works in, kept apart from it. Its own files are named there. */
+  of(projectPath: string, checkout?: string): ContextPart[] {
     const all = this.#host.table.contexts()
     if (all.length === 0) return []
     const parts: ContextPart[] = []
@@ -71,16 +80,22 @@ export class ContextBook {
       const name = this.#host.nameOf(project(projectPath))
       parts.push({ kind: 'project', name, ...wordsOf(own) })
     }
-    return parts
+    if (checkout === undefined) return parts
+    return parts.map((part) => ({
+      ...part,
+      files: part.files.map((file) => inCheckout(file, projectPath, checkout)),
+    }))
   }
 
   save({ place, text, files }: { place: ContextPlace; text: string; files: string[] }): void {
     const { table } = this.#host
     if ('folderId' in place && !table.folders().some(({ id }) => id === place.folderId))
       throw new ContextRefusedError('This folder is not there any more.')
-    if (holdsSecret(text))
+    const line = secretLine(text)
+    // Which line, and not what is in it: this is written to the log as well.
+    if (line > 0)
       throw new ContextRefusedError(
-        'This looks like it has a key or a password in it. Every agent would be told it, so it is not kept.',
+        `Line ${line} looks like it has a key or a password in it. Every agent would be told it, so this is not saved.`,
       )
     if (files.some((file) => !path.isAbsolute(file)))
       throw new ContextRefusedError('A file needs its whole path.')
@@ -96,6 +111,14 @@ export class ContextBook {
     else table.saveContext({ place: kept, text, files: [...new Set(files)], changedAt: Date.now() })
     this.#host.changed(this.list())
   }
+}
+
+/** A file of the project where the chat's own copy of it has it; any other as it is. */
+function inCheckout(file: string, projectPath: string, checkout: string): string {
+  const within = path.relative(projectPath, file)
+  if (path.isAbsolute(within) || /^\.\.(?:[\\/]|$)/.test(within)) return file
+  const own = path.join(checkout, within)
+  return existsSync(own) ? own : file
 }
 
 /** What is kept for a project itself. */

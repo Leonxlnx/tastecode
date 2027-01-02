@@ -4,6 +4,8 @@ import {
   type Contexts,
   type ProjectFolders,
 } from '@harness/contracts'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ContextBook } from './contexts.js'
@@ -191,9 +193,44 @@ describe('the context of a project', () => {
     expect(toldContexts).toHaveLength(3)
   })
 
+  it('names the files of a chat in a checkout of its own where that one has them', () => {
+    const disk = mkdtempSync(path.join(tmpdir(), 'context-'))
+    try {
+      const [project, checkout] = [path.join(disk, 'site'), path.join(disk, 'copy')]
+      mkdirSync(path.join(checkout, 'docs'), { recursive: true })
+      writeFileSync(path.join(checkout, 'docs/brief.md'), '')
+      const files = [
+        path.join(project, 'docs/brief.md'),
+        path.join(project, 'new.md'),
+        path.join(disk, 'site-notes.md'),
+      ]
+      contexts.save({ place: { projectPath: project }, text: '', files })
+      expect(contexts.of(project)[0]?.files).toEqual(files)
+      expect(contexts.of(project, checkout)[0]?.files).toEqual([
+        path.join(checkout, 'docs/brief.md'),
+        files[1],
+        files[2],
+      ])
+    } finally {
+      rmSync(disk, { recursive: true, force: true })
+    }
+  })
+
+  it('is told anew when the projects are others now, if there is any', () => {
+    contexts.projectsChanged()
+    folders.projectsChanged()
+    expect([told.length, toldContexts.length]).toEqual([0, 0])
+    save({ projectPath: at('app') }, 'A shop.')
+    folders.place([at('app')], make('Work'))
+    const before = [told.length, toldContexts.length]
+    contexts.projectsChanged()
+    folders.projectsChanged()
+    expect([told.length, toldContexts.length]).toEqual(before.map((n) => n + 1))
+  })
+
   it('is not kept with a key in it, for no folder, and not with half a path', () => {
     const place = { projectPath: at('app') }
-    expect(() => save(place, 'The password is hunter2222')).toThrow('a key or a password')
+    expect(() => save(place, 'A shop.\nThe password is hunter2222')).toThrow('Line 2 looks like')
     expect(() => save({ folderId: 'gone' }, 'x')).toThrow('not there any more')
     expect(() => contexts.save({ place, text: '', files: ['README.md'] })).toThrow('whole path')
     expect(contexts.list().contexts).toEqual([])
