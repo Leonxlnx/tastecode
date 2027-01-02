@@ -62,11 +62,15 @@ export function ModeButton({
   left,
   width,
   onLit,
+  tooSoon,
 }: {
   mode: Mode
   left: number
   width: number
   onLit: (lit: boolean) => void
+  /** The slider has only just opened under the pointer: a press now is the second of a double click
+      on what opened it. */
+  tooSoon: () => boolean
 }) {
   // A drag that began on the levels and is let go over here is not a press.
   const pressed = useRef(false)
@@ -85,7 +89,7 @@ export function ModeButton({
         pressed.current = false
         onLit(false)
       }}
-      onPointerDown={() => (pressed.current = true)}
+      onPointerDown={() => (pressed.current = !tooSoon())}
       onClick={(e) => {
         const here = pressed.current || e.detail === 0
         pressed.current = false

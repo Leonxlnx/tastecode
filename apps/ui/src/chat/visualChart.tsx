@@ -55,7 +55,7 @@ export function ticks(low: number, high: number, count = 4): number[] {
   return out
 }
 
-const short = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, notation: 'compact' })
+const short = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1, notation: 'compact' })
 
 /** An axis label: short, with a unit of up to three letters glued on ("200ms", "1.2k"). */
 export const axisLabel = (n: number, unit = '') => {

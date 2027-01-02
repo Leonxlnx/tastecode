@@ -436,8 +436,9 @@ function keepChunkOf(rows: Row[], item: string | undefined): { from: number; to:
   return chunks[index]!
 }
 
-/** The most useful things about a finished turn's work, for its line: the files it changed and the
-    subagents it had, else how many steps it took. */
+/** The most useful things about a finished turn's work, for its line: the files it changed, the
+    subagents it had and what it asked you (your answer has folded away with it), else how many steps
+    it took. */
 function factsOf(row: WorkRow) {
   const files = row.end.files.length
   const helpers = row.from.reduce(
@@ -455,9 +456,15 @@ function factsOf(row: WorkRow) {
         : sum,
     0,
   )
+  const asked = row.from.reduce(
+    (sum, one) =>
+      one.kind === 'item' && one.item.kind === 'question' ? sum + one.item.questions.length : sum,
+    0,
+  )
   const facts = [
     files > 0 && `${grouped(files)} ${files === 1 ? 'file' : 'files'} changed`,
     helpers > 0 && `${grouped(helpers)} ${helpers === 1 ? 'subagent' : 'subagents'}`,
+    asked > 0 && (asked === 1 ? 'asked you a question' : `asked you ${grouped(asked)} questions`),
   ].filter(Boolean)
   return facts.length > 0 ? facts.join(' · ') : row.steps > 0 ? stepsSaid(row.steps) : ''
 }
@@ -1659,6 +1666,7 @@ export function ChatView({
         className="yl-thread__scroll"
         ref={scroller}
         data-stacked={plan || queued.length > 0 || undefined}
+        data-away={away || undefined}
       >
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>

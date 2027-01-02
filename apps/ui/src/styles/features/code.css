@@ -148,10 +148,25 @@
   color: var(--nd-text);
 }
 
-.f-code-pill[data-copied],
-.f-code-pill[data-copied]:hover {
-  background: none;
+.f-code-pill[data-copied] {
   color: var(--nd-text);
+}
+
+/* Copy has the room of "Copied" from the start: nothing moves under the pointer, nor beside it. */
+.f-code-pill[data-copy] {
+  padding-right: 5px;
+}
+
+.f-code-pill[data-copy] > .f-code-word {
+  display: grid;
+  justify-items: start;
+}
+
+.f-code-pill[data-copy] > .f-code-word::after {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: 'Copied';
 }
 
 .f-mermaid .f-code-pill {
