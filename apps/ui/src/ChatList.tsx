@@ -108,7 +108,7 @@ import {
   WakeIcon,
 } from './features/sidebar/icons'
 import { FolderGlyph, FolderMenu, MoveMenu, type Moved } from './features/folders/FolderMenu'
-import { followPointer, overAt, targetOf, type Target } from './features/folders/drag'
+import { followPointer, overAt, overFolders, targetOf, type Target } from './features/folders/drag'
 import {
   changeFolder,
   foldersNow,
@@ -235,7 +235,12 @@ type Drag = {
 /** A project or a folder held to be put somewhere else: its row's box and how far it has moved. */
 type Lifted = { id: string; box: DOMRect; dx: number; dy: number }
 /** Where what is held would go: into a folder, or out of all of them; or before a folder there. */
-type Into = { folder: string | null; before?: string | undefined }
+type Into = {
+  folder: string | null
+  /** The line it would stand at instead: over this folder, or under that one. */
+  before?: string | undefined
+  after?: string | undefined
+}
 type ProjectSection = Extract<Section, { kind: 'project' }>
 
 /** A little longer than a fold takes to open (.yl-acc: 220ms) and rows take to glide to a new place
@@ -444,7 +449,7 @@ export function ChatList({
   const nameField = useRef<{ of: string; field: HTMLInputElement } | null>(null)
   const slideBack = useRef<{ id: string; by: number } | null>(null)
   const refocus = useRef<string | null>(null)
-  const refocusProject = useRef<string | null>(null)
+  const refocusHead = useRef<string | null>(null)
 
   const projects = projectsOf(chats, EXAMPLES, places, projectOrder, view.sort, held, fresh)
   const projectOf = new Map(projects.map((one) => [one.id, one]))
@@ -475,6 +480,17 @@ export function ChatList({
   const orderGroupOf = (project: Project) => {
     const group = projectGroupOf(project, places)
     return group && `${folderOf(project.id) ?? ''}/${group}`
+  }
+  /** What stands in a folder, or at the top of the list, in that order: the pinned projects, the
+      folders, the rest. */
+  const standingIn = (parent: string | null): (ProjectFolder | ProjectSection)[] => {
+    const here = projectSections.filter((one) => folderOf(one.project.id) === parent)
+    const isPinned = (one: ProjectSection) => projectGroupOf(one.project, places) === 'pinned'
+    return [
+      ...here.filter(isPinned),
+      ...foldersIn(filed.folders, parent),
+      ...here.filter((one) => !isPinned(one)),
+    ]
   }
   /** Every chat listed in a folder, those of the folders in it too. */
   const chatsInside = (folder: string): Chat[] => [
@@ -732,8 +748,10 @@ export function ChatList({
     menu !== null ||
     renaming !== null ||
     renamingProject !== null ||
+    renamingFolder !== null ||
     drag !== null ||
     lifted !== null ||
+    liftedFolder !== null ||
     choosing
   useEffect(() => {
     keep(busy)
@@ -753,11 +771,11 @@ export function ChatList({
     const from = flipFrom.current
     flipFrom.current = null
     if (from && list.current) play(list.current, from)
-    const project = refocusProject.current
-    refocusProject.current = null
-    if (project) {
+    const head = refocusHead.current
+    refocusHead.current = null
+    if (head) {
       list.current
-        ?.querySelector<HTMLElement>(`[data-flip="project:${CSS.escape(project)}"] .yl-cproj`)
+        ?.querySelector<HTMLElement>(`[data-flip="${CSS.escape(head)}"] .yl-cproj`)
         ?.focus({ preventScroll: true })
     }
     const id = refocus.current
@@ -781,7 +799,7 @@ export function ChatList({
 
   /* ---------- Several at once ---------- */
 
-  /** The rows as they stand, without those of a folded project or behind "Show more". */
+  /** The rows as they stand, without those of a folded project or folder, or behind "Show more". */
   const shownOrder = () => {
     const ids = pins.map((chat) => chat.id)
     const add = (key: string, all: Chat[], first: number) => {
@@ -792,10 +810,18 @@ export function ChatList({
         else if (more) for (const chat of row) ids.push(chat.id)
       }
     }
+    const inside = (parent: string | null) => {
+      for (const one of standingIn(parent)) {
+        if (view.collapsed.includes('kind' in one ? one.key : `folder:${one.id}`)) continue
+        if ('kind' in one) add(one.key, one.chats, FIRST.project)
+        else inside(one.id)
+      }
+    }
+    if (view.organize === 'project') inside(null)
     for (const section of sections) {
       if (section.kind === 'flat') ids.push(...section.chats.map((chat) => chat.id))
-      else if (!view.collapsed.includes(section.key))
-        add(section.key, section.chats, section.kind === 'project' ? FIRST.project : FIRST.group)
+      else if (section.kind === 'group' && !view.collapsed.includes(section.key))
+        add(section.key, section.chats, FIRST.group)
     }
     if (snoozedShown) add('snoozed', snoozed, FIRST.group)
     if (archivedShown) add('archived', archived, FIRST.group)
@@ -1112,8 +1138,12 @@ export function ChatList({
     setMenu('chosen')
   }
 
-  const closeMenu = (returnFocus: boolean) => {
+  const closeMenu = (returnFocus: boolean, picked = false) => {
     setMenu(null)
+    // What has moved is drawn anew elsewhere, and the row the focus went back to is gone with that.
+    if (returnFocus && picked && menu === 'move' && moved)
+      refocusHead.current =
+        'folder' in moved ? `folder:${moved.folder}` : `project:${moved.project}`
     if (returnFocus && !keepFocus.current) {
       const back = menuReturn.current
       const moved =
@@ -1424,8 +1454,10 @@ export function ChatList({
   const renameInSight = (chat: Chat) => {
     onReveal?.()
     const section = sections.find((one) => one.chats.some(({ id }) => id === chat.id))
-    if (section && !pinned.includes(chat.id) && view.collapsed.includes(section.key))
-      toggle('collapsed', section.key)
+    if (section && !pinned.includes(chat.id)) {
+      if (view.collapsed.includes(section.key)) toggle('collapsed', section.key)
+      if (section.kind === 'project') unfoldTo(folderOf(section.project.id))
+    }
     startRename(chat.id)
   }
 
@@ -1455,14 +1487,18 @@ export function ChatList({
     const of =
       renamingProject !== null
         ? `project:${renamingProject}`
-        : renaming !== null
-          ? `chat:${renaming}`
-          : null
+        : renamingFolder !== null
+          ? `folder:${renamingFolder}`
+          : renaming !== null
+            ? `chat:${renaming}`
+            : null
     const field =
       of === null
         ? null
         : list.current?.querySelector<HTMLInputElement>(
-            renamingProject !== null ? '.f-where-name, .f-sidebar-rename' : '.yl-crow__input',
+            renamingProject !== null || renamingFolder !== null
+              ? '.f-where-name, .f-sidebar-rename'
+              : '.yl-crow__input',
           )
     nameField.current = of !== null && field ? { of, field } : null
     if (!was || was.of !== of || was.field === field) return
@@ -1471,6 +1507,7 @@ export function ChatList({
     if (!field) {
       const name = (written && cleanName(written)) || null
       if (renamingProject !== null) endProjectRename(renamingProject, name, false)
+      else if (renamingFolder !== null) endFolderRename(renamingFolder, name, false)
       else endRename(name)
     } else if (written !== null) {
       field.value = written
@@ -1823,7 +1860,7 @@ export function ChatList({
     e.preventDefault()
     const to = ids.indexOf(project.id) + (e.key === 'ArrowUp' ? -1 : 1)
     if (to < 0 || to >= ids.length) return
-    refocusProject.current = project.id
+    refocusHead.current = `project:${project.id}`
     moveProject(project, to)
   }
 
@@ -2045,6 +2082,12 @@ export function ChatList({
 
   const moveTo = (into: string | null) => {
     if (!moved) return
+    const at =
+      'folder' in moved
+        ? (filed.folders.find((one) => one.id === moved.folder)?.parent ?? null)
+        : folderOf(moved.project)
+    // The one with the tick: it stays where it stands among the others.
+    if (into === at) return
     moving()
     if ('folder' in moved) moveFolder(moved.folder, into)
     else placeProjects([moved.project], into)
@@ -2088,10 +2131,20 @@ export function ChatList({
         const rect = area.getBoundingClientRect()
         const inside =
           x >= rect.left - SLACK && x <= rect.right + SLACK && y >= rect.top && y <= rect.bottom
-        const next = inside ? targetOf(filed.folders, folder.id, overAt(area, x, y)) : null
-        if (next?.into === goes?.into && next?.before === goes?.before) return
+        const next = inside ? targetOf(filed.folders, folder.id, overFolders(area, x, y)) : null
+        if (
+          next?.into === goes?.into &&
+          next?.before === goes?.before &&
+          next?.after === goes?.after
+        )
+          return
         goes = next
-        setInto(next && { folder: next.before ? null : next.into, before: next.before })
+        setInto(
+          next &&
+            (next.after !== undefined
+              ? { folder: null, after: next.after }
+              : { folder: next.before === undefined ? next.into : null, before: next.before }),
+        )
       },
       end: (cancelled) => {
         suppressClick.current = true
@@ -2238,6 +2291,7 @@ export function ChatList({
   useEffect(() => {
     if (shownProject.current === toShow.n || !shownAs) return
     shownProject.current = toShow.n
+    unfoldTo(folderOf(toShow.id))
     revealing.current?.()
     const area = scroller.current
     if (!area) return
@@ -2247,6 +2301,18 @@ export function ChatList({
       reducedMotion() || !!area.closest('[inert]'),
     )
   }, [toShow, !shownAs])
+
+  // A name is about to be written: its row comes into sight, also at the end of a long list.
+  useEffect(() => {
+    const area = scroller.current
+    if (renamingFolder === null || !area) return
+    revealing.current?.()
+    revealing.current = bringIntoView(
+      area,
+      () => area.querySelector<HTMLElement>(`[data-flip="folder:${CSS.escape(renamingFolder)}"]`),
+      reducedMotion() || !!area.closest('[inert]'),
+    )
+  }, [renamingFolder])
 
   // The row the keys went to is made by now (WindowedRows keeps it): focus it, then bring it
   // into view.
@@ -2497,6 +2563,11 @@ export function ChatList({
   /** Everything about a project in the list: its row, and its chats under it. */
   const projectGroup = (section: ProjectSection): ReactNode => {
     const unfolded = !view.collapsed.includes(section.key)
+    const menuOpen =
+      line === null &&
+      (menu === 'move'
+        ? !!moved && 'project' in moved && moved.project === section.project.id
+        : menu === 'project' && menuProject === section.project.id)
     const quiet = unfolded ? null : loudest(section.chats)
     // Folded away, those of it that are chosen are still counted, and say so.
     const picked =
@@ -2509,13 +2580,7 @@ export function ChatList({
         data-project={section.project.id}
         data-dragged={lifted?.id === section.project.id || undefined}
       >
-        <div
-          className="yl-cproj__row"
-          data-flip={section.key}
-          data-menu={
-            (menu === 'project' && menuProject === section.project.id && line === null) || undefined
-          }
-        >
+        <div className="yl-cproj__row" data-flip={section.key} data-menu={menuOpen || undefined}>
           <button
             className="yl-cproj"
             aria-expanded={unfolded}
@@ -2601,12 +2666,9 @@ export function ChatList({
               className={`yl-crow__act yl-cproj__more${renamingProject === section.project.id && line === null ? ' f-sidebar-away' : ''}`}
               aria-label={`Options for ${section.project.name}`}
               aria-haspopup="dialog"
-              aria-expanded={
-                menu === 'project' && menuProject === section.project.id && line === null
-              }
+              aria-expanded={menuOpen}
               onClick={(e) => {
-                if (menu === 'project' && menuProject === section.project.id)
-                  return closeMenu(false)
+                if (menuOpen) return closeMenu(false)
                 openProjectDots(section.project.id, e.currentTarget, e.detail === 0)
               }}
             >
@@ -2646,18 +2708,8 @@ export function ChatList({
     )
   }
 
-  /** What is in a folder, or at the top of the list: the pinned projects, the folders, the rest. */
-  const level = (parent: string | null): ReactNode => {
-    const here = projectSections.filter((one) => folderOf(one.project.id) === parent)
-    const isPinned = (one: ProjectSection) => projectGroupOf(one.project, places) === 'pinned'
-    return (
-      <>
-        {here.filter(isPinned).map(projectGroup)}
-        {foldersIn(filed.folders, parent).map(folderGroup)}
-        {here.filter((one) => !isPinned(one)).map(projectGroup)}
-      </>
-    )
-  }
+  const level = (parent: string | null): ReactNode[] =>
+    standingIn(parent).map((one) => ('kind' in one ? projectGroup(one) : folderGroup(one)))
 
   const folderGroup = (folder: ProjectFolder): ReactNode => {
     const key = `folder:${folder.id}`
@@ -2666,10 +2718,15 @@ export function ChatList({
     const quiet = loudest(inside)
     const picked = choosing ? inside.filter((one) => chosen?.ids.has(one.id)).length : 0
     const isRenaming = renamingFolder === folder.id
-    const menuOpen = (menu === 'folder' || menu === 'move') && menuFolder === folder.id
-    const empty =
-      foldersIn(filed.folders, folder.id).length === 0 &&
-      !projectSections.some((one) => folderOf(one.project.id) === folder.id)
+    const menuOpen =
+      menu === 'move'
+        ? !!moved && 'folder' in moved && moved.folder === folder.id
+        : menu === 'folder' && menuFolder === folder.id
+    // A project whose chats are all pinned or put away has no row, and is in there all the same.
+    const unseen =
+      standingIn(folder.id).length > 0
+        ? null
+        : chats.filter((one) => folderOf(one.project) === folder.id)
     return (
       <div
         key={key}
@@ -2678,6 +2735,7 @@ export function ChatList({
         data-dragged={liftedFolder?.id === folder.id || undefined}
         data-into={into?.folder === folder.id || undefined}
         data-before={into?.before === folder.id || undefined}
+        data-after={into?.after === folder.id || undefined}
       >
         <div
           className="yl-cproj__row f-folder__row"
@@ -2751,7 +2809,13 @@ export function ChatList({
           <div className="yl-acc__inner f-folder__in">
             <FoldedRows open={unfolded}>
               {() =>
-                empty ? <div className="yl-chats__empty">Drag projects here</div> : level(folder.id)
+                unseen ? (
+                  <div className="yl-chats__empty">
+                    {unseen.length ? emptyWords(unseen) : 'Drag projects here'}
+                  </div>
+                ) : (
+                  level(folder.id)
+                )
               }
             </FoldedRows>
           </div>
@@ -2780,7 +2844,7 @@ export function ChatList({
           ref={list}
           className="yl-chats__list"
           data-dragging={drag || lifted || liftedFolder ? '' : undefined}
-          data-out={(into && into.folder === null && !into.before) || undefined}
+          data-out={(into && into.folder === null && !into.before && !into.after) || undefined}
           onKeyDown={onListsKey}
         >
           <div
@@ -3167,11 +3231,16 @@ export function ChatList({
           }}
           onDelete={remove}
           onGone={onGone}
-          onFolder={() => {
-            if (!projectMenuOf) return
-            setMoved({ project: projectMenuOf.path })
-            setMenu('move')
-          }}
+          // Where projects have no rows there are no folders to see either.
+          onFolder={
+            view.organize === 'project'
+              ? () => {
+                  if (!projectMenuOf) return
+                  setMoved({ project: projectMenuOf.path })
+                  setMenu('move')
+                }
+              : undefined
+          }
           onClose={closeMenu}
         />
         <FolderMenu
@@ -3210,13 +3279,15 @@ export function ChatList({
           iconMid={menuDots ? MORE_ICON : undefined}
           onPick={(id) => moveTo(id || null)}
           onNew={() => {
-            closeMenu(false)
+            refocusHead.current = null
             if (!moved) return
             if ('project' in moved) newFolder(folderOf(moved.project), [moved.project])
             else {
               const own = filed.folders.find((one) => one.id === moved.folder)
               newFolder(own?.parent ?? null, [], moved.folder)
             }
+            // Closed already: nothing is left that would give the focus back.
+            keepFocus.current = false
           }}
           onClose={closeMenu}
         />

@@ -3,26 +3,40 @@
  * from the press to the release (ChatList.tsx).
  */
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import { fitsInto, type Folders } from './tree'
+import { fitsInto, foldersIn, type Folders } from './tree'
 
 /** What is under the pointer: a folder, and which part of it. */
 export type Over = {
   folder: string
-  /** Its own row, near its top edge; anywhere else on the row; or what is in it. */
-  at: 'edge' | 'row' | 'inside'
+  /** Its own row, near its top edge; where it ends; anywhere else on the row; or what is in it. */
+  at: 'edge' | 'end' | 'row' | 'inside'
 }
-export type Target = { into: string | null; before?: string }
+/** Where it goes: into a folder, or between those there, before one of them or behind them all.
+    `after`: the folder it would stand under, where that is what the pointer says. */
+export type Target = { into: string | null; before?: string; after?: string }
 
 /** Nothing where it can't go, or already is. */
 export function targetOf(folders: Folders, id: string, over: Over | null): Target | null {
-  if (!over)
-    return folders.find((one) => one.id === id)?.parent === undefined ? null : { into: null }
+  const held = folders.find((one) => one.id === id)
+  const own = held?.parent ?? null
+  /** Under this one of its folder. */
+  const under = (folder: string, into: string | null): Target | null => {
+    const beside = foldersIn(folders, into)
+    const next = beside[beside.findIndex((one) => one.id === folder) + 1]
+    if (next?.id === id || !fitsInto(folders, id, into)) return null
+    return { into, ...(next ? { before: next.id } : {}), after: folder }
+  }
+  if (!over) {
+    if (own !== null) return { into: null }
+    const last = foldersIn(folders, null).at(-1)
+    return last && last.id !== id ? under(last.id, null) : null
+  }
   const folder = folders.find((one) => one.id === over.folder)
   if (!folder || over.folder === id) return null
-  const own = folders.find((one) => one.id === id)?.parent ?? null
+  const into = folder.parent ?? null
+  if (over.at === 'end') return under(folder.id, into)
   if (over.at === 'edge') {
-    const into = folder.parent ?? null
-    const beside = folders.filter((one) => (one.parent ?? null) === into)
+    const beside = foldersIn(folders, into)
     const next = beside[beside.findIndex((one) => one.id === id) + 1]
     if (into === own && next?.id === folder.id) return null
     return fitsInto(folders, id, into) ? { into, before: folder.id } : null
@@ -30,6 +44,10 @@ export function targetOf(folders: Folders, id: string, over: Over | null): Targe
   if (over.folder === own) return null
   return fitsInto(folders, id, over.folder) ? { into: over.folder } : null
 }
+
+/** How much of a row is its edge, and how much of an open folder is its end, in pixels. */
+const EDGE = 0.3
+const END = 8
 
 /** The folder whose box a point is in, and which part of it; nothing at the top of the list. */
 export function overAt(area: HTMLElement, x: number, y: number): Over | null {
@@ -42,10 +60,23 @@ export function overAt(area: HTMLElement, x: number, y: number): Over | null {
   const folder = on?.closest<HTMLElement>('[data-folder]')
   const id = folder?.dataset['folder']
   if (!folder || id === undefined) return null
+  const open = !!folder.querySelector(':scope > .yl-acc[data-open]')
   const row = on!.closest<HTMLElement>('.f-folder__row')
-  if (!row || row.parentElement !== folder) return { folder: id, at: 'inside' }
+  if (!row || row.parentElement !== folder)
+    return { folder: id, at: y > folder.getBoundingClientRect().bottom - END ? 'end' : 'inside' }
   const edge = row.getBoundingClientRect()
-  return { folder: id, at: y < edge.top + edge.height * 0.3 ? 'edge' : 'row' }
+  if (y < edge.top + edge.height * EDGE) return { folder: id, at: 'edge' }
+  return { folder: id, at: !open && y > edge.bottom - edge.height * EDGE ? 'end' : 'row' }
+}
+
+/** The same for a folder that is held: above all of them it is at the first one's edge. */
+export function overFolders(area: HTMLElement, x: number, y: number): Over | null {
+  const over = overAt(area, x, y)
+  const first = over ? null : area.querySelector<HTMLElement>('[data-folder]')
+  const id = first?.dataset['folder']
+  return first && id !== undefined && y < first.getBoundingClientRect().top
+    ? { folder: id, at: 'edge' }
+    : over
 }
 
 /** Follows a pressed pointer until it is let go, or called off with Escape. */

@@ -9,6 +9,7 @@
 import { useSyncExternalStore } from 'react'
 import type { ContextOf, FoldersState, ProjectContext, ProjectFolder } from '@yolren/contracts'
 import { host } from '../../host'
+import { folderName } from '../../places'
 import { sayNotice } from '../sidebar/store'
 import { foldersIn, pathTo, withMoved } from './tree'
 
@@ -29,6 +30,17 @@ let watching = false
 const listeners = new Set<() => void>()
 /** What waits for the folder it asked for. */
 const makes = new Map<number, (id: string) => void>()
+/** Contexts on their way to the server; the one an open sheet waits for; and those that did not
+    get there after their sheet was closed. */
+const writes = new Map<number, ProjectContext>()
+let awaited: number | null = null
+const left = new Map<string, ProjectContext>()
+
+const keyOf = (of: ContextOf) => ('folder' in of ? `folder:${of.folder}` : of.project)
+const nameOf = (of: ContextOf) =>
+  'folder' in of
+    ? (state.folders.find((one) => one.id === of.folder)?.name ?? 'a folder')
+    : folderName(of.project)
 
 function set(next: FoldersState) {
   state = next
@@ -48,9 +60,16 @@ if (host.engine) {
       makes.delete(made.ask)
       then(made.id)
     }
+    if (next.saved !== undefined) writes.delete(next.saved)
     if (failed && failed.n !== was.failed?.n) {
-      // The sheet says itself why it was not kept.
-      if (failed.ask === undefined || makes.delete(failed.ask)) sayNotice(failed.why)
+      if (failed.ask !== undefined) makes.delete(failed.ask)
+      // An open sheet says itself why it was not kept. With none the words wait for the next one.
+      if (failed.ask !== undefined && failed.ask === awaited) return
+      const written = failed.ask === undefined ? undefined : writes.get(failed.ask)
+      if (!written) return sayNotice(failed.why)
+      writes.delete(failed.ask!)
+      left.set(keyOf(written.of), written)
+      sayNotice(`The context of ${nameOf(written.of)} was not saved. Open it again to go on.`)
     }
   })
 }
@@ -179,8 +198,31 @@ export function contextsAround(
 /** Keeps it; what comes of it has this number in `saved` or `failed`. */
 export function saveContext(context: ProjectContext): number {
   const ask = ++asks
+  awaited = ask
+  writes.set(ask, context)
   act({}, { type: 'folders.context', context, ask })
   return ask
+}
+
+/** What was written there and never reached the server, once. */
+export function takeLeft(of: ContextOf): ProjectContext | undefined {
+  const written = left.get(keyOf(of))
+  left.delete(keyOf(of))
+  return written
+}
+
+/** Whether both say the same; none says nothing. */
+export const sameContext = (
+  a: Pick<ProjectContext, 'text' | 'files'> | undefined,
+  b: Pick<ProjectContext, 'text' | 'files'> | undefined,
+) => {
+  const files = a?.files ?? []
+  const others = b?.files ?? []
+  return (
+    (a?.text ?? '') === (b?.text ?? '') &&
+    files.length === others.length &&
+    files.every((one, i) => one === others[i])
+  )
 }
 
 /** Whose context the sheet is open for (ContextSheet.tsx). */
@@ -193,5 +235,6 @@ const subscribeOpen = (listener: () => void) => {
 export const useContextOpen = () => useSyncExternalStore(subscribeOpen, () => open)
 export function showContextOf(of: ContextOf | null) {
   open = of
+  awaited = null
   for (const listener of openListeners) listener()
 }

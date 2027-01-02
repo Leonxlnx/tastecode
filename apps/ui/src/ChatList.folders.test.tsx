@@ -196,6 +196,76 @@ it('changes places with the folder beside it by the keyboard', () => {
   expect(asked('folders.move')).toEqual([])
 })
 
+it('leaves a folder where it is when its own place is picked again', () => {
+  fireEvent.contextMenu(row('Clients'))
+  choose('Move to folder…')
+  choose('Top of the list')
+  expect(asked('folders.move')).toEqual([])
+  expect(tree()[0]).toBe('Clients')
+})
+
+it('marks the row that is being moved, and no other', () => {
+  fireEvent.contextMenu(row('Clients'))
+  fireEvent.keyDown(menu(), { key: 'Escape' })
+  fireEvent.contextMenu(row('invoices'))
+  choose('Move to folder…')
+  const marked = [...document.querySelectorAll('.yl-cproj__row[data-menu] .yl-cproj__name')]
+  expect(marked.map((one) => one.textContent)).toEqual(['invoices'])
+})
+
+it('goes on from the moved row by the keyboard', () => {
+  row('invoices').focus()
+  fireEvent.contextMenu(row('invoices'), { button: 0 })
+  choose('Move to folder…')
+  fireEvent.keyDown(menu(), { key: 'End' })
+  fireEvent.keyDown(menu(), { key: 'ArrowUp' })
+  fireEvent.keyDown(menu(), { key: 'Enter' })
+  expect(asked('folders.place')).toHaveLength(1)
+  expect(document.activeElement).toBe(row('invoices'))
+})
+
+it('ends the naming of a folder that goes away meanwhile', () => {
+  fireEvent.keyDown(row('Own things'), { key: 'F2' })
+  expect(screen.getByRole('textbox', { name: 'Folder name' })).toBeTruthy()
+  folders({ folders: now.folders.filter((one) => one.id !== 'own') })
+  folders({ folders: [...now.folders, { id: 'own', name: 'Own things' }] })
+  expect(screen.queryByRole('textbox', { name: 'Folder name' })).toBeNull()
+})
+
+it('keeps a name half written when its folder is moved in another window', () => {
+  fireEvent.keyDown(row('Own things'), { key: 'F2' })
+  const field = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder name' })
+  fireEvent.change(field(), { target: { value: 'Own gam' } })
+  folders({
+    folders: now.folders.map((one) => (one.id === 'own' ? { ...one, parent: 'clients' } : one)),
+  })
+  expect(field().value).toBe('Own gam')
+})
+
+it('chooses chats as they stand, and none in between that is elsewhere', () => {
+  // On screen: Own things with yoga in it, then shop, then invoices.
+  folders({ places: { 'E:/yoga': 'own' } })
+  const main = (title: string) =>
+    [...document.querySelectorAll<HTMLElement>('.yl-crow__main')].find((one) =>
+      one.textContent!.includes(title),
+    )!
+  fireEvent.click(main('order form'), { shiftKey: true })
+  fireEvent.click(main('pdf'), { shiftKey: true })
+  const chosen = [...document.querySelectorAll('[data-chosen] .yl-crow__main')]
+  expect(chosen).toEqual([main('order form'), main('pdf')])
+})
+
+it('says why a folder looks empty when its chats stand elsewhere', () => {
+  vi.mocked(store.useChats).mockReturnValue([
+    { ...chat('calendar', 'yoga'), pinned: true },
+    chat('pdf', 'invoices'),
+  ])
+  folders({ places: { 'E:/yoga': 'own' } })
+  const own = row('Own things').closest('.f-folder')!
+  expect(own.textContent).toContain('Its chat is pinned')
+  expect(own.textContent).not.toContain('Drag projects here')
+})
+
 it('asks before a folder goes, and what was in it moves up', () => {
   fireEvent.contextMenu(row('Bakery'))
   choose('Delete folder')
@@ -217,6 +287,11 @@ it('offers nothing of it where the server keeps no folders', () => {
 
 const sheet = () => screen.getByRole('dialog', { name: /^Context of/ })
 const text = () => within(sheet()).getByRole<HTMLTextAreaElement>('textbox')
+/** What the sheet warns of; one that is on its way out does not count. */
+const warning = () =>
+  within(sheet())
+    .queryAllByRole('alert')
+    .find((one) => !one.closest('[inert]'))?.textContent
 
 it('writes down what agents should know in a project, and shows what holds from around it', () => {
   folders({
@@ -236,9 +311,9 @@ it('writes down what agents should know in a project, and shows what holds from 
   const [told] = asked('folders.context')
   expect(told.context).toEqual({ of: { project: 'E:/shop' }, text: 'A shop for bread.', files: [] })
   folders({ failed: { n: 1, ask: told.ask, why: 'There is a key in it.' } })
-  expect(within(sheet()).getByRole('alert').textContent).toBe('There is a key in it.')
+  expect(warning()).toBe('There is a key in it.')
   fireEvent.change(text(), { target: { value: 'A shop.' } })
-  expect(within(sheet()).queryByRole('alert')).toBeNull()
+  expect(warning()).toBeUndefined()
   fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }))
   folders({ saved: asked('folders.context')[1].ask })
   expect(sheet().hasAttribute('data-closing')).toBe(true)
@@ -257,4 +332,39 @@ it('takes a context away when it is emptied, and never drops written words at on
   fireEvent.keyDown(cancel, { key: 'Escape' })
   expect(sheet().hasAttribute('data-closing')).toBe(true)
   expect(asked('folders.context')).toEqual([])
+})
+
+it('takes over what another window saved, and says so before it is written over', () => {
+  const kept = (words: string) =>
+    folders({ contexts: [{ of: { folder: 'own' }, text: words, files: [] }] })
+  kept('Just for fun.')
+  act(() => showContextOf({ folder: 'own' }))
+  kept('Just for fun. No deadlines.')
+  expect(text().value).toBe('Just for fun. No deadlines.')
+  expect(warning()).toBeUndefined()
+  fireEvent.change(text(), { target: { value: 'Mine.' } })
+  kept('Theirs.')
+  expect(text().value).toBe('Mine.')
+  expect(warning()).toContain('changed in another window')
+})
+
+it('keeps words that were not saved after the sheet was closed', () => {
+  act(() => showContextOf({ folder: 'own' }))
+  fireEvent.change(text(), { target: { value: 'A lot of words.' } })
+  fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }))
+  const [told] = asked('folders.context')
+  act(() => showContextOf(null))
+  folders({ failed: { n: 2, ask: told.ask, why: 'The server is away.' } })
+  act(() => showContextOf({ folder: 'own' }))
+  expect(text().value).toBe('A lot of words.')
+  // Once: the next time it is what is kept there.
+  act(() => showContextOf(null))
+  act(() => showContextOf({ folder: 'own' }))
+  expect(text().value).toBe('')
+})
+
+it('offers no context before what there is has been read', () => {
+  folders({ known: false })
+  fireEvent.contextMenu(row('shop'))
+  expect(within(menu()).queryByText('Context…')).toBeNull()
 })

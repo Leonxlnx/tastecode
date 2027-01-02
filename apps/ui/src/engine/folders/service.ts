@@ -15,6 +15,9 @@ import type { Connection, Emit } from '../core/types'
 
 export type { FoldersClientMessage }
 
+/** How long after a failed reading it is tried again. */
+const AGAIN_MS = 5_000
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 const folderOf = (one: ProjectFolders['folders'][number]): ProjectFolder => ({
@@ -46,6 +49,7 @@ export function createFoldersService(deps: { connection: Connection; emit: Emit 
   }
   let watching = false
   let failures = 0
+  let again: ReturnType<typeof setTimeout> | undefined
 
   const say = (change: Partial<FoldersState>) => {
     state = { ...state, ...change }
@@ -58,6 +62,7 @@ export function createFoldersService(deps: { connection: Connection; emit: Emit 
   const contextsAre = ({ contexts }: Contexts) => ({ contexts: contexts.map(contextOf) })
 
   const read = () => {
+    clearTimeout(again)
     Promise.all([connection.request('folders.list', {}), connection.request('contexts.list', {})])
       .then(([folders, contexts]) =>
         say({ known: true, available: true, ...foldersAre(folders), ...contextsAre(contexts) }),
@@ -65,7 +70,10 @@ export function createFoldersService(deps: { connection: Connection; emit: Emit 
       .catch((error: unknown) => {
         // Without them the sidebar is as it was before there were any.
         if (/unknown method|method not found/i.test(message(error)))
-          say({ known: true, available: false })
+          return say({ known: true, available: false })
+        // Too busy to answer, for one. Until they are read nothing is offered that could be saved
+        // over them.
+        again = setTimeout(read, AGAIN_MS)
       })
   }
   /** The server tells every change by itself, before it answers: `run` only asks. What the window

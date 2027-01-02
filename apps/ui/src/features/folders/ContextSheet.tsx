@@ -24,8 +24,10 @@ import {
   contextOf,
   contextsAround,
   foldersNow,
+  sameContext,
   saveContext,
   showContextOf,
+  takeLeft,
   useContextOpen,
   useFolders,
 } from './folders'
@@ -43,8 +45,6 @@ const EXIT_MS = 100
 const baseName = (path: string) => path.split(/[\\/]/).findLast(Boolean) ?? path
 
 const idOf = (of: ContextOf) => ('folder' in of ? `folder:${of.folder}` : of.project)
-const same = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((one, i) => one === b[i])
 
 /** The sheet, while one is open. Mounted once by the shell. */
 export function ContextSheet() {
@@ -55,9 +55,13 @@ export function ContextSheet() {
 function Sheet({ of }: { of: ContextOf }) {
   const now = useFolders()
   const { opened } = useWorkspace()
-  const [was] = useState(() => contextOf(foldersNow(), of))
-  const [text, setText] = useState(was?.text ?? '')
-  const [files, setFiles] = useState<readonly string[]>(was?.files ?? [])
+  const [was, setWas] = useState(() => contextOf(foldersNow(), of))
+  // Words that did not get to the server the last time come first.
+  const [start] = useState(() => takeLeft(of) ?? was)
+  const [text, setText] = useState(start?.text ?? '')
+  const [files, setFiles] = useState<readonly string[]>(start?.files ?? [])
+  /** Somebody else wrote here since this was opened, and it says something else now. */
+  const [passed, setPassed] = useState(false)
   const [told, setTold] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const [ask, setAsk] = useState<number | null>(null)
@@ -80,10 +84,21 @@ function Sheet({ of }: { of: ContextOf }) {
   const saved = ask !== null && now.saved === ask
   const busy = ask !== null && !refused && !saved
   const words = text.trim()
-  const changed = words !== (was?.text ?? '') || !same(files, was?.files ?? [])
+  const changed = !sameContext({ text: words, files: [...files] }, was)
   const nothing = !words && files.length === 0
   const verb = busy ? 'Saving…' : nothing && was ? 'Remove' : 'Save'
   const ready = changed && words.length <= LONGEST && !busy && !closing
+
+  // Saved in another window meanwhile. With nothing written here it is taken over, and otherwise
+  // said: Save would put these words in the place of those.
+  const live = contextOf(now, of)
+  if (!sameContext(live, was)) {
+    setWas(live)
+    if (!changed) {
+      setText(live?.text ?? '')
+      setFiles(live?.files ?? [])
+    } else if (!busy) setPassed(!sameContext(live, { text: words, files: [...files] }))
+  }
 
   const close = () => {
     if (closing) return
@@ -306,9 +321,11 @@ function Sheet({ of }: { of: ContextOf }) {
           )}
 
           <Fold>
-            {(refused || note) && (
+            {(refused || note || (passed && changed)) && (
               <p className="yl-np__error" role="alert">
-                {refused || note}
+                {refused ||
+                  note ||
+                  'This was changed in another window. Save replaces it with what you wrote.'}
               </p>
             )}
           </Fold>
