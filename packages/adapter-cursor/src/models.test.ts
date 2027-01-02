@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { parseCursorModels } from './adapter.js'
-import { getCursorIndex, resolveCursorModel } from './models.js'
+import { collapseCursorModels, getCursorIndex, resolveCursorModel } from './models.js'
 
 /**
  * Everything here runs against the full listing captured from the real
@@ -74,6 +74,25 @@ describe('cursor model collapse', () => {
       reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
       defaultReasoningEffort: 'high',
     })
+  })
+
+  it('starts a model whose variants are all marked on High, or on what comes closest', () => {
+    const start = (...rows: [id: string, displayName: string, isDefault?: boolean][]) =>
+      collapseCursorModels(
+        rows.map(([id, displayName, isDefault = false]) => ({ id, displayName, isDefault })),
+      ).models[0]
+    const LOW: [string, string] = ['grok-5-beta-low', 'Grok 5 Beta Low']
+    const MEDIUM: [string, string] = ['grok-5-beta-medium', 'Grok 5 Beta Medium']
+    const HIGH: [string, string] = ['grok-5-beta-high', 'Grok 5 Beta High']
+    expect(start(LOW, MEDIUM, HIGH)).toMatchObject({
+      // The id stays what it was: chats and saved choices name the model by it.
+      id: 'grok-5-beta-low',
+      displayName: 'Grok 5 Beta',
+      reasoningEfforts: ['low', 'medium', 'high'],
+      defaultReasoningEffort: 'high',
+    })
+    expect(start(LOW, MEDIUM)?.defaultReasoningEffort).toBe('medium')
+    expect(start([...LOW, true], MEDIUM, HIGH)?.defaultReasoningEffort).toBe('low')
   })
 
   it('names the base after the variant the vendor leaves unmarked', () => {
