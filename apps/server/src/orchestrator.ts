@@ -13,6 +13,8 @@ import {
 } from './picked.js'
 import { memoryMark, memoryNote, runsAsCommand, saysCompacted, UNSURE_TOLD } from './memory-note.js'
 import { MemoryTools, type MemoryToolsHost } from './memory-tools.js'
+import { contextMark, contextNote } from './context-note.js'
+import type { ContextBook } from './contexts.js'
 import type { MemoryBook } from './memories.js'
 import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import {
@@ -137,7 +139,13 @@ import { LimitResets, openInFreshFolder, sweepResetFolders } from './limit-reset
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
 import { hasDesignBrief } from './design-brief.js'
-import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint, StoredThread } from './store.js'
+import type {
+  ProviderAccountSnapshotKind,
+  Store,
+  StoredCheckpoint,
+  StoredThread,
+  Told,
+} from './store.js'
 import {
   carryUncommittedChanges,
   createWorktree,
@@ -910,11 +918,10 @@ export class Orchestrator {
   #wrappedPrompts = new Set<string>()
   /** What the person wants every agent to hold to; without it agents are told nothing. */
   #memories: Pick<MemoryBook, 'on' | 'of' | 'save'> | undefined
-  /** The turn whose message carried that list to a chat's agent, until the turn ends. */
-  #memoryTurns = new Map<
-    string,
-    { turnId: string; mark: string; answered?: true; steered?: true }
-  >()
+  /** What the person wrote down about projects and the folders they are in. */
+  #contexts: Pick<ContextBook, 'of'> | undefined
+  /** The turn whose message carried either to a chat's agent, until the turn ends. */
+  #noteTurns = new Map<string, { turnId: string; marks: Told; answered?: true; steered?: true }>()
   #sideThreads = new Map<string, string>()
   #sideParents = new Map<string, string>()
   #sideViews = new Map<string, SideChatView>()
@@ -1344,6 +1351,7 @@ export class Orchestrator {
       scheduleTools?: ScheduleToolsBroker
       /** What the person wants remembered: agents are told it, and keep what the person says. */
       memories?: Pick<MemoryBook, 'on' | 'of' | 'save'>
+      contexts?: Pick<ContextBook, 'of'>
       /** The user's paired devices, for a chat's agent; without it agents get no tool for them. */
       fleetTools?: FleetToolsBroker
       /** Test override for the memory-scaled number of sub-agents that work at once. */
@@ -1564,6 +1572,7 @@ export class Orchestrator {
       : undefined
     this.#ping = handlers.ping
     this.#memories = handlers.memories
+    this.#contexts = handlers.contexts
     this.#onQueue = handlers.onQueue ?? (() => {})
     const runCheck = handlers.runUntilCheck ?? runUntilCheck
     this.#untilWrite = new LatestWrite({
@@ -4146,20 +4155,30 @@ export class Orchestrator {
   }
 
   /**
-   * What the person wants remembered, for an agent that does not know the list as it is now: the
-   * note that goes behind this message, and the mark that says later that it was told. A run sent
-   * here from another computer is told nothing: the list is about this one's chats.
+   * What a chat's agent does not know as it is now: what the person wrote down about the place it
+   * works in, and what they want remembered. The note goes behind this message, and the marks say
+   * later that it was told. A run sent here from another computer is told nothing: both are about
+   * this one's chats.
    */
-  #memoryToTell(threadId: string, text: string): { note: string; mark: string } | undefined {
+  #noteToTell(threadId: string, text: string): { note: string; marks: Told } | undefined {
     const thread = this.#store.thread(threadId)
-    if (!this.#memories || !thread || this.#confinedThreads.has(threadId)) return undefined
-    const memories = this.#memories.of(thread.projectPath)
-    const mark = memoryMark(memories)
-    if (mark === this.#store.memoryTold(threadId)) return undefined
+    if (!thread || this.#confinedThreads.has(threadId)) return undefined
+    const marks: Told = {}
+    let note = ''
+    const context = this.#contexts?.of(thread.projectPath)
+    if (context && contextMark(context) !== this.#store.told(threadId, 'context')) {
+      marks.context = contextMark(context)
+      note += contextNote(context)
+    }
+    const memories = this.#memories?.of(thread.projectPath)
+    if (memories && memoryMark(memories) !== this.#store.told(threadId, 'memory')) {
+      marks.memory = memoryMark(memories)
+      const canKeep = this.#agentToolGrants.has(threadId) && !this.#subagentParents.has(threadId)
+      note += memoryNote(memories, { canKeep })
+    }
+    if (note === '') return undefined
     const { readsSkillNames } = PROVIDER_CAPABILITIES[thread.provider]
-    if (runsAsCommand(text, readsSkillNames)) return undefined
-    const canKeep = this.#agentToolGrants.has(threadId) && !this.#subagentParents.has(threadId)
-    return { mark, note: memoryNote(memories, { canKeep }) }
+    return runsAsCommand(text, readsSkillNames) ? undefined : { marks, note }
   }
 
   /** A chat of the person's whose agent works now, and what they typed in this turn's messages. */
@@ -4208,20 +4227,20 @@ export class Orchestrator {
    * network may never have reached the agent, and the next message then carries the list again.
    * One that joined a running turn is answered when that turn has come to its end.
    */
-  #watchMemoryTurn(threadId: string, event: DomainEvent): void {
+  #watchNoteTurn(threadId: string, event: DomainEvent): void {
     if (saysCompacted(event)) {
-      this.#memoryTurns.delete(threadId)
-      this.#saveMemoryTold(() => this.#store.tellMemoryAgain(threadId))
+      this.#noteTurns.delete(threadId)
+      this.#saveTold(() => this.#store.tellAgain(threadId))
       return
     }
-    const watched = this.#memoryTurns.get(threadId)
+    const watched = this.#noteTurns.get(threadId)
     if (!watched) return
     if (event.type === 'turn.completed') {
       if (event.turnId !== watched.turnId) return
-      this.#memoryTurns.delete(threadId)
+      this.#noteTurns.delete(threadId)
       // Again after an answer: the provider may have named its session only since.
       if (event.status === 'completed' || watched.answered)
-        this.#saveMemoryTold(() => this.#store.noteMemoryTold(threadId, watched.mark))
+        this.#saveTold(() => this.#store.noteTold(threadId, watched.marks))
       return
     }
     if (watched.answered || watched.steered) return
@@ -4236,7 +4255,7 @@ export class Orchestrator {
           event.item.type !== 'notice'
     if (!answers) return
     watched.answered = true
-    this.#saveMemoryTold(() => this.#store.noteMemoryTold(threadId, watched.mark))
+    this.#saveTold(() => this.#store.noteTold(threadId, watched.marks))
   }
 
   /**
@@ -4244,13 +4263,17 @@ export class Orchestrator {
    * stopped or refused message can be in its conversation all the same. So whatever the list is
    * by then, the next message tells it, also when it is as it was before, or empty.
    */
-  #memoryGoesOut(threadId: string): void {
-    this.#memoryTurns.delete(threadId)
-    this.#saveMemoryTold(() => this.#store.noteMemoryTold(threadId, UNSURE_TOLD))
+  #noteGoesOut(threadId: string, marks: Told): void {
+    this.#noteTurns.delete(threadId)
+    const unsure: Told = {
+      ...(marks.memory === undefined ? {} : { memory: UNSURE_TOLD }),
+      ...(marks.context === undefined ? {} : { context: UNSURE_TOLD }),
+    }
+    this.#saveTold(() => this.#store.noteTold(threadId, unsure))
   }
 
   /** What an agent says must not be lost, nor a message held up, because this can't be written. */
-  #saveMemoryTold(save: () => void): void {
+  #saveTold(save: () => void): void {
     try {
       save()
     } catch (error) {
@@ -4522,7 +4545,7 @@ export class Orchestrator {
     if (carried) {
       // Its session already holds the earlier conversation.
       this.#store.clearThreadContinueContext(thread.id)
-      if (continueFrom !== undefined) this.#store.carryMemoryTold(continueFrom, thread.id)
+      if (continueFrom !== undefined) this.#store.carryTold(continueFrom, thread.id)
       this.#carriedThreads.add(thread.id)
     }
     const autoSettleDays = this.#store.sidebarSettings().autoSettleDays
@@ -6100,7 +6123,7 @@ export class Orchestrator {
       }
       const brief = hasDesignBrief(this.#repoPath(threadId))
       const picked = woken || wentOn ? '' : await this.#pickedNote(entry, text)
-      const toTell = woken || wentOn ? undefined : this.#memoryToTell(threadId, text)
+      const toTell = woken || wentOn ? undefined : this.#noteToTell(threadId, text)
       // A provider runs its own slash command only when the prompt starts with
       // it, so a command goes as typed and whatever would go in front of it waits
       // for the next prompt. Only a turn that would carry something reads the list.
@@ -6118,9 +6141,12 @@ export class Orchestrator {
         !woken &&
         (await this.#isProviderCommand(threadId, entry, text))
       // A command out of a folder of them (`/git/commit`) is only known by that list.
-      const memory = command ? undefined : toTell
-      const remembered = memory?.note ?? ''
-      const words = woken ? '' : wentOn ? GO_ON_PROMPT : `${text}${creatify}${picked}${remembered}`
+      const told = command ? undefined : toTell
+      const words = woken
+        ? ''
+        : wentOn
+          ? GO_ON_PROMPT
+          : `${text}${creatify}${picked}${told?.note ?? ''}`
       const own = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
       const ownPrompt = instructed ? `${PLAN_ONLY_INSTRUCTION}${own}` : own
       let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
@@ -6130,7 +6156,7 @@ export class Orchestrator {
         prompt = lostTasksNotice(lostTasks) + prompt
       }
       // The prompt carries more than the user's words; the transcript keeps the words.
-      if (lostTasks?.length || picked || memory) {
+      if (lostTasks?.length || picked || told) {
         pendingStart.submission ??= {
           id: crypto.randomUUID(),
           text,
@@ -6158,10 +6184,10 @@ export class Orchestrator {
           'The account changed while the message was starting. Send it again.',
         )
       assertNoOtherTurn()
-      // What the person wants remembered stands behind their words, and with nearly every first
+      // The context and what is remembered stand behind the words, and with nearly every first
       // message: it is no reason for the title model to name the chat instead of its provider.
-      this.#notePromptWrapping(threadId, sent !== `${text}${remembered}`)
-      if (memory) this.#memoryGoesOut(threadId)
+      this.#notePromptWrapping(threadId, sent !== `${text}${told?.note ?? ''}`)
+      if (told) this.#noteGoesOut(threadId, told.marks)
       pendingStart.dispatched = true
       const turnId = await answered(entry.session.sendTurn(threadId, sent, attachments, options))
       // Once the provider accepts the prompt, a later disconnect must not repeat its note.
@@ -6189,9 +6215,9 @@ export class Orchestrator {
       } else if (this.#carriedThreads.delete(threadId)) {
         this.#handoverTurns.set(threadId, { turnId, answered: false, carried: true })
       }
-      if (memory) this.#memoryTurns.set(threadId, { turnId, mark: memory.mark })
-      else this.#memoryTurns.delete(threadId)
-      if (CLEARS_CHAT.test(text)) this.#store.tellMemoryAgain(threadId)
+      if (told) this.#noteTurns.set(threadId, { turnId, marks: told.marks })
+      else this.#noteTurns.delete(threadId)
+      if (CLEARS_CHAT.test(text)) this.#store.tellAgain(threadId)
       return turnId
     } catch (error) {
       // The agent had begun the turn a Stop ended with it: the prompt was sent, and is recorded.
@@ -7214,11 +7240,11 @@ export class Orchestrator {
         : ''
     // So does the note that says what the names picked in it are, read before it is handed over.
     const names = activeTurnId !== undefined && pickedNames(item.text).length > 0
-    const memory = activeTurnId ? this.#memoryToTell(threadId, item.text) : undefined
+    const told = activeTurnId ? this.#noteToTell(threadId, item.text) : undefined
     // The agent's own copy of the steered words is left out of a turn TasteCode
     // records the prompts of, so there TasteCode records these too.
     const recordsSteer = Boolean(
-      activeTurnId && (item.clientSubmissionId || alreadyOwned || creatifyNote || names || memory),
+      activeTurnId && (item.clientSubmissionId || alreadyOwned || creatifyNote || names || told),
     )
     if (ownedTurnKey && recordsSteer) this.#serverOwnedUserTurns.add(ownedTurnKey)
     const generation = this.#panicGeneration
@@ -7242,15 +7268,15 @@ export class Orchestrator {
       const picked = names ? await this.#pickedNote(this.#get(threadId), item.text) : ''
       if (!current() || (names && this.#activeTurnIds.get(threadId) !== activeTurnId))
         throw new Error('there is no running turn to steer')
-      if (memory) this.#memoryGoesOut(threadId)
+      if (told) this.#noteGoesOut(threadId, told.marks)
       await session.steer(
         threadId,
-        `${item.text}${creatifyNote}${picked}${memory?.note ?? ''}`,
+        `${item.text}${creatifyNote}${picked}${told?.note ?? ''}`,
         attachments.filter((attachment) => !isModeMarker(attachment)),
       )
       if (!current()) return
-      if (memory && activeTurnId && this.#activeTurnIds.get(threadId) === activeTurnId)
-        this.#memoryTurns.set(threadId, { turnId: activeTurnId, mark: memory.mark, steered: true })
+      if (told && activeTurnId && this.#activeTurnIds.get(threadId) === activeTurnId)
+        this.#noteTurns.set(threadId, { turnId: activeTurnId, marks: told.marks, steered: true })
       // An acknowledged steer belongs to the captured turn even when that turn
       // finished before this continuation ran; restoring it would run it twice.
       if (activeTurnId && recordsSteer) {
@@ -8384,7 +8410,7 @@ export class Orchestrator {
     this.#planAsked.delete(threadId)
     this.#until.stop(threadId)
     this.#wrappedPrompts.delete(threadId)
-    this.#memoryTurns.delete(threadId)
+    this.#noteTurns.delete(threadId)
     this.#resumeStops.invalidate(threadId)
     this.#stopCounts.delete(threadId)
     this.#runtimeGenerations.invalidate(threadId)
@@ -11603,7 +11629,7 @@ export class Orchestrator {
     if (this.#untilAnswered.size > 0 && saysSomething(event))
       for (const answered of this.#untilAnswered.get(threadId) ?? []) answered()
     this.#watchHandoverTurn(threadId, event)
-    this.#watchMemoryTurn(threadId, event)
+    this.#watchNoteTurn(threadId, event)
     // A further Browser step of a turn whose first Browser step the user allowed, on the same
     // site: answered here, without a card (browser-turn-grant.ts says what still asks).
     // A ping asks nobody: the question would call the person to ask whether they may be called.

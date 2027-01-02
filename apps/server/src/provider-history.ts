@@ -17,6 +17,7 @@ import { checkoutOwner } from './checkout-owner.js'
 import { isBackgroundWorkspace } from './background-workspace.js'
 import { settleTimes, type SavedMoment } from './estimated-times.js'
 import { withoutCreatifyNote } from './creatify.js'
+import { nameWithoutContextNote, withoutContextNote } from './context-note.js'
 import { nameWithoutMemoryNote, withoutMemoryNote } from './memory-note.js'
 import { withoutPickedNote } from './picked.js'
 import { withKeptPictures } from './imported-pictures.js'
@@ -807,7 +808,7 @@ export class ProviderHistory {
               // Asked once: the default reads the environment again for every session.
               const temporary = os.tmpdir()
               return sessions.map((listed: SavedSession) => {
-                const title = nameWithoutMemoryNote(listed.title)
+                const title = nameWithoutMemoryNote(nameWithoutContextNote(listed.title))
                 const session = title === listed.title ? listed : { ...listed, title }
                 return !session.internal && isBackgroundWorkspace(session.workspacePath, temporary)
                   ? { ...session, internal: true }
@@ -2254,9 +2255,9 @@ function shownWords(text: string): string {
   // The Design follow-up envelope, matched by its whole text.
   const followUp = startingText(words, DESIGN_FOLLOW_UP_NOTICES)
   if (followUp !== undefined) words = words.slice(followUp.length)
-  // What the person wants remembered; before it what the names picked in it are, and before that
-  // the creative skills note of Creatify.
-  words = withoutCreatifyNote(withoutPickedNote(withoutMemoryNote(words)))
+  // What the person wants remembered; before it the context of the project, what the names picked
+  // in it are, and the creative skills note of Creatify.
+  words = withoutCreatifyNote(withoutPickedNote(withoutContextNote(withoutMemoryNote(words))))
   return designContinuationRequest(words) ?? words
 }
 
@@ -2318,9 +2319,11 @@ function promptTexts(right: Item): Array<string | undefined> {
     const start = text.indexOf(marker)
     if (start !== -1) text = text.slice(start + marker.length)
   }
-  // The same for what stands behind the words: what the person wants remembered; before it what
-  // the names picked in them are, and the creative skills note of a prompt sent with Creatify on.
-  if (text !== undefined) text = withoutCreatifyNote(withoutPickedNote(withoutMemoryNote(text)))
+  // The same for what stands behind the words: what the person wants remembered; before it the
+  // context of the project, what the names picked in them are, and the creative skills note of a
+  // prompt sent with Creatify on.
+  if (text !== undefined)
+    text = withoutCreatifyNote(withoutPickedNote(withoutContextNote(withoutMemoryNote(text))))
   return [right.text, text]
 }
 

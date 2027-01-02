@@ -105,6 +105,7 @@ import {
 import { MOVED_CHATS, REPLACED_IMPORT_KEY, UNSEARCHED_MOVES_SETTING } from './moved-imports.js'
 import { LOOKED_THROUGH_IMPORTS_SETTING } from './replaced-imports.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
+import { PROJECT_FOLDER_TABLES, ProjectFolderTable } from './project-folder-table.js'
 import { RunGroupTable } from './run-groups.js'
 import { SearchThread } from './search-thread.js'
 import { SEEN_CHANGES_TABLE, SeenChangeTable } from './seen-changes.js'
@@ -803,6 +804,8 @@ CREATE TABLE IF NOT EXISTS diff_decisions (
 
 ${SEEN_CHANGES_TABLE}
 
+${PROJECT_FOLDER_TABLES}
+
 CREATE TABLE IF NOT EXISTS design_runs (
   thread_id TEXT PRIMARY KEY,
   payload   TEXT NOT NULL
@@ -948,8 +951,10 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'threads', column: 'provisional_title', definition: 'TEXT' },
   // A chat from before it has none until its agent says something again.
   { table: 'threads', column: 'last_said', definition: 'TEXT' },
-  // Which memories the chat's agent was told last, and in which session (`noteMemoryTold`).
+  // Which memories the chat's agent was told last, and in which session (`noteTold`).
   { table: 'threads', column: 'memory_told', definition: 'TEXT' },
+  // And which context of its project.
+  { table: 'threads', column: 'context_told', definition: 'TEXT' },
   // The files a restore put back, which its Undo puts back in turn. Rows written
   // before it name none: their Undo puts back the whole folder, as they did.
   { table: 'restore_undos', column: 'files_json', definition: 'TEXT' },
@@ -969,6 +974,12 @@ type StringValueRow = { value: string }
 type MigrationRow = { name: string }
 /** Who spent a usage report, as its usage_events row recorded it. */
 type UsageOwner = { provider: string; account_id: string | null }
+/** What an agent is told behind a message, by the column that says what it was told last. */
+const TOLD_COLUMNS = { memory: 'memory_told', context: 'context_told' } as const
+type ToldWhat = keyof typeof TOLD_COLUMNS
+const TOLD = Object.keys(TOLD_COLUMNS) as ToldWhat[]
+/** The marks of what it is told, of each it is told anything about. */
+export type Told = { [what in ToldWhat]?: string | undefined }
 type ProjectRow = { path: string; name: string; pinned: SqliteInteger; created_at: SqliteInteger }
 type MemoryRow = {
   id: SqliteInteger
@@ -1377,6 +1388,7 @@ export class Store {
   readonly seenChanges: SeenChangeTable
   /** Groups of runs: one prompt given to several chats at once (run-groups.ts). */
   readonly runGroups: RunGroupTable
+  readonly projectFolders: ProjectFolderTable
   /** What deleted chats left behind, removed in bounded batches. */
   #threadDeletes: ThreadDeletes
   #threadDeleteRun: Promise<void> | undefined
@@ -1739,6 +1751,7 @@ export class Store {
     this.subagents = new SubagentRunTable(this.#db)
     this.seenChanges = new SeenChangeTable(this.#db)
     this.runGroups = new RunGroupTable(this.#db)
+    this.projectFolders = new ProjectFolderTable(this.#db)
     let warned = false
     for (const statement of [
       ...RETIRED_INDEXES.map((index) => `DROP INDEX IF EXISTS ${index}`),
@@ -2564,6 +2577,7 @@ export class Store {
       this.#db
         .prepare('UPDATE memories SET project_path = ? WHERE project_path = ?')
         .run(projectPath, checkout)
+      this.projectFolders.mergeProject(checkout, projectPath)
       this.#db.prepare(`DELETE FROM projects WHERE path = ?`).run(checkout)
     })
     this.#threadCache.clear()
@@ -3566,7 +3580,7 @@ export class Store {
       // No session here saw what happened there: the conversation can have been compacted.
       if (!seqs && !wentOnOutside && (event.type === 'turn.started' || saysCompacted(event))) {
         wentOnOutside = true
-        this.tellMemoryAgain(threadId)
+        this.tellAgain(threadId)
       }
       if (seqs) this.#deleteImportedEvents(threadId, seqs)
       if (!seqs || newName) grew = turn
@@ -4884,53 +4898,57 @@ export class Store {
   }
 
   /**
-   * The mark of the list a chat's agent was told last (memory-note.ts), '' for none. It holds
-   * for the session it was told in: of one that took its place, also by an older version of the
-   * app, nobody knows whether it has the list, so it is told even an empty one (`UNSURE_TOLD`).
+   * The mark of what a chat's agent was told last (memory-note.ts, context-note.ts), '' for
+   * nothing. It holds for the session it was told in: of one that took its place, also by an older
+   * version of the app, nobody knows whether it has it, so it is told even that there is nothing
+   * any more (`UNSURE_TOLD`).
    */
-  memoryTold(threadId: string): string {
+  told(threadId: string, what: ToldWhat): string {
     const thread = this.thread(threadId)
-    const told = sqliteRow<{ memory_told: string | null }>(
-      this.#db.prepare('SELECT memory_told FROM threads WHERE id = ?'),
+    const told = sqliteRow<{ told: string | null }>(
+      this.#db.prepare(`SELECT ${TOLD_COLUMNS[what]} AS told FROM threads WHERE id = ?`),
       threadId,
-    )?.memory_told
+    )?.told
     if (!thread || !told) return ''
     const end = told.indexOf(' ')
     if (end === 0 || told.slice(end + 1) === sessionOf(thread)) return told.slice(0, end)
     return UNSURE_TOLD
   }
 
-  noteMemoryTold(threadId: string, mark: string): void {
+  noteTold(threadId: string, marks: Told): void {
     const thread = this.thread(threadId)
     if (!thread) return
-    this.#db
-      .prepare('UPDATE threads SET memory_told = ? WHERE id = ?')
-      .run(`${mark} ${sessionOf(thread)}`, threadId)
+    for (const what of TOLD)
+      if (marks[what] !== undefined)
+        this.#db
+          .prepare(`UPDATE threads SET ${TOLD_COLUMNS[what]} = ? WHERE id = ?`)
+          .run(`${marks[what]} ${sessionOf(thread)}`, threadId)
   }
 
   /** A chat whose session starts with the conversation of another one knows what that was told. */
-  carryMemoryTold(fromThreadId: string, toThreadId: string): void {
-    this.#db
-      .prepare(
-        `UPDATE threads SET memory_told = (SELECT memory_told FROM threads WHERE id = ?)
-         WHERE id = ?`,
-      )
-      .run(fromThreadId, toThreadId)
+  carryTold(fromThreadId: string, toThreadId: string): void {
+    for (const column of Object.values(TOLD_COLUMNS))
+      this.#db
+        .prepare(
+          `UPDATE threads SET ${column} = (SELECT ${column} FROM threads WHERE id = ?)
+           WHERE id = ?`,
+        )
+        .run(fromThreadId, toThreadId)
   }
 
   /**
    * The agent may have lost what it was told: its conversation was compacted or cleared, went
-   * back to an earlier point, or went on outside the app. An empty list is then told as well: a
-   * summary can still hold what was taken off it.
+   * back to an earlier point, or went on outside the app. That there is nothing any more is then
+   * told as well: a summary can still hold what was taken back.
    */
-  tellMemoryAgain(threadId: string): void {
-    this.#db
-      .prepare(
-        `UPDATE threads
-         SET memory_told = '${UNSURE_TOLD}' || substr(memory_told, instr(memory_told, ' '))
-         WHERE id = ? AND memory_told IS NOT NULL`,
-      )
-      .run(threadId)
+  tellAgain(threadId: string): void {
+    for (const column of Object.values(TOLD_COLUMNS))
+      this.#db
+        .prepare(
+          `UPDATE threads SET ${column} = '${UNSURE_TOLD}' || substr(${column}, instr(${column}, ' '))
+           WHERE id = ? AND ${column} IS NOT NULL`,
+        )
+        .run(threadId)
   }
 
   memoryOn(): boolean {
@@ -8939,7 +8957,7 @@ export class Store {
            WHERE id = ?`,
         )
         .run(until, JSON.stringify(spans), threadId)
-      this.tellMemoryAgain(threadId)
+      this.tellAgain(threadId)
       this.#db.exec('COMMIT')
       this.#countRestore(threadId)
       return token
@@ -9271,7 +9289,7 @@ export class Store {
              restored_at = NULLIF(COALESCE(?, restored_at), 0), restored_spans = ? WHERE id = ?`,
         )
         .run(row.restored_before, row.restored_spans_before, threadId)
-      this.tellMemoryAgain(threadId)
+      this.tellAgain(threadId)
       // Also where the reads since went past it: a read that goes on from there never sees it.
       this.#db
         .prepare(
