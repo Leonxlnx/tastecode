@@ -41,6 +41,8 @@ import {
   PhonePairingSchema,
   ProjectBrowseResultSchema,
 } from './phone.js'
+import { ContextSchema, ContextsSchema } from './contexts.js'
+import { FolderIdSchema, ProjectFolderSchema, ProjectFoldersSchema } from './folders.js'
 import { MemoriesSchema, MemorySchema } from './memories.js'
 import { SavedPromptSchema } from './saved-prompts.js'
 import { ScheduleSchema, ScheduleSetupSchema } from './schedules.js'
@@ -2620,6 +2622,53 @@ export const methods = {
     params: z.object({ path: z.string() }),
     result: z.object({}),
   },
+  /** The sidebar's folders, and which projects are in them. */
+  'folders.list': {
+    params: z.object({}),
+    result: ProjectFoldersSchema,
+  },
+  /**
+   * Make a folder, or change the one `id` names: its name and what it wears. A new one goes into
+   * `parentId`, behind those that are there; `folders.move` takes one somewhere else.
+   */
+  'folders.save': {
+    params: ProjectFolderSchema.omit({ createdAt: true }).partial({ id: true }),
+    result: ProjectFolderSchema,
+  },
+  /**
+   * Put a folder, or projects, into a folder; `into` null is the top of the list. Refused where a
+   * folder would end up in itself or too deep.
+   */
+  'folders.move': {
+    params: z.union([
+      z.object({
+        folderId: FolderIdSchema,
+        into: FolderIdSchema.nullable(),
+        /** The folder in there it goes before. Absent: behind all of them. */
+        before: FolderIdSchema.optional(),
+      }),
+      z.object({
+        projectPaths: z.array(z.string().min(1)).min(1).max(1000),
+        into: FolderIdSchema.nullable(),
+      }),
+    ]),
+    result: z.object({}),
+  },
+  /** Take a folder away. What is in it goes one level up; no project and no chat is removed. */
+  'folders.remove': {
+    params: z.object({ id: FolderIdSchema }),
+    result: z.object({}),
+  },
+  /** What agents should know about projects and folders, of every one that has any. */
+  'contexts.list': {
+    params: z.object({}),
+    result: ContextsSchema,
+  },
+  /** Replace the context of one place. Without words and files there is none any more. */
+  'contexts.save': {
+    params: ContextSchema.omit({ changedAt: true }),
+    result: z.object({}),
+  },
   /** Open the platform-selected shell in a session checkout or registered project. */
   'terminal.open': {
     params: z.union([
@@ -4127,6 +4176,10 @@ export const channels = {
   'savedPrompts.changed': z.object({ prompts: z.array(SavedPromptSchema) }),
   /** A memory was made, changed or removed, or all of them switched on or off: the whole list again. */
   'memories.changed': MemoriesSchema,
+  /** A folder was made, changed, moved or removed, or a project moved: all of it again. */
+  'folders.changed': ProjectFoldersSchema,
+  /** The context of a project or a folder changed: all of them again. */
+  'contexts.changed': ContextsSchema,
   /** A schedule was made, changed, removed, or ran or was skipped: the whole list again. */
   'schedules.changed': z.object({ schedules: z.array(ScheduleSchema) }),
   ...themeChannels,
