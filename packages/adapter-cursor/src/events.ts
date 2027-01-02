@@ -69,8 +69,9 @@ export class CursorEventMapper {
     return []
   }
 
-  finish(): DomainEvent[] {
-    const events = this.#closeMessage('failed')
+  /** The process is gone. `message`: how the text it said last counts; a tool still open has failed. */
+  finish(message: 'completed' | 'failed' = 'failed'): DomainEvent[] {
+    const events = this.#closeMessage(message)
     for (const item of this.#tools.values()) {
       events.push({ type: 'item.completed', item: { ...item, status: 'failed' } })
     }

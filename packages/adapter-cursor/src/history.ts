@@ -10,6 +10,7 @@ import type {
   ProviderHistorySource,
   ProviderLiveSession,
 } from '@harness/contracts'
+import { RECONNECT_PROMPT } from './reconnect.js'
 
 /**
  * Cursor's CLI keeps each chat in `~/.cursor/chats/<folder hash>/<chat id>/store.db`.
@@ -431,7 +432,8 @@ export function cursorHistoryEvents(
     const time = message.role === 'user' && turns.length === 0 ? session.createdAt : at(index)
     if (message.role === 'user') {
       const asked = prompt(message)
-      if (!asked) return
+      // Nobody typed that one: what came after a lost connection belongs to the turn before.
+      if (!asked || asked.words === RECONNECT_PROMPT) return
       const id = nextId(message)
       const item = chatMessage(id, id, 'user', asked.words, time)
       turns.push({

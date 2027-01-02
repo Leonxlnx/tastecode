@@ -14,6 +14,7 @@ import { CURSOR_SIGN_IN_REQUIRED, cursorNeedsSignIn } from './auth.js'
 import { CursorEventMapper, CursorEventSchema, type CursorEvent } from './events.js'
 import { runCursorAgent, spawnCursorAgent } from './launch.js'
 import { readCursorModels } from './listing.js'
+import { connectionLost, CursorReconnects, RECONNECT_PROMPT } from './reconnect.js'
 import {
   collapseCursorModels,
   getCursorIndex,
@@ -89,6 +90,8 @@ export type CursorAdapterOptions = {
   mcpServers?: McpServerConfig[]
   mcpCredentials?: Record<string, string>
   backgroundShellTimeoutSeconds?: number
+  /** The waits before a turn that lost its connection is tried again (reconnect.ts). */
+  reconnectWaitsMs?: readonly number[]
 }
 
 /**
@@ -101,6 +104,9 @@ let unsupportedBackgroundShellTimeout = new WeakSet<Spawn>()
 export function resetCursorBackgroundShellTimeoutForTests(): void {
   unsupportedBackgroundShellTimeout = new WeakSet()
 }
+
+/** The frames that only come once the service has taken the prompt and answers. */
+const WORKS = new Set(['assistant', 'thinking', 'tool_call', 'result'])
 
 const UNKNOWN_BACKGROUND_SHELL_TIMEOUT = /unknown option[^\n]*--background-shell-timeout/i
 
@@ -135,6 +141,7 @@ export class CursorAdapter extends EventEmitter<Events> {
   #threadId: string | undefined
   #child: ChildProcessWithoutNullStreams | undefined
   #mapper: CursorEventMapper | undefined
+  #reconnects: CursorReconnects | undefined
   #turnId: string | undefined
   #startingTurn = false
   #instructionsPending = false
@@ -146,6 +153,7 @@ export class CursorAdapter extends EventEmitter<Events> {
   readonly #defaultMcpServers: McpServerConfig[]
   readonly #defaultMcpCredentials: Record<string, string>
   readonly #backgroundShellTimeoutSeconds: number
+  readonly #reconnectWaitsMs: readonly number[] | undefined
 
   constructor(options: CursorAdapterOptions = {}) {
     super()
@@ -153,6 +161,7 @@ export class CursorAdapter extends EventEmitter<Events> {
     this.#run = options.run ?? runCursorAgent
     this.#defaultMcpServers = options.mcpServers ?? []
     this.#defaultMcpCredentials = options.mcpCredentials ?? {}
+    this.#reconnectWaitsMs = options.reconnectWaitsMs
     const timeout = options.backgroundShellTimeoutSeconds ?? CURSOR_BACKGROUND_SHELL_TIMEOUT_SECONDS
     this.#backgroundShellTimeoutSeconds =
       Number.isInteger(timeout) && timeout > 0 ? timeout : CURSOR_BACKGROUND_SHELL_TIMEOUT_SECONDS
@@ -297,6 +306,10 @@ export class CursorAdapter extends EventEmitter<Events> {
     }
     sections.push(request)
     const prompt = sections.join('\n\n')
+    // Once the agent has begun to work on the prompt, a lost connection is followed by
+    // RECONNECT_PROMPT in its saved chat; its pictures are in there already.
+    let worked = false
+    const goesOn = () => worked && this.#sessionId !== undefined
     const buildArgs = (withBackgroundShellTimeout: boolean): string[] => [
       '--print',
       '--output-format',
@@ -310,7 +323,7 @@ export class CursorAdapter extends EventEmitter<Events> {
       ...(withBackgroundShellTimeout
         ? ['--background-shell-timeout', String(this.#backgroundShellTimeoutSeconds)]
         : []),
-      ...attached.args,
+      ...(goesOn() ? cursorAttachments(attached.files).args : attached.args),
     ]
     const launchAttempt = (withBackgroundShellTimeout: boolean): ChildProcessWithoutNullStreams => {
       let child: ChildProcessWithoutNullStreams
@@ -334,7 +347,7 @@ export class CursorAdapter extends EventEmitter<Events> {
       // This avoids OS command-line limits (Windows 32,767 chars, cmd.exe 8,191
       // chars, macOS/Linux E2BIG), leading-dash option parsing, and open-stdin hangs.
       child.stdin.on('error', () => undefined)
-      child.stdin.end(prompt)
+      child.stdin.end(goesOn() ? RECONNECT_PROMPT : prompt)
 
       let receivedFrame = false
       const exitReason = new CursorExitReason()
@@ -342,7 +355,12 @@ export class CursorAdapter extends EventEmitter<Events> {
         child.stdout,
         (value) => {
           receivedFrame = true
-          this.#onEvent(CursorEventSchema.parse(value))
+          const event = CursorEventSchema.parse(value)
+          if (this.#turnId === turnId && WORKS.has(event.type ?? '')) {
+            worked = true
+            this.#reconnects?.answered()
+          }
+          this.#onEvent(event)
         },
         (line) => {
           exitReason.addLine(line)
@@ -396,6 +414,19 @@ export class CursorAdapter extends EventEmitter<Events> {
           return
         }
         const reason = code === 0 ? undefined : exitReason.text()
+        if (connectionLost(reason) && this.#reconnects?.left) {
+          this.emit('log', `Cursor lost its connection: ${reason}`)
+          for (const event of this.#mapper?.finish('completed') ?? []) this.emit('event', event)
+          this.#reconnects.again(() => {
+            if (this.#turnId !== turnId) return
+            try {
+              this.#child = launchAttempt(!unsupportedBackgroundShellTimeout.has(this.#spawn))
+            } catch (error) {
+              this.#fail(turnId, spawnErrorMessage(error))
+            }
+          })
+          return
+        }
         this.#fail(turnId, reason ?? `cursor-agent exited with code ${code ?? 'unknown'}`)
       })
       return child
@@ -409,6 +440,11 @@ export class CursorAdapter extends EventEmitter<Events> {
     this.#child = child
     this.#turnId = turnId
     this.#mapper = new CursorEventMapper(turnId)
+    this.#reconnects = new CursorReconnects(
+      turnId,
+      (event) => this.emit('event', event),
+      this.#reconnectWaitsMs,
+    )
     this.emit('event', {
       type: 'turn.started',
       turn: { id: turnId, threadId, status: 'running', createdAt: Date.now() },
@@ -417,15 +453,17 @@ export class CursorAdapter extends EventEmitter<Events> {
   }
 
   async interrupt(): Promise<void> {
-    if (!this.#child || !this.#turnId) return
+    // Without a process too: it may wait to be tried again, or have ended a moment ago.
+    if (!this.#turnId) return
     const turnId = this.#turnId
     if (!this.#sessionId && this.#activePreInitPrompt) {
       this.#interruptedPreInitPrompts.push(this.#activePreInitPrompt)
     }
     this.#activePreInitPrompt = undefined
-    const stopped = killTree(this.#child)
+    const stopped = this.#child ? killTree(this.#child) : this.#processStop
     this.#processStop = stopped
     this.#child = undefined
+    this.#endReconnects()
     for (const event of this.#mapper?.finish() ?? []) this.emit('event', event)
     this.emit('event', { type: 'turn.completed', turnId, status: 'interrupted' })
     this.#turnId = undefined
@@ -452,6 +490,7 @@ export class CursorAdapter extends EventEmitter<Events> {
     this.#child = undefined
     this.#threadId = undefined
     this.#turnId = undefined
+    this.#endReconnects(false)
     this.#mapper = undefined
     this.#activePreInitPrompt = undefined
     this.#interruptedPreInitPrompts = []
@@ -504,8 +543,14 @@ export class CursorAdapter extends EventEmitter<Events> {
         this.#activePreInitPrompt = undefined
         this.#turnId = undefined
         this.#mapper = undefined
+        this.#reconnects = undefined
       }
     }
+  }
+
+  #endReconnects(tell = true): void {
+    this.#reconnects?.end(tell)
+    this.#reconnects = undefined
   }
 
   /** No-op unless `turnId` is still the live turn — late exits from a
@@ -513,6 +558,7 @@ export class CursorAdapter extends EventEmitter<Events> {
   #fail(turnId: string, message: string): void {
     if (this.#turnId !== turnId) return
     this.#activePreInitPrompt = undefined
+    this.#endReconnects()
     for (const event of this.#mapper?.finish() ?? []) this.emit('event', event)
     this.emit('event', { type: 'thread.error', threadId: this.#threadId!, message })
     this.emit('event', { type: 'turn.completed', turnId, status: 'failed' })
