@@ -126,7 +126,12 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 2px 8px 10px;
+  padding: 2px 12px 10px;
+}
+
+/* By itself it begins where the words do. */
+.f-context__add:first-child {
+  margin-left: -8px;
 }
 
 .f-context__file,
@@ -267,7 +272,7 @@
 
 .f-context__when {
   margin-right: auto;
-  padding-left: 6px;
+  padding-left: 9px;
   color: var(--nd-text-3);
   font: 400 12.5px / 16px var(--font-ui);
 }

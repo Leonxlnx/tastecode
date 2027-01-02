@@ -51,7 +51,7 @@ export function ContextSheet() {
 
 function Sheet({ of }: { of: ContextOf }) {
   const now = useFolders()
-  const workspace = useWorkspace()
+  const { opened } = useWorkspace()
   const [was] = useState(() => contextOf(foldersNow(), of))
   const [text, setText] = useState(was?.text ?? '')
   const [files, setFiles] = useState<readonly string[]>(was?.files ?? [])
@@ -68,7 +68,7 @@ function Sheet({ of }: { of: ContextOf }) {
 
   const folder = 'folder' in of ? now.folders.find((one) => one.id === of.folder) : undefined
   const project =
-    'project' in of ? allProjects(workspace).find((one) => one.id === of.project) : undefined
+    'project' in of ? allProjects(opened).find((one) => one.id === of.project) : undefined
   const name =
     'folder' in of ? (folder?.name ?? 'Folder') : (project?.name ?? folderName(of.project))
   const around = contextsAround(now, of)
