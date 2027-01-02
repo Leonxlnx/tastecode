@@ -57,11 +57,14 @@ export class ContextBook {
     }
   }
 
+  keepsPaths(): boolean {
+    return this.#host.table.contexts().some(({ place }) => 'projectPath' in place)
+  }
+
   /** Projects were added, or taken off the list: what is kept by their paths can go by another
       spelling now. */
   projectsChanged(): void {
-    if (this.#host.table.contexts().some(({ place }) => 'projectPath' in place))
-      this.#host.changed(this.list())
+    if (this.keepsPaths()) this.#host.changed(this.list())
   }
 
   /** What holds in a project, in the order agents are told it: the nearest last. `checkout`: the

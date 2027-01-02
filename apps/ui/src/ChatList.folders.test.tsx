@@ -234,10 +234,13 @@ it('goes on from the moved row by the keyboard', () => {
   row('invoices').focus()
   fireEvent.contextMenu(row('invoices'), { button: 0 })
   choose('Move to folder…')
-  fireEvent.keyDown(menu(), { key: 'End' })
+  // Up from the place it has, round to the last rows: New folder, and the folder over it.
+  fireEvent.keyDown(menu(), { key: 'ArrowUp' })
   fireEvent.keyDown(menu(), { key: 'ArrowUp' })
   fireEvent.keyDown(menu(), { key: 'Enter' })
-  expect(asked('folders.place')).toHaveLength(1)
+  expect(asked('folders.place')).toEqual([
+    { type: 'folders.place', projects: ['E:/invoices'], into: 'own' },
+  ])
   expect(document.activeElement).toBe(row('invoices'))
 })
 

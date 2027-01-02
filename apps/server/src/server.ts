@@ -1855,8 +1855,9 @@ export function startServer(
   )
 
   let listChange: ReturnType<typeof setTimeout> | undefined
-  /** The projects as they were told last: folders and contexts are kept by their paths. */
-  let toldPaths = listedPaths()
+  /** The projects as folders and contexts were told them last: both are kept by their paths. Not
+      read before the list first changes, so what could have changed by then is told once more. */
+  let toldPaths: string | undefined
   /**
    * A chat left for its provider to name still has its stand-in title after a
    * turn: history is read first, so a name the provider did write wins, and
@@ -1877,6 +1878,8 @@ export function startServer(
       listChange = undefined
       alerts.changed()
       push.broadcast('projects.changed', listChangeData())
+      // With nothing kept by a path there is nobody to tell.
+      if (!folders.keepsPaths() && !contexts.keepsPaths()) return
       const paths = listedPaths()
       if (paths === toldPaths) return
       toldPaths = paths

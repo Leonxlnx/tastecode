@@ -46,9 +46,13 @@ export class FolderBook {
     }
   }
 
+  keepsPaths(): boolean {
+    return this.#host.table.places().length > 0
+  }
+
   /** Projects were added, or taken off the list: one in a folder can go by another spelling now. */
   projectsChanged(): void {
-    if (this.#host.table.places().length > 0) this.#tell()
+    if (this.keepsPaths()) this.#tell()
   }
 
   /** The folders a project is in, the outermost first. */
