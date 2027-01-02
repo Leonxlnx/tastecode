@@ -1010,11 +1010,14 @@ export function Act({
   onClick,
   children,
   menu,
+  done = false,
 }: {
   label: string
   hints: boolean
   onClick: (event: { detail: number }) => void
   children: ReactNode
+  /** It has just done what it is for: its hint says so at once, and it stays in sight meanwhile. */
+  done?: boolean
   /** It opens a menu, which hangs from the button. */
   menu?: { anchor: RefObject<HTMLButtonElement | null>; open: boolean }
 }) {
@@ -1023,6 +1026,7 @@ export function Act({
       ref={menu?.anchor}
       className="yl-act yl-hov"
       aria-label={label}
+      data-done={done || undefined}
       {...(menu ? { 'aria-haspopup': 'menu' as const, 'aria-expanded': menu.open } : {})}
       onClick={onClick}
     >
@@ -1043,6 +1047,7 @@ function CopyAct({ text, hints }: { text: () => string; hints: boolean }) {
     <Act
       label={done ? 'Copied' : 'Copy'}
       hints={hints}
+      done={done}
       onClick={() => {
         void copyText(text()).then(
           () => setDone(true),
@@ -1050,10 +1055,10 @@ function CopyAct({ text, hints }: { text: () => string; hints: boolean }) {
         )
       }}
     >
-      <span className="yl-act__icon" key={String(done)}>
-        {done ? <CheckIcon size={14} /> : <DuplicateIcon size={14} />}
+      <span className="yl-act__swap">
+        <DuplicateIcon size={14} />
+        <CheckIcon size={14} />
       </span>
-      {done && <span className="yl-act__said">Copied</span>}
     </Act>
   )
 }

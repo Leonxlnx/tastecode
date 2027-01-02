@@ -681,7 +681,7 @@ html[data-render='soft'] .yl-thread__scroll {
    line (centred on a tall bubble they floated in the middle of it). */
 .yl-msg__acts {
   position: absolute;
-  top: 4px;
+  top: calc(9px + (var(--yl-read-line, 22px) - 26px) / 2);
   right: 100%;
   padding-right: 6px;
   display: flex;
@@ -692,9 +692,16 @@ html[data-render='soft'] .yl-thread__scroll {
   transition: opacity 140ms ease;
 }
 
-.yl-msg:is(:hover, :focus-within) .yl-msg__acts {
+.yl-msg:is(:hover, :focus-within) .yl-msg__acts,
+.yl-msg__acts:has(> .yl-act[data-done]) {
   opacity: 1;
   pointer-events: auto;
+}
+
+/* The room its time comes up in, 6 px under the bubble and as much over the row below. It is the
+   message's own: the pointer on its way there is still on it. */
+.yl-msg:not([data-queued], .yl-msg--you, .yl-msg--agent) {
+  padding-bottom: 13px;
 }
 
 /* Your message: the designer's soft fill alone (no edge, as in his own chat), on a 22px line. */
@@ -864,20 +871,30 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--nd-text);
 }
 
-/* Copied, in words beside the tick, for a moment (CopyAct in items.tsx): quiet, no fill. */
-.yl-act:has(> .yl-act__said) {
-  --yl-hover: transparent;
-  display: inline-flex;
-  gap: 5px;
-  width: auto;
-  padding: 0 8px 0 6px;
-  background: none;
+/* Copied (CopyAct in items.tsx): the sheets turn into a tick where they stand, nothing beside them
+   moves, and the hint says it in words. */
+.yl-act[data-done] {
+  --yl-tip-delay: 0ms;
+
   color: var(--nd-text);
 }
 
-.yl-act__said {
-  font: 400 12px / 1 var(--font-ui);
-  animation: yl-th-in 200ms var(--nd-glide) backwards;
+.yl-act__swap {
+  display: grid;
+  place-items: center;
+}
+
+.yl-act__swap > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity 140ms ease,
+    scale 260ms var(--yl-pop);
+}
+
+.yl-act:not([data-done]) > .yl-act__swap > .nd-check,
+.yl-act[data-done] > .yl-act__swap > .nd-icon {
+  opacity: 0;
+  scale: 0.5;
 }
 
 .yl-act:focus-visible {
@@ -893,16 +910,6 @@ html[data-render='soft'] .yl-thread__scroll {
     opacity 100ms ease var(--yl-tip-delay),
     translate 460ms var(--yl-pop) var(--yl-tip-delay),
     scale 460ms var(--yl-pop) var(--yl-tip-delay);
-}
-
-.yl-act__icon {
-  display: grid;
-  place-items: center;
-  animation: yl-act-in 220ms var(--nd-glide);
-}
-
-.yl-act__icon .nd-check {
-  color: var(--nd-text);
 }
 
 @keyframes yl-act-in {
@@ -2203,6 +2210,7 @@ html[data-render='soft'] .yl-thread__scroll {
 /* The answer's Copy and Fork come up while the pointer is anywhere on its turn (not only on
    this small line), and stay up under the newest turn, where a copy is most often wanted. */
 .yl-turn:is(:hover, :focus-within) .yl-turn__acts,
+.yl-turn__acts:has(> .yl-act[data-done]),
 .yl-thread__col > :hover > .yl-turn .yl-turn__acts,
 .yl-thread__col > [data-newest] > .yl-turn .yl-turn__acts {
   opacity: 1;
@@ -2251,18 +2259,19 @@ html[data-render='soft'] .yl-thread__scroll {
    next row: there is room for it whatever stands in them. */
 :is(.yl-msg__row, .yl-turn[data-state='failed']) > .yl-said-at {
   position: absolute;
-  top: 100%;
   height: 14px;
   line-height: 14px;
 }
 
+/* Clear of the bubble, and of what comes next: the message keeps the room for it (.yl-msg). */
 .yl-msg__row > .yl-said-at {
-  right: 6px;
+  top: calc(100% + 6px);
+  right: 12px;
 }
 
 .yl-turn[data-state='failed'] > .yl-said-at {
-  top: calc(100% + 2px);
-  right: 8px;
+  top: calc(100% + 6px);
+  right: 12px;
 }
 
 .yl-turn__error {
@@ -2474,8 +2483,7 @@ html[data-render='soft'] .yl-thread__scroll {
   .yl-q:not([data-done]),
   .yl-files,
   .yl-wrap,
-  .yl-edit,
-  .yl-act__icon {
+  .yl-edit {
     animation: none;
   }
 }
@@ -5844,9 +5852,12 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .yl-act__said,
   .f-code-icon {
     animation: none;
+  }
+
+  .yl-act__swap > * {
+    transition: none;
   }
 }
 
