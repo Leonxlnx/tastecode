@@ -97,6 +97,24 @@ function isUnmarked(variant: Variant): boolean {
   return !variant.fast && !DISPLAY_EFFORT_WORDS.test(variant.displayName)
 }
 
+/**
+ * The effort a model starts on. Where the vendor presents no variant as the base
+ * model, the listing's order says nothing about it: Grok 5 Beta came first as
+ * Low, and every new chat began there. Then it is the one the account has as its
+ * default, or else High, or what comes closest to it.
+ */
+function startingEffort(variants: Variant[], unmarked: Variant | undefined): string {
+  const base = unmarked ?? variants.find((variant) => variant.isDefault)
+  if (base) return base.effort ?? DEFAULT_EFFORT
+  const wanted = effortRank('high')
+  return variants
+    .map((variant) => variant.effort ?? DEFAULT_EFFORT)
+    .sort((a, b) => effortRank(a) - effortRank(b))
+    .reduce((best, effort) =>
+      Math.abs(effortRank(effort) - wanted) < Math.abs(effortRank(best) - wanted) ? effort : best,
+    )
+}
+
 export type CollapsedCursorModels = {
   models: Model[]
   index: CursorModelIndex
@@ -136,7 +154,7 @@ export function collapseCursorModels(raw: RawCursorModel[]): CollapsedCursorMode
 
     const entry: BaseEntry = {
       stem: group.stem,
-      defaultEffort: hasEffortChoice ? (anchor.effort ?? DEFAULT_EFFORT) : undefined,
+      defaultEffort: hasEffortChoice ? startingEffort(group.variants, unmarked) : undefined,
       variants: new Map(group.variants.map((v) => [variantKey(v.effort, v.fast), v.id])),
     }
     index.set(anchor.id, entry)

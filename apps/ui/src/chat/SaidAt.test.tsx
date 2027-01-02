@@ -155,7 +155,7 @@ it('turns Copy into a tick where it stands, and back', async () => {
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } })
   render(
     <UserMessage
-      item={{ id: 'u1', kind: 'user', parts: [{ text: 'hello' }] }}
+      item={{ id: 'u1', kind: 'user', at: 0, parts: [{ text: 'hello' }] }}
       canEdit={false}
       canFork={false}
       onEdit={() => {}}
