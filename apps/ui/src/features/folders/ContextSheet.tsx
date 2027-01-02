@@ -14,7 +14,7 @@ import { Fold } from '../../Fold'
 import { FileIcon, PlusIcon, RunningIcon } from '../../icons'
 import { ChevronIcon, CloseIcon, ProjectIcon } from '../../pages/NavIcons'
 import { SwapText } from '../../pages/SwapText'
-import { baseName, shortPath } from '../../paths'
+import { shortPath } from '../../paths'
 import { folderName } from '../../places'
 import { colorClass } from '../../projectLook'
 import { allProjects, useWorkspace } from '../../workspace'
@@ -38,6 +38,9 @@ const MOST_FILES = 20
 const COUNT_FROM = LONGEST - 400
 /** As every menu: it fades out in 100ms, then it's taken away. */
 const EXIT_MS = 100
+
+/** A file's name, whichever system its path is from. */
+const baseName = (path: string) => path.split(/[\\/]/).findLast(Boolean) ?? path
 
 const idOf = (of: ContextOf) => ('folder' in of ? `folder:${of.folder}` : of.project)
 const same = (a: readonly string[], b: readonly string[]) =>
