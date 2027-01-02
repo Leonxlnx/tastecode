@@ -1887,6 +1887,7 @@ export function NewDesign() {
           <NewProject
             key={newProject.run}
             start={newProject.kind}
+            into={newProject.folder}
             onDone={() => {
               go('new-chat')
               focusBox()

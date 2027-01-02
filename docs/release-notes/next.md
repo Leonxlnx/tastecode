@@ -81,7 +81,8 @@ pasted into the release body of v0.6.0.
   off. A project's menu and a chat's info lead there. Projects have their menu behind three dots as
   well now, not only behind a right-click.
 - **Folders in the sidebar.** Put projects into folders, and folders into folders, up to four deep.
-  Drag them there, or use Move to folder in their menu. A folder has a name, an icon and a color,
+  Drag them there, or use Move to folder in their menu. New project inside makes one right there,
+  and folders dropped from Explorer or Finder onto a folder go into it. A folder has a name, an icon and a color,
   and says when something runs in it while it is closed. Deleting one deletes no project and no chat:
   what was in it moves up.
 - **Context.** Write down once what agents should know about a project: what it is, who it is for,

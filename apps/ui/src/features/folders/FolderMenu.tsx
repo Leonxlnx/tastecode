@@ -6,7 +6,7 @@ import type { RefObject } from 'react'
 import type { ProjectFolder } from '@yolren/contracts'
 import { ChoiceMenu, type Choice } from '../../ChoiceMenu'
 import { ListIcon, PencilIcon, TrashIcon } from '../../icons'
-import { ProjectIcon } from '../../pages/NavIcons'
+import { NewProjectIcon, ProjectIcon } from '../../pages/NavIcons'
 import { colorClass } from '../../projectLook'
 import { ContextIcon } from './ContextIcon'
 import { contextOf, removeFolder, showContextOf, useFolders } from './folders'
@@ -43,6 +43,7 @@ export function FolderMenu({
   folder,
   onRename,
   onLook,
+  onNewProject,
   onNew,
   onMoveTo,
   onMove,
@@ -51,6 +52,8 @@ export function FolderMenu({
   folder: ProjectFolder | undefined
   onRename: () => void
   onLook: () => void
+  /** A new project inside of it. */
+  onNewProject: () => void
   /** A new folder inside of it. */
   onNew: () => void
   /** Asks where it should go. */
@@ -61,6 +64,7 @@ export function FolderMenu({
   const now = useFolders()
   const choices: Choice[] = folder
     ? [
+        { id: 'project', label: 'New project inside…', icon: <NewProjectIcon /> },
         ...(hasRoomIn(now.folders, folder.id)
           ? [{ id: 'new', label: 'New folder inside', icon: <FoldersIcon /> }]
           : []),
@@ -113,7 +117,8 @@ export function FolderMenu({
       }
       onPick={(id) => {
         if (!folder) return
-        if (id === 'new') onNew()
+        if (id === 'project') onNewProject()
+        else if (id === 'new') onNew()
         else if (id === 'rename') onRename()
         else if (id === 'look') onLook()
         else if (id === 'context') showContextOf({ folder: folder.id })

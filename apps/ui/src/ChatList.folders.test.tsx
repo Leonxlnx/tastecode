@@ -20,12 +20,14 @@ vi.mock('./host', async (original) => ({
   },
 }))
 vi.mock('./running', () => ({ drawRunning: () => {} }))
+const openNewProject = vi.hoisted(() => vi.fn<(kind?: string, folder?: string | null) => void>())
+vi.mock('./projectDialog', () => ({ openNewProject }))
 
 const { ChatList } = await import('./ChatList')
 const store = await import('./chat/store')
 const { saveView, loadView } = await import('./chats')
 const { ContextSheet } = await import('./features/folders/ContextSheet')
-const { showContextOf } = await import('./features/folders/folders')
+const { setDropFolder, showContextOf } = await import('./features/folders/folders')
 
 const proto = HTMLElement.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
@@ -154,6 +156,36 @@ it('makes a folder inside of one, and its name is there to be typed', () => {
   expect(tree()).toContain('  Games')
 })
 
+it('offers the stack of a folder where a project has its plain folder, and goes back to it', () => {
+  folders({
+    folders: now.folders.map((one) => (one.id === 'own' ? { ...one, icon: 'star' } : one)),
+  })
+  fireEvent.contextMenu(row('Own things'))
+  choose('Icon and color…')
+  const plain = screen.getByRole('option', { name: 'Folder' })
+  expect(plain.innerHTML).toBe(row('Clients').querySelector('.nd-icon')!.outerHTML)
+  fireEvent.click(plain)
+  expect(asked('folders.save').at(-1)).toEqual({
+    type: 'folders.save',
+    folder: { id: 'own', name: 'Own things' },
+  })
+})
+
+it('makes a project inside of a folder', () => {
+  fireEvent.contextMenu(row('Bakery'))
+  choose('New project inside…')
+  expect(openNewProject).toHaveBeenCalledExactlyOnceWith(undefined, 'bakery')
+})
+
+it('marks the folder that something from outside would go into', () => {
+  const marked = () =>
+    [...document.querySelectorAll('[data-into]')].map((one) => one.getAttribute('data-folder'))
+  act(() => setDropFolder('bakery'))
+  expect(marked()).toEqual(['bakery'])
+  act(() => setDropFolder(null))
+  expect(marked()).toEqual([])
+})
+
 it('moves a project where the menu says, and shows it at once', () => {
   fireEvent.contextMenu(row('invoices'))
   choose('Move to folder…')
@@ -217,10 +249,13 @@ it('goes on from the moved row by the keyboard', () => {
   row('invoices').focus()
   fireEvent.contextMenu(row('invoices'), { button: 0 })
   choose('Move to folder…')
-  fireEvent.keyDown(menu(), { key: 'End' })
+  // Up from the place it has, round to the last rows: New folder, and the folder over it.
+  fireEvent.keyDown(menu(), { key: 'ArrowUp' })
   fireEvent.keyDown(menu(), { key: 'ArrowUp' })
   fireEvent.keyDown(menu(), { key: 'Enter' })
-  expect(asked('folders.place')).toHaveLength(1)
+  expect(asked('folders.place')).toEqual([
+    { type: 'folders.place', projects: ['E:/invoices'], into: 'own' },
+  ])
   expect(document.activeElement).toBe(row('invoices'))
 })
 

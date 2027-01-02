@@ -172,6 +172,20 @@ export function removeFolder(id: string) {
   )
 }
 
+/** The folder that something dragged in from outside of the app is over (folderDrop.ts). */
+let dropFolder: string | null = null
+const dropListeners = new Set<() => void>()
+const subscribeDrop = (listener: () => void) => {
+  dropListeners.add(listener)
+  return () => void dropListeners.delete(listener)
+}
+export const useDropFolder = () => useSyncExternalStore(subscribeDrop, () => dropFolder)
+export function setDropFolder(id: string | null) {
+  if (id === dropFolder) return
+  dropFolder = id
+  for (const listener of dropListeners) listener()
+}
+
 /* ---------- Context ---------- */
 
 export const sameOf = (a: ContextOf, b: ContextOf) =>

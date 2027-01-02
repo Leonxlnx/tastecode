@@ -10,7 +10,13 @@ vi.mock('../../workspace', () => ({
     if (paths.length) opened.paths.push(paths)
     return paths[0]
   },
+  projectAt: (path: string) => (path === 'E:\\drop\\f1' ? 'e:/drop/f1' : undefined),
 }))
+const folders = vi.hoisted(() => ({
+  placeProjects: vi.fn<(paths: string[], folder: string | null) => void>(),
+  setDropFolder: vi.fn<(id: string | null) => void>(),
+}))
+vi.mock('../folders/folders', () => folders)
 const notices = vi.hoisted(() => [] as string[])
 vi.mock('./store', () => ({ sayNotice: (words: string) => notices.push(words) }))
 
@@ -86,6 +92,9 @@ describe('folders dropped on the window', () => {
       <div {...drop.handlers}>
         <aside className="nd-rail">
           <button id="side" />
+          <div data-folder="f-clients">
+            <span className="yl-cproj__name">Clients</span>
+          </div>
         </aside>
         <main className="yl-page" data-on="">
           <p id="words" />
@@ -99,6 +108,8 @@ describe('folders dropped on the window', () => {
   }
   beforeEach(() => {
     onDropped.mockReset().mockReturnValue(true)
+    folders.placeProjects.mockClear()
+    folders.setDropFolder.mockClear()
     page = document.createElement('div')
     document.body.append(page)
     root = createRoot(page)
@@ -140,6 +151,28 @@ describe('folders dropped on the window', () => {
     expect(area()!.hasAttribute('data-side')).toBe(true)
     fire('dragover', at('#side'), transfer([FOLDER]))
     expect(area()!.textContent).toBe('Open folder')
+  })
+
+  it('files them in the folder of the sidebar they are dropped on', async () => {
+    const two = transfer([FOLDER, FOLDER])
+    fire('dragover', at('[data-folder]'), two)
+    expect(area()!.textContent).toBe('Open 2 folders in Clients')
+    expect(folders.setDropFolder).toHaveBeenLastCalledWith('f-clients')
+    await drop(at('[data-folder]'), two)
+    // By the path a project already has, so that it moves and does not come twice.
+    expect(folders.placeProjects).toHaveBeenCalledExactlyOnceWith(
+      ['E:\\drop\\f0', 'e:/drop/f1'],
+      'f-clients',
+    )
+    expect(opened.paths).toEqual([['E:\\drop\\f0', 'E:\\drop\\f1']])
+    expect(folders.setDropFolder).toHaveBeenLastCalledWith(null)
+  })
+
+  it('leaves projects where they are when the drop is on no folder', async () => {
+    fire('dragover', at('#side'), transfer([FOLDER]))
+    await drop(at('#side'), transfer([FOLDER]))
+    expect(opened.paths).toEqual([['E:\\drop\\f0']])
+    expect(folders.placeProjects).not.toHaveBeenCalled()
   })
 
   it('opens all of them, in their order, and shows the first', async () => {
