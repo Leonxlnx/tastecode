@@ -231,6 +231,8 @@ function addressIn(text: string): string {
 
 /** Punctuation that sits close against a code span before it. */
 const TIGHT_AFTER = /^[,.:;!?)\]]$/
+/** A code span of up to so many characters goes to the next line whole instead of being broken. */
+const SHORT_CODE = 24
 
 /** `root`: the chat's folder, once the text has settled: files it names become links. `linked`:
     the words of a link, where an address (`[https://…](https://…)`) or a badge is no second one. */
@@ -271,13 +273,16 @@ function inline(text: string, key = '', root: string | null = null, linked = fal
       const file = root ? (parseFileRef(shown) ?? parseFolderRef(shown)) : null
       // Right before a comma, a colon or a full stop the pill's own padding read as a space.
       const tight = TIGHT_AFTER.test(text.charAt(at + whole.length)) || undefined
+      const short = shown.length <= SHORT_CODE || undefined
       out.push(
         root && file ? (
           <FileLink key={k} root={root} file={file}>
-            <code data-tight={tight}>{shown}</code>
+            <code data-tight={tight} data-short={short}>
+              {shown}
+            </code>
           </FileLink>
         ) : (
-          <code key={k} data-tight={tight}>
+          <code key={k} data-tight={tight} data-short={short}>
             {shown}
           </code>
         ),

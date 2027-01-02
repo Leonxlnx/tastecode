@@ -10,6 +10,10 @@ vi.mock('../agents', async (actual) => ({
   useAccountOut: () => false,
   useAccountSignedOut: () => false,
 }))
+// happy-dom has no popovers.
+vi.mock('../Tip', () => ({
+  Tip: ({ label }: { label: string }) => <span className="nd-tip">{label}</span>,
+}))
 
 import { CLOCK, WORDS } from '../locale'
 import { Turn, UserMessage } from './items'
@@ -173,6 +177,37 @@ it('turns Copy into a tick where it stands, and back', async () => {
   act(() => vi.advanceTimersByTime(2000))
   expect(copy.getAttribute('aria-label')).toBe('Copy')
   expect(copy.hasAttribute('data-done')).toBe(false)
+  vi.unstubAllGlobals()
+})
+
+it('says nothing more in its hint once it was pressed, until the pointer has left', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: () => Promise.resolve() } })
+  const drawn = (
+    <UserMessage
+      item={{ id: 'u1', kind: 'user', at: 0, parts: [{ text: 'hello' }] }}
+      canEdit={false}
+      canFork={false}
+      onEdit={() => {}}
+      onFork={() => {}}
+    />
+  )
+  render(drawn)
+  const point = (type: string, on: Element) =>
+    act(() => void on.dispatchEvent(new PointerEvent(type, { bubbles: true })))
+  point('pointerover', host.querySelector('.yl-msg')!)
+  const copy = host.querySelector<HTMLButtonElement>('.yl-msg__acts .yl-act')!
+  const hint = () => copy.querySelector('.nd-tip')!.textContent
+  expect(hint()).toBe('Copy')
+  await act(async () => copy.click())
+  expect(hint()).toBe('Copied')
+  act(() => vi.advanceTimersByTime(2000))
+  // It fades with the word it had: "Copy" under the resting pointer read as if it was undone.
+  expect(copy.hasAttribute('data-pressed')).toBe(true)
+  expect(hint()).toBe('Copied')
+  point('pointerout', copy)
+  expect(copy.hasAttribute('data-pressed')).toBe(false)
+  expect(hint()).toBe('Copy')
   vi.unstubAllGlobals()
 })
 

@@ -103,6 +103,25 @@ describe("a group of steps' header counts only steps that have ended", () => {
   })
 })
 
+it('keeps a step in sight that you allowed, and holds back one that only starts', () => {
+  const step = (id: string, state: Tool['state']): Tool => ({
+    ...row({ tool: 'run', title: 'Run', detail: id, state }),
+    id,
+    at: Date.now(),
+  })
+  const shows = () =>
+    [...host.querySelectorAll('.yl-tl')]
+      .filter((one) => one.closest('.yl-acc')!.hasAttribute('data-open'))
+      .map((one) => one.textContent)
+  const draw = (...items: Tool[]) => act(() => root.render(<Steps chat="c" items={items} live />))
+  draw(step('npm publish', 'asking'))
+  expect(shows()).toHaveLength(1)
+  // It was there as it asked: taken away for its first two seconds it went and came back.
+  draw(step('npm publish', 'running'), step('npm test', 'running'))
+  expect(shows()).toHaveLength(1)
+  expect(shows()[0]).toContain('npm publish')
+})
+
 describe('many subagents at work at once', () => {
   const agent = (detail: string, state: Tool['state']) =>
     row({ tool: 'agent', title: 'Subagent', detail, state })

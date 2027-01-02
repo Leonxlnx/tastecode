@@ -229,9 +229,21 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
     to bottom,
     transparent 0,
     #000 18px,
-    #000 calc(100% - 28px),
+    #000 calc(100% - var(--yl-thread-fade)),
     transparent 100%
   );
+  transition: --yl-thread-fade 200ms ease;
+}
+
+@property --yl-thread-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 28px;
+}
+
+/* Under Latest the lines are nearly gone: it lay across them and cut through two. */
+.yl-thread__scroll[data-away] {
+  --yl-thread-fade: 72px;
 }
 
 /* Drawn in software (engine/core/render.ts), the mask repaints the whole column on every
@@ -368,7 +380,8 @@ html[data-render='soft'] .yl-thread__scroll {
   corner-shape: squircle;
   background: var(--yl-paper);
   background-clip: padding-box;
-  border: 0.5px solid var(--yl-card-line);
+  /* It lies on text, not on a card: on black its plate alone hardly has an edge. */
+  border: 0.5px solid light-dark(var(--yl-card-line), rgb(255 255 255 / 16%));
   color: var(--nd-text-2);
   font: 500 12.5px / 1 var(--font-ui);
   box-shadow: var(--yl-card-float);
@@ -692,8 +705,10 @@ html[data-render='soft'] .yl-thread__scroll {
   transition: opacity 140ms ease;
 }
 
-.yl-msg:is(:hover, :focus-within) .yl-msg__acts,
-.yl-msg__acts:has(> .yl-act[data-done]) {
+/* The focus counts only where the keyboard put it: a click on Copy leaves it there as well, and the
+   controls then stayed after the pointer had left. */
+.yl-msg:is(:hover, :has(:focus-visible)) .yl-msg__acts,
+.yl-msg__acts:has(> .yl-act[data-done], > .yl-act[aria-expanded='true']) {
   opacity: 1;
   pointer-events: auto;
 }
@@ -910,6 +925,18 @@ html[data-render='soft'] .yl-thread__scroll {
     opacity 100ms ease var(--yl-tip-delay),
     translate 460ms var(--yl-pop) var(--yl-tip-delay),
     scale 460ms var(--yl-pop) var(--yl-tip-delay);
+}
+
+/* "Copied" is there with the tick, also for one who clicked before the hint came: its wait, once
+   begun, is not ended by a shorter one. */
+.yl-act[data-done]:is(:hover, :focus-visible) > .nd-tip {
+  transition: none;
+}
+
+/* What was pressed has said what it is for: no hint comes up over it until the pointer was away. */
+.yl-act[data-pressed]:not([data-done]):is(:hover, :focus-visible) > .nd-tip {
+  opacity: 0;
+  transition: opacity 100ms ease;
 }
 
 @keyframes yl-act-in {
@@ -1164,6 +1191,12 @@ html[data-render='soft'] .yl-thread__scroll {
   background: rgb(var(--yl-fg) / 6.5%);
   color: var(--nd-text);
   font: 380 12.25px / 1 var(--font-mono);
+}
+
+/* A name or an option of a few letters (Markdown.tsx) goes to the next line whole: broken after a
+   hyphen, `--bg-prompt` was `--` and `bg-prompt`, each with half a plate. */
+.yl-md :not(pre) > code[data-short] {
+  white-space: nowrap;
 }
 
 /* Followed by a comma, a colon or a full stop (Markdown.tsx): the punctuation sits close, as
@@ -2209,8 +2242,8 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* The answer's Copy and Fork come up while the pointer is anywhere on its turn (not only on
    this small line), and stay up under the newest turn, where a copy is most often wanted. */
-.yl-turn:is(:hover, :focus-within) .yl-turn__acts,
-.yl-turn__acts:has(> .yl-act[data-done]),
+.yl-turn:is(:hover, :has(:focus-visible)) .yl-turn__acts,
+.yl-turn__acts:has(> .yl-act[data-done], > .yl-act[aria-expanded='true']),
 .yl-thread__col > :hover > .yl-turn .yl-turn__acts,
 .yl-thread__col > [data-newest] > .yl-turn .yl-turn__acts {
   opacity: 1;
@@ -2244,8 +2277,8 @@ html[data-render='soft'] .yl-thread__scroll {
   content: '';
 }
 
-.yl-msg:is(:hover, :focus-within) .yl-said-at,
-.yl-turn:is(:hover, :focus-within) .yl-said-at,
+.yl-msg:is(:hover, :has(:focus-visible)) .yl-said-at,
+.yl-turn:is(:hover, :has(:focus-visible)) .yl-said-at,
 .yl-thread__col > :hover > .yl-turn .yl-said-at {
   opacity: 1;
 }
@@ -5493,6 +5526,28 @@ html[data-render='soft'] .yl-thread__scroll {
   padding-left: 8px;
 }
 
+/* Where they don't fit in one row they stand two by two, the last one across both when it is alone,
+   instead of a row with a hole in it and one button under that. */
+@container yl-limitc (width < 540px) {
+  .yl-limitc .yl-wrap__tray {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .yl-limitc .yl-wrap__tray > .yl-files__gap {
+    display: none;
+  }
+
+  .yl-limitc .yl-wrap__tray > .yl-set__btn {
+    justify-content: center;
+    min-width: 0;
+  }
+
+  .yl-limitc .yl-wrap__tray > .yl-set__btn:last-of-type:nth-of-type(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
 .yl-queue {
   margin-bottom: 8px;
   border: 1px solid var(--yl-th-edge);
@@ -5843,12 +5898,13 @@ html[data-render='soft'] .yl-thread__scroll {
   overflow: visible;
 }
 
+/* In the middle of that gap: as far from the answer as from your next message. */
 .yl-thread__col > :not([data-newest]) > .yl-turn[data-folded] .yl-turn__acts {
-  margin-top: 0;
+  margin-top: -8px;
 }
 
 .yl-thread__col > :not([data-newest]) > .yl-turn[data-folded] > .yl-said-at {
-  margin-top: 4px;
+  margin-top: -4px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -5869,5 +5925,9 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-msg__bubble .yl-msg__chip {
-  margin: 0 4px 0 -3px;
+  margin: 0 8px 0 -3px;
+}
+
+.yl-msg__chip:not(:has(.nd-icon, img)) {
+  padding-left: 7px;
 }

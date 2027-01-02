@@ -1,6 +1,7 @@
-/** The words and numbers in a visual's data. No React: the phone reads visuals with these too. */
-const compact = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, notation: 'compact' })
-const plain = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
+/** The words and numbers in a visual's data. No React: the phone reads visuals with these too.
+    Numbers as the app's own words say them: on a German computer 1284 was "1.284". */
+const compact = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1, notation: 'compact' })
+const plain = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 
 export const number = (n: number, unit = '') => {
   const big = Math.abs(n) >= 10_000
